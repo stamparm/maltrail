@@ -115,7 +115,7 @@ rows on a 362k-row store, and ~2x the file per flush at the 2M-row cap.
 | `dns_tunneling` | sustained high-entropy queries to one zone that is not a known reputation or DNSBL service |
 | excessive NXDOMAIN | many NXDOMAIN answers for one domain within an hour |
 | `idn_homograph` | an `xn--` name whose Cyrillic, Greek or Armenian lookalike letters spell a whitelisted domain it is not |
-| `beaconing` | TCP SYNs from one source to one public destination port at timer-like intervals; the trail names what the source resolved or sent as SNI for that address, e.g. `203.0.113.7:443(cdn.example.com)` |
+| `beaconing` | TCP SYNs from one source to one public destination port at timer-like intervals; the trail names what the source resolved or sent as SNI for that address, e.g. `203.0.113.7:443 (cdn.example.com)` |
 | `icmp_tunneling` | echo requests to a public address carrying ever-changing payloads unlike any ping tool's |
 
 Heuristics are switched off as a group with `USE_HEURISTICS false`, or by name with

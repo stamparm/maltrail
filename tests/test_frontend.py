@@ -1499,9 +1499,9 @@ class TestThreatGrouping(unittest.TestCase):
 
     def test_a_named_beacon_is_the_same_threat(self):
         # #19667: the sensor writes the name a client resolved into the beacon's trail as context,
-        # '93.184.216.34:443(name)' - the same timer with and without it must stay one threat
+        # '93.184.216.34:443 (name)' - the same timer with and without it must stay one threat
         rows = [self._row("10.0.0.5", trail, "potential periodic beaconing (suspicious)", kind="IPORT")
-                for trail in ("93.184.216.34:443(cdn40.giants-software.com)", "93.184.216.34:443")]
+                for trail in ("93.184.216.34:443 (cdn40.giants-software.com)", "93.184.216.34:443")]
         self.assertEqual(self._threats(rows), [[None, 2, 1]])
 
     def test_a_trail_flood_still_groups(self):

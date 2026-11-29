@@ -1072,11 +1072,12 @@ fn syn(st: &mut WorkerState, ep: Endpoints, sec: u64, usec: u32) {
     {
         // Named by what the client resolved or sent as SNI (#19667): a bare address costs a manual
         // lookup per event, and its absence is a signal too - a timer to an IP nobody resolved. The
-        // name is context in the trail, as a URL's path is, never in the info: severity is read
-        // from the info by regex, and 'antimalware.example.com' there turned this LOW event HIGH.
+        // name is an annotation in the trail, as a CNAME's queried name is ('a.b.com (c.com)'), never
+        // in the info: severity is read from the info by regex, and 'antimalware.example.com' there
+        // turned this LOW event HIGH.
         let mut trail = ep.dst.addr_port(ep.dst_port).as_str().to_string();
         if let Some(name) = st.names.get(&(ep.src, ep.dst)) {
-            trail = format!("{trail}({name})");
+            trail = format!("{trail} ({name})");
         }
         emit_ep(
             st,

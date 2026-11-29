@@ -1533,13 +1533,13 @@ fn a_beacon_is_named_by_what_its_client_resolved() {
     let answer = from_resolver(&cname_response(1, "cdn40.giants-software.com", &["edge.example-cdn.net"]));
     assert_eq!(
         beacon_trail(std::slice::from_ref(&answer), "10.0.0.5", "93.184.216.34"),
-        "93.184.216.34:443(cdn40.giants-software.com)"
+        "93.184.216.34:443 (cdn40.giants-software.com)"
     );
     assert_eq!(beacon_trail(&[answer], "10.0.0.6", "93.184.216.34"), "93.184.216.34:443");
 
     let hello = maltrail_sensor::protocols::tls::build_client_hello("update.example.org", true);
     let hello = ipv4(6, "10.0.0.5", "198.51.100.7", &tcp(50400, 443, 0x18, &hello));
-    assert_eq!(beacon_trail(&[hello], "10.0.0.5", "198.51.100.7"), "198.51.100.7:443(update.example.org)");
+    assert_eq!(beacon_trail(&[hello], "10.0.0.5", "198.51.100.7"), "198.51.100.7:443 (update.example.org)");
 }
 
 #[test]
