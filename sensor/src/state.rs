@@ -21,6 +21,9 @@ use crate::settings::{self, Statics};
 use crate::trails::TrailView;
 use crate::whitelist::Whitelist;
 
+/// Entries in `WorkerState::names`: ~100 bytes each, so ~400 KB a worker.
+pub const NAMES_CAP: usize = 4096;
+
 /// `_last_syn` / `_last_udp` — the whole 5-tuple plus the second, compared by value for
 /// burst suppression.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -87,6 +90,9 @@ pub struct WorkerState {
     pub beacon: crate::heuristics::beacon::BeaconTracker,
     /// ClientHellos split across TCP segments or QUIC Initials (protocols/hello.rs).
     pub hello: crate::protocols::hello::Assembler,
+    /// `(client, address) -> name` the client resolved (DNS answer) or asked the server for (SNI),
+    /// named in the beaconing event (#19667). See `remember_name`.
+    pub names: LruMap<(Ip, Ip), Box<str>>,
 
     /// `LOG_DIR/meta.sqlite` — the condensed observable store (`core/meta.py`). Per worker and
     /// unsynchronised; drained on the worker's
@@ -141,6 +147,7 @@ impl WorkerState {
             nxdomain: NxCounters::default(),
             beacon: Default::default(),
             hello: Default::default(),
+            names: LruMap::new(NAMES_CAP),
             meta,
         }
     }
@@ -185,5 +192,26 @@ impl WorkerState {
 
     pub fn heuristic_enabled(&self, name: &str) -> bool {
         self.cfg.heuristic_enabled(name)
+    }
+
+    /// `client` reached `addr` by `name`. Kept only for what a beaconing event can name: a
+    /// non-local address, a name that cannot break the event's info text, and only while the
+    /// heuristic runs. Allocates only when the name for that pair changes.
+    ///
+    /// Per worker, like everything here. An SNI always lands on the client's worker; a DNS answer
+    /// does only at one worker (the default), since `source` fanout places it by the resolver.
+    pub fn remember_name(&mut self, client: Ip, addr: Ip, name: &str) {
+        if addr.is_local()
+            || addr.is_localhost()
+            || !self.cfg.use_heuristics
+            || !self.heuristic_enabled("beaconing")
+            || !settings::is_valid_dns_name(name)
+        {
+            return;
+        }
+        let key = (client, addr);
+        if self.names.get(&key).map_or(true, |n| **n != *name) {
+            self.names.insert(key, name.into());
+        }
     }
 }

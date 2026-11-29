@@ -99,6 +99,12 @@ pub fn check_domain(st: &mut WorkerState, query: &str, sec: u64, usec: u32, ep: 
     check_domain_inner(st, query, sec, usec, ep, proto, None, None);
 }
 
+/// A TLS/QUIC server name: checked like any domain, and remembered for the beaconing event.
+fn sni_domain(st: &mut WorkerState, sni: &str, sec: u64, usec: u32, ep: Endpoints, proto: &str) {
+    st.remember_name(ep.src, ep.dst, sni);
+    check_domain(st, sni, sec, usec, ep, proto);
+}
+
 /// The trail text of a hit on a CNAME target: `<trail> (<the name the client asked for>)`, the
 /// same shape as an IP trail hit on a query, `<ip> (<query>)`. Without the query an analyst sees a
 /// name the client never looked up.
@@ -471,7 +477,7 @@ fn handshake_sni(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader
             if whole && payload.get(5) == Some(&0x01) && payload.len() < need {
                 let sni = if sni_on { crate::protocols::tls::client_hello_sni(payload) } else { None };
                 if let Some(ref sni) = sni {
-                    check_domain(st, sni, sec, usec, ep, PROTO::TCP);
+                    sni_domain(st, sni, sec, usec, ep, PROTO::TCP);
                 }
                 let key = key();
                 st.hello.start(key, seq, need, sec, sni.is_some());
@@ -509,7 +515,7 @@ fn handshake_sni(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader
             }
             let (sni, chunks) = opened.scan();
             if let Some(sni) = sni {
-                check_domain(st, &sni, sec, usec, ep, PROTO::UDP);
+                sni_domain(st, &sni, sec, usec, ep, PROTO::UDP);
                 return;
             }
             let Some(chunks) = chunks else { return };
@@ -530,7 +536,7 @@ fn handshake_sni(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader
                 if let Some(done) = st.hello.put(key, sec, off.min(usize::MAX as u64) as usize, chunk) {
                     st.metrics.handshakes_reassembled += 1;
                     if let Some(sni) = crate::protocols::quic::client_hello_sni(done.bytes) {
-                        check_domain(st, &sni, sec, usec, ep, PROTO::UDP);
+                        sni_domain(st, &sni, sec, usec, ep, PROTO::UDP);
                     }
                     return;
                 }
@@ -538,7 +544,7 @@ fn handshake_sni(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader
             // Not complete yet, but the SNI may already be in what has arrived.
             if let Some(sni) = st.hello.prefix(key, sec).and_then(crate::protocols::quic::client_hello_sni) {
                 st.hello.forget(key, sec);
-                check_domain(st, &sni, sec, usec, ep, PROTO::UDP);
+                sni_domain(st, &sni, sec, usec, ep, PROTO::UDP);
             }
         }
         _ => {}
@@ -578,7 +584,7 @@ fn quic_client_hello(
         // the SNI-only path, and the fingerprints once the message is whole.
         let sni = if st.cfg.check_tls_sni { quic::client_hello_sni(&head) } else { None };
         if let Some(ref sni) = sni {
-            check_domain(st, sni, sec, usec, ep, PROTO::UDP);
+            sni_domain(st, sni, sec, usec, ep, PROTO::UDP);
         }
         st.hello.start(key, 0, need, sec, sni.is_some());
     }
@@ -634,7 +640,7 @@ fn client_hello(
 ) {
     if check_sni && st.cfg.check_tls_sni {
         if let Some(ref sni) = ch.sni {
-            check_domain(st, sni, sec, usec, ep, proto);
+            sni_domain(st, sni, sec, usec, ep, proto);
         }
     }
     if st.cfg.check_tls_fingerprints {
@@ -1064,6 +1070,14 @@ fn syn(st: &mut WorkerState, ep: Endpoints, sec: u64, usec: u32) {
         && !st.whitelist.check_whitelisted_ip(ep.src)
         && !st.whitelist.check_whitelisted_ip(ep.dst)
     {
+        // Named by what the client resolved or sent as SNI (#19667): a bare address costs a manual
+        // lookup per event, and its absence is a signal too - a timer to an IP nobody resolved. The
+        // name is context in the trail, as a URL's path is, never in the info: severity is read
+        // from the info by regex, and 'antimalware.example.com' there turned this LOW event HIGH.
+        let mut trail = ep.dst.addr_port(ep.dst_port).as_str().to_string();
+        if let Some(name) = st.names.get(&(ep.src, ep.dst)) {
+            trail = format!("{trail}({name})");
+        }
         emit_ep(
             st,
             sec,
@@ -1071,7 +1085,7 @@ fn syn(st: &mut WorkerState, ep: Endpoints, sec: u64, usec: u32) {
             ep,
             PROTO::TCP,
             TRAIL::IPORT,
-            Field::Text(ep.dst.addr_port(ep.dst_port).as_str().to_string()),
+            Field::Text(trail),
             "potential periodic beaconing (suspicious)",
             "(heuristic)",
         );
@@ -2065,6 +2079,11 @@ fn dns_name(
             }
         }
         return;
+    }
+
+    // The addresses a successful answer handed the client, remembered under the name it asked for.
+    if flags_high & 0x80 != 0 && flags_low & 0x0f == 0 {
+        dns::for_each_addr(dns_data, name_end, |addr| st.remember_name(ep.dst, addr, query));
     }
 
     // A response that aliases the name (CNAME) is checked against the trails for every target.

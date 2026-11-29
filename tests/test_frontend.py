@@ -1497,6 +1497,13 @@ class TestThreatGrouping(unittest.TestCase):
         self.assertEqual(threats, [["flood", 60, 60], [None, 1, 1]],
                          "the DGA verdict must stay a threat of its own, not join the long-domain flood")
 
+    def test_a_named_beacon_is_the_same_threat(self):
+        # #19667: the sensor writes the name a client resolved into the beacon's trail as context,
+        # '93.184.216.34:443(name)' - the same timer with and without it must stay one threat
+        rows = [self._row("10.0.0.5", trail, "potential periodic beaconing (suspicious)", kind="IPORT")
+                for trail in ("93.184.216.34:443(cdn40.giants-software.com)", "93.184.216.34:443")]
+        self.assertEqual(self._threats(rows), [[None, 2, 1]])
+
     def test_a_trail_flood_still_groups(self):
         # the positive control: one listed indicator from many hosts IS one threat
         rows = [self._row("10.8.%d.8" % i, "(www%d).evil.example" % i, "malware (test)", "(static)") for i in range(55)]

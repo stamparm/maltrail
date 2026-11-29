@@ -1512,6 +1512,36 @@ fn a_swarm_client_retrying_its_peers_is_not_a_beacon() {
     assert_eq!(h.events().len(), 1, "{:?}", h.events());
 }
 
+/// #19667: a beacon to an address the client resolved, or reached with an SNI, names it - one
+/// manual lookup less per event. Another client's lookup does not name its beacon.
+#[test]
+fn a_beacon_is_named_by_what_its_client_resolved() {
+    let beacon_trail = |first: &[Vec<u8>], src: &str, dst: &str| {
+        let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+        for packet in first {
+            h.feed_ip(packet, 999);
+        }
+        for i in 0..12u64 {
+            h.feed_ip(&ipv4(6, src, dst, &tcp(50000, 443, 0x02, b"")), 1000 + 30 * i);
+        }
+        let events = h.events();
+        assert_eq!(events.len(), 1, "{events:?}");
+        // the name never reaches the info, where severity is read by regex
+        assert_eq!(events[0].info, "potential periodic beaconing (suspicious)");
+        events[0].trail.clone()
+    };
+    let answer = from_resolver(&cname_response(1, "cdn40.giants-software.com", &["edge.example-cdn.net"]));
+    assert_eq!(
+        beacon_trail(std::slice::from_ref(&answer), "10.0.0.5", "93.184.216.34"),
+        "93.184.216.34:443(cdn40.giants-software.com)"
+    );
+    assert_eq!(beacon_trail(&[answer], "10.0.0.6", "93.184.216.34"), "93.184.216.34:443");
+
+    let hello = maltrail_sensor::protocols::tls::build_client_hello("update.example.org", true);
+    let hello = ipv4(6, "10.0.0.5", "198.51.100.7", &tcp(50400, 443, 0x18, &hello));
+    assert_eq!(beacon_trail(&[hello], "10.0.0.5", "198.51.100.7"), "198.51.100.7:443(update.example.org)");
+}
+
 #[test]
 fn beaconing_off_with_heuristics_disabled() {
     // quiet() = USE_HEURISTICS false: the default harness posture must produce nothing

@@ -194,19 +194,19 @@ fn read_name(dns_data: &[u8], mut offset: usize) -> Option<String> {
     }
 }
 
-/// The CNAME targets in a response's answer section, at most `MAX_CNAMES`.
+/// Calls `f(type, rdata_offset, rdlength)` for each record of the answer section until it
+/// returns false.
 ///
 /// The question is skipped from `name_end` exactly as `first_a_record` does (one question, the
 /// only shape a resolver answers); answers are walked by their RDLENGTH and ANCOUNT bounds the
 /// walk, so a truncated or hostile message ends it rather than being misread.
-pub fn cname_targets(dns_data: &[u8], name_end: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    let Some(ancount) = dns_data.get(6..8).map(|b| u16::from_be_bytes([b[0], b[1]])) else { return out };
-    let Some(mut cursor) = name_end.checked_add(5) else { return out };
+fn each_answer(dns_data: &[u8], name_end: usize, mut f: impl FnMut(u16, usize, usize) -> bool) {
+    let Some(ancount) = dns_data.get(6..8).map(|b| u16::from_be_bytes([b[0], b[1]])) else { return };
+    let Some(mut cursor) = name_end.checked_add(5) else { return };
     for _ in 0..ancount {
         // the owner NAME: labels up to a zero byte, or a compression pointer
         loop {
-            let Some(&len) = dns_data.get(cursor) else { return out };
+            let Some(&len) = dns_data.get(cursor) else { return };
             if len & 0xc0 == 0xc0 {
                 cursor += 2;
                 break;
@@ -217,26 +217,49 @@ pub fn cname_targets(dns_data: &[u8], name_end: usize) -> Vec<String> {
             }
         }
         // TYPE(2) CLASS(2) TTL(4) RDLENGTH(2)
-        let Some(fixed) = dns_data.get(cursor..cursor + 10) else { return out };
+        let Some(fixed) = dns_data.get(cursor..cursor + 10) else { return };
         let rtype = u16::from_be_bytes([fixed[0], fixed[1]]);
         let rdlen = u16::from_be_bytes([fixed[8], fixed[9]]) as usize;
         let rdata = cursor + 10;
-        if rdata + rdlen > dns_data.len() {
-            return out;
+        if rdata + rdlen > dns_data.len() || !f(rtype, rdata, rdlen) {
+            return;
         }
+        cursor = rdata + rdlen;
+    }
+}
+
+/// The CNAME targets in a response's answer section, at most `MAX_CNAMES`.
+pub fn cname_targets(dns_data: &[u8], name_end: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    each_answer(dns_data, name_end, |rtype, rdata, _| {
         if rtype == 5 {
             if let Some(target) = read_name(dns_data, rdata) {
                 if !out.contains(&target) {
                     out.push(target);
-                    if out.len() == MAX_CNAMES {
-                        return out;
-                    }
                 }
             }
         }
-        cursor = rdata + rdlen;
-    }
+        out.len() < MAX_CNAMES
+    });
     out
+}
+
+/// Most A/AAAA addresses read from one response.
+pub const MAX_ADDRS: usize = 16;
+
+/// Calls `f` for each A and AAAA address in a response's answer section, at most `MAX_ADDRS`.
+pub fn for_each_addr(dns_data: &[u8], name_end: usize, mut f: impl FnMut(crate::addr::Ip)) {
+    let mut seen = 0;
+    each_answer(dns_data, name_end, |rtype, rdata, rdlen| {
+        let bytes = &dns_data[rdata..rdata + rdlen];
+        match (rtype, rdlen) {
+            (1, 4) => f(crate::addr::Ip::V4(u32::from_be_bytes(bytes.try_into().unwrap()))),
+            (28, 16) => f(crate::addr::Ip::V6(u128::from_be_bytes(bytes.try_into().unwrap()))),
+            _ => return true,
+        }
+        seen += 1;
+        seen < MAX_ADDRS
+    });
 }
 
 #[cfg(test)]
