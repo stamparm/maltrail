@@ -82,6 +82,10 @@ class TestValidConfigs(unittest.TestCase):
             d = dict(_BASE); d["CAPTURE_BUFFER"] = v
             self.assertEqual(_outcome(_write(d)), "ok", "CAPTURE_BUFFER=%s" % v)
 
+    def test_valid_remote_severity_regex_loads(self):
+        d = dict(_BASE); d["REMOTE_SEVERITY_REGEX"] = r"(?P<high>malware)|(?P<low>scanner)"
+        self.assertEqual(_outcome(_write(d)), "ok")
+
 
 class TestBadConfigsExitCleanly(unittest.TestCase):
     """Each bad value must yield SystemExit (clean message), not a raw traceback."""
@@ -135,6 +139,17 @@ class TestBadConfigsExitCleanly(unittest.TestCase):
         d = dict(_BASE); d["PROCESS_COUNT"] = "16x"
         self.assertEqual(_exit_message(_write(d)),
                          "[!] invalid configuration value for 'PROCESS_COUNT' ('16x')")
+
+    def test_invalid_remote_severity_regex(self):
+        # The sensor refuses this at startup (sensor/src/config.rs bails on the same option); the
+        # server used to load it and then raise re.error out of severity_of() for every event.
+        d = dict(_BASE); d["REMOTE_SEVERITY_REGEX"] = "["
+        self.assertEqual(_outcome(_write(d)), "exit")
+
+    def test_invalid_remote_severity_regex_error_names_the_option(self):
+        d = dict(_BASE); d["REMOTE_SEVERITY_REGEX"] = "["
+        self.assertEqual(_exit_message(_write(d)),
+                         "[!] invalid configuration value for 'REMOTE_SEVERITY_REGEX' ('[')")
 
     def test_malformed_users(self):
         d = dict(_BASE)

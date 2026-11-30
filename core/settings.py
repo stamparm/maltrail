@@ -592,6 +592,14 @@ def read_config(config_file):
     if not is_decimal(config.UPDATE_PERIOD or ""):
         sys.exit("[!] invalid configuration value for 'UPDATE_PERIOD' ('%s')" % ("" if config.UPDATE_PERIOD is None else config.UPDATE_PERIOD))
 
+    if config.REMOTE_SEVERITY_REGEX:
+        # The sensor refuses this at startup (sensor/src/config.rs bails on the same option); the
+        # server used to load it and then raise re.error out of severity_of() for every event.
+        try:
+            re.compile(config.REMOTE_SEVERITY_REGEX)
+        except (TypeError, re.error):
+            sys.exit("[!] invalid configuration value for 'REMOTE_SEVERITY_REGEX' ('%s')" % config.REMOTE_SEVERITY_REGEX)
+
     if config.PROCESS_COUNT and IS_WIN:
         print("[x] multiprocessing is currently not supported on Windows OS")
         config.PROCESS_COUNT = 1
