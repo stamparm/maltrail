@@ -855,6 +855,50 @@ mod tests {
     }
 
     #[test]
+    fn summarize_mode_accounts_for_every_event() {
+        // Legacy mode drops a repeat of (trail, address) within its bucket even from a different
+        // source: 200 attackers sending one probe to 91 servers came out as 92 lines. Summarize must
+        // account for every event - written verbatim, or held and named in a summary (each probe
+        // here has its own source port, so a summary's port list says which it carried).
+        let mut t = Throttle::new(ThrottleConfig::default());
+        let (mut ports, mut sources) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+        let mut note = |e: &Event| {
+            for source in e.src_ip.split(',') {
+                sources.insert(source.to_string());
+            }
+            for port in e.src_port.as_plain().split(',') {
+                ports.insert(port.to_string());
+            }
+        };
+        let mut sent = 0;
+        for i in 0..50u16 {
+            for k in 0..6u16 {
+                let e = Event {
+                    src_ip: format!("198.51.100.{}", 1 + i),
+                    dst_ip: Field::Text(format!("10.0.0.{}", 10 + i % 7)),
+                    trail_type: crate::event::trail_type::URL,
+                    info: "potential directory traversal (suspicious)".to_string(),
+                    ..event(
+                        1000 + u64::from(k),
+                        10000 + i * 10 + k,
+                        "trav.example(/download?file=../../../../etc/passwd)",
+                    )
+                };
+                sent += 1;
+                let (decision, due) = t.admit(&e);
+                if decision == Decision::Write {
+                    note(&e);
+                }
+                due.iter().for_each(&mut note);
+            }
+        }
+        t.flush_all().iter().for_each(&mut note);
+        assert!(t.suppressed > 0, "positive control: some events were held, not all written");
+        assert_eq!(sources.len(), 50, "every attacker is in the log");
+        assert_eq!(ports.len(), sent, "every one of the {sent} events is written or summarised");
+    }
+
+    #[test]
     fn legacy_mode_reproduces_core_log_py_exactly() {
         // Measured against core/log.py itself: PROCESS_COUNT=16, one worker, 100 events spread
         // over five seconds -> 4 lines (two per `sec // 16` bucket, and five seconds spans two).
