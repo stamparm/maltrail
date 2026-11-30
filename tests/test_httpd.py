@@ -699,6 +699,9 @@ class TestHttpd(unittest.TestCase):
                 # and a real custom-trail event, whose name must still be masked
                 f.write('"%s 10:00:01.000000" box 10.0.0.5 4422 8.8.8.8 53 UDP IP 8.8.8.8 '
                         '"supersecretname (custom)" (custom)\n' % day)
+                # a name with quotes in it, doubled by the writer: the mask stopped at the first pair
+                f.write('"%s 10:00:02.000000" box 10.0.0.5 4423 8.8.8.8 53 UDP IP 8.8.8.8 '
+                        '"topsecret ""x"" leakedname" (custom)\n' % day)
             trails = os.path.join(tmp, "t.csv")
             with open(trails, "w") as f:
                 f.write("a.example,m (dummy),(static)\n")
@@ -732,6 +735,7 @@ class TestHttpd(unittest.TestCase):
 
                 self.assertNotIn(b"supersecretname", masked,
                                  "positive control: the custom trail NAME must still be masked")
+                self.assertNotIn(b"topsecret", masked, "a quoted name with doubled quotes leaked")
                 self.assertIn(b"note about (custom) lists", masked,
                               "a non-custom event's info was rewritten because it contained the "
                               "literal '(custom)'; the mask must key on the reference field")

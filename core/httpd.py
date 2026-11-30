@@ -2817,7 +2817,9 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 # event with no custom trail at all. redact_json already keys on the reference
                 # field; this makes the text path agree with it.
                 if session.mask_custom and line.rstrip("\r\n").endswith("(custom)"):
-                    line = re.sub(r'("[^"]+"|[^ ]+) \(custom\)(\s*)\Z', r"- (custom)\2", line)
+                    # a quoted field doubles its quotes ('"a ""b"" c"'): '"[^"]+"' stopped at the first
+                    # pair and left the rest of the name in the line
+                    line = re.sub(r'("(?:[^"]|"")*"|[^ ]+) \(custom\)(\s*)\Z', r"- (custom)\2", line)
 
                 if display:
                     if ip is not None and (",%s" % ip in line or "%s," % ip in line):
