@@ -213,6 +213,23 @@ impl EventSink {
     /// `core/log.py:log_event()`. `skip_write` mirrors the plugin-only pre-pass and
     /// `skip_condensing` the re-entry from the condense flush.
     pub fn log_event(&mut self, event: &Event, skip_write: bool, skip_condensing: bool) {
+        if self.admit(event, skip_write, skip_condensing) {
+            self.write_line(event);
+        }
+    }
+
+    /// Everything `log_event` decides (ignore rules, whitelist, condensing, throttle), without the write:
+    /// true when the event is to be written - by `write_admitted`, later and possibly by another worker.
+    pub fn admit_event(&mut self, event: &Event) -> bool {
+        self.admit(event, false, false)
+    }
+
+    /// Writes an event `admit_event` let through, as it is now.
+    pub fn write_admitted(&mut self, event: &Event) {
+        self.write_line(event);
+    }
+
+    fn admit(&mut self, event: &Event, skip_write: bool, skip_condensing: bool) -> bool {
         self.events += 1;
         EVENTS_TOTAL.fetch_add(1, Ordering::Relaxed);
 
@@ -227,18 +244,18 @@ impl EventSink {
                     event.dst_port.as_plain()
                 );
             }
-            return;
+            return false;
         }
 
         // DNS requests/responses can't be whitelisted based on src_ip/dst_ip.
         let whitelisted = self.cfg.whitelist.check_whitelisted(&event.src_ip)
             || self.cfg.whitelist.check_whitelisted(&event.dst_ip.as_plain());
         if whitelisted && event.trail_type != crate::event::trail_type::DNS {
-            return;
+            return false;
         }
 
         if skip_write {
-            return;
+            return false;
         }
 
         if !skip_condensing && self.cfg.condense_on_info(&event.info) {
@@ -261,7 +278,7 @@ impl EventSink {
                     bucket.push(event.clone());
                 }
                 self.events_condensed += 1;
-                return;
+                return false;
             }
         }
 
@@ -274,10 +291,10 @@ impl EventSink {
         }
         if decision == crate::throttle::Decision::Suppress {
             self.events_throttled += 1;
-            return;
+            return false;
         }
 
-        self.write_line(event);
+        true
     }
 
     /// Render and emit one event line to every configured sink.

@@ -222,8 +222,11 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
    the same second is skipped, two interleaved flows are not.
 8. **Certificates are matched only from TLS 1.2 and below** (1.3 encrypts them) and only when the
    server's certificate flight fits one segment.
-9. **Heuristic state is per worker.** With `CAPTURE_FANOUT_MODE hash`, a scan spread across many
-   flows needs each worker to cross the threshold on its own (decision 4).
+9. **Heuristic state is per worker, except what correlates sources.** With `CAPTURE_FANOUT_MODE hash`,
+   a scan spread across many flows needs each worker to cross the threshold on its own (decision 4).
+   What pairs a request with its answer (HTTP status, UDP replies, names from DNS answers) or counts
+   one domain across many sources (DNS exhaustion, NXDOMAIN) is shared by all workers, so it counts
+   at N workers what it counts at one (`tests/multi_worker_shared_tables.rs`).
 10. **Event order between workers is not deterministic**; lines never interleave (§1).
 11. **`-r -` (a pcap on stdin) is not supported**; use a file or a FIFO.
 12. **`PACKET_FANOUT` is Linux-only.** Elsewhere (macOS, the BSDs, Windows with Npcap) capture

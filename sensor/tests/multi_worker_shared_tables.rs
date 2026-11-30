@@ -89,3 +89,138 @@ fn a_beacon_is_named_by_an_answer_another_worker_saw() {
     // the control: a worker of its own never hears the answer
     assert_eq!(beacon_trail(false), "93.184.216.34:443");
 }
+
+// --- the cross-source heuristics: each must count at N workers what it counts at one ---------------
+
+fn workers(n: usize, shared: bool) -> Vec<Harness> {
+    let mut hs: Vec<Harness> = (0..n).map(|_| Harness::with_options(&[], HarnessOptions::heuristics())).collect();
+    if shared {
+        let (first, rest) = hs.split_at_mut(1);
+        for h in rest {
+            h.share_tables(&first[0]);
+        }
+    }
+    hs
+}
+
+fn feed(hs: &mut [Harness], packet: &[u8], sec: u64) {
+    let n = hs.len();
+    hs[source_worker(packet, n)].feed_ip(packet, sec);
+}
+
+/// Every worker's once-a-second sweep runs.
+fn tick(hs: &mut [Harness], sec: u64) {
+    for h in hs.iter_mut() {
+        h.feed_ip(&ipv4(17, "203.0.113.250", "192.0.2.2", &udp(1, 2, &[0u8; 8])), sec);
+    }
+}
+
+fn count(hs: &mut [Harness], needle: &str) -> usize {
+    hs.iter_mut().flat_map(|h| h.events()).filter(|e| e.info.contains(needle)).count()
+}
+
+/// `(count at 1 worker, at 2, 4 and 8 with shared tables, at 8 with per-worker tables)`
+fn across_workers(needle: &str, traffic: impl Fn(&mut [Harness])) -> (usize, Vec<usize>, usize) {
+    let run = |n, shared| {
+        let mut hs = workers(n, shared);
+        traffic(&mut hs);
+        count(&mut hs, needle)
+    };
+    (run(1, true), [2, 4, 8].iter().map(|&n| run(n, true)).collect(), run(8, false))
+}
+
+#[test]
+fn a_udp_reply_is_no_scan_whichever_worker_saw_the_request() {
+    // BitTorrent trackers answering 16 clients from one port to each client's many source ports
+    let (one, many, control) = across_workers("potential udp scanning", |hs| {
+        for t in 0..16u16 {
+            let (client, tracker) = (format!("192.168.0.{}", 10 + t), format!("45.137.{}.{}", t, 7 + t));
+            for i in 0..20u16 {
+                feed(hs, &ipv4(17, &client, &tracker, &udp(40000 + i * 97, 6969, &[0u8; 16])), i as u64);
+                feed(hs, &ipv4(17, &tracker, &client, &udp(6969, 40000 + i * 97, &[0u8; 16])), i as u64);
+            }
+        }
+        tick(hs, 25);
+    });
+    assert_eq!(one, 0);
+    assert_eq!(many, [0, 0, 0], "false udp scans at 2/4/8 workers");
+    assert!(control > 0, "per-worker tables: the test proves nothing");
+}
+
+/// 1200 subdomains of one zone from 50 sources in 30 s: water torture spread over a botnet.
+fn torture(hs: &mut [Harness]) {
+    for i in 0..1200u32 {
+        let src = format!("198.51.100.{}", 1 + i % 50);
+        let query = dns_query(&format!("r{i}x.victim-zone.com"), 1, 1, 0x0100);
+        feed(hs, &ipv4(17, &src, "10.0.0.53", &udp(30000 + (i % 1000) as u16, 53, &query)), 100 + (i / 40) as u64);
+    }
+}
+
+#[test]
+fn dns_exhaustion_from_many_sources_is_one_count() {
+    let (one, many, control) = across_workers("dns exhaustion", torture);
+    assert_eq!(one, 1);
+    assert_eq!(many, [1, 1, 1], "alerts at 2/4/8 workers");
+    assert_eq!(control, 0, "per-worker tables: the test proves nothing");
+}
+
+#[test]
+fn nxdomain_answers_from_several_resolvers_are_one_count() {
+    let (one, many, control) = across_workers("no such domain", |hs| {
+        let resolvers = ["8.8.8.8", "1.1.1.1", "9.9.9.9", "208.67.222.222"];
+        for i in 0..30u32 {
+            let answer = dns_query(&format!("q{i}zz.dga-zone.com"), 1, 1, 0x8183);
+            let r = resolvers[i as usize % resolvers.len()];
+            feed(hs, &ipv4(17, r, "2.3.4.5", &udp(53, 40000 + i as u16, &answer)), 1000 + i as u64);
+        }
+    });
+    assert_eq!(one, 1);
+    assert_eq!(many, [1, 1, 1], "alerts at 2/4/8 workers");
+    assert_eq!(control, 0, "per-worker tables: the test proves nothing");
+}
+
+#[test]
+fn an_exhausted_zone_mutes_its_nxdomain_answers_on_any_worker() {
+    // the torture's queries, each answered NXDOMAIN by the resolver: the zone is under attack, not a
+    // DGA - one 'dns exhaustion' and no 'excessive no such domain'
+    let (one, many, control) = across_workers("no such domain", |hs| {
+        // a client whose queries land on another worker than its resolver's answers
+        let n = hs.len();
+        let answer_worker = source_worker(&ipv4(17, "8.8.4.4", "2.3.4.5", &udp(53, 1, &[0; 12])), n);
+        let client = (5..250)
+            .map(|k| format!("2.3.4.{k}"))
+            .find(|c| n == 1 || source_worker(&ipv4(17, c, "8.8.4.4", &udp(1, 53, &[0; 12])), n) != answer_worker)
+            .unwrap();
+        let client = client.as_str();
+        for i in 0..3000u32 {
+            let (name, port, sec) =
+                (format!("r{i}x.victim-zone.com"), 30000 + (i % 1000) as u16, 100 + (i / 40) as u64);
+            feed(hs, &ipv4(17, client, "8.8.4.4", &udp(port, 53, &dns_query(&name, 1, 1, 0x0100))), sec);
+            feed(hs, &ipv4(17, "8.8.4.4", client, &udp(53, port, &dns_query(&name, 1, 1, 0x8183))), sec);
+        }
+    });
+    assert_eq!(many, vec![one; 3], "excessive-NX at 2/4/8 workers vs {one} at one");
+    assert!(control > one, "per-worker tables ({control}): the test proves nothing");
+}
+
+#[test]
+fn a_scanners_held_requests_share_one_throttle_budget() {
+    // one scanner, 200 flagged requests to 40 servers, each answered on the server's worker
+    let (one, many, control) = across_workers("traversal", |hs| {
+        for k in 0..40u16 {
+            let server = format!("10.0.{}.{}", k % 7, 10 + k);
+            for j in 0..5u16 {
+                let port = 40000 + k * 10 + j;
+                let get = http_get(&format!("/d{j}?file=../../../../etc/passwd"), Some("trav.example"), "curl/8");
+                feed(hs, &ipv4(6, "203.0.113.66", &server, &tcp(port, 80, 0x18, &get)), 10 + k as u64 / 4);
+                feed(
+                    hs,
+                    &ipv4(6, &server, "203.0.113.66", &tcp(80, port, 0x18, b"HTTP/1.1 404 Not Found\r\n\r\n")),
+                    10 + k as u64 / 4,
+                );
+            }
+        }
+    });
+    assert_eq!(many, vec![one; 3], "lines written at 2/4/8 workers vs {one} at one");
+    let _ = control; // the throttle is per worker whether or not the tables are shared
+}

@@ -56,14 +56,16 @@ fn emit(
         reference: reference.to_string(),
     };
     st.metrics.events += 1;
-    let event = match st.http_hold {
-        Some(conn) => match st.http_shared.hold(conn, sec + crate::state::HTTP_HOLD_SECS, event) {
-            None => return,
-            Some(event) => event,
-        },
-        None => event,
-    };
-    st.sink.log_event(&event, false, false);
+    match st.http_pending.as_mut() {
+        // Admitted (throttle, whitelist, condensing) here, on the client's worker, where the rest of this
+        // client's events are counted; only the write waits for the response.
+        Some(pending) => {
+            if st.sink.admit_event(&event) {
+                pending.push(event);
+            }
+        }
+        None => st.sink.log_event(&event, false, false),
+    }
 }
 
 /// The status code of an HTTP response's status line ("HTTP/1.1 404 Not Found"), if it has one.
@@ -77,12 +79,17 @@ fn http_status(tcp_data: &str) -> Option<u16> {
     (100..=599).contains(&code).then_some(code)
 }
 
+/// 1xx other than 101 is interim (RFC 9110 15.2): "100 Continue" to a POST is followed by the real answer.
+fn is_interim(code: u16) -> bool {
+    (100..200).contains(&code) && code != 101
+}
+
 /// Writes the held events of every flagged HTTP request whose wait is over as of `now` (all of them when
 /// `all`), unchanged: no response was seen on that connection - encrypted after a redirect, or lost. Any
 /// worker may release any worker's events: the table is shared (state.rs:HttpHold).
 pub fn release_held_http(st: &mut WorkerState, now: u64, all: bool) {
-    for event in st.http_shared.due(now, all) {
-        st.sink.log_event(&event, false, false);
+    for event in st.shared.http.due(now, all) {
+        st.sink.write_admitted(&event);
     }
 }
 
@@ -982,9 +989,15 @@ fn tcp(st: &mut WorkerState, packet_bytes: &[u8], ip_data: &[u8], header: &packe
     if st.statics.f_sp_http.find(tcp_data.as_bytes()).is_some() {
         // What a flagged request's events say is half the story; the server's answer on this connection is
         // the other half, so they wait for it (http_response) - see `emit`.
-        st.http_hold = Some((ep.src, ep.src_port, ep.dst, ep.dst_port));
+        st.http_pending = Some(Vec::new());
         http_request(st, packet_bytes, &tcp_data, ep, sec, usec);
-        st.http_hold = None;
+        let events = st.http_pending.take().unwrap_or_default();
+        if !events.is_empty() {
+            let conn = (ep.src, ep.src_port, ep.dst, ep.dst_port);
+            for event in st.shared.http.hold(conn, sec + crate::state::HTTP_HOLD_SECS, events).unwrap_or_default() {
+                st.sink.write_admitted(&event);
+            }
+        }
     }
 }
 
@@ -1107,7 +1120,7 @@ fn syn(st: &mut WorkerState, ep: Endpoints, sec: u64, usec: u32) {
         // in the info: severity is read from the info by regex, and 'antimalware.example.com' there
         // turned this LOW event HIGH.
         let mut trail = ep.dst.addr_port(ep.dst_port).as_str().to_string();
-        if let Some(name) = st.names.get(ep.src, ep.dst) {
+        if let Some(name) = st.shared.names.get(ep.src, ep.dst) {
             trail = format!("{trail} ({name})");
         }
         emit_ep(
@@ -1130,13 +1143,15 @@ fn http_response(st: &mut WorkerState, tcp_data: &str, ep: Endpoints, sec: u64, 
     // The answer to a flagged request on this connection: its events are written now, the status code
     // annotated on the trail - "192.168.0.200(/dd.php) (HTTP 404)". A fact, not a verdict: plenty of
     // servers answer 200 to anything, so the code is shown and nothing is rated on it.
-    if let Some(held) = st.http_shared.take(&(ep.dst, ep.dst_port, ep.src, ep.src_port)) {
-        let code = http_status(tcp_data);
-        for mut event in held {
-            if let (Some(code), Field::Text(trail)) = (code, &event.trail) {
-                event.trail = Field::Text(format!("{trail} (HTTP {code})"));
+    let code = http_status(tcp_data);
+    if !code.is_some_and(is_interim) {
+        if let Some(held) = st.shared.http.take(&(ep.dst, ep.dst_port, ep.src, ep.src_port)) {
+            for mut event in held {
+                if let (Some(code), Field::Text(trail)) = (code, &event.trail) {
+                    event.trail = Field::Text(format!("{trail} (HTTP {code})"));
+                }
+                st.sink.write_admitted(&event);
             }
-            st.sink.log_event(&event, false, false);
         }
     }
     // GENERIC_SINKHOLE_REGEX over the first 2000 CHARACTERS (not bytes) of the response
@@ -1810,6 +1825,7 @@ fn udp(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader, sec: u64
         // gated the same way: the sources they record also feed local_prefix().)
         if st.cfg.use_heuristics && !ep.dst.is_localhost() && st.heuristic_enabled("udp_scanning") {
             st.scan.track_udp(
+                &st.shared.udp_sent,
                 ep.src,
                 ep.dst,
                 ep.dst_port,
@@ -2004,19 +2020,20 @@ fn dns_name(
             // the domain cannot be whitelisted either and the second walk is skipped entirely.
             let wl_domain = if wl_query > 0 { st.check_domain_whitelisted(domain) } else { false };
             if !wl_domain {
-                st.dns_exhaustion.maybe_hourly_reset(sec);
+                crate::state::lock(&st.shared.dns_exhaustion).maybe_hourly_reset(sec);
 
                 // Dashed-quad first labels (e.g. 1-2-3-4.dyn.example) are not tracked.
                 // Each name hashed once, for both accumulators.
                 let subdomain_part = dots.prefix_upto(query, label_count - 2);
                 let (domain_key, subdomain_key) = (name_key(domain), name_key(subdomain_part));
                 if !settings::is_dashed_quad(dots.label(query, 0)) {
-                    match st.dns_exhaustion.observe_keyed(
+                    let outcome = crate::state::lock(&st.shared.dns_exhaustion).observe_keyed(
                         domain_key,
                         subdomain_key,
                         sec,
                         settings::DNS_EXHAUSTION_THRESHOLD,
-                    ) {
+                    );
+                    match outcome {
                         Outcome::Continue => {}
                         Outcome::Alert => {
                             let trail = format!(
@@ -2026,7 +2043,7 @@ fn dns_name(
                             );
                             // generic DNSBL check
                             if !st.statics.bl_word.is_match(&trail)
-                                && !st.dns_exhaustion.has_local_lookup(domain)
+                                && !crate::state::lock(&st.shared.dns_exhaustion).has_local_lookup(domain)
                                 && st.heuristic_enabled("dns_exhaustion")
                             {
                                 emit_ep(
@@ -2040,7 +2057,7 @@ fn dns_name(
                                     "potential dns exhaustion (suspicious)",
                                     "(heuristic)",
                                 );
-                                st.dns_exhaustion.mark_exhausted(domain);
+                                crate::state::lock(&st.shared.dns_exhaustion).mark_exhausted(domain);
                             }
                             return;
                         }
@@ -2224,7 +2241,7 @@ fn dns_name(
     // --- recursion available, no such name (NXDOMAIN) ---
     let parts = parts();
     let parent = parts[parts.len().saturating_sub(2)..].join(".");
-    if st.dns_exhaustion.is_exhausted(&parent)
+    if crate::state::lock(&st.shared.dns_exhaustion).is_exhausted(&parent)
         || st.check_domain_whitelisted(query)
         || st.trails.db().contains_domain_member(query)
     {
@@ -2241,35 +2258,20 @@ fn dns_name(
 
     if !dnsbl_lookup {
         if !ep.dst.is_local() {
-            st.nxdomain.maybe_prune(sec);
-
             let wildcard = if query.matches('.').count() > 1 {
                 Some(format!("*.{}", parts[parts.len() - 2..].join(".")))
             } else {
                 None
             };
-            let keys: Vec<String> = std::iter::once(query.to_string()).chain(wildcard).collect();
-
-            for key in keys {
-                match st.nxdomain.observe(&key, query, sec) {
-                    None => {}
-                    Some(NxAlert::Wildcard { trail, .. }) => {
-                        if !st.statics.local_subdomain_lookups.is_match(&trail) {
-                            emit_ep(
-                                st,
-                                sec,
-                                usec,
-                                ep,
-                                proto,
-                                TRAIL::DNS,
-                                Field::Text(trail),
-                                "excessive no such domain (suspicious)",
-                                "(heuristic)",
-                            );
-                        }
-                        break;
-                    }
-                    Some(NxAlert::Exact { trail }) => {
+            let alert = {
+                let mut nx = crate::state::lock(&st.shared.nxdomain);
+                nx.maybe_prune(sec);
+                std::iter::once(query.to_string()).chain(wildcard).find_map(|key| nx.observe(&key, query, sec))
+            };
+            match alert {
+                None => {}
+                Some(NxAlert::Wildcard { trail, .. }) => {
+                    if !st.statics.local_subdomain_lookups.is_match(&trail) {
                         emit_ep(
                             st,
                             sec,
@@ -2281,8 +2283,20 @@ fn dns_name(
                             "excessive no such domain (suspicious)",
                             "(heuristic)",
                         );
-                        break;
                     }
+                }
+                Some(NxAlert::Exact { trail }) => {
+                    emit_ep(
+                        st,
+                        sec,
+                        usec,
+                        ep,
+                        proto,
+                        TRAIL::DNS,
+                        Field::Text(trail),
+                        "excessive no such domain (suspicious)",
+                        "(heuristic)",
+                    );
                 }
             }
         }

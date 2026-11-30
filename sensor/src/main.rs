@@ -741,8 +741,7 @@ fn run() -> i32 {
     // "took" 0.050 s, and any per-packet figure taken from the line printed below was wrong by
     // up to 50 ms divided by the packet count.
     let finished: Arc<std::sync::Mutex<Option<Instant>>> = Arc::default();
-    let http_hold: Arc<maltrail_sensor::state::HttpHold> = Arc::default();
-    let names: Arc<maltrail_sensor::state::Names> = Arc::default();
+    let shared: Arc<maltrail_sensor::state::Shared> = Arc::default();
     let mut threads = Vec::with_capacity(worker_handles.len());
     for (id, group) in worker_handles.drain(..).enumerate() {
         let finished = finished.clone();
@@ -754,8 +753,7 @@ fn run() -> i32 {
             output: output_cfg.clone(),
             slot: registry.slots[id].clone(),
             shutdown: shutdown.clone(),
-            http_hold: http_hold.clone(),
-            names: names.clone(),
+            shared: shared.clone(),
         };
         threads.push(
             std::thread::Builder::new()
@@ -894,7 +892,7 @@ fn run() -> i32 {
 }
 
 /// The heuristics whose evidence is counted PER SOURCE, and which fanout therefore dilutes.
-/// `dns_exhaustion` is per domain, so it is unaffected by which worker a packet lands on.
+/// `dns_exhaustion` is per domain, from every source, so its state is shared (state.rs:Shared) instead.
 fn scan_heuristics_enabled(cfg: &Config) -> bool {
     ["port_scanning", "udp_scanning", "infection", "web_scanning"].iter().any(|h| cfg.heuristic_enabled(h))
 }

@@ -17,6 +17,7 @@
 use maltrail_sensor::heuristics::dns_exhaustion::{DnsExhaustion, Outcome};
 use maltrail_sensor::heuristics::nxdomain::NxCounters;
 use maltrail_sensor::heuristics::HEURISTIC_MAX_KEYS;
+use maltrail_sensor::state::lock;
 use maltrail_sensor::testkit::*;
 
 /// Enough to pass the cap without making the test take minutes.
@@ -84,11 +85,11 @@ fn exact_trail_matching_survives_a_state_flood() {
     // Flood the NXDOMAIN and DNS-exhaustion state with junk the attacker controls.
     for i in 0..flood_len() {
         let name = format!("{i:x}.flood.example");
-        h.state.nxdomain.observe(&name, &name, 3600);
-        h.state.dns_exhaustion.observe(&format!("{i:x}.parent.example"), "www", 3600, 10);
+        lock(&h.state.shared.nxdomain).observe(&name, &name, 3600);
+        lock(&h.state.shared.dns_exhaustion).observe(&format!("{i:x}.parent.example"), "www", 3600, 10);
     }
     assert!(
-        h.state.nxdomain.saturations() > 0 && h.state.dns_exhaustion.saturations() > 0,
+        lock(&h.state.shared.nxdomain).saturations() > 0 && lock(&h.state.shared.dns_exhaustion).saturations() > 0,
         "the flood must actually have saturated both structures"
     );
 

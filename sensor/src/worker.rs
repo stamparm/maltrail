@@ -29,10 +29,8 @@ pub struct WorkerContext {
     pub output: Arc<OutputConfig>,
     pub slot: Arc<MetricsSlot>,
     pub shutdown: Arc<AtomicBool>,
-    /// Flagged HTTP requests waiting for their response - one table for all workers (state.rs:HttpHold).
-    pub http_hold: Arc<crate::state::HttpHold>,
-    /// Names for beaconing events - one map for all workers (state.rs:Names).
-    pub names: Arc<crate::state::Names>,
+    /// What all workers share (state.rs:Shared).
+    pub shared: Arc<crate::state::Shared>,
 }
 
 /// Why a worker left its capture loop.
@@ -109,8 +107,7 @@ pub fn run_all(handles: Vec<(Handle, String)>, ctx: WorkerContext) -> Result<Wor
     let sink = EventSink::new(ctx.output.clone());
     let view = TrailView::new(ctx.store.clone());
     let mut st = WorkerState::new(ctx.id, ctx.cfg.clone(), ctx.whitelist.clone(), view, sink);
-    st.http_shared = ctx.http_hold.clone();
-    st.names = ctx.names.clone();
+    st.shared = ctx.shared.clone();
 
     let mut since_housekeeping = 0u64;
     let mut scratch: Vec<u8> = Vec::new();
@@ -431,11 +428,15 @@ fn publish(slot: &MetricsSlot, st: &mut WorkerState) {
     st.metrics.throttle_evictions = evicted;
     // Every bounded map that refused a new key, in one number: an operator should not have to
     // know which structure saturated to know the sensor is degraded.
-    st.metrics.state_saturations = st.nxdomain.saturations()
-        + st.dns_exhaustion.saturations()
-        + st.beacon.saturations()
-        + st.sink.condense_saturations
-        + st.meta.saturations;
+    // The shared tables once, not once per worker: the metric is summed over workers.
+    let shared = if st.id == 0 {
+        crate::state::lock(&st.shared.nxdomain).saturations()
+            + crate::state::lock(&st.shared.dns_exhaustion).saturations()
+    } else {
+        0
+    };
+    st.metrics.state_saturations =
+        shared + st.beacon.saturations() + st.sink.condense_saturations + st.meta.saturations;
     st.metrics.meta_flushed = st.meta.flushed();
     st.metrics.meta_flush_errors = st.meta.flush_errors();
     slot.publish(&st.metrics);

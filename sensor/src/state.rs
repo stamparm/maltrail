@@ -24,43 +24,83 @@ use crate::whitelist::Whitelist;
 /// An HTTP connection as (client, client port, server, server port).
 pub type HttpConn = (Ip, u16, Ip, u16);
 
-/// Events of flagged HTTP requests, by connection, waiting up to `HTTP_HOLD_SECS` for the server's status
-/// line (process.rs:http_response). SHARED by all capture workers: with `source` fanout a request lands on
-/// the client's worker and its response on the server's, so a per-worker table matched about 1 in N
-/// (measured: 4 workers 24%, 8 workers 12.5%). The lock is taken to hold a flagged request - rare - and to
-/// collect on an HTTP response only while `waiting` says something is held, so the per-packet path
+/// What every capture worker shares. With `source` fanout a host's packets stay on one worker, so the
+/// per-source heuristics need nothing shared - but a request lands on the client's worker and its answer on
+/// the server's, and evidence counted per domain comes from many sources at once. Kept here, each piece
+/// would see about 1 in N of what it correlates (tests/multi_worker_shared_tables.rs).
+pub struct Shared {
+    pub http: HttpHold,
+    pub names: Names,
+    /// `ScanState::track_udp`: who recently sent UDP to whom, so a reply is not counted as a probe.
+    pub udp_sent: Box<[std::sync::atomic::AtomicU64]>,
+    /// Per domain, from every source.
+    pub dns_exhaustion: std::sync::Mutex<DnsExhaustion>,
+    /// Per name, from every resolver; and consults `dns_exhaustion`, which the queries fill.
+    pub nxdomain: std::sync::Mutex<NxCounters>,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Shared {
+            http: HttpHold::default(),
+            names: Names::default(),
+            udp_sent: (0..crate::heuristics::scan::UDP_SENT_SLOTS).map(|_| Default::default()).collect(),
+            dns_exhaustion: Default::default(),
+            nxdomain: Default::default(),
+        }
+    }
+}
+
+/// A shared table's lock. A worker that panicked mid-update leaves at worst one stale entry, never a
+/// reason to stop the others.
+pub fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+type Held = crate::fasthash::FastMap<HttpConn, std::collections::VecDeque<(u64, Vec<crate::event::Event>)>>;
+
+/// Events of flagged HTTP requests, by connection and in request order, waiting up to `HTTP_HOLD_SECS` for
+/// the server's status line (process.rs:http_response); a response answers the oldest request waiting on
+/// its connection, as HTTP/1.1 pipelining requires. The lock is taken to hold a flagged request - rare -
+/// and to collect on an HTTP response only while `waiting` says something is held, so the per-packet path
 /// stays lock-free.
 #[derive(Default)]
 pub struct HttpHold {
     waiting: std::sync::atomic::AtomicUsize,
-    held: std::sync::Mutex<crate::fasthash::FastMap<HttpConn, (u64, Vec<crate::event::Event>)>>,
+    held: std::sync::Mutex<Held>,
 }
 
 impl HttpHold {
-    fn table(&self) -> std::sync::MutexGuard<'_, crate::fasthash::FastMap<HttpConn, (u64, Vec<crate::event::Event>)>> {
-        self.held.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    /// Holds `event` until `until`; hands it back when the table is full (write it now, never drop it).
-    pub fn hold(&self, conn: HttpConn, until: u64, event: crate::event::Event) -> Option<crate::event::Event> {
-        let mut held = self.table();
+    /// Holds one request's `events` until `until`; hands them back when the table is full (write them now,
+    /// never drop them).
+    pub fn hold(
+        &self,
+        conn: HttpConn,
+        until: u64,
+        events: Vec<crate::event::Event>,
+    ) -> Option<Vec<crate::event::Event>> {
+        let mut held = lock(&self.held);
         if held.len() >= HTTP_HELD_MAX && !held.contains_key(&conn) {
-            return Some(event);
+            return Some(events);
         }
-        held.entry(conn).or_insert_with(|| (until, Vec::new())).1.push(event);
+        held.entry(conn).or_default().push_back((until, events));
         self.waiting.store(held.len(), std::sync::atomic::Ordering::Release);
         None
     }
 
-    /// The events held for `conn`, if any.
+    /// The events of the oldest request waiting on `conn`, if any.
     pub fn take(&self, conn: &HttpConn) -> Option<Vec<crate::event::Event>> {
         if self.waiting.load(std::sync::atomic::Ordering::Acquire) == 0 {
             return None;
         }
-        let mut held = self.table();
-        let taken = held.remove(conn).map(|(_, events)| events);
-        self.waiting.store(held.len(), std::sync::atomic::Ordering::Release);
-        taken
+        let mut held = lock(&self.held);
+        let queue = held.get_mut(conn)?;
+        let (_, events) = queue.pop_front()?;
+        if queue.is_empty() {
+            held.remove(conn);
+            self.waiting.store(held.len(), std::sync::atomic::Ordering::Release);
+        }
+        Some(events)
     }
 
     /// The events whose wait is over as of `now` (all of them when `all`).
@@ -68,14 +108,13 @@ impl HttpHold {
         if self.waiting.load(std::sync::atomic::Ordering::Acquire) == 0 {
             return Vec::new();
         }
-        let mut held = self.table();
+        let mut held = lock(&self.held);
         let mut out = Vec::new();
-        held.retain(|_, (until, events)| {
-            if all || *until <= now {
-                out.append(events);
-                return false;
+        held.retain(|_, queue| {
+            while queue.front().is_some_and(|(until, _)| all || *until <= now) {
+                out.extend(queue.pop_front().map(|(_, events)| events).unwrap_or_default());
             }
-            true
+            !queue.is_empty()
         });
         self.waiting.store(held.len(), std::sync::atomic::Ordering::Release);
         out
@@ -93,9 +132,7 @@ pub const HTTP_HELD_MAX: usize = 4096;
 pub const NAMES_CAP: usize = 4096;
 
 /// `(client, address) -> name` the client resolved (DNS answer) or asked the server for (SNI), named in
-/// the beaconing event (#19667). SHARED by all capture workers: with `source` fanout a DNS answer lands on
-/// the resolver's worker and the beacon on the client's, so a per-worker map named a beacon about 1 time
-/// in N. Locked once per remembered answer and once per beaconing event, never per plain packet.
+/// the beaconing event (#19667). Shared: a DNS answer lands on the resolver's worker. Locked once per remembered answer and once per beaconing event, never per plain packet.
 pub struct Names(std::sync::Mutex<LruMap<(Ip, Ip), Box<str>>>);
 
 impl Default for Names {
@@ -105,13 +142,9 @@ impl Default for Names {
 }
 
 impl Names {
-    fn map(&self) -> std::sync::MutexGuard<'_, LruMap<(Ip, Ip), Box<str>>> {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     /// Allocates only when the name for that pair changes.
     pub fn remember(&self, client: Ip, addr: Ip, name: &str) {
-        let mut map = self.map();
+        let mut map = lock(&self.0);
         let key = (client, addr);
         if map.get(&key).map_or(true, |n| **n != *name) {
             map.insert(key, name.into());
@@ -119,7 +152,7 @@ impl Names {
     }
 
     pub fn get(&self, client: Ip, addr: Ip) -> Option<Box<str>> {
-        self.map().get(&(client, addr)).cloned()
+        lock(&self.0).get(&(client, addr)).cloned()
     }
 }
 
@@ -182,20 +215,16 @@ pub struct WorkerState {
     /// clock the events are stamped with, so a replay behaves exactly like live traffic.
     pub last_sec: u64,
     pub scan: ScanState,
-    pub dns_exhaustion: DnsExhaustion,
     pub dns_tunneling: DnsTunneling,
-    pub nxdomain: NxCounters,
     /// Periodic-beacon detection (heuristics/beacon.rs).
     pub beacon: crate::heuristics::beacon::BeaconTracker,
     /// ClientHellos split across TCP segments or QUIC Initials (protocols/hello.rs).
     pub hello: crate::protocols::hello::Assembler,
-    /// Names of addresses for beaconing events - shared by every worker. See `Names`.
-    pub names: Arc<Names>,
-    /// Flagged HTTP requests' events waiting for the server's status line - shared by every worker. See
-    /// `HttpHold`.
-    pub http_shared: Arc<HttpHold>,
-    /// Set only while `http_request` runs: the connection its events belong to, so `emit` holds them.
-    pub http_hold: Option<HttpConn>,
+    /// What all workers share. See `Shared`.
+    pub shared: Arc<Shared>,
+    /// Set only while `http_request` runs: the events it emits, admitted by this worker's throttle and
+    /// held together until the server answers (process.rs:emit).
+    pub http_pending: Option<Vec<crate::event::Event>>,
 
     /// `LOG_DIR/meta.sqlite` — the condensed observable store (`core/meta.py`). Per worker and
     /// unsynchronised; drained on the worker's
@@ -245,14 +274,11 @@ impl WorkerState {
             connect_sec: 0,
             last_sec: 0,
             scan: ScanState::default(),
-            dns_exhaustion: DnsExhaustion::default(),
             dns_tunneling: DnsTunneling::default(),
-            nxdomain: NxCounters::default(),
             beacon: Default::default(),
             hello: Default::default(),
-            names: Arc::default(),
-            http_shared: Arc::default(),
-            http_hold: None,
+            shared: Arc::default(),
+            http_pending: None,
             meta,
         }
     }
@@ -311,6 +337,6 @@ impl WorkerState {
         {
             return;
         }
-        self.names.remember(client, addr, name);
+        self.shared.names.remember(client, addr, name);
     }
 }

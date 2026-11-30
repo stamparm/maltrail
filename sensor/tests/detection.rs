@@ -701,6 +701,32 @@ fn a_flagged_request_carries_the_servers_status_code() {
     assert_eq!(trail_of(&[request(50000), response(50000, "200 OK")]), format!("{bare} (HTTP 200)"));
     assert_eq!(trail_of(&[request(50000), response(50000, "2000 Nope")]), bare, "not a status line");
     assert_eq!(trail_of(&[request(50000), response(50001, "200 OK")]), bare, "another connection's answer");
+    // "100 Continue" (Expect: 100-continue, curl's default for a larger POST) is interim: the real answer follows
+    assert_eq!(
+        trail_of(&[request(50000), response(50000, "100 Continue"), response(50000, "403 Forbidden")]),
+        format!("{bare} (HTTP 403)")
+    );
+}
+
+#[test]
+fn pipelined_requests_each_get_their_own_status() {
+    let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+    for path in ["/a?file=../../../../etc/passwd", "/b?file=../../../../etc/shadow"] {
+        h.feed_ip(&http_packet(&http_get(path, Some("trav.example"), "curl/8"), "203.0.113.12", 50000), 1);
+    }
+    for status in ["404 Not Found", "200 OK"] {
+        let body = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n");
+        h.feed_ip(&ipv4(6, "203.0.113.12", "10.0.0.5", &tcp(80, 50000, 0x18, body.as_bytes())), 1);
+    }
+    let mut trails: Vec<String> = h.events().into_iter().map(|e| e.trail).collect();
+    trails.sort();
+    assert_eq!(
+        trails,
+        [
+            "trav.example(/a?file=../../../../etc/passwd) (HTTP 404)",
+            "trav.example(/b?file=../../../../etc/shadow) (HTTP 200)"
+        ]
+    );
 }
 
 #[test]
