@@ -1202,7 +1202,7 @@
     }
     var evShown = Math.min(200, ev.length);
     var evRows = ev.slice(0, 200).map(function (r) {
-      return '<tr><td class="mono">' + esc(hms(r[0])) + '</td><td class="mono">' + esc(r[1]) + '</td><td class="mono">' + hostPort(r[2], r[3]) + '</td><td class="mono">' + hostPort(r[4], r[5]) + '</td><td>' + esc(r[6]) + '</td><td class="dwr-evtrail">' + esc(r[8]) + '</td></tr>';
+      return '<tr><td class="mono">' + esc(hms(r[0])) + '</td><td class="mono">' + esc(r[1]) + '</td><td class="mono">' + hostPort(r[2], r[3]) + '</td><td class="mono">' + hostPort(r[4], r[5]) + '</td><td>' + esc(r[6]) + '</td><td class="dwr-evtrail" title="' + esc(r[8]) + '">' + esc(readableTrail(r[8])) + '</td></tr>';
     }).join("");
     var tcol = TYPE_COLORS[t.type] || "#8A97AD";
     d.innerHTML =
@@ -1211,7 +1211,7 @@
         '<span class="type dwr-f lt-w" data-f="type:' + esc(t.type) + '" style="background:' + tcol + ';color:#fff" title="filter: type ' + esc(t.type) + '">' + esc(t.type) + '</span>' +
         '<div class="spacer"></div><button class="dwr-close" id="dwr_close" aria-label="close detail">' + icon("close", 14) + '</button></div>' +
       '<div class="dwr-body">' +
-        '<div class="dwr-trail" title="' + esc(t.trail) + '">' + esc(t.trail) + '</div>' +
+        '<div class="dwr-trail" title="' + esc(t.trail) + '">' + esc(readableTrail(t.trail)) + '</div>' +
         '<div class="dwr-info">' + esc(t.info) + (t.ref ? '  <span class="dwr-ref">' + esc(t.ref) + '</span>' : '') + '</div>' +
         attackChipsHTML(t.info) +
         '<div class="dwr-stats"><div><b>' + t.count + '</b><span>events</span></div><div><b>' + srcs.length + '</b><span>sources</span></div><div><b>' + dsts.length + '</b><span>destinations</span></div><div><b>' + ports.length + '</b><span>ports</span></div></div>' +
@@ -2019,6 +2019,17 @@
   function riskyPort(p) { return RISKY_PORTS[p] || ""; }
   // render a trail: literal text stays, each REAL grouping paren collapses to the SAME ".ell" copy token
   // used by the port/source/dest multi-value cells — one consistent "collapsed, click to copy" affordance.
+  // A trail as the thing it names, for reading in the threat drawer: brackets GLUED to a trail mark which part
+  // of one string matched - "1.2.3.4(/foo.bar)" is the URL 1.2.3.4/foo.bar, "(api).ipify.org" the name
+  // api.ipify.org - and go; brackets after a SPACE at the end are annotations ("(HTTP 404)", a beacon's
+  // resolved name, a CNAME's queried name, a user agent's detail) and stay; \( \) are literal and become ( ).
+  // The stored trail stays in the tooltip.
+  function readableTrail(trail) {
+    var s = ("" + trail).replace(/\\\(/g, "\uE000").replace(/\\\)/g, "\uE001"), notes = "", m;
+    while ((m = / \([^()]*\)$/.exec(s))) { notes = m[0] + notes; s = s.slice(0, m.index); }
+    var lit = function (x) { return x.replace(/\uE000/g, "(").replace(/\uE001/g, ")"); };
+    return lit(s.replace(/[()]/g, "")) + lit(notes);
+  }
   function trailCellHtml(withPH, full) {
     function lit(str) { return esc(str.replace(/\uE000/g, "(").replace(/\uE001/g, ")")); }
     var re = /\([^)]*\)/g, out = "", last = 0, m;

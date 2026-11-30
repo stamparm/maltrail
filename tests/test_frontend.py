@@ -1497,6 +1497,30 @@ class TestThreatGrouping(unittest.TestCase):
         self.assertEqual(threats, [["flood", 60, 60], [None, 1, 1]],
                          "the DGA verdict must stay a threat of its own, not join the long-domain flood")
 
+    def test_readable_trail(self):
+        # The drawer shows a trail as what it names: glued grouping brackets go, spaced annotations
+        # stay, escaped brackets become literal ones. Shapes taken from tripice's own logs.
+        main = _read(MAIN_JS)
+        i = main.index("\n  function readableTrail("); j = main.index("\n  }\n", i) + 5
+        cases = [
+            ("1.2.3.4(/foo.bar) (HTTP 404)", "1.2.3.4/foo.bar (HTTP 404)"),
+            ("88.207.32.105(/cgi-bin/.%2e/.%2e/bin/sh)", "88.207.32.105/cgi-bin/.%2e/.%2e/bin/sh"),
+            ("(api).ipify.org", "api.ipify.org"),
+            ("(sekuripy.hr)/wp-admin/maint(/wp-login.php)", "sekuripy.hr/wp-admin/maint/wp-login.php"),
+            ("(ip.ifconfig).dpdns.org (HTTP 302)", "ip.ifconfig.dpdns.org (HTTP 302)"),
+            ("checkip.check-ip.aws.a2z.com (checkip.amazonaws.com)", "checkip.check-ip.aws.a2z.com (checkip.amazonaws.com)"),
+            ("(tracker.renfei).eu.org (tracker.renfei.net)", "tracker.renfei.eu.org (tracker.renfei.net)"),
+            ("217.197.84.140:443 (cdn40.giants-software.com)", "217.197.84.140:443 (cdn40.giants-software.com)"),
+            ("Nikto (Mozilla/5.00 \\(Nikto/2.1.5\\) \\(Test:000123\\))", "Nikto (Mozilla/5.00 (Nikto/2.1.5) (Test:000123))"),
+            ("/admin, /.env, /wp-login.php", "/admin, /.env, /wp-login.php"),
+            ("94.183.174.99", "94.183.174.99"),
+        ]
+        script = main[i:j] + "\nconsole.log(JSON.stringify(%s.map(function (c) { return readableTrail(c[0]); })));" % json.dumps(cases)
+        import subprocess
+        got = json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8"))
+        for (trail, want), have in zip(cases, got):
+            self.assertEqual(have, want, trail)
+
     def test_http_status_annotations_stay_one_threat(self):
         # The sensor appends the server's answer to a flagged request's trail - '... (HTTP 404)'. The
         # same probe answered differently (or not seen answered) is still one threat, and its chip
