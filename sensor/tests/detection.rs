@@ -148,7 +148,7 @@ fn tcp_syn_to_bad_ip() {
     let events = h.events();
     assert_eq!(events.len(), 1, "{events:?}");
     assert_eq!(events[0].trail_type, "IP");
-    assert_eq!(events[0].trail, "66.66.66.66");
+    assert_eq!(events[0].trail, "66.66.66.66 (no answer)");
 }
 
 #[test]
@@ -158,7 +158,7 @@ fn tcp_syn_ipport_trail() {
     let events = h.events();
     assert_eq!(events.len(), 1, "{events:?}");
     assert_eq!(events[0].trail_type, "IPORT");
-    assert_eq!(events[0].trail, "66.66.66.66:4444");
+    assert_eq!(events[0].trail, "66.66.66.66:4444 (no answer)");
 }
 
 #[test]
@@ -177,7 +177,11 @@ fn ecn_setup_syn_matches_ip_trails() {
     let got: Vec<(&str, &str)> = events.iter().map(|e| (e.trail_type.as_str(), e.trail.as_str())).collect();
     assert_eq!(
         got,
-        vec![("IPORT", "66.66.66.66:4444"), ("IPORT", "66.66.66.66:4444"), ("IP", "dead::beef")],
+        vec![
+            ("IPORT", "66.66.66.66:4444 (no answer)"),
+            ("IPORT", "66.66.66.66:4444 (no answer)"),
+            ("IP", "dead::beef (no answer)")
+        ],
         "{events:?}"
     );
 }
@@ -190,7 +194,73 @@ fn attacker_and_off_web_parking_trails_are_suppressed_on_syn() {
     assert!(h.events().is_empty(), "{:?}", h.events());
     // a parking site on a web port is still reported
     h.feed_ip(&ipv4(6, "10.0.0.5", "77.77.77.77", &tcp(50002, 80, 0x02, b"")), 3);
-    assert_eq!(h.trails(), vec!["77.77.77.77"]);
+    assert_eq!(h.trails(), vec!["77.77.77.77 (no answer)"]);
+}
+
+// --- did it connect: the outcome of an outbound hit, as a fact on its trail ---------------------------
+
+#[test]
+fn a_syn_to_a_listed_address_says_whether_it_connected() {
+    let outcome = |answer: Option<u8>| {
+        let mut h = trails(&[("66.66.66.66", MALWARE.0, MALWARE.1)]);
+        h.feed_ip(&ipv4(6, "10.0.0.5", "66.66.66.66", &tcp(50000, 443, 0x02, b"")), 1);
+        if let Some(flags) = answer {
+            h.feed_ip(&ipv4(6, "66.66.66.66", "10.0.0.5", &tcp(443, 50000, flags, b"")), 1);
+        }
+        h.trails()
+    };
+    assert_eq!(outcome(Some(0x12)), ["66.66.66.66 (connected)"]);
+    assert_eq!(outcome(Some(0x14)), ["66.66.66.66 (refused)"]);
+    assert_eq!(outcome(None), ["66.66.66.66 (no answer)"]);
+}
+
+/// A response from 192.0.2.53 to 10.0.0.5:40000 for `name`, with `rcode` and A records `addrs`.
+fn answer(name: &str, rcode: u8, addrs: &[[u8; 4]]) -> Vec<u8> {
+    let mut dns = vec![0, 1, 0x81, 0x80 | rcode, 0, 1, 0, addrs.len() as u8, 0, 0, 0, 0];
+    for label in name.split('.') {
+        dns.push(label.len() as u8);
+        dns.extend_from_slice(label.as_bytes());
+    }
+    dns.extend_from_slice(&[0, 0, 1, 0, 1]);
+    for a in addrs {
+        dns.extend_from_slice(&[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+        dns.extend_from_slice(a);
+    }
+    ipv4(17, "192.0.2.53", "10.0.0.5", &udp(53, 40000, &dns))
+}
+
+#[test]
+fn a_lookup_of_a_listed_name_says_what_came_of_it() {
+    let lookup = |rcode: u8, addrs: &[[u8; 4]], then: &[Vec<u8>]| {
+        let mut h = trails(&[("evil-c2.com", MALWARE.0, MALWARE.1), ("6.6.6.6", "sinkhole shadowserver", "(static)")]);
+        h.feed_ip(&ipv4(17, "10.0.0.5", "192.0.2.53", &udp(40000, 53, &dns_query("evil-c2.com", 1, 1, 0x0100))), 1);
+        h.feed_ip(&answer("evil-c2.com", rcode, addrs), 1);
+        for packet in then {
+            h.feed_ip(packet, 2);
+        }
+        h.trails().into_iter().filter(|t| t.starts_with("evil-c2.com")).collect::<Vec<_>>()
+    };
+    let syn = ipv4(6, "10.0.0.5", "93.184.216.34", &tcp(50000, 443, 0x02, b""));
+    let syn_ack = ipv4(6, "93.184.216.34", "10.0.0.5", &tcp(443, 50000, 0x12, b""));
+    assert_eq!(lookup(3, &[], &[]), ["evil-c2.com (NXDOMAIN)"]);
+    assert_eq!(
+        lookup(0, &[[93, 184, 216, 34]], &[syn.clone(), syn_ack.clone()]),
+        ["evil-c2.com (connected 93.184.216.34:443)"]
+    );
+    assert_eq!(
+        lookup(0, &[[93, 184, 216, 34], [93, 184, 216, 35]], &[syn]),
+        ["evil-c2.com (resolved 93.184.216.34 +1, no connection)"]
+    );
+    assert_eq!(lookup(0, &[[6, 6, 6, 6]], &[]), ["evil-c2.com (sinkholed 6.6.6.6)"]);
+    // a reply from another address is not the C2 answering
+    let other = ipv4(6, "93.184.216.99", "10.0.0.5", &tcp(443, 50000, 0x12, b""));
+    assert_eq!(lookup(0, &[[93, 184, 216, 34]], &[other]), ["evil-c2.com (resolved 93.184.216.34, no connection)"]);
+    // the empty AAAA half of a dual-stack lookup answers nothing: the A that follows does
+    let mut h = trails(&[("evil-c2.com", MALWARE.0, MALWARE.1)]);
+    h.feed_ip(&ipv4(17, "10.0.0.5", "192.0.2.53", &udp(40000, 53, &dns_query("evil-c2.com", 1, 1, 0x0100))), 1);
+    h.feed_ip(&answer("evil-c2.com", 0, &[]), 1);
+    h.feed_ip(&answer("evil-c2.com", 3, &[]), 1);
+    assert_eq!(h.trails(), ["evil-c2.com (NXDOMAIN)"]);
 }
 
 #[test]
@@ -338,7 +408,7 @@ fn ipv4_options_shift_the_transport_header() {
     let mut h = trails(&[("66.66.66.66", "badnet (dummy)", "ref")]);
     let packet = ipv4_opts(6, "10.0.0.5", "66.66.66.66", &tcp(50000, 443, 0x02, b""), 6, 0);
     h.feed_ip(&packet, 1);
-    assert_eq!(h.trails(), vec!["66.66.66.66"]);
+    assert_eq!(h.trails(), vec!["66.66.66.66 (no answer)"]);
 }
 
 #[test]
@@ -363,9 +433,9 @@ fn non_ip_offsets_are_dropped_quietly() {
 fn ipv6_detections() {
     let mut h = trails(&[("dead::beef", "badnet (dummy)", "ref"), ("evil.com", MALWARE.0, MALWARE.1)]);
     h.feed_ip(&ipv6(6, "dead::1", "dead::beef", &tcp(50000, 443, 0x02, b"")), 1);
-    assert_eq!(h.trails(), vec!["dead::beef"]);
+    assert_eq!(h.trails(), vec!["dead::beef (no answer)"]);
     h.feed_ip(&ipv6(17, "dead::1", "dead::2", &udp(40000, 53, &dns("evil.com"))), 2);
-    assert_eq!(h.trails(), vec!["dead::beef", "evil.com"]);
+    assert_eq!(h.trails(), vec!["dead::beef (no answer)", "evil.com"]);
 }
 
 #[test]
@@ -394,7 +464,7 @@ fn ipv6_port_trails_survive_an_extension_header() {
     h.feed_ip(&ipv6_ext(6, "dead::1", "dead::beef", &[(60, 6)], &tcp(50000, 443, 0x02, b"")), 1);
     let events = h.events();
     assert_eq!(events.len(), 1, "{events:?}");
-    assert_eq!(events[0].trail, "[dead::beef]:443");
+    assert_eq!(events[0].trail, "[dead::beef]:443 (no answer)");
 }
 
 #[test]
@@ -471,7 +541,7 @@ fn a_tunnel_does_not_hide_an_inner_ip_or_port_trail() {
     h.feed_ip(&vxlan("192.0.2.1", "192.0.2.2", 7, &eth(&inner, 0x0800, None)), 1);
     let events = h.events();
     assert_eq!(events.len(), 1, "{events:?}");
-    assert_eq!(events[0].trail, "10.9.9.9:443");
+    assert_eq!(events[0].trail, "10.9.9.9:443 (no answer)");
 }
 
 #[test]
@@ -481,7 +551,7 @@ fn ipv6_addr_port_trail() {
     let events = h.events();
     assert_eq!(events.len(), 1, "{events:?}");
     assert_eq!(events[0].trail_type, "IPORT", "an IPv6 IP:port trail must not be typed as IP");
-    assert_eq!(events[0].trail, "[dead::beef]:443");
+    assert_eq!(events[0].trail, "[dead::beef]:443 (no answer)");
 }
 
 #[test]
@@ -502,9 +572,10 @@ fn ipv6_trails_match_however_the_address_is_spelled() {
         h.feed_ip(&ipv6(6, "dead::1", c2, &tcp(50001, 443, 0x02, b"")), 2);
         let got: Vec<_> = h.events().iter().map(|e| (e.trail_type.clone(), e.trail.clone())).collect();
         // what is reported is the address as rendered from the packet, whatever the trail's spelling
-        let mut want = vec![("IPORT".to_string(), "[0201:b479:2771:8df4:b5eb:d007:63b0:2838]:8080".to_string())];
+        let mut want =
+            vec![("IPORT".to_string(), "[0201:b479:2771:8df4:b5eb:d007:63b0:2838]:8080 (no answer)".to_string())];
         if !port_only {
-            want = vec![("IP".to_string(), "0201:b479:2771:8df4:b5eb:d007:63b0:2838".to_string()); 2];
+            want = vec![("IP".to_string(), "0201:b479:2771:8df4:b5eb:d007:63b0:2838 (no answer)".to_string()); 2];
         }
         assert_eq!(got, want, "trail {trail}");
     }
@@ -512,7 +583,7 @@ fn ipv6_trails_match_however_the_address_is_spelled() {
     // and a compressible address written out in full
     let mut h = trails(&[("[2001:41d0:404:200:0:0:0:7f9]:443", "c2 (dummy)", "ref")]);
     h.feed_ip(&ipv6(6, "dead::1", "2001:41d0:404:200::7f9", &tcp(50000, 443, 0x02, b"")), 1);
-    assert_eq!(h.trails(), vec!["[2001:41d0:404:200::7f9]:443"]);
+    assert_eq!(h.trails(), vec!["[2001:41d0:404:200::7f9]:443 (no answer)"]);
 
     // IPv4 is not respelled: a zero-padded octet is another text, not the same address
     let mut h = trails(&[("010.9.9.9:443", "c2 (dummy)", "ref"), ("010.9.9.9", "c2 (dummy)", "ref")]);
@@ -530,7 +601,7 @@ fn vlan_tagged_frames_are_followed() {
     let inner = ipv4(6, "10.0.0.5", "66.66.66.66", &tcp(50000, 443, 0x02, b""));
     let frame = eth(&inner, 0x0800, Some(100));
     h.feed(&frame, 1, 0, 18);
-    assert_eq!(h.trails(), vec!["66.66.66.66"]);
+    assert_eq!(h.trails(), vec!["66.66.66.66 (no answer)"]);
 }
 
 // --- malformed input -------------------------------------------------------------
@@ -1928,7 +1999,11 @@ fn an_alias_listed_like_the_name_asked_for_does_not_split_the_lookup() {
     h.feed_ip(&ipv4(17, "10.0.0.5", "8.8.8.8", &udp(40000, 53, &dns(query))), 1);
     h.feed_ip(&from_resolver(&response), 1);
     let trails_seen: Vec<String> = h.events().iter().map(|e| e.trail.clone()).collect();
-    assert_eq!(trails_seen, vec![query.to_string()], "the request's event, and nothing for its echo");
+    assert_eq!(
+        trails_seen,
+        vec![format!("{query} (resolved 93.184.216.34, no connection)")],
+        "the request's event, and nothing for its echo"
+    );
 
     // AAAA is a checked request like A: its echo adds nothing either.
     let mut h = trails(&listed);

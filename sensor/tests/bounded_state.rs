@@ -100,7 +100,10 @@ fn exact_trail_matching_survives_a_state_flood() {
     h.feed_ip(&ipv4(17, "10.0.0.5", "8.8.8.8", &udp(33333, 53, &dns_query("evil-c2.com", 1, 1, 0x0100))), 3601);
 
     let trails = h.trails();
-    assert!(trails.iter().any(|t| t == "66.66.66.66"), "IP trail must still match under saturation: {trails:?}");
+    assert!(
+        trails.iter().any(|t| t.starts_with("66.66.66.66")),
+        "IP trail must still match under saturation: {trails:?}"
+    );
     assert!(trails.iter().any(|t| t == "evil-c2.com"), "DNS trail must still match under saturation: {trails:?}");
 }
 

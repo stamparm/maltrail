@@ -290,7 +290,7 @@ pub fn run_all(handles: Vec<(Handle, String)>, ctx: WorkerContext) -> Result<Wor
             // quiet interface may be minutes, or never before shutdown. Wall clock is what "the
             // window has closed" means for a live sensor.
             let flush_clock = if offline { st.last_sec } else { now_parts().0 };
-            crate::process::release_held_http(&mut st, flush_clock, false);
+            crate::process::release_held(&mut st, flush_clock, false);
             st.sink.flush_throttled(flush_clock);
             // The condensed store drains on wall clock in BOTH modes, unlike the throttle above.
             // Its period is a write-rate budget (how often this worker is allowed to touch
@@ -307,7 +307,7 @@ pub fn run_all(handles: Vec<(Handle, String)>, ctx: WorkerContext) -> Result<Wor
     process::final_heuristics_sweep(&mut st);
     // Flush the tail: condensed events are only emitted on a flush, so skipping this would
     // lose them.
-    crate::process::release_held_http(&mut st, 0, true);
+    crate::process::release_held(&mut st, 0, true);
     st.sink.flush_condensed();
     if offline {
         report_file(&ctx, &label, file_packets, st.sink.events - file_events, file_started);

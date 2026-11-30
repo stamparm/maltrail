@@ -21,15 +21,46 @@ use crate::settings::{self, Statics};
 use crate::trails::TrailView;
 use crate::whitelist::Whitelist;
 
-/// An HTTP connection as (client, client port, server, server port).
-pub type HttpConn = (Ip, u16, Ip, u16);
+/// A connection as (client, client port, server, server port) - the key a held event waits under.
+pub type Conn = (Ip, u16, Ip, u16);
 
-/// What every capture worker shares. With `source` fanout a host's packets stay on one worker, so the
-/// per-source heuristics need nothing shared - but a request lands on the client's worker and its answer on
-/// the server's, and evidence counted per domain comes from many sources at once. Kept here, each piece
-/// would see about 1 in N of what it correlates (tests/multi_worker_shared_tables.rs).
+/// What a held event waits for, and so what the answer adds to its trail (process.rs:outcome).
+#[derive(Debug, Clone)]
+pub enum Await {
+    /// A flagged HTTP request: the server's status line, "(HTTP 404)".
+    Http,
+    /// A listed domain's DNS query: the resolver's answer, "(NXDOMAIN)" - or, with addresses, `Connect`.
+    Answer,
+    /// The client contacting one of the addresses its lookup returned, "(connected 1.2.3.4:443)". Held under
+    /// `(client, 0, client, 0)`: the client's next connection may go to any of them, on any port.
+    Connect(Box<[Ip]>),
+    /// The SYN to a listed address: its SYN-ACK "(connected)" or RST "(refused)".
+    Syn,
+}
+
+impl Await {
+    /// The trail annotation for a wait that ran out: the facts known by then, or nothing.
+    pub fn timed_out(&self) -> Option<String> {
+        match self {
+            Await::Http | Await::Answer => None,
+            Await::Syn => Some("no answer".to_string()),
+            Await::Connect(addrs) => Some(format!("resolved {}, no connection", addr_list(addrs))),
+        }
+    }
+}
+
+/// "1.2.3.4" or "1.2.3.4 +2".
+pub fn addr_list(addrs: &[Ip]) -> String {
+    match addrs {
+        [] => String::new(),
+        [one] => one.render().as_str().to_string(),
+        [first, rest @ ..] => format!("{} +{}", first.render().as_str(), rest.len()),
+    }
+}
+
 pub struct Shared {
-    pub http: HttpHold,
+    /// Events waiting for what answers them (`Held`).
+    pub held: Held,
     pub names: Names,
     /// `ScanState::track_udp`: who recently sent UDP to whom, so a reply is not counted as a probe.
     pub udp_sent: Box<[std::sync::atomic::AtomicU64]>,
@@ -42,7 +73,7 @@ pub struct Shared {
 impl Default for Shared {
     fn default() -> Self {
         Shared {
-            http: HttpHold::default(),
+            held: Held::default(),
             names: Names::default(),
             udp_sent: (0..crate::heuristics::scan::UDP_SENT_SLOTS).map(|_| Default::default()).collect(),
             dns_exhaustion: Default::default(),
@@ -57,66 +88,95 @@ pub fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-type Held = crate::fasthash::FastMap<HttpConn, std::collections::VecDeque<(u64, Vec<crate::event::Event>)>>;
+type Waiting = crate::fasthash::FastMap<Conn, std::collections::VecDeque<(u64, Await, Vec<crate::event::Event>)>>;
 
-/// Events of flagged HTTP requests, by connection and in request order, waiting up to `HTTP_HOLD_SECS` for
-/// the server's status line (process.rs:http_response); a response answers the oldest request waiting on
-/// its connection, as HTTP/1.1 pipelining requires. The lock is taken to hold a flagged request - rare -
-/// and to collect on an HTTP response only while `waiting` says something is held, so the per-packet path
-/// stays lock-free.
+/// Events held for the answer that completes them - a flagged request's status line, a listed name's DNS
+/// answer and the connection after it, a SYN's SYN-ACK - by connection and in order (a response answers the
+/// oldest request waiting on its connection, as HTTP/1.1 pipelining requires). SHARED by all capture
+/// workers: with `source` fanout the question lands on the client's worker and its answer on the other
+/// side's, so a per-worker table matched about 1 in N. The lock is taken to hold - only for a detection -
+/// and to collect only while `waiting` says something is held, so the per-packet path stays lock-free.
 #[derive(Default)]
-pub struct HttpHold {
+pub struct Held {
     waiting: std::sync::atomic::AtomicUsize,
-    held: std::sync::Mutex<Held>,
+    held: std::sync::Mutex<Waiting>,
 }
 
-impl HttpHold {
-    /// Holds one request's `events` until `until`; hands them back when the table is full (write them now,
-    /// never drop them).
+impl Held {
+    /// Holds `events` until `until`; hands them back when the table is full (write them now, never drop them).
     pub fn hold(
         &self,
-        conn: HttpConn,
+        conn: Conn,
         until: u64,
+        awaits: Await,
         events: Vec<crate::event::Event>,
     ) -> Option<Vec<crate::event::Event>> {
         let mut held = lock(&self.held);
-        if held.len() >= HTTP_HELD_MAX && !held.contains_key(&conn) {
+        if held.len() >= HELD_MAX && !held.contains_key(&conn) {
             return Some(events);
         }
-        held.entry(conn).or_default().push_back((until, events));
+        held.entry(conn).or_default().push_back((until, awaits, events));
         self.waiting.store(held.len(), std::sync::atomic::Ordering::Release);
         None
     }
 
-    /// The events of the oldest request waiting on `conn`, if any.
-    pub fn take(&self, conn: &HttpConn) -> Option<Vec<crate::event::Event>> {
+    /// Nothing is held: what an answer would look for cannot be there.
+    pub fn idle(&self) -> bool {
+        self.waiting.load(std::sync::atomic::Ordering::Acquire) == 0
+    }
+
+    /// The oldest entry waiting on `conn` that `answers` accepts - every such entry when `all` (a SYN
+    /// retransmitted after a second was logged again, and one SYN-ACK answers both).
+    pub fn take(
+        &self,
+        conn: &Conn,
+        all: bool,
+        answers: impl Fn(&Await) -> bool,
+    ) -> Vec<(Await, Vec<crate::event::Event>)> {
         if self.waiting.load(std::sync::atomic::Ordering::Acquire) == 0 {
-            return None;
+            return Vec::new();
         }
         let mut held = lock(&self.held);
-        let queue = held.get_mut(conn)?;
-        let (_, events) = queue.pop_front()?;
+        let Some(queue) = held.get_mut(conn) else { return Vec::new() };
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < queue.len() {
+            if answers(&queue[i].1) {
+                out.extend(queue.remove(i).map(|(_, awaits, events)| (awaits, events)));
+                if !all {
+                    break;
+                }
+            } else {
+                i += 1;
+            }
+        }
         if queue.is_empty() {
             held.remove(conn);
             self.waiting.store(held.len(), std::sync::atomic::Ordering::Release);
         }
-        Some(events)
+        out
     }
 
-    /// The events whose wait is over as of `now` (all of them when `all`).
-    pub fn due(&self, now: u64, all: bool) -> Vec<crate::event::Event> {
+    /// The entries whose wait is over as of `now` (all of them when `all`).
+    pub fn due(&self, now: u64, all: bool) -> Vec<(Await, Vec<crate::event::Event>)> {
         if self.waiting.load(std::sync::atomic::Ordering::Acquire) == 0 {
             return Vec::new();
         }
         let mut held = lock(&self.held);
         let mut out = Vec::new();
         held.retain(|_, queue| {
-            while queue.front().is_some_and(|(until, _)| all || *until <= now) {
-                out.extend(queue.pop_front().map(|(_, events)| events).unwrap_or_default());
-            }
+            queue.retain_mut(|(until, awaits, events)| {
+                if all || *until <= now {
+                    out.push((awaits.clone(), std::mem::take(events)));
+                    return false;
+                }
+                true
+            });
             !queue.is_empty()
         });
         self.waiting.store(held.len(), std::sync::atomic::Ordering::Release);
+        // in the order they happened, not the map's: the log stays deterministic
+        out.sort_by_key(|(_, events)| events.first().map(|e| (e.sec, e.usec)));
         out
     }
 }
@@ -124,9 +184,15 @@ impl HttpHold {
 /// How long a flagged request's events wait for the response (seconds of the packet/flush clock).
 pub const HTTP_HOLD_SECS: u64 = 2;
 
-/// Connections held at once. Past it a request's events are written at once, without a status - never
-/// dropped, never delayed further.
-pub const HTTP_HELD_MAX: usize = 4096;
+/// How long a listed name's query waits for the DNS answer, and then for the client to contact an address
+/// it returned; how long a SYN to a listed address waits for its SYN-ACK or RST (SYN retries at 1 s, 3 s).
+pub const ANSWER_WAIT_SECS: u64 = 3;
+pub const CONNECT_WAIT_SECS: u64 = 10;
+pub const SYN_WAIT_SECS: u64 = 3;
+
+/// Connections held at once. Past it the events are written at once, unannotated - never dropped, never
+/// delayed further.
+pub const HELD_MAX: usize = 4096;
 
 /// Entries in `Names`: ~100 bytes each, so ~400 KB.
 pub const NAMES_CAP: usize = 4096;
@@ -228,9 +294,9 @@ pub struct WorkerState {
     pub hello: crate::protocols::hello::Assembler,
     /// What all workers share. See `Shared`.
     pub shared: Arc<Shared>,
-    /// Set only while `http_request` runs: the events it emits, admitted by this worker's throttle and
-    /// held together until the server answers (process.rs:emit).
-    pub http_pending: Option<Vec<crate::event::Event>>,
+    /// Set only while a question that waits for its answer is examined (an HTTP request, a DNS query, a SYN):
+    /// the events it emits, admitted by this worker's throttle and held together (process.rs:emit, `Held`).
+    pub pending: Option<Vec<crate::event::Event>>,
     /// Set only while a client's request or ClientHello is examined: its endpoints, so `emit` can tell a
     /// malware indicator an outsider sent IN (dropped) from one leaving (process.rs:inbound_malware).
     pub client_request: Option<crate::process::Endpoints>,
@@ -287,7 +353,7 @@ impl WorkerState {
             beacon: Default::default(),
             hello: Default::default(),
             shared: Arc::default(),
-            http_pending: None,
+            pending: None,
             client_request: None,
             meta,
         }

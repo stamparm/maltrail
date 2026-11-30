@@ -59,7 +59,7 @@ fn emit(
         return;
     }
     st.metrics.events += 1;
-    match st.http_pending.as_mut() {
+    match st.pending.as_mut() {
         // Admitted (throttle, whitelist, condensing) here, on the client's worker, where the rest of this
         // client's events are counted; only the write waits for the response.
         Some(pending) => {
@@ -102,12 +102,113 @@ fn is_interim(code: u16) -> bool {
     (100..200).contains(&code) && code != 101
 }
 
-/// Writes the held events of every flagged HTTP request whose wait is over as of `now` (all of them when
-/// `all`), unchanged: no response was seen on that connection - encrypted after a redirect, or lost. Any
-/// worker may release any worker's events: the table is shared (state.rs:HttpHold).
-pub fn release_held_http(st: &mut WorkerState, now: u64, all: bool) {
-    for event in st.shared.http.due(now, all) {
+/// Writes the held events whose wait is over as of `now` (all of them when `all`), with what was known by
+/// then (state.rs:Await::timed_out) - a SYN nobody answered, an address nobody contacted. Any worker may
+/// release any worker's events: the table is shared (state.rs:Held).
+pub fn release_held(st: &mut WorkerState, now: u64, all: bool) {
+    for (awaits, events) in st.shared.held.due(now, all) {
+        write_annotated(st, events, awaits.timed_out().as_deref());
+    }
+}
+
+/// Runs `question`, holding what it emits under `conn` until its answer or `wait` seconds (state.rs:Held). The
+/// events are admitted (throttle, whitelist) now, on the asking side's worker; only the write waits.
+fn hold_answer(
+    st: &mut WorkerState,
+    conn: crate::state::Conn,
+    sec: u64,
+    wait: u64,
+    awaits: crate::state::Await,
+    question: impl FnOnce(&mut WorkerState),
+) {
+    st.pending = Some(Vec::new());
+    question(st);
+    let events = st.pending.take().unwrap_or_default();
+    if !events.is_empty() {
+        for event in st.shared.held.hold(conn, sec + wait, awaits, events).unwrap_or_default() {
+            st.sink.write_admitted(&event);
+        }
+    }
+}
+
+/// Writes held events, the answer's fact appended to each trail: "1.2.3.4 (connected)". A fact, not a
+/// verdict, and an annotation, so the event stays the same threat.
+fn write_annotated(st: &mut WorkerState, events: Vec<Event>, note: Option<&str>) {
+    for mut event in events {
+        if let (Some(note), Field::Text(trail)) = (note, &event.trail) {
+            event.trail = Field::Text(format!("{trail} ({note})"));
+        }
         st.sink.write_admitted(&event);
+    }
+}
+
+/// A SYN-ACK or RST from a server: the answer to a held SYN to a listed address, and - a SYN-ACK - the
+/// client of a held lookup reaching an address it was given.
+fn tcp_outcome(st: &mut WorkerState, ep: Endpoints, flags: u8) {
+    use crate::state::Await;
+    let syn_ack = flags & 0x12 == 0x12;
+    let conn = (ep.dst, ep.dst_port, ep.src, ep.src_port);
+    for (_, events) in st.shared.held.take(&conn, true, |a| matches!(a, Await::Syn)) {
+        write_annotated(st, events, Some(if syn_ack { "connected" } else { "refused" }));
+    }
+    if syn_ack {
+        contacted(st, ep, "");
+    }
+}
+
+/// `ep.src` answered `ep.dst`: a held lookup of `ep.dst`'s that returned `ep.src` is now "connected".
+fn contacted(st: &mut WorkerState, ep: Endpoints, suffix: &str) {
+    use crate::state::Await;
+    let key = (ep.dst, 0, ep.dst, 0);
+    let held = st.shared.held.take(&key, true, |a| matches!(a, Await::Connect(addrs) if addrs.contains(&ep.src)));
+    for (_, events) in held {
+        write_annotated(st, events, Some(&format!("connected {}{suffix}", ep.src.addr_port(ep.src_port).as_str())));
+    }
+}
+
+/// A DNS response to a held query for a listed name: NXDOMAIN and the other failures are the answer; a
+/// sinkhole address says the name was taken down; any other addresses are held again, for the client to
+/// contact one ("connected 1.2.3.4:443") or not ("resolved 1.2.3.4, no connection").
+fn dns_outcome(st: &mut WorkerState, dns_data: &[u8], ep: Endpoints, name_end: usize, flags_low: u8, sec: u64) {
+    use crate::state::{addr_list, Await};
+    if st.shared.held.idle() {
+        return; // nearly every response: no lookup of a listed name is waiting, so no answer is parsed
+    }
+    let rcode = flags_low & 0x0f;
+    let (mut found, mut n) = ([None; dns::MAX_ADDRS], 0);
+    if rcode == 0 {
+        dns::for_each_addr(dns_data, name_end, |addr| {
+            found[n] = Some(addr);
+            n += 1;
+        });
+        if n == 0 {
+            return; // an empty answer - the AAAA half of a dual-stack lookup, a CNAME alone: the other may carry them
+        }
+    }
+    let conn = (ep.dst, ep.dst_port, ep.src, ep.src_port);
+    let held = st.shared.held.take(&conn, true, |a| matches!(a, Await::Answer));
+    if held.is_empty() {
+        return;
+    }
+    let addrs: Box<[Ip]> = found[..n].iter().flatten().copied().collect();
+    let sinkhole =
+        addrs.iter().find(|a| st.trails.db().get_ip(**a).is_some_and(|v| v.info.contains("sinkhole"))).copied();
+    let client = ep.dst;
+    for (_, events) in held {
+        match (rcode, sinkhole) {
+            (3, _) => write_annotated(st, events, Some("NXDOMAIN")),
+            (2, _) => write_annotated(st, events, Some("SERVFAIL")),
+            (5, _) => write_annotated(st, events, Some("REFUSED")),
+            (0, Some(at)) => write_annotated(st, events, Some(&format!("sinkholed {}", at.render().as_str()))),
+            (0, None) => {
+                let until = sec + crate::state::CONNECT_WAIT_SECS;
+                let back = st.shared.held.hold((client, 0, client, 0), until, Await::Connect(addrs.clone()), events);
+                if let Some(events) = back {
+                    write_annotated(st, events, Some(&format!("resolved {}", addr_list(&addrs))));
+                }
+            }
+            _ => write_annotated(st, events, Some(&format!("rcode {rcode}"))),
+        }
     }
 }
 
@@ -956,6 +1057,11 @@ fn tcp(st: &mut WorkerState, packet_bytes: &[u8], ip_data: &[u8], header: &packe
     };
     let ep = Endpoints { src: header.src, src_port: tcph.src_port, dst: header.dst, dst_port: tcph.dst_port };
 
+    // A server answering: a held SYN or lookup learns whether it connected (`Held`, gated on its atomic)
+    if tcph.flags & 0x12 == 0x12 || tcph.flags & 0x04 != 0 {
+        tcp_outcome(st, ep, tcph.flags);
+    }
+
     // SYN set, ACK/FIN/RST/PSH/URG clear. ECE and CWR are ignored: an ECN-setup SYN (RFC 3168)
     // carries both, and is still the start of a connection.
     if tcph.flags & 0x3f == 0x02 {
@@ -1011,17 +1117,12 @@ fn tcp(st: &mut WorkerState, packet_bytes: &[u8], ip_data: &[u8], header: &packe
     if st.statics.f_sp_http.find(tcp_data.as_bytes()).is_some() {
         // What a flagged request's events say is half the story; the server's answer on this connection is
         // the other half, so they wait for it (http_response) - see `emit`.
-        st.http_pending = Some(Vec::new());
+        let conn = (ep.src, ep.src_port, ep.dst, ep.dst_port);
         st.client_request = Some(ep);
-        http_request(st, packet_bytes, &tcp_data, ep, sec, usec);
+        hold_answer(st, conn, sec, crate::state::HTTP_HOLD_SECS, crate::state::Await::Http, |st| {
+            http_request(st, packet_bytes, &tcp_data, ep, sec, usec)
+        });
         st.client_request = None;
-        let events = st.http_pending.take().unwrap_or_default();
-        if !events.is_empty() {
-            let conn = (ep.src, ep.src_port, ep.dst, ep.dst_port);
-            for event in st.shared.http.hold(conn, sec + crate::state::HTTP_HOLD_SECS, events).unwrap_or_default() {
-                st.sink.write_admitted(&event);
-            }
-        }
     }
 }
 
@@ -1075,7 +1176,10 @@ fn syn(st: &mut WorkerState, ep: Endpoints, sec: u64, usec: u32) {
             };
             let parking_off_web = info.contains("parking site") && !matches!(ep.dst_port, 80 | 443);
             if !info.contains("attacker") && !parking_off_web {
-                emit_ep(st, sec, usec, ep, PROTO::TCP, trail_type, Field::Text(trail), &info, &reference);
+                let conn = (ep.src, ep.src_port, ep.dst, ep.dst_port);
+                hold_answer(st, conn, sec, crate::state::SYN_WAIT_SECS, crate::state::Await::Syn, |st| {
+                    emit_ep(st, sec, usec, ep, PROTO::TCP, trail_type, Field::Text(trail), &info, &reference)
+                });
             }
         }
     } else if !ep.dst.is_localhost() {
@@ -1169,13 +1273,9 @@ fn http_response(st: &mut WorkerState, tcp_data: &str, ep: Endpoints, sec: u64, 
     // servers answer 200 to anything, so the code is shown and nothing is rated on it.
     let code = http_status(tcp_data);
     if !code.is_some_and(is_interim) {
-        if let Some(held) = st.shared.http.take(&(ep.dst, ep.dst_port, ep.src, ep.src_port)) {
-            for mut event in held {
-                if let (Some(code), Field::Text(trail)) = (code, &event.trail) {
-                    event.trail = Field::Text(format!("{trail} (HTTP {code})"));
-                }
-                st.sink.write_admitted(&event);
-            }
+        let conn = (ep.dst, ep.dst_port, ep.src, ep.src_port);
+        for (_, held) in st.shared.held.take(&conn, false, |a| matches!(a, crate::state::Await::Http)) {
+            write_annotated(st, held, code.map(|c| format!("HTTP {c}")).as_deref());
         }
     }
     // GENERIC_SINKHOLE_REGEX over the first 2000 CHARACTERS (not bytes) of the response
@@ -1854,6 +1954,7 @@ fn udp(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader, sec: u64
         // that started it, the datagram that came in, and never on its destination. Malware goes out.
         let reply =
             crate::heuristics::scan::udp_exchange(&st.shared.udp_sent, ep.src, ep.src_port, ep.dst, ep.dst_port);
+        contacted(st, ep, "/udp");
 
         // Which side matched decides which listings are suppressed, exactly as the TCP path
         // does: a datagram TO a listed host is the detection worth having, so only "attacker"
@@ -2197,11 +2298,25 @@ fn dns_name(
                 false
             };
 
-            if check_domain_inner(st, query, sec, usec, ep, proto, Some(wl_query), None) || ip_hit {
+            // Over UDP the listed name's event waits for the answer (`dns_outcome`); over TCP it is written at once.
+            let mut domain = false;
+            if proto == PROTO::UDP {
+                let conn = (ep.src, ep.src_port, ep.dst, ep.dst_port);
+                hold_answer(st, conn, sec, crate::state::ANSWER_WAIT_SECS, crate::state::Await::Answer, |st| {
+                    domain = check_domain_inner(st, query, sec, usec, ep, proto, Some(wl_query), None)
+                });
+            } else {
+                domain = check_domain_inner(st, query, sec, usec, ep, proto, Some(wl_query), None);
+            }
+            if domain || ip_hit {
                 st.last_dns_hit = Some((sec, ep.src, ep.dst, type_, query.to_string()));
             }
         }
         return;
+    }
+
+    if flags_high & 0x80 != 0 {
+        dns_outcome(st, dns_data, ep, name_end, flags_low, sec);
     }
 
     // The addresses a successful answer handed the client, remembered under the name it asked for.

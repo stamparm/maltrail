@@ -268,7 +268,7 @@ fn unknown_datalink_falls_back_to_the_offset_heuristic() {
     let mut h = Harness::new(&[("66.66.66.66", "badnet", "ref")]);
     let n = h.replay(&path, false);
     assert_eq!(n, 2);
-    assert_eq!(h.trails(), vec!["66.66.66.66", "66.66.66.66"]);
+    assert_eq!(h.trails(), vec!["66.66.66.66 (no answer)", "66.66.66.66 (no answer)"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

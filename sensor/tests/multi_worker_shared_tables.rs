@@ -224,3 +224,40 @@ fn a_scanners_held_requests_share_one_throttle_budget() {
     assert_eq!(many, vec![one; 3], "lines written at 2/4/8 workers vs {one} at one");
     let _ = control; // the throttle is per worker whether or not the tables are shared
 }
+
+/// A lookup of a listed name, its answer and the connection after it each land on another worker: the
+/// client's query on the client's, the answer on the resolver's, the SYN-ACK on the server's.
+#[test]
+fn a_listed_lookup_learns_it_connected_whichever_worker_saw_each_part() {
+    let outcome = |n: usize, shared: bool| {
+        let listed = [("evil-c2.com", "c2 (malware)", "(static)")];
+        let mut hs: Vec<Harness> = (0..n).map(|_| Harness::with_options(&listed, HarnessOptions::quiet())).collect();
+        if shared {
+            let (first, rest) = hs.split_at_mut(1);
+            for h in rest {
+                h.share_tables(&first[0]);
+            }
+        }
+        let query = dns_query("evil-c2.com", 1, 1, 0x0100);
+        let mut answer = dns_query("evil-c2.com", 1, 1, 0x8180);
+        answer[7] = 1; // one answer: evil-c2.com A 93.184.216.34
+        answer.extend_from_slice(&[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34]);
+        for packet in [
+            ipv4(17, "10.0.0.5", "192.0.2.53", &udp(40000, 53, &query)),
+            ipv4(17, "192.0.2.53", "10.0.0.5", &udp(53, 40000, &answer)),
+            ipv4(6, "10.0.0.5", "93.184.216.34", &tcp(50000, 443, 0x02, b"")),
+            ipv4(6, "93.184.216.34", "10.0.0.5", &tcp(443, 50000, 0x12, b"")),
+        ] {
+            feed(&mut hs, &packet, 1);
+        }
+        hs.iter_mut().flat_map(|h| h.events()).map(|e| e.trail).collect::<Vec<_>>()
+    };
+    for n in [1, 2, 4, 8] {
+        assert_eq!(outcome(n, true), ["evil-c2.com (connected 93.184.216.34:443)"], "{n} workers");
+    }
+    assert_ne!(
+        outcome(8, false),
+        ["evil-c2.com (connected 93.184.216.34:443)"],
+        "per-worker tables: the test proves nothing"
+    );
+}

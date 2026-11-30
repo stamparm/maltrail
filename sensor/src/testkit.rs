@@ -233,7 +233,7 @@ impl Harness {
     }
 
     pub fn flush(&mut self) {
-        crate::process::release_held_http(&mut self.state, 0, true);
+        crate::process::release_held(&mut self.state, 0, true);
         self.state.sink.flush_condensed();
     }
 
@@ -291,6 +291,8 @@ impl Harness {
 
 impl Drop for Harness {
     fn drop(&mut self) {
+        // what a worker does as it exits: nothing held is lost
+        self.flush();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

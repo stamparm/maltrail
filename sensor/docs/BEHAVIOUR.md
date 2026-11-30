@@ -72,6 +72,12 @@ The sensor shares its files with the Maltrail server, so the formats below are a
   the server said, not whether the attack worked - many servers answer 200 to anything. Without an
   answer (TLS after a redirect, a lost packet) the event is written unchanged when the wait ends. The
   waiting requests are shared by all capture workers, so a response on another worker still counts.
+* An outbound hit says what came of it, the same way. A SYN to a listed address waits up to 3 seconds:
+  `66.66.66.66 (connected)`, `(refused)` or `(no answer)`. A listed name's DNS query (UDP) waits up to 3
+  seconds for the answer - `(NXDOMAIN)`, `(SERVFAIL)`, `(sinkholed 6.6.6.6)` - and, given addresses, up
+  to 10 more for the client to reach one: `evil.com (connected 93.184.216.34:443)` or
+  `(resolved 93.184.216.34, no connection)`. Facts, never a severity; the threat stays one threat.
+  Condensed events are written without them.
 * `LOG_DIR/error.log` records problems, each distinct message once.
 
 ### Condensed observable store
