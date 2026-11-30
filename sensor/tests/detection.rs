@@ -671,6 +671,38 @@ fn http_suspicious_request_regexes() {
     }
 }
 
+/// The server's answer to a flagged request is annotated on its trail - a fact, not a verdict: plenty of
+/// servers answer 200 to anything. Without an answer on that connection the trail is what it always was.
+#[test]
+fn a_flagged_request_carries_the_servers_status_code() {
+    let request = |sport: u16| {
+        http_packet(
+            &http_get("/download?file=../../../../etc/passwd", Some("trav.example"), "curl/8"),
+            "203.0.113.12",
+            sport,
+        )
+    };
+    let response = |sport: u16, status: &str| {
+        let body = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n");
+        ipv4(6, "203.0.113.12", "10.0.0.5", &tcp(80, sport, 0x18, body.as_bytes()))
+    };
+    let trail_of = |packets: &[Vec<u8>]| {
+        let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+        for packet in packets {
+            h.feed_ip(packet, 1);
+        }
+        let events = h.events();
+        let hit = events.iter().find(|e| e.info.contains("directory traversal"));
+        hit.unwrap_or_else(|| panic!("no traversal event in {events:?}")).trail.clone()
+    };
+    let bare = trail_of(&[request(50000)]);
+    assert!(!bare.contains("(HTTP"), "no response, no status: {bare}");
+    assert_eq!(trail_of(&[request(50000), response(50000, "404 Not Found")]), format!("{bare} (HTTP 404)"));
+    assert_eq!(trail_of(&[request(50000), response(50000, "200 OK")]), format!("{bare} (HTTP 200)"));
+    assert_eq!(trail_of(&[request(50000), response(50000, "2000 Nope")]), bare, "not a status line");
+    assert_eq!(trail_of(&[request(50000), response(50001, "200 OK")]), bare, "another connection's answer");
+}
+
 #[test]
 fn http_direct_download_heuristic() {
     let mut h = Harness::with_options(&[], HarnessOptions::heuristics());

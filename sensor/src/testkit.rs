@@ -227,6 +227,7 @@ impl Harness {
 
     /// Flush any condensed events so they land in the log.
     pub fn flush(&mut self) {
+        crate::process::release_held_http(&mut self.state, 0, true);
         self.state.sink.flush_condensed();
     }
 

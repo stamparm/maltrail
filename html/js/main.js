@@ -1037,7 +1037,7 @@
     var m = document.getElementById("ctxmenu"); if (!m) return; m.innerHTML = "";
     var h = document.createElement("div"); h.className = "ctxnote qhelp-h"; h.textContent = "Search syntax \u00b7 space = AND \u00b7 click to try"; m.appendChild(h);
     [["sev:high", "high severity"], ["type:dns,http", "type (OR-list)"], ["port:443,8080", "port list"], ["port:1000-2000", "port range"], ["port:>1024", "port compare"],
-     ["count:>=100", "noisy threats"], ["src:10.0.0.0/8", "source subnet (CIDR)"], ["dst:8.8.8.8", "destination"], ["dir:out", "flagged reply (→ out)"], ["dir:in", "flagged request (← in)"], ["trail:*.ru", "trail wildcard"], ["sensor:r2d2", "by sensor"], ["class:malware", "threat class"], ["family:interlock", "campaign, all shards"], ["tag:apt", "your tag"],
+     ["count:>=100", "noisy threats"], ["src:10.0.0.0/8", "source subnet (CIDR)"], ["dst:8.8.8.8", "destination"], ["dir:out", "flagged reply (→ out)"], ["dir:in", "flagged request (← in)"], ["trail:*.ru", "trail wildcard"], ["sensor:r2d2", "by sensor"], ["class:malware", "threat class"], ["family:interlock", "campaign, all shards"], ["tag:apt", "your tag"], ["http:200", "server answered (status)"],
      ["type:dns sev:high", "both (AND)"], ["sev:high,med OR type:http", "OR / lists"], ["NOT type:dns", "negate (or -)"], ["(sev:high OR sev:med) type:http", "group ( )"], ['info:"cobalt strike"', "quoted phrase"]].forEach(function (e) {
       var b = document.createElement("button"); b.type = "button"; b.className = "ctxitem qhelp-i";
       b.innerHTML = '<span class="qk">' + e[0] + '</span><span class="qd">' + e[1] + '</span>';
@@ -1547,6 +1547,7 @@
     if (ci > 0) {
       var f = tok.slice(0, ci), v = tok.slice(ci + 1); if (!v) return true;
       if (f === "sev") return v.split(",").some(function (p) { var m = { high: 3, hi: 3, "3": 3, med: 2, medium: 2, "2": 2, low: 1, lo: 1, "1": 1 }; return m[p] === t.sev; });
+      if (f === "http") { var hc = httpCodes(t); return v.split(",").some(function (c) { return hc.indexOf(c) > -1 || (/^\dxx$/.test(c) && hc.some(function (x) { return x.charAt(0) === c.charAt(0); })); }); }   // server answered (http:404, http:2xx)
       if (f === "dir") { var d = portDir(t); if (!d) return false; return v.split(",").some(function (p) { var m = { out: "out", outbound: "out", egress: "out", resp: "out", response: "out", reply: "out", "in": "in", inbound: "in", ingress: "in", req: "in", request: "in" }; return m[p] === d; }); }   // flagged-traffic direction of the port cell (→ out / ← in)
       if (f === "status") return v.split(",").some(function (p) { var st = state.triage[t.uidc] || "new"; if (p === "false-positive" || p === "false-pos") p = "fp"; if (p === "untriaged" || p === "open") p = "new"; return st === p; });
       if (f === "port" || f === "count" || f === "events") { var nums = f === "port" ? setList(displayPortSet(t)).map(Number) : [t.count]; return v.split(",").some(function (p) { return _cmpNum(p, nums); }); }
@@ -1809,7 +1810,7 @@
       var hue = (murmur3(t.uidc, 7) >>> 0) % 360; var trg = state.triage[t.uidc];                                 // deterministic per-threat color
       // condense only REAL grouping parens; escaped \\( \\) are literal chars (legacy main.js:634) — never condensed
       // escaped \( \) are literal chars (legacy main.js:634); placeholders keep them out of grouping-paren detection
-      var ftrailPH = ("" + t.trail).replace(/\\\(/g, "\uE000").replace(/\\\)/g, "\uE001");
+      var ftrailPH = ("" + t.trail).replace(HTTP_CODE_RE, "").replace(/\\\(/g, "\uE000").replace(/\\\)/g, "\uE001");   // the status is its own chip
       var ftrail = ftrailPH.replace(/\uE000/g, "(").replace(/\uE001/g, ")");   // full value (tooltip + copy)
       var allTags = tagsOf(t.uidc), tagHtml = allTags.slice(0, 2).map(function (tg) {
         return '<span class="tag" data-f="tag:' + esc(tg) + '">' + esc(tg) +
@@ -1834,7 +1835,7 @@
                  '<td data-l="destination"><span class="ipport">' + ipCellSet(t.dstS) + (rp ? '' : svcPortHtml(t, false)) + '</span></td>'; })() +
         '<td class="mono muted" data-l="proto">' + protoCellSet(t.protoS) + '</td>' +
         '<td data-l="type"><span class="type lt-w" data-f="type:' + esc(t.type) + '" title="filter: type ' + esc(t.type) + '" style="background:' + tc + ';color:#fff">' + esc(t.type) + '</span></td>' +
-        '<td data-l="trail">' + originGlyph(t.ref) + '<span class="trail" data-tip="' + esc(ftrail) + '">' + trailCellHtml(ftrailPH, ftrail) + '</span></td>' +
+        '<td data-l="trail">' + originGlyph(t.ref) + '<span class="trail" data-tip="' + esc(ftrail) + '">' + trailCellHtml(ftrailPH, ftrail) + '</span>' + httpChip(t) + '</td>' +
         '<td class="mono muted" data-l="info">' +
           (function () { var ic = classOf(t.info, t.ref), desc = ("" + t.info).replace(/\s*\((?:malware|malicious|suspicious)\)\s*$/i, "");
             return (ic ? '<span class="cls cls-' + ic + '" data-tip="' + ic + '" aria-label="' + ic + '">' + CLASS_ICON[ic] + '</span>' : '') +
@@ -2139,6 +2140,21 @@
     return '<span class="svcport' + (rk.length ? ' risky' : '') + '" data-f="port:' + esc(l[0]) + '" data-tip="' + esc(tip.join("\n")) + '">:' +
            esc(l.slice(0, 2).join(",")) + (l.length > 2 || all.length > l.length ? "…" : "") + '</span>' +
            (reply ? '<span class="reply-mark" data-f="dir:out" title="' + REPLY_TIP + ' - click to filter replies">' + REPLY_SVG + '</span>' : '');
+  }
+  // The server's HTTP status for a flagged request, where the sensor saw the answer on that connection: the
+  // trail ends " (HTTP 404)" (sensor process.rs:http_response). Shown as a plain chip, deliberately not
+  // coloured or rated: plenty of servers answer 200 to anything, so the code is a fact to read, not a verdict.
+  var HTTP_CODE_RE = / \(HTTP (\d{3})\)$/;
+  function httpCodes(t) {
+    var seen = {}, l = [], add = function (trail) { var m = HTTP_CODE_RE.exec("" + trail); if (m && !seen[m[1]]) { seen[m[1]] = 1; l.push(m[1]); } };
+    add(t.trail);
+    for (var i = 0; i < (t.events || []).length; i++) add(t.events[i][8]);
+    return l.sort();
+  }
+  function httpChip(t) {
+    var l = httpCodes(t); if (!l.length) return "";
+    return '<span class="httpcode" data-f="http:' + esc(l[0]) + '" title="the server answered HTTP ' + esc(l.join(", ")) +
+           ' - what it said, not whether the attack worked (many servers answer 200 to anything) - click to filter">' + esc(l.join("\u00b7")) + '</span>';
   }
   function protoCellSet(s) {
     var l = setList(s); if (!l.length) return "";

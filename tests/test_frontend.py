@@ -1497,6 +1497,21 @@ class TestThreatGrouping(unittest.TestCase):
         self.assertEqual(threats, [["flood", 60, 60], [None, 1, 1]],
                          "the DGA verdict must stay a threat of its own, not join the long-domain flood")
 
+    def test_http_status_annotations_stay_one_threat(self):
+        # The sensor appends the server's answer to a flagged request's trail - '... (HTTP 404)'. The
+        # same probe answered differently (or not seen answered) is still one threat, and its chip
+        # lists every code it got.
+        main = _read(MAIN_JS)
+        i = main.index("\n  var HTTP_CODE_RE = "); j = main.index("\n  function httpChip(", i)
+        trail = "192.168.0.200(/dd.php)"
+        rows = [self._row("203.0.113.9", trail + suffix, "web shells (suspicious)", kind="URL") for suffix in ("", " (HTTP 404)", " (HTTP 200)", " (HTTP 404)")]
+        consts = "\n".join(l for l in self.js.split("\n")
+                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE)\b", l))
+        script = (consts + "\n" + _severity_js(main) + "\n".join(self._function(_) for _ in self.NAMES) + main[i:j] +
+                  "\nvar ts = aggregateRows(%s).threats; console.log(JSON.stringify([ts.length, httpCodes(ts[0]), ts[0].count]));" % json.dumps(rows))
+        import subprocess
+        self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [1, ["200", "404"], 4])
+
     def test_who_is_the_server(self):
         # main.js:portInfo decides which address gets the service port and whether a row is a reply (the
         # cyan curl). Every case below was shown wrong at some point, on real tripice traffic.

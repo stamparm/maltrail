@@ -21,6 +21,16 @@ use crate::settings::{self, Statics};
 use crate::trails::TrailView;
 use crate::whitelist::Whitelist;
 
+/// An HTTP connection as (client, client port, server, server port).
+pub type HttpConn = (Ip, u16, Ip, u16);
+
+/// How long a flagged request's events wait for the response (seconds of the packet/flush clock).
+pub const HTTP_HOLD_SECS: u64 = 2;
+
+/// Connections held at once. Past it a request's events are written at once, without a status - never
+/// dropped, never delayed further.
+pub const HTTP_HELD_MAX: usize = 4096;
+
 /// Entries in `WorkerState::names`: ~100 bytes each, so ~400 KB a worker.
 pub const NAMES_CAP: usize = 4096;
 
@@ -93,6 +103,11 @@ pub struct WorkerState {
     /// `(client, address) -> name` the client resolved (DNS answer) or asked the server for (SNI),
     /// named in the beaconing event (#19667). See `remember_name`.
     pub names: LruMap<(Ip, Ip), Box<str>>,
+    /// Events of a flagged HTTP request, by connection (client, client port, server, server port), waiting
+    /// up to `HTTP_HOLD_SECS` for the server's status line (process.rs:http_response). See `hold_http`.
+    pub http_held: crate::fasthash::FastMap<HttpConn, (u64, Vec<crate::event::Event>)>,
+    /// Set only while `http_request` runs: the connection its events belong to, so `emit` holds them.
+    pub http_hold: Option<HttpConn>,
 
     /// `LOG_DIR/meta.sqlite` — the condensed observable store (`core/meta.py`). Per worker and
     /// unsynchronised; drained on the worker's
@@ -148,6 +163,8 @@ impl WorkerState {
             beacon: Default::default(),
             hello: Default::default(),
             names: LruMap::new(NAMES_CAP),
+            http_held: Default::default(),
+            http_hold: None,
             meta,
         }
     }

@@ -67,6 +67,11 @@ The sensor shares its files with the Maltrail server, so the formats below are a
 * `IGNORE_EVENTS` rules and `IGNORE_EVENTS_REGEX` (matched against a Python-style `repr()` of the
   event) drop events before they are written. An invalid regex warns once and is disabled, rather
   than dropping every event.
+* An event raised by an HTTP request waits up to 2 seconds for the server's answer on that connection,
+  and its trail then ends with the status code: `"192.168.0.200(/dd.php) (HTTP 404)"`. It is what
+  the server said, not whether the attack worked - many servers answer 200 to anything. Without an
+  answer (TLS after a redirect, a lost packet, the response on another capture worker) the event is
+  written unchanged when the wait ends.
 * `LOG_DIR/error.log` records problems, each distinct message once.
 
 ### Condensed observable store

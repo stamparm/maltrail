@@ -56,7 +56,41 @@ fn emit(
         reference: reference.to_string(),
     };
     st.metrics.events += 1;
+    if let Some(conn) = st.http_hold {
+        if st.http_held.len() < crate::state::HTTP_HELD_MAX || st.http_held.contains_key(&conn) {
+            st.http_held.entry(conn).or_insert_with(|| (sec + crate::state::HTTP_HOLD_SECS, Vec::new())).1.push(event);
+            return;
+        }
+    }
     st.sink.log_event(&event, false, false);
+}
+
+/// The status code of an HTTP response's status line ("HTTP/1.1 404 Not Found"), if it has one.
+fn http_status(tcp_data: &str) -> Option<u16> {
+    let rest = tcp_data.split_once(' ')?.1.as_bytes();
+    let code = rest.get(..3)?;
+    if !code.iter().all(u8::is_ascii_digit) || rest.get(3).is_some_and(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let code = (code[0] - b'0') as u16 * 100 + (code[1] - b'0') as u16 * 10 + (code[2] - b'0') as u16;
+    (100..=599).contains(&code).then_some(code)
+}
+
+/// Writes the held events of every flagged HTTP request whose wait is over as of `now` (all of them when
+/// `all`), unchanged: no response was seen on that connection - encrypted after a redirect, lost, or answered
+/// on another worker, as `source` fanout places a response by the server's address.
+pub fn release_held_http(st: &mut WorkerState, now: u64, all: bool) {
+    if st.http_held.is_empty() {
+        return;
+    }
+    let due: Vec<_> = st.http_held.iter().filter(|(_, (until, _))| all || *until <= now).map(|(k, _)| *k).collect();
+    for conn in due {
+        if let Some((_, held)) = st.http_held.remove(&conn) {
+            for event in held {
+                st.sink.log_event(&event, false, false);
+            }
+        }
+    }
 }
 
 /// Emit with the standard endpoint fields.
@@ -953,7 +987,11 @@ fn tcp(st: &mut WorkerState, packet_bytes: &[u8], ip_data: &[u8], header: &packe
     }
 
     if st.statics.f_sp_http.find(tcp_data.as_bytes()).is_some() {
+        // What a flagged request's events say is half the story; the server's answer on this connection is
+        // the other half, so they wait for it (http_response) - see `emit`.
+        st.http_hold = Some((ep.src, ep.src_port, ep.dst, ep.dst_port));
         http_request(st, packet_bytes, &tcp_data, ep, sec, usec);
+        st.http_hold = None;
     }
 }
 
@@ -1096,6 +1134,20 @@ fn syn(st: &mut WorkerState, ep: Endpoints, sec: u64, usec: u32) {
 /// The `tcp_data.startswith("HTTP/")` branch: sinkhole banner, seized-domain title and
 /// suspicious content types.
 fn http_response(st: &mut WorkerState, tcp_data: &str, ep: Endpoints, sec: u64, usec: u32) {
+    // The answer to a flagged request on this connection: its events are written now, the status code
+    // annotated on the trail - "192.168.0.200(/dd.php) (HTTP 404)". A fact, not a verdict: plenty of
+    // servers answer 200 to anything, so the code is shown and nothing is rated on it.
+    if !st.http_held.is_empty() {
+        if let Some((_, held)) = st.http_held.remove(&(ep.dst, ep.dst_port, ep.src, ep.src_port)) {
+            let code = http_status(tcp_data);
+            for mut event in held {
+                if let (Some(code), Field::Text(trail)) = (code, &event.trail) {
+                    event.trail = Field::Text(format!("{trail} (HTTP {code})"));
+                }
+                st.sink.log_event(&event, false, false);
+            }
+        }
+    }
     // GENERIC_SINKHOLE_REGEX over the first 2000 CHARACTERS (not bytes) of the response
     let head: String = tcp_data.chars().take(2000).collect();
     if let Some(m) = st.statics.generic_sinkhole.find(&head) {
