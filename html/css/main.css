@@ -311,7 +311,7 @@ thead th.sort-desc::after{content:" ▼";color:var(--accent);font-size:8px;verti
 .ipport{white-space:nowrap}
 /* the server's HTTP status for a flagged request (httpChip): plain on purpose - a fact, not a verdict */
 .httpcode{margin-left:8px;padding:0 5px;border:1px solid var(--line-solid);border-radius:4px;color:var(--muted);font-family:var(--mono);font-size:11px;cursor:pointer;white-space:nowrap}
-.httpcode::before{content:"HTTP ";color:var(--faint)}
+.httpcode:not(.outcome)::before{content:"HTTP ";color:var(--faint)}
 .svcport.risky{text-decoration:underline dotted;text-underline-offset:3px}
 .reply-mark svg{display:block}
 .reply-mark{color:var(--accent);display:inline-flex;vertical-align:middle;margin-left:6px;cursor:pointer}

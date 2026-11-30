@@ -1037,7 +1037,7 @@
     var m = document.getElementById("ctxmenu"); if (!m) return; m.innerHTML = "";
     var h = document.createElement("div"); h.className = "ctxnote qhelp-h"; h.textContent = "Search syntax \u00b7 space = AND \u00b7 click to try"; m.appendChild(h);
     [["sev:high", "high severity"], ["type:dns,http", "type (OR-list)"], ["port:443,8080", "port list"], ["port:1000-2000", "port range"], ["port:>1024", "port compare"],
-     ["count:>=100", "noisy threats"], ["src:10.0.0.0/8", "source subnet (CIDR)"], ["dst:8.8.8.8", "destination"], ["dir:out", "flagged reply (→ out)"], ["dir:in", "flagged request (← in)"], ["trail:*.ru", "trail wildcard"], ["sensor:r2d2", "by sensor"], ["class:malware", "threat class"], ["family:interlock", "campaign, all shards"], ["tag:apt", "your tag"], ["http:200", "server answered (status)"],
+     ["count:>=100", "noisy threats"], ["src:10.0.0.0/8", "source subnet (CIDR)"], ["dst:8.8.8.8", "destination"], ["dir:out", "flagged reply (→ out)"], ["dir:in", "flagged request (← in)"], ["trail:*.ru", "trail wildcard"], ["sensor:r2d2", "by sensor"], ["class:malware", "threat class"], ["family:interlock", "campaign, all shards"], ["tag:apt", "your tag"], ["http:200", "server answered (status)"], ["outcome:connected", "outbound hit reached its target"],
      ["type:dns sev:high", "both (AND)"], ["sev:high,med OR type:http", "OR / lists"], ["NOT type:dns", "negate (or -)"], ["(sev:high OR sev:med) type:http", "group ( )"], ['info:"cobalt strike"', "quoted phrase"]].forEach(function (e) {
       var b = document.createElement("button"); b.type = "button"; b.className = "ctxitem qhelp-i";
       b.innerHTML = '<span class="qk">' + e[0] + '</span><span class="qd">' + e[1] + '</span>';
@@ -1551,6 +1551,7 @@
     if (ci > 0) {
       var f = tok.slice(0, ci), v = tok.slice(ci + 1); if (!v) return true;
       if (f === "sev") return v.split(",").some(function (p) { var m = { high: 3, hi: 3, "3": 3, med: 2, medium: 2, "2": 2, low: 1, lo: 1, "1": 1 }; return m[p] === t.sev; });
+      if (f === "outcome") { var oc = outcomes(t); return v.split(",").some(function (c) { return oc.indexOf(c) > -1; }); }   // outcome:connected
       if (f === "http") { var hc = httpCodes(t); return v.split(",").some(function (c) { return hc.indexOf(c) > -1 || (/^\dxx$/.test(c) && hc.some(function (x) { return x.charAt(0) === c.charAt(0); })); }); }   // server answered (http:404, http:2xx)
       if (f === "dir") { var d = portDir(t); if (!d) return false; return v.split(",").some(function (p) { var m = { out: "out", outbound: "out", egress: "out", resp: "out", response: "out", reply: "out", "in": "in", inbound: "in", ingress: "in", req: "in", request: "in" }; return m[p] === d; }); }   // flagged-traffic direction of the port cell (→ out / ← in)
       if (f === "status") return v.split(",").some(function (p) { var st = state.triage[t.uidc] || "new"; if (p === "false-positive" || p === "false-pos") p = "fp"; if (p === "untriaged" || p === "open") p = "new"; return st === p; });
@@ -1847,7 +1848,7 @@
                  '<td data-l="destination"><span class="ipport">' + ipCellSet(t.dstS) + (rp ? '' : svcPortHtml(t, false)) + '</span></td>'; })() +
         '<td class="mono muted" data-l="proto">' + protoCellSet(t.protoS) + '</td>' +
         '<td data-l="type"><span class="type lt-w" data-f="type:' + esc(t.type) + '" title="filter: type ' + esc(t.type) + '" style="background:' + tc + ';color:#fff">' + esc(t.type) + '</span></td>' +
-        '<td data-l="trail">' + originGlyph(t.ref) + '<span class="trail" data-tip="' + esc(ftrail) + '">' + trailCellHtml(ftrailPH, ftrail) + '</span>' + httpChip(t) + '</td>' +
+        '<td data-l="trail">' + originGlyph(t.ref) + '<span class="trail" data-tip="' + esc(ftrail) + '">' + trailCellHtml(ftrailPH, ftrail) + '</span>' + httpChip(t) + outcomeChip(t) + '</td>' +
         '<td class="mono muted" data-l="info">' +
           (function () { var ic = classOf(t.info, t.ref), desc = ("" + t.info).replace(/\s*\((?:malware|malicious|suspicious)\)\s*$/i, "");
             return (ic ? '<span class="cls cls-' + ic + '" data-tip="' + ic + '" aria-label="' + ic + '">' + CLASS_ICON[ic] + '</span>' : '') +
@@ -2170,7 +2171,21 @@
   // trail ends " (HTTP 404)" (sensor process.rs:http_response). Shown as a plain chip, deliberately not
   // coloured or rated: plenty of servers answer 200 to anything, so the code is a fact to read, not a verdict.
   var HTTP_CODE_RE = / \(HTTP (\d{3})\)$/;
-  function httpCodes(t) { return t.http ? t.http.split(",").sort() : []; }   // engine.js:addHttp, over every event
+  function facts(t) { return t.facts ? t.facts.split(",") : []; }   // engine.js:addFact, over every event
+  function httpCodes(t) { return facts(t).filter(function (f) { return /^\d{3}$/.test(f); }).sort(); }
+  // What came of an outbound hit, the most telling first: one lookup that connected outweighs a day of NXDOMAINs.
+  var OUTCOMES = ["connected", "no-connection", "sinkholed", "refused", "no-answer", "nxdomain", "servfail"];
+  var OUTCOME_TIP = { "connected": "the host reached the listed address (or an address the listed name resolved to)",
+                      "no-connection": "the name resolved, but the host did not contact the address within 10 s",
+                      "sinkholed": "the name resolves to a sinkhole: the infrastructure was taken down",
+                      "refused": "the listed address answered with a reset", "no-answer": "the listed address never answered",
+                      "nxdomain": "the name does not exist", "servfail": "the resolver failed to answer" };
+  function outcomes(t) { var f = facts(t); return OUTCOMES.filter(function (o) { return f.indexOf(o) > -1; }); }
+  function outcomeChip(t) {
+    var l = outcomes(t); if (!l.length) return "";
+    return '<span class="httpcode outcome" data-f="outcome:' + esc(l[0]) + '" title="' + esc(l.map(function (o) { return o.replace("-", " ") + ": " + OUTCOME_TIP[o]; }).join("\n")) +
+           ' - click to filter">' + esc(l[0].replace("-", " ")) + (l.length > 1 ? " +" + (l.length - 1) : "") + '</span>';
+  }
   function httpChip(t) {
     var l = httpCodes(t); if (!l.length) return "";
     return '<span class="httpcode" data-f="http:' + esc(l[0]) + '" title="the server answered HTTP ' + esc(l.join(", ")) +
@@ -3688,7 +3703,7 @@
       t = { key: r[0], kind: r[1], sensor: r[2], src: r[3], sport: r[4], dst: r[5], dport: r[6], proto: r[7],
             type: r[8], trail: r[9], info: r[10], ref: r[11], count: r[12], first: r[13], last: r[14],
             hours: new Array(24), sev: r[15],
-            uidc: r[16], _hay: null, _riskT: undefined, _riskN: -1, _risk: 0, http: r[21] || "",
+            uidc: r[16], _hay: null, _riskT: undefined, _riskN: -1, _risk: 0, facts: r[21] || "",
             srcS: null, sportS: null, dstS: null, dportS: null, protoS: null, sensorS: null, events: r[20] };
       for (j = 0, o = i * 24; j < 24; j++) t.hours[j] = H[o + j];
       setSets(t, r[17], r[18], r[19]);
@@ -3704,7 +3719,7 @@
     }
     for (i = 0; i < m.uev.length; i++) { r = m.uev[i]; t = order[idx[r[0]]]; ev = r[1]; if (t) for (j = 0; j < ev.length; j++) t.events.push(ev[j]); }
     for (i = 0; i < m.usets.length; i++) { r = m.usets[i]; t = order[idx[r[0]]]; if (t) growSets(t, r[1], r[2], r[3]); }
-    for (i = 0; i < (m.uhttp || []).length; i++) { r = m.uhttp[i]; t = order[idx[r[0]]]; if (t) t.http = r[1]; }
+    for (i = 0; i < (m.ufacts || []).length; i++) { r = m.ufacts[i]; t = order[idx[r[0]]]; if (t) t.facts = r[1]; }
     a.events = m.events; a.sources = m.sources; a.trailsN = m.trailsN; a._dropped = m.dropped;
     a.hours = m.hoursAll; a.sevHours = m.sevHours; a.sevCount = m.sevCount; a.typeCounts = m.typeCounts; a.typeHours = m.typeHours;
     a.srcCounts = new Map(m.srcTop); a.trailCounts = new Map(m.trailTop);

@@ -1499,7 +1499,7 @@ class TestThreatGrouping(unittest.TestCase):
     """
 
     NAMES = ("charTrim", "unescParen", "normTrail", "infoKey", "rowWeight", "floodKey", "padz", "murmur3", "threatUID", "hourOf",
-             "newSet", "accum", "httpCodeOf", "addHttp", "aggregateRows")
+             "newSet", "accum", "factOf", "addFact", "aggregateRows")
 
     def setUp(self):
         self.js = _read(ENGINE_JS)
@@ -1518,7 +1518,7 @@ class TestThreatGrouping(unittest.TestCase):
 
     def _threats(self, rows):
         consts = "\n".join(l for l in self.js.split("\n")
-                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE)\b", l))
+                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE)\b", l))
         script = (consts + "\n" + _severity_js(_read(MAIN_JS)) + "\n".join(self._function(_) for _ in self.NAMES) +
                   "\nconsole.log(JSON.stringify(aggregateRows(%s).threats.map(function (t) { return [t.kind, t.count, t.srcS.n]; })));"
                   % json.dumps(rows))
@@ -1570,7 +1570,7 @@ class TestThreatGrouping(unittest.TestCase):
         trail = "192.168.0.200(/dd.php)"
         rows = [self._row("203.0.113.9", trail + suffix, "web shells (suspicious)", kind="URL") for suffix in ("", " (HTTP 404)", " (HTTP 200)", " (HTTP 404)")]
         consts = "\n".join(l for l in self.js.split("\n")
-                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE)\b", l))
+                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE)\b", l))
         script = (consts + "\n" + _severity_js(main) + "\n".join(self._function(_) for _ in self.NAMES) + main[i:j] +
                   "\nvar ts = aggregateRows(%s).threats; console.log(JSON.stringify([ts.length, httpCodes(ts[0]), ts[0].count]));" % json.dumps(rows))
         import subprocess
@@ -1585,12 +1585,30 @@ class TestThreatGrouping(unittest.TestCase):
         rows = [self._row("203.0.113.9", trail + " (HTTP 404)", "web scan (suspicious)", kind="URL") for _ in range(600)]
         last = [self._row("203.0.113.9", trail + " (HTTP 200)", "web scan (suspicious)", kind="URL")]
         consts = "\n".join(l for l in self.js.split("\n")
-                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE)\b", l))
+                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE)\b", l))
         script = (consts + "\n" + _severity_js(main) + "\n".join(self._function(_) for _ in self.NAMES + ("mergeRows",)) + main[i:j] +
                   "\nvar rows = %s, last = %s, full = aggregateRows(rows.concat(last)).threats, merged = mergeRows(aggregateRows(rows), last).threats;"
                   "\nconsole.log(JSON.stringify([full.length, full[0].events.length, httpCodes(full[0]), merged.length, httpCodes(merged[0])]));" % (json.dumps(rows), json.dumps(last)))
         import subprocess
         self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [1, 500, ["200", "404"], 1, ["200", "404"]])
+
+    def test_outcomes_are_one_threat_and_the_one_that_connected_leads(self):
+        # sensor process.rs:write_annotated - a lookup of a listed name that failed 600 times and connected once is
+        # ONE threat, and the chip and outcome:connected must say it connected
+        main = _read(MAIN_JS)
+        i = main.index("\n  var HTTP_CODE_RE = "); j = main.index("\n  function httpChip(", i)
+        rows = [self._row("10.0.0.5", "evil-c2.com (NXDOMAIN)", "c2 (malware)", kind="DNS") for _ in range(600)]
+        rows += [self._row("10.0.0.5", "evil-c2.com (connected 93.184.216.34:443)", "c2 (malware)", kind="DNS"),
+                 self._row("10.0.0.5", "evil-c2.com (resolved 93.184.216.34 +1, no connection)", "c2 (malware)", kind="DNS"),
+                 self._row("10.0.0.5", "evil-c2.com", "c2 (malware)", kind="DNS")]
+        consts = "\n".join(l for l in self.js.split("\n")
+                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE)\b", l))
+        script = (consts + "\n" + _severity_js(main) + "\n".join(self._function(_) for _ in self.NAMES) + main[i:j] +
+                  "\nvar ts = aggregateRows(%s).threats;"
+                  "\nconsole.log(JSON.stringify([ts.length, outcomes(ts[0]), httpCodes(ts[0])]));" % json.dumps(rows))
+        import subprocess
+        self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")),
+                         [1, ["connected", "no-connection", "nxdomain"], []])
 
     def test_a_trail_is_searched_as_logged_bare_and_readable(self):
         # trail: globs and substrings see an annotated trail without its annotations, each annotation, and the
@@ -1717,7 +1735,7 @@ console.log(JSON.stringify(out));
         # The dashboard's denoise toggle (on by default) hides a LOW threat whose only verdict is a
         # bad-IP list hit on the address the traffic came FROM - on tripice 119 of a day's 167.
         consts = "\n".join(l for l in self.js.split("\n")
-                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE)\b", l))
+                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE)\b", l))
         rows = [
             self._row("45.148.10.7", "45.148.10.7", "known attacker", "(static)", kind="IP"),          # noise
             self._row("45.148.10.8", "45.148.10.8", "mass scanner", "(static)", kind="IP"),            # noise
