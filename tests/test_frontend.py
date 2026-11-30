@@ -1497,6 +1497,27 @@ class TestThreatGrouping(unittest.TestCase):
         self.assertEqual(threats, [["flood", 60, 60], [None, 1, 1]],
                          "the DGA verdict must stay a threat of its own, not join the long-domain flood")
 
+    def test_denoise_hides_only_list_hits_on_the_address_that_came_in(self):
+        # The dashboard's denoise toggle (on by default) hides a LOW threat whose only verdict is a
+        # bad-IP list hit on the address the traffic came FROM - on tripice 119 of a day's 167.
+        consts = "\n".join(l for l in self.js.split("\n")
+                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE)\b", l))
+        rows = [
+            self._row("45.148.10.7", "45.148.10.7", "known attacker", "(static)", kind="IP"),          # noise
+            self._row("45.148.10.8", "45.148.10.8", "mass scanner", "(static)", kind="IP"),            # noise
+            self._row("192.168.0.9", "45.148.10.7", "known attacker", "(static)", kind="IP"),          # a host here reached OUT to it
+            self._row("45.148.10.9", "45.148.10.9", "potential port scanning (suspicious)", kind="IP"),  # the sensor saw it: heuristic
+            self._row("45.148.10.10", "45.148.10.10", "cobaltstrike (malware)", "(static)", kind="IP"),  # not low
+        ]
+        script = (consts + "\n" + _severity_js(_read(MAIN_JS)) + "\n".join(self._function(_) for _ in self.NAMES + ("isNoise",)) +
+                  "\nconsole.log(JSON.stringify(aggregateRows(%s).threats.map(function (t) { return [t.src, t.info, isNoise(t)]; })));"
+                  % json.dumps(rows))
+        import subprocess
+        got = {(src, info): noise for src, info, noise in json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8"))}
+        self.assertEqual(got, {("45.148.10.7", "known attacker"): True, ("45.148.10.8", "mass scanner"): True,
+                               ("192.168.0.9", "known attacker"): False, ("45.148.10.9", "potential port scanning (suspicious)"): False,
+                               ("45.148.10.10", "cobaltstrike (malware)"): False})
+
     def test_a_named_beacon_is_the_same_threat(self):
         # #19667: the sensor writes the name a client resolved into the beacon's trail as context,
         # '93.184.216.34:443 (name)' - the same timer with and without it must stay one threat

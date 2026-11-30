@@ -83,6 +83,12 @@
   // A throttle summary line ends its info with " (+N more)" when it held more than it could carry;
   // the detection is the same, so grouping ignores the suffix (it used to open a second threat).
   function infoKey(info) { return ("" + info).replace(/ \(\+\d+ more\)$/, ""); }
+  // Denoise: a LOW threat whose only verdict is a bad-IP list hit ("known attacker", "mass scanner") on
+  // the address that came AT the sensor is the internet's background, the same on every install. The
+  // listed address must be the SOURCE (trail === src): a local host reaching OUT to it is a threat of
+  // its own and stays, as does anything the sensor itself observed (a heuristic). Not "dst is private":
+  // on a server with a public address - where this noise is worst - the destination is public too.
+  function isNoise(t) { return t.sev === 1 && ("" + t.ref).indexOf(HEUR_INFIX) < 0 && normTrail(t.trail) === t.src; }
   // The events one line stands for. A throttled or condensed line writes each field its events
   // differed in as a comma list - one source port per connection - and the overflow as " (+N more)".
   // Counted as one, a replayed tripice day showed 286 events for 7,126; this reads back 7,064, and
@@ -344,7 +350,7 @@
 
   root.MT_ENGINE = {
     murmur3: murmur3, padz: padz, threatUID: threatUID, hourOf: hourOf,
-    newSet: newSet, accum: accum, setList: setList, charTrim: charTrim, normTrail: normTrail, infoKey: infoKey, rowWeight: rowWeight, floodKey: floodKey,
+    newSet: newSet, accum: accum, setList: setList, charTrim: charTrim, normTrail: normTrail, infoKey: infoKey, isNoise: isNoise, rowWeight: rowWeight, floodKey: floodKey,
     SEVERITY_FALLBACK: SEVERITY_FALLBACK, setSeverity: setSeverity, severityOf: severityOf,
     EVENT_FIELDS: EVENT_FIELDS, jsonEventRow: jsonEventRow, parseEvents: parseEvents, aggregate: aggregate, aggregateRows: aggregateRows, mergeRows: mergeRows,
     DGA_INFIX: DGA_INFIX, DNS_EXH_INFIX: DNS_EXH_INFIX, HEUR_INFIX: HEUR_INFIX, FLOOD_PREFIX: FLOOD_PREFIX, FLOOD_THRESH: FLOOD_THRESH,

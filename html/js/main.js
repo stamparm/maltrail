@@ -12,7 +12,7 @@
   // The parser and the aggregator live in js/engine.js, shared with the worker that runs them off
   // the main thread; the names below are the ones this file always used.
   var E = window.MT_ENGINE;
-  var murmur3 = E.murmur3, threatUID = E.threatUID, setList = E.setList, charTrim = E.charTrim, normTrail = E.normTrail, severityOf = E.severityOf,
+  var murmur3 = E.murmur3, threatUID = E.threatUID, setList = E.setList, charTrim = E.charTrim, normTrail = E.normTrail, severityOf = E.severityOf, isNoise = E.isNoise,
       parseEvents = E.parseEvents, aggregate = E.aggregate, aggregateRows = E.aggregateRows, mergeRows = E.mergeRows, MAX_CONDENSED = E.MAX_CONDENSED;
   // Severity is the server's policy (REMOTE_SEVERITY_REGEX), served in <meta name="mt-severity">
   // and compiled by the engine; see engine.js for why there is no second copy of it here.
@@ -360,7 +360,7 @@
   // signature of the active filter inputs — used to re-render the cards/chart only when the filtered SET changes
   function statsFilterSig() {
     return (state.input || "") + "" + (state.sev == null ? "" : state.sev) + "" +
-           (state.filters || []).join("") + "" + (state.showHidden ? "1" : "0") + "" +
+           (state.filters || []).join("") + "" + (state.showHidden ? "1" : "0") + (state.denoise ? "d" : "") + "" +
            wlCount() + "" + Object.keys(state.hidden || {}).length;
   }
 
@@ -1463,7 +1463,7 @@
     } catch (e) { /* ignore malformed/absent legacy storage */ }
   }
 
-  var state = { all: [], agg: null, chart: null, _openChart: "", filters: [], input: "", sev: null, sortKey: "sev", sortDir: -1, limit: 25, page: 0, hidden: loadHidden(), showHidden: false, tags: loadTags(), streaming: false, _loadSeq: 0, selIdx: -1, _pageRows: [] };
+  var state = { all: [], agg: null, chart: null, _openChart: "", filters: [], input: "", sev: null, sortKey: "sev", sortDir: -1, limit: 25, page: 0, hidden: loadHidden(), showHidden: false, denoise: lsGet("mt_denoise", true) !== false, _noiseN: 0, tags: loadTags(), streaming: false, _loadSeq: 0, selIdx: -1, _pageRows: [] };
   state.wl = loadWL(); state.triage = loadTriage(); state.notes = loadNotes(); state.aliases = loadAliases();
   state.live = false; state.knownUids = {}; state.newUids = {}; state.newCount = 0; state._seenInit = false; state._liveTimer = null; state._ac = null;
   state._liveBytes = null; state._liveDate = null;   // incremental-live baseline: byte offset + date (aggregate itself carries _byKey for merging)
@@ -1635,18 +1635,21 @@
     // query - is cached WITHOUT the severity buttons, because severity is a single integer compare
     // on a field that never changes after a threat is built. Clicking high/medium/low/all is one of
     // the most-used controls on the page and it was re-running the whole chain over every threat.
-    var bsig = _viewVer + "\u0001" + (state.showHidden ? 1 : 0) +
+    var bsig = _viewVer + "\u0001" + (state.showHidden ? 1 : 0) + (state.denoise ? "d" : "") +
                "\u0001" + state.input + "\u0001" + state.filters.join("\u0002");
     var base = state._vbList;
     if (state._vbSig !== bsig || !base) {
       var chips = state.filters, q = compileQuery(state.input);
-      var hidden = state.hidden, showH = state.showHidden;
+      var hidden = state.hidden, showH = state.showHidden, dn = state.denoise, noiseN = 0;
       base = state.all.filter(function (t) {
         if (!showH && hidden[t.uidc]) return false;
         if (isWL(t)) return false;
         for (var ci = 0; ci < chips.length; ci++) if (!matchToken(t, chips[ci])) return false;
-        return q(t);
+        if (!q(t)) return false;
+        if (isNoise(t)) { noiseN++; if (dn) return false; }   // counted either way: the pill says how many it hides, or would
+        return true;
       });
+      state._noiseN = noiseN;
       state._vbSig = bsig; state._vbList = base; state._vlSig = null; state._vsSig = null;
     }
     var fsig = bsig + "\u0001" + state.sev;
@@ -1696,7 +1699,13 @@
       h += '<button class="sevpill s' + d[0] + (state.sev === d[0] ? " on" : "") + '" data-sev="' + d[0] + '">' +
         d[1] + ' <b>' + (sc[d[0]] || 0) + '</b></button>';
     });
+    h += '<button class="sevpill dn' + (state.denoise ? " on" : "") + '" data-dn="1" aria-pressed="' + state.denoise + '" title="' +
+      (state.denoise ? 'Hiding' : 'Showing') + ' low threats whose only verdict is a bad-IP list hit on the address that came at you ' +
+      '(known attacker, mass scanner) - the internet\'s background noise. Click to ' + (state.denoise ? 'show' : 'hide') + ' them.">denoise <b>' +
+      (state.denoise ? '\u2212' : '') + state._noiseN + '</b></button>';
     el.innerHTML = h;
+    var dnb = el.querySelector("[data-dn]");
+    if (dnb) dnb.onclick = function () { state.denoise = !state.denoise; lsSet("mt_denoise", state.denoise); state.page = 0; refresh(); };
     el.querySelectorAll("[data-sev]").forEach(function (b) {
       b.onclick = function () { var v = b.getAttribute("data-sev"); state.sev = v === "all" ? null : +v; state.page = 0; refresh(); };
     });
@@ -1853,9 +1862,10 @@
     var sel = rs[state.selIdx]; if (sel && sel.scrollIntoView) sel.scrollIntoView({ block: 'nearest' });
   }
   function refresh() {
-    renderChips(); renderSevFilter(); renderNewPill();
+    renderChips(); renderNewPill();
     var _sc = document.getElementById("search_clear"); if (_sc) _sc.style.display = state.input ? "" : "none";
     var list = viewList();
+    renderSevFilter();   // after viewList(): the denoise pill shows the count it just took
     // Cards + open chart follow the FILTERED set (filters only ever remove, so list < all == filtered). Rebuild the
     // aggregate from the filtered threats; skip the redraw when the filter set is unchanged (pagination / sort).
     var _filtered = list.length !== state.all.length;
