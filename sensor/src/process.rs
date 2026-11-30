@@ -135,7 +135,9 @@ pub fn check_domain(st: &mut WorkerState, query: &str, sec: u64, usec: u32, ep: 
 
 /// A TLS/QUIC server name: checked like any domain, and remembered for the beaconing event.
 fn sni_domain(st: &mut WorkerState, sni: &str, sec: u64, usec: u32, ep: Endpoints, proto: &str) {
-    st.remember_name(ep.src, ep.dst, sni);
+    if st.wants_name(sni) {
+        st.shared.names.remember(ep.src, sni, [ep.dst]);
+    }
     check_domain(st, sni, sec, usec, ep, proto);
 }
 
@@ -2053,19 +2055,18 @@ fn dns_name(
             // the domain cannot be whitelisted either and the second walk is skipped entirely.
             let wl_domain = if wl_query > 0 { st.check_domain_whitelisted(domain) } else { false };
             if !wl_domain {
-                crate::state::lock(&st.shared.dns_exhaustion).maybe_hourly_reset(sec);
-
                 // Dashed-quad first labels (e.g. 1-2-3-4.dyn.example) are not tracked.
-                // Each name hashed once, for both accumulators.
+                // Each name hashed once, for both accumulators. One lock for the reset and the count.
                 let subdomain_part = dots.prefix_upto(query, label_count - 2);
                 let (domain_key, subdomain_key) = (name_key(domain), name_key(subdomain_part));
-                if !settings::is_dashed_quad(dots.label(query, 0)) {
-                    let outcome = crate::state::lock(&st.shared.dns_exhaustion).observe_keyed(
-                        domain_key,
-                        subdomain_key,
-                        sec,
-                        settings::DNS_EXHAUSTION_THRESHOLD,
-                    );
+                let outcome = {
+                    let mut exhaustion = crate::state::lock(&st.shared.dns_exhaustion);
+                    exhaustion.maybe_hourly_reset(sec);
+                    (!settings::is_dashed_quad(dots.label(query, 0))).then(|| {
+                        exhaustion.observe_keyed(domain_key, subdomain_key, sec, settings::DNS_EXHAUSTION_THRESHOLD)
+                    })
+                };
+                if let Some(outcome) = outcome {
                     match outcome {
                         Outcome::Continue => {}
                         Outcome::Alert => {
@@ -2176,8 +2177,15 @@ fn dns_name(
     }
 
     // The addresses a successful answer handed the client, remembered under the name it asked for.
-    if flags_high & 0x80 != 0 && flags_low & 0x0f == 0 {
-        dns::for_each_addr(dns_data, name_end, |addr| st.remember_name(ep.dst, addr, query));
+    if flags_high & 0x80 != 0 && flags_low & 0x0f == 0 && st.wants_name(query) {
+        let (mut addrs, mut n) = ([None; dns::MAX_ADDRS], 0);
+        dns::for_each_addr(dns_data, name_end, |addr| {
+            addrs[n] = Some(addr);
+            n += 1;
+        });
+        if n > 0 {
+            st.shared.names.remember(ep.dst, query, addrs[..n].iter().flatten().copied());
+        }
     }
 
     // A response that aliases the name (CNAME) is checked against the trails for every target.

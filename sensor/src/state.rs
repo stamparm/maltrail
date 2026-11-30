@@ -142,12 +142,18 @@ impl Default for Names {
 }
 
 impl Names {
-    /// Allocates only when the name for that pair changes.
-    pub fn remember(&self, client: Ip, addr: Ip, name: &str) {
+    /// `client` reached each of `addrs` by `name`; the non-local ones are kept. One lock for a whole DNS
+    /// answer, and an allocation only when the name for a pair changes.
+    pub fn remember(&self, client: Ip, name: &str, addrs: impl IntoIterator<Item = Ip>) {
         let mut map = lock(&self.0);
-        let key = (client, addr);
-        if map.get(&key).map_or(true, |n| **n != *name) {
-            map.insert(key, name.into());
+        for addr in addrs {
+            if addr.is_local() || addr.is_localhost() {
+                continue;
+            }
+            let key = (client, addr);
+            if map.get(&key).map_or(true, |n| **n != *name) {
+                map.insert(key, name.into());
+            }
         }
     }
 
@@ -325,18 +331,9 @@ impl WorkerState {
         self.cfg.heuristic_enabled(name)
     }
 
-    /// `client` reached `addr` by `name`. Kept only for what a beaconing event can name: a
-    /// non-local address, a name that cannot break the event's info text, and only while the
-    /// heuristic runs.
-    pub fn remember_name(&mut self, client: Ip, addr: Ip, name: &str) {
-        if addr.is_local()
-            || addr.is_localhost()
-            || !self.cfg.use_heuristics
-            || !self.heuristic_enabled("beaconing")
-            || !settings::is_valid_dns_name(name)
-        {
-            return;
-        }
-        self.shared.names.remember(client, addr, name);
+    /// Is `name` worth remembering for a beaconing event (state.rs:Names)? Only while the heuristic runs,
+    /// and only a name that cannot break the event's trail. Asked once per DNS answer, not per address.
+    pub fn wants_name(&self, name: &str) -> bool {
+        self.cfg.use_heuristics && self.heuristic_enabled("beaconing") && settings::is_valid_dns_name(name)
     }
 }
