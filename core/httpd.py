@@ -213,6 +213,8 @@ _blacklist_cache = None
 _blacklist_key = None
 _version_cache = None
 _seen_cache = {}  # per past-day log: (filepath, scope_key, mask_custom) -> (mtime, size, frozenset of seen_key()s)
+_seen_bodies = {}  # (scope_key, mask_custom) -> (date, the logs' (path, mtime, size), the JSON answer): a repeat is free
+_seen_lock = threading.Lock()  # one build at a time: three concurrent cold builds were 3x the CPU for one answer
 _SEEN_LOOKBACK_DAYS = 30
 _SEEN_PATH_LIST = re.compile(r"\A/\S*(?:, /\S*){2,}\Z")
 _SEEN_MORE = re.compile(r" \(\+\d+ more\)\Z")
@@ -3352,7 +3354,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             self.send_header(HTTP_HEADER.CONNECTION, "close")
             self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
 
-            seen = set()
+            logs = []
             for filepath in sorted(glob.glob(os.path.join(config.LOG_DIR, "*.log"))):
                 filename = os.path.basename(filepath)
                 if not re.search(r"\A\d{4}-\d{2}-\d{2}\.log\Z", filename):
@@ -3364,29 +3366,47 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 if not since <= current < until:
                     continue
                 try:
-                    size, mtime = os.path.getsize(filepath), os.path.getmtime(filepath)
+                    logs.append((filepath, os.path.getmtime(filepath), os.path.getsize(filepath)))
                 except OSError:
                     continue
-                cache_key = (filepath, scope_key, mask)
-                cached = _seen_cache.get(cache_key)
-                if not (cached and cached[0] == mtime and cached[1] == size):
-                    keys = set()
-                    try:
-                        with open(filepath, "rb") as f_log:
-                            for raw in f_log:
-                                values = logfmt.fields(raw)
-                                if not values:
-                                    continue
-                                if restricted and not self._line_in_scope(raw.decode(UNICODE_ENCODING, "ignore"), addresses, netmasks, regex)[0]:
-                                    continue
-                                keys.add(seen_key(values[8], "-" if mask and values[10] == "(custom)" else values[9]))
-                    except (OSError, IOError):
-                        pass
-                    cached = (mtime, size, frozenset(keys))
-                    _seen_cache[cache_key] = cached
-                seen.update(cached[2])
 
-            return json.dumps(sorted(seen))
+            with _seen_lock:
+                body = _seen_bodies.get((scope_key, mask))
+                if body and body[0] == until and body[1] == logs:
+                    return body[2]
+                seen = set()
+                for filepath, mtime, size in logs:
+                    cache_key = (filepath, scope_key, mask)
+                    cached = _seen_cache.get(cache_key)
+                    if not (cached and cached[0] == mtime and cached[1] == size):
+                        keys = set()
+                        try:
+                            with open(filepath, "rb") as f_log:
+                                for raw in f_log:
+                                    values = logfmt.fields(raw)
+                                    if not values:
+                                        continue
+                                    if restricted and not self._line_in_scope(raw.decode(UNICODE_ENCODING, "ignore"), addresses, netmasks, regex)[0]:
+                                        continue
+                                    keys.add(seen_key(values[8], "-" if mask and values[10] == "(custom)" else values[9]))
+                        except (OSError, IOError):
+                            seen.update(keys)
+                            continue    # a partial read answers this request, but is not cached as the whole day
+                        cached = (mtime, size, frozenset(keys))
+                        _seen_cache[cache_key] = cached
+                    seen.update(cached[2])
+
+                # Days nobody's window holds any more go: the cache only ever grew, a copy per scope per day.
+                # Kept: this request's days, and the default window's (today's 'novel').
+                keep = set(_[0] for _ in logs)
+                oldest = (datetime.datetime.now() - datetime.timedelta(days=_SEEN_LOOKBACK_DAYS + 1)).strftime(DATE_FORMAT)
+                for key in list(_seen_cache):
+                    if key[0] not in keep and os.path.basename(key[0])[:-4] < oldest:
+                        del _seen_cache[key]
+
+                body = json.dumps(list(seen))
+                _seen_bodies[(scope_key, mask)] = (until, logs, body)
+                return body
 
         def _geo(self, params):
             # Per-country event density for one day's log, for the world map. Which IP to place depends on the trail
