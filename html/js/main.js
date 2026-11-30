@@ -1818,10 +1818,10 @@
         '<td data-l="events"><span class="count">' + t.count + '×</span></td>' +
         '<td class="sev" data-l="severity"><span class="sev-bar"></span><span class="sev-tag" data-f="sev:' + sevName(t.sev) + '" title="filter: ' + sevName(t.sev) + ' severity">' + sevName(t.sev) + '</span></td>' +
         '<td class="sparkcol" data-l="sparkline">' + rowSpark(t.hours) + '</td>' +
-        (function () { var rp = portDir(t) === "out";   // see flowArrow: the service port sits on the server's address
+        (function () { var rp = portDir(t) === "out";   // see svcPortHtml: the service port sits on the server's address
           // .ipport keeps an address and its port one unit: the phone layout spaces a cell's children apart
           return '<td data-l="source"><span class="ipport">' + ipCellSet(t.srcS) + (rp ? svcPortHtml(t, true) : '') + '</span></td>' +
-                 '<td data-l="destination">' + flowArrow(rp) + '<span class="ipport">' + ipCellSet(t.dstS) + (rp ? '' : svcPortHtml(t, false)) + '</span></td>'; })() +
+                 '<td data-l="destination"><span class="ipport">' + ipCellSet(t.dstS) + (rp ? '' : svcPortHtml(t, false)) + '</span></td>'; })() +
         '<td class="mono muted" data-l="proto">' + protoCellSet(t.protoS) + '</td>' +
         '<td data-l="type"><span class="type lt-w" data-f="type:' + esc(t.type) + '" title="filter: type ' + esc(t.type) + '" style="background:' + tc + ';color:#fff">' + esc(t.type) + '</span></td>' +
         '<td data-l="trail">' + originGlyph(t.ref) + '<span class="trail" data-tip="' + esc(ftrail) + '">' + trailCellHtml(ftrailPH, ftrail) + '</span></td>' +
@@ -2097,19 +2097,15 @@
   // the text's middle). An SVG is centered by construction, so vertical-align:middle aligns it on the port text in
   // every browser. ← = the traffic INTO this port was flagged; → = the traffic OUT of this port was flagged.
   function _arrowSVG(paths) { return '<svg class="dir-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>'; }
-  // Who is the server: the service port (portInfo) sits on the address that owns it, so a row reads as
-  // "64.110.80.170 → 192.168.0.200:80" - client, then server:port - and a reply as
-  // "9.9.9.9:53 ↩ → 10.66.66.66". The arrow is the LOGGED packet's direction, so it is never a guess:
-  // only where the port lands and the reply mark come from the port heuristics, and the port that is
-  // not shown (the client's) is in the tooltip, so a wrong guess still leaves the evidence one hover
-  // away. Chosen over six alternatives prototyped and rated on tripice rows (2026-11-30); the old free
-  // PORT column was read backwards on the one row that mattered most.
-  var FLOW_SVG = _arrowSVG('<line x1="4" y1="12" x2="18.5" y2="12"/><polyline points="13 6.5 19 12 13 17.5"/>');
+  // Who is the server: the service port (portInfo) sits on the address that owns it - "64.110.80.170 |
+  // 192.168.0.200:80" is a client and a server:port, "9.9.9.9:53 ↩ | 10.66.66.66" the server's reply.
+  // Source and destination stay as logged; only where the port lands and the reply mark come from the
+  // port heuristics, and the client's port is in the tooltip, so a wrong guess leaves the evidence one
+  // hover away. Chosen over six alternatives prototyped and rated on tripice rows (2026-11-30); the old
+  // free PORT column was read backwards on the one row that mattered most. (A "→" leading every
+  // destination was tried and dropped: an arrow that points the same way on every row says nothing.)
   var REPLY_SVG = _arrowSVG('<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>');
   var REPLY_TIP = "reply: this packet is the server answering";
-  function flowArrow(reply) {   // cyan on a reply row, so the whole row reads differently without a hover
-    return '<span class="flow-arrow' + (reply ? ' reply" data-f="dir:out" title="' + REPLY_TIP + ' - click to filter replies' : '" aria-hidden="true') + '">' + FLOW_SVG + '</span>';
-  }
   function svcPortHtml(t, reply) {
     var all = setList(displayPortSet(t)), l = all.filter(function (p) { return p && p !== "…"; });
     if (!l.length) return "";
@@ -2120,7 +2116,7 @@
     if (rk.length) tip.push(rk.join("; "));
     return '<span class="svcport' + (rk.length ? ' risky' : '') + '" data-f="port:' + esc(l[0]) + '" data-tip="' + esc(tip.join("\n")) + '">:' +
            esc(l.slice(0, 2).join(",")) + (l.length > 2 || all.length > l.length ? "…" : "") + '</span>' +
-           (reply ? '<span class="reply-mark" title="' + REPLY_TIP + '">' + REPLY_SVG + '</span>' : '');
+           (reply ? '<span class="reply-mark" data-f="dir:out" title="' + REPLY_TIP + ' - click to filter replies">' + REPLY_SVG + '</span>' : '');
   }
   function protoCellSet(s) {
     var l = setList(s); if (!l.length) return "";
