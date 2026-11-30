@@ -1459,7 +1459,7 @@ class TestThreatGrouping(unittest.TestCase):
     """
 
     NAMES = ("charTrim", "unescParen", "normTrail", "infoKey", "rowWeight", "floodKey", "padz", "murmur3", "threatUID", "hourOf",
-             "newSet", "accum", "aggregateRows")
+             "newSet", "accum", "httpCodeOf", "addHttp", "aggregateRows")
 
     def setUp(self):
         self.js = _read(ENGINE_JS)
@@ -1536,6 +1536,65 @@ class TestThreatGrouping(unittest.TestCase):
         import subprocess
         self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [1, ["200", "404"], 4])
 
+    def test_http_codes_count_every_event_not_only_the_stored_ones(self):
+        # A threat keeps 500 raw rows for the drawer; the codes come from all of them. A scan's one 200 after
+        # 600 404s is the code that matters, and the chip and http:200 missed it when they read the stored rows.
+        main = _read(MAIN_JS)
+        i = main.index("\n  var HTTP_CODE_RE = "); j = main.index("\n  function httpChip(", i)
+        trail = "10.0.0.5(/.env)"
+        rows = [self._row("203.0.113.9", trail + " (HTTP 404)", "web scan (suspicious)", kind="URL") for _ in range(600)]
+        last = [self._row("203.0.113.9", trail + " (HTTP 200)", "web scan (suspicious)", kind="URL")]
+        consts = "\n".join(l for l in self.js.split("\n")
+                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE)\b", l))
+        script = (consts + "\n" + _severity_js(main) + "\n".join(self._function(_) for _ in self.NAMES + ("mergeRows",)) + main[i:j] +
+                  "\nvar rows = %s, last = %s, full = aggregateRows(rows.concat(last)).threats, merged = mergeRows(aggregateRows(rows), last).threats;"
+                  "\nconsole.log(JSON.stringify([full.length, full[0].events.length, httpCodes(full[0]), merged.length, httpCodes(merged[0])]));" % (json.dumps(rows), json.dumps(last)))
+        import subprocess
+        self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [1, 500, ["200", "404"], 1, ["200", "404"]])
+
+    def test_a_trail_is_searched_as_logged_bare_and_readable(self):
+        # trail: globs and substrings see an annotated trail without its annotations, each annotation, and the
+        # readable form the drawer shows; free-text search sees the readable form too.
+        main = _read(MAIN_JS)
+        def fn(name):
+            i = main.index("\n  function %s(" % name)
+            return main[i:main.index("\n  }\n", i) + 5] if not main[i:main.index("\n", i + 1)].rstrip().endswith("}") else main[i:main.index("\n", i + 1)]
+        script = (re.search(r"\n  var TRAIL_NOTES_RE = .*\n", main).group(0) + "var _globCache = {}, _globN = 0;\n" +
+                  "".join(fn(_) for _ in ("_lc", "readableTrail", "_glob", "_fieldVals", "_matchText", "threatHay")) +
+                  "\nfunction setList(s) { return Array.from(s.vals); } function sevName() { return 'low'; } function S(v) { return {vals: new Set(v)}; }" +
+                  "\nfunction t(trail) { return {trail: trail, uidc: 'u', srcS: S(['10.0.0.5']), dstS: S([]), sportS: S([]), dportS: S([]), protoS: S([]), sensorS: S([]), type: 'URL', info: 'x', ref: 'y', sev: 1}; }"
+                  "\nfunction m(trail, part) { return _matchText('trail', part, _fieldVals('trail', t(trail))); }"
+                  "\nconsole.log(JSON.stringify(["
+                  "m('198.51.100.77:443 (planted-beacon.example.com)', '*:443'),"
+                  "m('198.51.100.77:443 (planted-beacon.example.com)', '*.example.com'),"
+                  "m('planted-http.example(/download) (HTTP 404)', 'planted-http.example/download'),"
+                  "m('(abc).evil.example', 'abc.evil.example'),"
+                  "m('198.51.100.77:443', '*.example.com'),"
+                  "threatHay(t('(abc).evil.example')).indexOf('abc.evil.example') > -1]));")
+        import subprocess
+        self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [True, True, True, True, False, True])
+
+    def test_an_emptied_day_says_what_emptied_it(self):
+        # The switches and the hidden/whitelisted lists are filters too: a day they empty is not "No threats
+        # recorded"; and a failed /seen says so instead of passing for "everything is novel".
+        main = _read(MAIN_JS)
+        def fn(name):
+            i = main.index("\n  function %s(" % name)
+            return main[i:main.index("\n  }\n", i) + 5]
+        stub = ("var DEMO = false, out = {innerHTML: '', querySelector: function () { return null; }, style: {}};"
+                "var document = {getElementById: function () { return out; }, createDocumentFragment: function () { return {}; }};"
+                "var state = {filters: [], input: '', sev: null, denoise: true, _noiseN: 3, newOnly: false, _oldN: 0, _hidN: 0, _wlN: 0, hidden: {}};"
+                "function wlCount() { return 0; } function currentDate() { return '2026-11-30'; }")
+        script = (stub + fn("renderRows") + fn("renderHiddenInfo") + fn("loadSeen") +
+                  "\nrenderRows([]); var emptied = out.innerHTML; state._noiseN = 0; renderRows([]); var empty = out.innerHTML;"
+                  "\nvar refreshed = 0; function refresh() { refreshed++; }"
+                  "\nfunction fetch() { return Promise.resolve({ok: false, status: 500}); }"
+                  "\nstate.newOnly = true; loadSeen(); setTimeout(function () { renderHiddenInfo(out);"
+                  "\n  console.log(JSON.stringify([emptied.indexOf('3 noise (denoise)') > -1, empty.indexOf('No threats recorded') > -1,"
+                  "\n    state._seen, state._seenErr, refreshed, out.innerHTML.indexOf('history unavailable') > -1])); }, 10);")
+        import subprocess
+        self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [True, True, None, True, 1, True])
+
     def test_who_is_the_server(self):
         # main.js:portInfo decides which address gets the service port and whether a row is a reply (the
         # cyan curl). Every case below was shown wrong at some point, on real tripice traffic.
@@ -1555,6 +1614,7 @@ class TestThreatGrouping(unittest.TestCase):
             ("2.18.79.136", "443", "192.168.0.49", "41164", "2.18.79.136", "out", "443"),             # listed QUIC server answering
             ("192.168.0.200", "22", "203.0.113.9", "50000", "203.0.113.9", "out", "22"),              # our server answering a listed host
             ("192.168.0.200", "60344", "217.197.84.140", "443", "217.197.84.140:443", "in", "443"),   # beacon (IP:port trail)
+            ("203.0.113.5", "9999", "10.0.0.8", "20000", "203.0.113.5:9999 (c2.example)", "out", "9999"),   # the server's reply, trail annotated
         ]
         table = main[main.index("\n  var PORT_RULES = ["):main.index("\n  function displayPortSet(")]
         script = (self._function("newSet") + self._function("accum") + self._function("setList") +

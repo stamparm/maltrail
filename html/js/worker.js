@@ -106,13 +106,13 @@ importScripts("thirdparty.min.js" + self.location.search, "engine.js" + self.loc
     var t0 = now(), order = agg.threats, recs = [], ups = [], i, j, t, info;
     for (i = sentN; i < order.length; i++) {
       t = order[i]; var sv = sets(t);
-      sent.set(t, { idx: i, ev: t.events.length, sz: sizes(t), first: t.first, last: t.last });
+      sent.set(t, { idx: i, ev: t.events.length, sz: sizes(t), first: t.first, last: t.last, http: t.http });
       recs.push([t.key, t.kind, t.sensor, t.src, t.sport, t.dst, t.dport, t.proto, t.type, t.trail, t.info, t.ref,
-                 t.count, t.first, t.last, t.sev, t.uidc, sv[0], sv[1], cap(t), t.events]);
+                 t.count, t.first, t.last, t.sev, t.uidc, sv[0], sv[1], cap(t), t.events, t.http]);
     }
     touched.forEach(function (x) { var w = sent.get(x); if (w && w.idx < sentN) ups.push(x); });
     var n = recs.length, m = ups.length, hours = new Uint32Array(24 * (n + m)), uidx = new Int32Array(m), ucount = new Int32Array(m);
-    var ufirst = new Array(m), ulast = new Array(m), uev = [], usets = [];
+    var ufirst = new Array(m), ulast = new Array(m), uev = [], usets = [], uhttp = [];
     for (i = 0; i < n; i++) { t = order[sentN + i]; for (j = 0; j < 24; j++) hours[i * 24 + j] = t.hours[j]; }
     for (i = 0; i < m; i++) {
       t = ups[i]; info = sent.get(t);
@@ -121,6 +121,7 @@ importScripts("thirdparty.min.js" + self.location.search, "engine.js" + self.loc
       ulast[i] = t.last !== info.last ? t.last : null; info.last = t.last;
       for (j = 0; j < 24; j++) hours[(n + i) * 24 + j] = t.hours[j];
       if (t.events.length > info.ev) { uev.push([i, t.events.slice(info.ev)]); info.ev = t.events.length; }
+      if (t.http !== info.http) { uhttp.push([i, t.http]); info.http = t.http; }
       var all = [t.srcS, t.sportS, t.dstS, t.dportS, t.protoS, t.sensorS], added = null, addn = null, q, z, l;
       for (q = 0; q < 6; q++) {
         if (all[q].vals.size === info.sz[q]) continue;
@@ -133,7 +134,7 @@ importScripts("thirdparty.min.js" + self.location.search, "engine.js" + self.loc
     }
     sentN = order.length; touched = new Set();
     lastDeltaT = now(); lastDeltaEvents = agg.events; buildMs = lastDeltaT - t0;
-    self.postMessage({ op: "delta", seq: seq, recs: recs, uidx: uidx, ucount: ucount, ufirst: ufirst, ulast: ulast, hours: hours, uev: uev, usets: usets,
+    self.postMessage({ op: "delta", seq: seq, recs: recs, uidx: uidx, ucount: ucount, ufirst: ufirst, ulast: ulast, hours: hours, uev: uev, usets: usets, uhttp: uhttp,
                        events: agg.events, sources: agg.sources, trailsN: agg.trailsN, dropped: agg._dropped || 0,
                        hoursAll: agg.hours, sevHours: agg.sevHours, sevCount: agg.sevCount, typeCounts: agg.typeCounts, typeHours: agg.typeHours,
                        srcTop: topK(agg.srcCounts), trailTop: topK(agg.trailCounts) },

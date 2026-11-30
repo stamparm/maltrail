@@ -67,6 +67,14 @@
     }
   }
   function setList(s) { return Array.from(s.vals); }
+  // The server's answer the sensor appended to a flagged request's trail - '... (HTTP 404)' -> "404" - collected
+  // per threat over EVERY event (t.http, "404,200"): the stored rows stop at 500 a threat, and a scan's one 200
+  // after hundreds of 404s is the code that matters.
+  function httpCodeOf(trail) {
+    var n = trail.length, c;
+    return n > 11 && trail.charCodeAt(n - 1) === 41 && trail.substr(n - 11, 7) === " (HTTP " && /^\d{3}$/.test(c = trail.substr(n - 4, 3)) ? c : "";
+  }
+  function addHttp(t, trail) { var c = httpCodeOf(trail); if (c && t.http.indexOf(c) < 0) t.http += (t.http ? "," : "") + c; }
   function charTrim(s, ch) { while (s.substr(0, 1) === ch) s = s.substr(1); while (s.substr(s.length - 1) === ch) s = s.substr(0, s.length - 1); return s; }
   // normTrail runs per EVENT (×2 passes) but a trail is one of relatively few distinct values -> memoize (huge at 100MB scale)
   var _ntCache = Object.create(null), _ntCacheN = 0;
@@ -264,13 +272,14 @@
               // literal with the same shape. Adding them afterwards transitions the hidden class of each
               // of ~70k objects, and V8 then reads every property on them through a slower path - which
               // showed up as the filter pass getting measurably worse when the risk memo was introduced.
-              uidc: "", _hay: null, _riskT: undefined, _riskN: -1, _risk: 0,
+              uidc: "", _hay: null, _riskT: undefined, _riskN: -1, _risk: 0, http: "",
               srcS: newSet(), sportS: newSet(), dstS: newSet(), dportS: newSet(), protoS: newSet(), sensorS: newSet(), events: [] };
         threats.set(ttext, t); order.push(t);
       }
       t.count += w; t.hours[hr] += w;
       // a threat compacts many events: collect the distinct values seen per column
       accum(t.srcS, src); accum(t.sportS, sport); accum(t.dstS, dst); accum(t.dportS, dport); accum(t.protoS, proto); accum(t.sensorS, sensor);
+      addHttp(t, trail);
       if (evStored < MAX_STORED_EVENTS && t.events.length < 500) { t.events.push(row); evStored++; }   // bounded total raw rows (drawer)
       if (time < t.first) t.first = time;
       if (time > t.last) t.last = time;
@@ -331,13 +340,14 @@
               // literal with the same shape. Adding them afterwards transitions the hidden class of each
               // of ~70k objects, and V8 then reads every property on them through a slower path - which
               // showed up as the filter pass getting measurably worse when the risk memo was introduced.
-              uidc: "", _hay: null, _riskT: undefined, _riskN: -1, _risk: 0,
+              uidc: "", _hay: null, _riskT: undefined, _riskN: -1, _risk: 0, http: "",
               srcS: newSet(), sportS: newSet(), dstS: newSet(), dportS: newSet(), protoS: newSet(), sensorS: newSet(), events: [] };
         t.uidc = threatUID(ttext, kind);
         threats.set(ttext, t); order.push(t); agg.sevCount[t.sev]++;
       }
       t.count += w; t.hours[hr] += w; agg.sevHours[t.sev][hr] += w;
       accum(t.srcS, src); accum(t.sportS, sport); accum(t.dstS, dst); accum(t.dportS, dport); accum(t.protoS, proto); accum(t.sensorS, sensor);
+      addHttp(t, trail);
       if ((agg._evN || 0) < MAX_STORED_EVENTS && t.events.length < 500) { t.events.push(row); agg._evN = (agg._evN || 0) + 1; }
       if (time < t.first) t.first = time;
       if (time > t.last) t.last = time;

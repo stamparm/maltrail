@@ -251,7 +251,7 @@
   function threatHay(th) {
     return (th.uidc + " " + setList(th.srcS).join(" ") + " " + setList(th.dstS).join(" ") + " " +
             setList(th.sportS).join(" ") + " " + setList(th.dportS).join(" ") + " " + setList(th.protoS).join(" ") + " " + setList(th.sensorS).join(" ") + " " +
-            th.type + " " + th.trail + " " + th.info + " " + th.ref + " " + sevName(th.sev)).toLowerCase();
+            th.type + " " + th.trail + " " + (("" + th.trail).indexOf("(") > -1 ? readableTrail(th.trail) + " " : "") + th.info + " " + th.ref + " " + sevName(th.sev)).toLowerCase();
   }
 
   function fmtK(n) { return n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : "" + n; }
@@ -1463,7 +1463,7 @@
     } catch (e) { /* ignore malformed/absent legacy storage */ }
   }
 
-  var state = { all: [], agg: null, chart: null, _openChart: "", filters: [], input: "", sev: null, sortKey: "sev", sortDir: -1, limit: 25, page: 0, hidden: loadHidden(), showHidden: false, denoise: lsGet("mt_denoise", true) !== false, _noiseN: 0, newOnly: lsGet("mt_newonly", false) === true, _seen: null, _seenFor: "", _oldN: 0, tags: loadTags(), streaming: false, _loadSeq: 0, selIdx: -1, _pageRows: [] };
+  var state = { all: [], agg: null, chart: null, _openChart: "", filters: [], input: "", sev: null, sortKey: "sev", sortDir: -1, limit: 25, page: 0, hidden: loadHidden(), showHidden: false, denoise: lsGet("mt_denoise", true) !== false, _noiseN: 0, newOnly: lsGet("mt_newonly", false) === true, _seen: null, _seenFor: "", _seenErr: false, _oldN: 0, _hidN: 0, _wlN: 0, tags: loadTags(), streaming: false, _loadSeq: 0, selIdx: -1, _pageRows: [] };
   state.wl = loadWL(); state.triage = loadTriage(); state.notes = loadNotes(); state.aliases = loadAliases();
   state.live = false; state.knownUids = {}; state.newUids = {}; state.newCount = 0; state._seenInit = false; state._liveTimer = null; state._ac = null;
   state._liveBytes = null; state._liveDate = null;   // incremental-live baseline: byte offset + date (aggregate itself carries _byKey for merging)
@@ -1507,7 +1507,11 @@
       case "port": return setList(displayPortSet(t));
       case "proto": return setList(t.protoS).map(_lc);
       case "type": return [_lc(t.type)];
-      case "trail": return [_lc(t.trail)];
+      case "trail":   // as logged, without its annotations, each annotation, and as the drawer reads it
+        var tr = _lc(t.trail), b = tr.replace(TRAIL_NOTES_RE, ""), v = [tr], r = _lc(readableTrail(t.trail));
+        if (b !== tr) { v.push(b); tr.slice(b.length).replace(/\(([^()]*)\)/g, function (_, x) { v.push(x); }); }
+        if (r !== tr) v.push(r);
+        return v;
       case "info": return [_lc(t.info)];
       case "family": return [familyOf(t.info)];
       case "tag": return tagsOf(t.uidc).map(_lc);
@@ -1641,17 +1645,17 @@
     var base = state._vbList;
     if (state._vbSig !== bsig || !base) {
       var chips = state.filters, q = compileQuery(state.input);
-      var hidden = state.hidden, showH = state.showHidden, dn = state.denoise, noiseN = 0, seen = state._seen, nOnly = state.newOnly, oldN = 0;
+      var hidden = state.hidden, showH = state.showHidden, dn = state.denoise, noiseN = 0, seen = state._seen, nOnly = state.newOnly, oldN = 0, hidN = 0, wlN = 0;
       base = state.all.filter(function (t) {
-        if (!showH && hidden[t.uidc]) return false;
-        if (isWL(t)) return false;
+        if (!showH && hidden[t.uidc]) { hidN++; return false; }
+        if (isWL(t)) { wlN++; return false; }
         for (var ci = 0; ci < chips.length; ci++) if (!matchToken(t, chips[ci])) return false;
         if (!q(t)) return false;
         if (isNoise(t)) { noiseN++; if (dn) return false; }   // counted either way: the pill says how many it hides, or would
         if (seen && seen.has(normTrail(t.trail) + "\u0001" + infoKey(t.info))) { oldN++; if (nOnly) return false; }   // logged on an earlier day (/seen)
         return true;
       });
-      state._noiseN = noiseN; state._oldN = oldN;
+      state._noiseN = noiseN; state._oldN = oldN; state._hidN = hidN; state._wlN = wlN;
       var vs = { 1: 0, 2: 0, 3: 0 };
       for (var si = 0; si < base.length; si++) vs[base[si].sev]++;
       state._vbSev = vs;   // the severity pills count what the switches and filters leave
@@ -1700,11 +1704,12 @@
   // date and only once 'novel' is on. Until it arrives nothing is hidden: the pill shows '…'.
   function loadSeen() {
     var date = currentDate();
-    state._seenFor = date; state._seen = null;
+    state._seenFor = date; state._seen = null; state._seenErr = false;
     fetch("/seen?date=" + encodeURIComponent(date), { credentials: "same-origin" })
-      .then(function (r) { return r.ok ? r.json() : []; })
-      .catch(function () { return []; })
-      .then(function (list) { if (state._seenFor !== date) return; state._seen = new Set(Array.isArray(list) ? list : []); refresh(); });
+      .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
+      // a failed lookup hides nothing and says so (renderHiddenInfo) - an empty list would claim every threat is novel
+      .then(function (list) { if (state._seenFor !== date) return; state._seen = new Set(Array.isArray(list) ? list : []); refresh(); },
+            function () { if (state._seenFor !== date) return; state._seenErr = true; refresh(); });
   }
   // Two kinds of control share this row, and they must not look alike. The severity pills pick ONE
   // view and their number is what that view shows - counted over the rows the switches leave, so
@@ -1723,7 +1728,7 @@
     h += '<button class="sevpill tgl' + (state.denoise ? " on" : "") + (state._busy === "dn" ? " busy" : "") + '" data-dn="1" role="switch" aria-checked="' + state.denoise + '" title="' +
       'Hide low threats whose only verdict is a bad-IP list hit on the address that came at you (known attacker, mass scanner) - ' +
       'the internet\'s background noise">' + '<i class="tgdot"></i>denoise</button>';
-    h += '<button class="sevpill tgl' + (state.newOnly ? " on" : "") + (state._busy === "nw" || (state.newOnly && !state._seen) ? " busy" : "") + '" data-nw="1" role="switch" aria-checked="' + state.newOnly + '" title="' +
+    h += '<button class="sevpill tgl' + (state.newOnly ? " on" : "") + (state._busy === "nw" || (state.newOnly && !state._seen && !state._seenErr) ? " busy" : "") + '" data-nw="1" role="switch" aria-checked="' + state.newOnly + '" title="' +
       'Show only threats not logged on any of the 30 days before this one - same indicator, same verdict, from any host. ' +
       'Something that has been there for weeks counts as old, so this is a triage view, not a verdict">' + '<i class="tgdot"></i>novel</button>';
     el.innerHTML = h;
@@ -1751,7 +1756,7 @@
     return l.length && l.length < 3 ? l : null;
   }
   function setDenoise(on) { state.denoise = on; lsSet("mt_denoise", on); toggled("dn"); }
-  function setNovel(on) { state.newOnly = on; lsSet("mt_newonly", on); toggled("nw"); }
+  function setNovel(on) { state.newOnly = on; lsSet("mt_newonly", on); if (on && state._seenErr) state._seenFor = ""; toggled("nw"); }   // switching on again retries a failed lookup
   // A switch answers the click at once - the pill flips and its dot spins - and the filtering runs after
   // the browser has painted that, so a slow machine never shows a click that seemingly did nothing. Clicks
   // landing before then only flip the state, and the one refresh that follows uses the last of them.
@@ -1795,8 +1800,15 @@
       // the severity buttons are a filter too: without them here, "low" on a day with no low threats said the
       // DAY was empty. No check mark on an empty day - it read as "all clear", not "nothing recorded".
       var active = state.filters.length || state.input.trim() || state.sev != null;
+      // ...and so are the switches and the hidden/whitelisted lists: a day they empty is not an empty day
+      var why = [];
+      if (state.denoise && state._noiseN) why.push(state._noiseN + " noise (denoise)");
+      if (state.newOnly && state._oldN) why.push(state._oldN + " seen before (novel)");
+      if (state._hidN) why.push(state._hidN + " hidden");
+      if (state._wlN) why.push(state._wlN + " whitelisted");
       tb.innerHTML = '<tr><td colspan="13" class="emptystate">' +
         (active ? 'No threats match the current filter. <a href="#" data-clear="1">clear filters</a>'
+                : why.length ? 'All of this day\'s threats are hidden: ' + why.join(", ") + ' - see the count line above.'
                 : 'No threats recorded for this day.' + (DEMO ? '' : ' <a href="#" data-prev="1">previous day</a>')) + '</td></tr>';
       var cl = tb.querySelector("[data-clear]");
       if (cl) cl.onclick = function (e) { e.preventDefault(); state.filters = []; state.input = ""; state.sev = null; var f = document.getElementById("filter"); if (f) f.value = ""; state.page = 0; refresh(); };
@@ -2081,10 +2093,12 @@
     { name: "nothing to go on: a request", strong: false,
       fn: function () { return "in"; } }
   ];
+  var TRAIL_NOTES_RE = /(?: \([^()]*\))+$/;   // the annotations at a trail's end: " (cdn.example.com) (HTTP 404)"
   function portRule(src, sport, dst, dport, trail) {
     var sp = parseInt(sport, 10), dp = parseInt(dport, 10);
     if (!(sp > 0 && dp > 0)) return null;   // a portless side (ICMP etc.): no server port to name
-    var m = ("" + trail).match(/^\[?(.*?)\]?:(\d+)$/);
+    trail = ("" + trail).replace(TRAIL_NOTES_RE, "");   // "1.2.3.4:443 (c2.example)" names 1.2.3.4:443 all the same
+    var m = trail.match(/^\[?(.*?)\]?:(\d+)$/);
     var c = { sp: sp, dp: dp, tp: m ? (m[1] === dst ? "dst" : m[1] === src ? "src" : "") : "",
               listed: !m && (trail === src || trail === dst),
               sSvc: sp < 1024 || !!WELLKNOWN[sport], dSvc: dp < 1024 || !!WELLKNOWN[dport],
@@ -2156,12 +2170,7 @@
   // trail ends " (HTTP 404)" (sensor process.rs:http_response). Shown as a plain chip, deliberately not
   // coloured or rated: plenty of servers answer 200 to anything, so the code is a fact to read, not a verdict.
   var HTTP_CODE_RE = / \(HTTP (\d{3})\)$/;
-  function httpCodes(t) {
-    var seen = {}, l = [], add = function (trail) { var m = HTTP_CODE_RE.exec("" + trail); if (m && !seen[m[1]]) { seen[m[1]] = 1; l.push(m[1]); } };
-    add(t.trail);
-    for (var i = 0; i < (t.events || []).length; i++) add(t.events[i][8]);
-    return l.sort();
-  }
+  function httpCodes(t) { return t.http ? t.http.split(",").sort() : []; }   // engine.js:addHttp, over every event
   function httpChip(t) {
     var l = httpCodes(t); if (!l.length) return "";
     return '<span class="httpcode" data-f="http:' + esc(l[0]) + '" title="the server answered HTTP ' + esc(l.join(", ")) +
@@ -2412,7 +2421,7 @@
     if (!hi) return;
     var parts = [];
     if (state.denoise && state._noiseN) parts.push('<a href="#" data-act="dn" title="hidden by denoise - click to show them">' + state._noiseN + ' noise</a>');
-    if (state.newOnly) parts.push(!state._seen ? 'checking history\u2026' : state._oldN ? '<a href="#" data-act="nw" title="hidden by novel: logged on an earlier day - click to show them">' + state._oldN + ' seen before</a>' : '');
+    if (state.newOnly) parts.push(state._seenErr ? 'history unavailable, nothing hidden by novel \u00b7 <a href="#" data-act="nwretry">retry</a>' : !state._seen ? 'checking history\u2026' : state._oldN ? '<a href="#" data-act="nw" title="hidden by novel: logged on an earlier day - click to show them">' + state._oldN + ' seen before</a>' : '');
     parts = parts.filter(Boolean);
     if (!hc && !wc && !parts.length) { hi.style.display = "none"; hi.innerHTML = ""; return; }
     hi.style.display = "";
@@ -2423,6 +2432,7 @@
     var _cl = hi.querySelector('[data-act="clear"]'); if (_cl) _cl.onclick = function (e) { e.preventDefault(); unhideAll(); };
     var _dn = hi.querySelector('[data-act="dn"]'); if (_dn) _dn.onclick = function (e) { e.preventDefault(); setDenoise(false); };
     var _nw = hi.querySelector('[data-act="nw"]'); if (_nw) _nw.onclick = function (e) { e.preventDefault(); setNovel(false); };
+    var _nr = hi.querySelector('[data-act="nwretry"]'); if (_nr) _nr.onclick = function (e) { e.preventDefault(); state._seenFor = ""; refresh(); };
     var _wm = hi.querySelector('[data-act="wl"]'); if (_wm) _wm.onclick = function (e) { e.preventDefault(); showWLManage(); };
   }
   function addFilter(tok) {
@@ -3678,7 +3688,7 @@
       t = { key: r[0], kind: r[1], sensor: r[2], src: r[3], sport: r[4], dst: r[5], dport: r[6], proto: r[7],
             type: r[8], trail: r[9], info: r[10], ref: r[11], count: r[12], first: r[13], last: r[14],
             hours: new Array(24), sev: r[15],
-            uidc: r[16], _hay: null, _riskT: undefined, _riskN: -1, _risk: 0,
+            uidc: r[16], _hay: null, _riskT: undefined, _riskN: -1, _risk: 0, http: r[21] || "",
             srcS: null, sportS: null, dstS: null, dportS: null, protoS: null, sensorS: null, events: r[20] };
       for (j = 0, o = i * 24; j < 24; j++) t.hours[j] = H[o + j];
       setSets(t, r[17], r[18], r[19]);
@@ -3694,6 +3704,7 @@
     }
     for (i = 0; i < m.uev.length; i++) { r = m.uev[i]; t = order[idx[r[0]]]; ev = r[1]; if (t) for (j = 0; j < ev.length; j++) t.events.push(ev[j]); }
     for (i = 0; i < m.usets.length; i++) { r = m.usets[i]; t = order[idx[r[0]]]; if (t) growSets(t, r[1], r[2], r[3]); }
+    for (i = 0; i < (m.uhttp || []).length; i++) { r = m.uhttp[i]; t = order[idx[r[0]]]; if (t) t.http = r[1]; }
     a.events = m.events; a.sources = m.sources; a.trailsN = m.trailsN; a._dropped = m.dropped;
     a.hours = m.hoursAll; a.sevHours = m.sevHours; a.sevCount = m.sevCount; a.typeCounts = m.typeCounts; a.typeHours = m.typeHours;
     a.srcCounts = new Map(m.srcTop); a.trailCounts = new Map(m.trailTop);
