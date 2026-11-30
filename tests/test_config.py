@@ -151,6 +151,15 @@ class TestBadConfigsExitCleanly(unittest.TestCase):
         self.assertEqual(_exit_message(_write(d)),
                          "[!] invalid configuration value for 'REMOTE_SEVERITY_REGEX' ('[')")
 
+    def test_invalid_disabled_trails_info_regex(self):
+        # it reached re.search() inside update_trails(): every trail update died with re.error, on
+        # the server and on the sensor alike, so trails stopped refreshing behind a clean startup
+        d = dict(_BASE); d["DISABLED_TRAILS_INFO_REGEX"] = "["
+        self.assertEqual(_exit_message(_write(d)),
+                         "[!] invalid configuration value for 'DISABLED_TRAILS_INFO_REGEX' ('[')")
+        d["DISABLED_TRAILS_INFO_REGEX"] = "(?i)ransom|phish"
+        self.assertEqual(_outcome(_write(d)), "ok", "positive control: a valid pattern loads")
+
     def test_malformed_users(self):
         d = dict(_BASE)
         path = _write(d, extra="")

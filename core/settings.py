@@ -592,13 +592,16 @@ def read_config(config_file):
     if not is_decimal(config.UPDATE_PERIOD or ""):
         sys.exit("[!] invalid configuration value for 'UPDATE_PERIOD' ('%s')" % ("" if config.UPDATE_PERIOD is None else config.UPDATE_PERIOD))
 
-    if config.REMOTE_SEVERITY_REGEX:
-        # The sensor refuses this at startup (sensor/src/config.rs bails on the same option); the
-        # server used to load it and then raise re.error out of severity_of() for every event.
-        try:
-            re.compile(config.REMOTE_SEVERITY_REGEX)
-        except (TypeError, re.error):
-            sys.exit("[!] invalid configuration value for 'REMOTE_SEVERITY_REGEX' ('%s')" % config.REMOTE_SEVERITY_REGEX)
+    # Regexes used where a bad one cannot be reported per use: REMOTE_SEVERITY_REGEX raised re.error out of
+    # severity_of() for every event, DISABLED_TRAILS_INFO_REGEX out of every trail update (the server's and the
+    # sensor's - both run core/update.py), so trails silently stopped refreshing. (FAIL2BAN_REGEX and
+    # IGNORE_EVENTS_REGEX report a bad pattern where they are used and carry on.)
+    for _option in ("REMOTE_SEVERITY_REGEX", "DISABLED_TRAILS_INFO_REGEX"):
+        if config.get(_option):
+            try:
+                re.compile(config.get(_option))
+            except (TypeError, re.error):
+                sys.exit("[!] invalid configuration value for '%s' ('%s')" % (_option, config.get(_option)))
 
     if config.PROCESS_COUNT and IS_WIN:
         print("[x] multiprocessing is currently not supported on Windows OS")
