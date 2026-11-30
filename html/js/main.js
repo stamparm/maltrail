@@ -1784,7 +1784,7 @@
       // the severity buttons are a filter too: without them here, "low" on a day with no low threats said the
       // DAY was empty. No check mark on an empty day - it read as "all clear", not "nothing recorded".
       var active = state.filters.length || state.input.trim() || state.sev != null;
-      tb.innerHTML = '<tr><td colspan="14" class="emptystate">' +
+      tb.innerHTML = '<tr><td colspan="13" class="emptystate">' +
         (active ? 'No threats match the current filter. <a href="#" data-clear="1">clear filters</a>'
                 : 'No threats recorded for this day.' + (DEMO ? '' : ' <a href="#" data-prev="1">previous day</a>')) + '</td></tr>';
       var cl = tb.querySelector("[data-clear]");
@@ -1818,9 +1818,10 @@
         '<td data-l="events"><span class="count">' + t.count + '×</span></td>' +
         '<td class="sev" data-l="severity"><span class="sev-bar"></span><span class="sev-tag" data-f="sev:' + sevName(t.sev) + '" title="filter: ' + sevName(t.sev) + ' severity">' + sevName(t.sev) + '</span></td>' +
         '<td class="sparkcol" data-l="sparkline">' + rowSpark(t.hours) + '</td>' +
-        '<td data-l="source">' + ipCellSet(t.srcS) + '</td>' +
-        '<td data-l="destination">' + ipCellSet(t.dstS) + '</td>' +
-        '<td class="mono" data-l="port"' + portCellTip(t) + '>' + portCellSet(displayPortSet(t)) + portDirHint(t) + '</td>' +
+        (function () { var rp = portDir(t) === "out";   // see flowArrow: the service port sits on the server's address
+          // .ipport keeps an address and its port one unit: the phone layout spaces a cell's children apart
+          return '<td data-l="source"><span class="ipport">' + ipCellSet(t.srcS) + (rp ? svcPortHtml(t, true) : '') + '</span></td>' +
+                 '<td data-l="destination">' + flowArrow(rp) + '<span class="ipport">' + ipCellSet(t.dstS) + (rp ? '' : svcPortHtml(t, false)) + '</span></td>'; })() +
         '<td class="mono muted" data-l="proto">' + protoCellSet(t.protoS) + '</td>' +
         '<td data-l="type"><span class="type lt-w" data-f="type:' + esc(t.type) + '" title="filter: type ' + esc(t.type) + '" style="background:' + tc + ';color:#fff">' + esc(t.type) + '</span></td>' +
         '<td data-l="trail">' + originGlyph(t.ref) + '<span class="trail" data-tip="' + esc(ftrail) + '">' + trailCellHtml(ftrailPH, ftrail) + '</span></td>' +
@@ -2096,38 +2097,35 @@
   // the text's middle). An SVG is centered by construction, so vertical-align:middle aligns it on the port text in
   // every browser. ← = the traffic INTO this port was flagged; → = the traffic OUT of this port was flagged.
   function _arrowSVG(paths) { return '<svg class="dir-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>'; }
-  var PORT_DIR = {
-    // "80 ←" a request that went INTO 80 (the arrow points at the port); "53 ↩" a reply that came back
-    // FROM 53 - the e-mail reply curl, in another shape and colour so the rare reply stands out.
-    out: [_arrowSVG('<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>'), "a reply from this port was flagged (e.g. a sinkhole's DNS answer)"],
-    "in": [_arrowSVG('<line x1="20" y1="12" x2="5.5" y2="12"/><polyline points="11 6.5 5 12 11 17.5"/>'), "a request to this port was flagged (e.g. an attack, a lookup, a connection)"]
-  };
-  function portDirHint(t) { var d = portDir(t); return d ? '<span class="port-dir pd-' + d + '" data-f="dir:' + d + '" title="' + PORT_DIR[d][1] + ' — click to filter ' + d + '">' + PORT_DIR[d][0] + '</span>' : ""; }
-  // The port column shows the SERVICE side (see portInfo); the other side and the protocol are the
-  // rest of the 5-tuple and were reachable nowhere in the UI (#19569). The protocol is a column of
-  // its own below; the ports of both directions live in this cell's tooltip, where they cost no
-  // width - a threat's source ports are usually just a pile of ephemeral numbers.
-  function portCellTip(t) {
-    var sp = setList(t.sportS), dp = setList(t.dportS);
-    if (!sp.length && !dp.length) return "";
-    var lines = [];
-    if (sp.length) lines.push("source port" + (sp.length > 1 ? "s" : "") + ": " + sp.join(", "));
-    if (dp.length) lines.push("destination port" + (dp.length > 1 ? "s" : "") + ": " + dp.join(", "));
-    return ' data-tip="' + esc(lines.join("\n")) + '"';
+  // Who is the server: the service port (portInfo) sits on the address that owns it, so a row reads as
+  // "64.110.80.170 → 192.168.0.200:80" - client, then server:port - and a reply as
+  // "9.9.9.9:53 ↩ → 10.66.66.66". The arrow is the LOGGED packet's direction, so it is never a guess:
+  // only where the port lands and the reply mark come from the port heuristics, and the port that is
+  // not shown (the client's) is in the tooltip, so a wrong guess still leaves the evidence one hover
+  // away. Chosen over six alternatives prototyped and rated on tripice rows (2026-11-30); the old free
+  // PORT column was read backwards on the one row that mattered most.
+  var FLOW_SVG = _arrowSVG('<line x1="4" y1="12" x2="18.5" y2="12"/><polyline points="13 6.5 19 12 13 17.5"/>');
+  var REPLY_SVG = _arrowSVG('<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>');
+  var REPLY_TIP = "reply: this packet is the server answering";
+  function flowArrow(reply) {   // cyan on a reply row, so the whole row reads differently without a hover
+    return '<span class="flow-arrow' + (reply ? ' reply" data-f="dir:out" title="' + REPLY_TIP + ' - click to filter replies' : '" aria-hidden="true') + '">' + FLOW_SVG + '</span>';
+  }
+  function svcPortHtml(t, reply) {
+    var all = setList(displayPortSet(t)), l = all.filter(function (p) { return p && p !== "…"; });
+    if (!l.length) return "";
+    var client = setList(reply ? t.dportS : t.sportS), rk = l.map(riskyPort).filter(Boolean);
+    var tip = ["server port" + (l.length > 1 ? "s " : " ") + l.map(portLabel).join(", ")];
+    if (client.length) tip.push("client port" + (client.length > 1 ? "s " : " ") + client.join(", "));
+    if (reply) tip.push(REPLY_TIP);
+    if (rk.length) tip.push(rk.join("; "));
+    return '<span class="svcport' + (rk.length ? ' risky' : '') + '" data-f="port:' + esc(l[0]) + '" data-tip="' + esc(tip.join("\n")) + '">:' +
+           esc(l.slice(0, 2).join(",")) + (l.length > 2 || all.length > l.length ? "…" : "") + '</span>' +
+           (reply ? '<span class="reply-mark" title="' + REPLY_TIP + '">' + REPLY_SVG + '</span>' : '');
   }
   function protoCellSet(s) {
     var l = setList(s); if (!l.length) return "";
     if (l.length === 1) return '<span class="mono proto" data-f="proto:' + esc(l[0]) + '" title="filter: proto ' + esc(l[0]) + '">' + esc(l[0]) + '</span>';
     return ellSpan(l);
-  }
-  function portCellSet(s) {
-    var l = setList(s); if (!l.length) return "";
-    if (l.length === 1) {
-      var rk = riskyPort(l[0]);
-      return '<span class="mono port' + (rk ? ' risky" data-tip="' + esc(rk) : '') + '">' + esc(portLabel(l[0])) + '</span>';
-    }
-    var anyRisky = l.some(function (p) { return riskyPort(p); });
-    return '<span' + (anyRisky ? ' class="riskyset"' : '') + '>' + ellSpan(l, l.map(portLabel)) + '</span>';   // ell handles the tooltip
   }
   function isPubIP(ip) {
     if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return false;          // IPv4 only (dst domains live in the trail col)

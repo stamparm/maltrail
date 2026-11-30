@@ -279,7 +279,6 @@ th[data-key="count"],td[data-l="events"],
 th[data-key="sev"],td[data-l="severity"],
 th[data-key="src"],td[data-l="source"],
 th[data-key="dst"],td[data-l="destination"],
-th[data-key="dport"],td[data-l="port"],
 th[data-key="proto"],td[data-l="proto"],
 th[data-key="type"],td[data-l="type"],
 th[data-key="first"],td[data-l="first seen"]{width:1%;white-space:nowrap}
@@ -306,19 +305,15 @@ thead th.sort-desc::after{content:" ▼";color:var(--accent);font-size:8px;verti
 .donut-tip{position:absolute;z-index:5;pointer-events:none;display:none;line-height:1.35;padding:6px 9px;border-radius:7px;font-family:var(--mono);font-size:12px;white-space:nowrap;background:var(--surface);border:1px solid var(--line-solid);box-shadow:0 6px 22px -8px rgba(0,0,0,.55);transform:translate(0,-2px)}
 .donut-tip b{display:block;color:var(--text);font-weight:600}
 .donut-tip span{color:var(--muted)}
-/* request/reply hint on port cells (portDirHint): "←" a request into that port, "↩" a reply from it.
-   inline-flex + vertical-align:middle centers the SVG exactly on the port text in every browser. */
-.port-dir{margin-left:8px;display:inline-flex;align-items:center;vertical-align:middle;cursor:default;color:var(--muted)}
-.port-dir svg{display:block}
-/* The arrow used to follow the port label, so its x moved with the label's width ("80 (http)" vs
-   "53 (dns)") and the arrows staggered down the column. Pinned to the cell's edge they form one. */
-@media (min-width:681px){
-  td[data-l="port"]{position:relative;padding-right:32px}
-  td[data-l="port"] .port-dir{position:absolute;right:10px;top:50%;transform:translateY(-50%);margin:0}
-}
-.pd-in{color:var(--muted)}       /* request: the common case, calm */
-.pd-out{color:var(--accent)}     /* reply: rare, and the one to spot */
-.pd-lat{color:var(--faint)}
+/* who is the server (svcPortHtml): the service port on the address that owns it, a faint arrow leading
+   the destination, and on a reply row a cyan arrow plus the e-mail reply curl. */
+.svcport{color:var(--accent);font-family:var(--mono);cursor:pointer}
+.ipport{white-space:nowrap}
+.svcport.risky{text-decoration:underline dotted;text-underline-offset:3px}
+.flow-arrow{color:var(--faint);display:inline-flex;vertical-align:middle;margin-right:8px}
+.flow-arrow.reply{color:var(--accent);cursor:pointer}
+.flow-arrow svg,.reply-mark svg{display:block}
+.reply-mark{color:var(--accent);display:inline-flex;vertical-align:middle;margin-left:6px}
 
 /* --- login modal --- */
 /* no backdrop-filter: blurring a full-page layer forces an expensive re-render on every keystroke -> laggy typing */
