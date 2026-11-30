@@ -1548,10 +1548,14 @@ cfg.cml.ksmobile.com
 # Reference: https://docs.fortinet.com/vm/xen/fortigate/6.2/xen-cookbook/6.2.0/615472/configuring-port-1
 # Reference: https://www.virustotal.com/gui/ip-address/208.91.112.52/details (# DNS address of Fortinet)
 # Reference: https://www.virustotal.com/gui/ip-address/208.91.112.53/details (# DNS address of Fortinet)
+# Reference: https://www.virustotal.com/gui/ip-address/96.45.45.45/relations (# DNS address of Fortinet)
+# Reference: https://www.virustotal.com/gui/ip-address/96.45.46.46/relations (# DNS address of Fortinet)
 
 208.91.112.52
 208.91.112.53
 208.91.112.55
+96.45.45.45
+96.45.46.46
 
 # AppleID resource
 
