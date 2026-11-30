@@ -2429,6 +2429,14 @@ class TestFail2banReadsTheFieldsCorrectly(unittest.TestCase):
         finally:
             import shutil; shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_a_cdn_edge_is_never_published(self):
+        # behind Cloudflare the TCP peer is an edge every visitor shares; the sensor appends the client a
+        # forwarded-for header names, which is believed only from an edge - anyone else can write one
+        def line(src):
+            return self._text_line("box").replace(self.ATTACKER, src)
+        got = self._serve(line("172.71.141.125,45.66.77.88") + line("104.23.251.201") + line("198.51.100.9,45.66.77.99"))
+        self.assertEqual(sorted(got.split("\n")), ["198.51.100.9", "45.66.77.88"])
+
     def test_it_reads_a_json_line(self):
         import json as _json
         day = time.strftime("%Y-%m-%d")

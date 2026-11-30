@@ -1242,6 +1242,39 @@ fn http_source_field(st: &WorkerState, ep: Endpoints, packet_bytes: &[u8]) -> St
     field
 }
 
+/// `emit_ep` for an event of an HTTP request: its source names the forwarded client too ("edge,client"), as the
+/// heuristics' events always did. A static URL hit carried the CDN edge alone, and the server then handed the
+/// edge - shared by every visitor - to fail2ban (httpd.py:_ban_target).
+#[allow(clippy::too_many_arguments)]
+fn emit_http(
+    st: &mut WorkerState,
+    sec: u64,
+    usec: u32,
+    ep: Endpoints,
+    packet_bytes: &[u8],
+    trail_type: &'static str,
+    trail: Field,
+    info: &str,
+    reference: &str,
+) {
+    let src = http_source_field(st, ep, packet_bytes);
+    let dst = ep.dst.render();
+    emit(
+        st,
+        sec,
+        usec,
+        &src,
+        Field::port(ep.src_port),
+        Field::Text(dst.as_str().to_string()),
+        Field::port(ep.dst_port),
+        PROTO::TCP,
+        trail_type,
+        trail,
+        info,
+        reference,
+    );
+}
+
 fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: Endpoints, sec: u64, usec: u32) {
     let Some(line) = http::request_line(tcp_data, &st.statics.f_crlf, &st.statics.f_sp_http) else { return };
     let method = line.method;
@@ -1274,7 +1307,7 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
             if let (false, true, Some((info, reference))) = (host.is_empty(), first_is_alpha, dst_trail) {
                 let host_only = host.split(':').next().unwrap_or("");
                 let trail = format!("{dst_rendered} ({host_only})");
-                emit_ep(st, sec, usec, ep, PROTO::TCP, TRAIL::IP, Field::Text(trail), &info, &reference);
+                emit_http(st, sec, usec, ep, packet_bytes, TRAIL::IP, Field::Text(trail), &info, &reference);
             } else if st.statics.dotted_host.is_match(&host)
                 && st.statics.suspicious_direct_ip_url.is_match(&format!("{host}{path}"))
             {
@@ -1288,12 +1321,12 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
                 let from_us = ep.src.is_local() || src_addr.as_str().starts_with(&prefix);
                 if from_us && !dst_rendered.starts_with(&prefix) {
                     let trail = format!("({host}){path}");
-                    emit_ep(
+                    emit_http(
                         st,
                         sec,
                         usec,
                         ep,
-                        PROTO::TCP,
+                        packet_bytes,
                         TRAIL::HTTP,
                         Field::Text(trail),
                         "potential iot-malware download (suspicious)",
@@ -1309,12 +1342,12 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
         None => {
             if st.cfg.use_heuristics && st.cfg.check_missing_host {
                 let trail = format!("{host}{path}");
-                emit_ep(
+                emit_http(
                     st,
                     sec,
                     usec,
                     ep,
-                    PROTO::TCP,
+                    packet_bytes,
                     TRAIL::HTTP,
                     Field::Text(trail),
                     "missing host header (suspicious)",
@@ -1360,12 +1393,12 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
                 format!("{}{}", caps.get(1).map(|m| m.as_str()).unwrap_or(""), cleaned)
             })
             .to_string();
-        emit_ep(
+        emit_http(
             st,
             sec,
             usec,
             ep,
-            PROTO::TCP,
+            packet_bytes,
             TRAIL::HTTP,
             Field::Text(trail),
             "potential proxy probe (suspicious)",
@@ -1434,12 +1467,12 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
                     }
                 };
                 if let Some(trail) = result {
-                    emit_ep(
+                    emit_http(
                         st,
                         sec,
                         usec,
                         ep,
-                        PROTO::TCP,
+                        packet_bytes,
                         TRAIL::UA,
                         Field::Text(trail),
                         "user agent (suspicious)",
@@ -1484,7 +1517,7 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
             if !path.contains('?') && candidate.contains('?') && post_data.is_some() {
                 let body = post_data.unwrap_or("").trim().to_string();
                 let trail = format!("{host}({path} \\({method} {body}\\))");
-                emit_ep(st, sec, usec, ep, PROTO::TCP, TRAIL::HTTP, Field::Text(trail), &info, &reference);
+                emit_http(st, sec, usec, ep, packet_bytes, TRAIL::HTTP, Field::Text(trail), &info, &reference);
             } else {
                 // parts = url.split(check); every non-empty part is bracketed
                 let url = match &prebuilt_url {
@@ -1492,7 +1525,7 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
                     None => Cow::Owned(format!("{host}{path}")),
                 };
                 let trail = bracket_around(&url, &candidate);
-                emit_ep(st, sec, usec, ep, PROTO::TCP, TRAIL::URL, Field::Text(trail), &info, &reference);
+                emit_http(st, sec, usec, ep, packet_bytes, TRAIL::URL, Field::Text(trail), &info, &reference);
             }
             return;
         }
@@ -1505,7 +1538,7 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
     if st.trails.db().get(&candidate).is_some() {
         let hit = st.trails.db().get(&candidate).expect("just probed");
         let (info, reference) = (hit.info.to_string(), hit.reference.to_string());
-        emit_ep(st, sec, usec, ep, PROTO::TCP, TRAIL::URL, Field::Text(candidate.clone()), &info, &reference);
+        emit_http(st, sec, usec, ep, packet_bytes, TRAIL::URL, Field::Text(candidate.clone()), &info, &reference);
         return;
     }
 

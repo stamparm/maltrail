@@ -43,6 +43,7 @@ from core.common import ipcat_lookup
 from core.common import spamhaus_drop
 from core.common import worst_asns
 from core.common import bogon_ip
+from core.common import cdn_ip
 from core.common import is_local
 from core.common import ripe_lookup
 from core.compat import is_decimal
@@ -1178,11 +1179,32 @@ def _matching_sources(cache_key, path, match, needles=None):
         return dict(state["sources"])
 
 
-def _not_cleared(sources, cleared):
-    """The sources of `_matching_sources()` with a matching event no older than their clear mark."""
+def _ban_target(src):
+    """The address a firewall should block for an event's source field, or None.
 
+    Behind a CDN the TCP peer is the CDN's edge, which every visitor shares: /fail2ban published
+    three Cloudflare edges on one live box, and banning one bans the site's own visitors. The
+    sensor appends the client a forwarded-for header names ('edge,client'); the header is believed
+    only from a CDN edge, because anyone else can write one.
+    """
+
+    peer, _, forwarded = src.partition(",")
+    if cdn_ip(peer):
+        return forwarded.strip() or None
+    return peer
+
+
+def _not_cleared(sources, cleared):
+    """The sources of `_matching_sources()`, as the addresses to block (`_ban_target`), with a matching
+    event no older than their clear mark."""
+
+    targets = {}
+    for src, stamp in sources.items():
+        ip = _ban_target(src)
+        if ip and stamp >= targets.get(ip, ""):
+            targets[ip] = stamp
     retval = []
-    for ip, stamp in sources.items():
+    for ip, stamp in targets.items():
         when = cleared.get(ip)
         if when is not None:
             try:

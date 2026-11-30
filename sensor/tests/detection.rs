@@ -767,6 +767,18 @@ fn http_forwarded_for_is_appended_to_the_source() {
 }
 
 #[test]
+fn a_static_url_hit_names_the_forwarded_client_too() {
+    // Behind a CDN the packet's source is the edge, shared by every visitor; a listed URL's event named the
+    // edge alone while the heuristics' named the client, and the server handed the edge to fail2ban.
+    let request = "GET /wso.php HTTP/1.1\r\nHost: shop.example\r\nCF-Connecting-IP: 198.51.100.9\r\n\r\n";
+    let mut h = trails(&[("shop.example/wso.php", MALWARE.0, MALWARE.1)]);
+    h.feed_ip(&http_packet(request.as_bytes(), "203.0.113.17", 50000), 1);
+    let events = h.events();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].src_ip, "10.0.0.5,198.51.100.9");
+}
+
+#[test]
 fn http_suspicious_user_agent() {
     let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
     h.feed_ip(&http_packet(&http_get("/", Some("ua.example"), "masscan/1.0"), "203.0.113.19", 50000), 1);
