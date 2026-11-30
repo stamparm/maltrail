@@ -742,6 +742,7 @@ fn run() -> i32 {
     // up to 50 ms divided by the packet count.
     let finished: Arc<std::sync::Mutex<Option<Instant>>> = Arc::default();
     let http_hold: Arc<maltrail_sensor::state::HttpHold> = Arc::default();
+    let names: Arc<maltrail_sensor::state::Names> = Arc::default();
     let mut threads = Vec::with_capacity(worker_handles.len());
     for (id, group) in worker_handles.drain(..).enumerate() {
         let finished = finished.clone();
@@ -754,6 +755,7 @@ fn run() -> i32 {
             slot: registry.slots[id].clone(),
             shutdown: shutdown.clone(),
             http_hold: http_hold.clone(),
+            names: names.clone(),
         };
         threads.push(
             std::thread::Builder::new()

@@ -1107,7 +1107,7 @@ fn syn(st: &mut WorkerState, ep: Endpoints, sec: u64, usec: u32) {
         // in the info: severity is read from the info by regex, and 'antimalware.example.com' there
         // turned this LOW event HIGH.
         let mut trail = ep.dst.addr_port(ep.dst_port).as_str().to_string();
-        if let Some(name) = st.names.get(&(ep.src, ep.dst)) {
+        if let Some(name) = st.names.get(ep.src, ep.dst) {
             trail = format!("{trail} ({name})");
         }
         emit_ep(

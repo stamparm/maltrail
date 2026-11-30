@@ -89,8 +89,39 @@ pub const HTTP_HOLD_SECS: u64 = 2;
 /// dropped, never delayed further.
 pub const HTTP_HELD_MAX: usize = 4096;
 
-/// Entries in `WorkerState::names`: ~100 bytes each, so ~400 KB a worker.
+/// Entries in `Names`: ~100 bytes each, so ~400 KB.
 pub const NAMES_CAP: usize = 4096;
+
+/// `(client, address) -> name` the client resolved (DNS answer) or asked the server for (SNI), named in
+/// the beaconing event (#19667). SHARED by all capture workers: with `source` fanout a DNS answer lands on
+/// the resolver's worker and the beacon on the client's, so a per-worker map named a beacon about 1 time
+/// in N. Locked once per remembered answer and once per beaconing event, never per plain packet.
+pub struct Names(std::sync::Mutex<LruMap<(Ip, Ip), Box<str>>>);
+
+impl Default for Names {
+    fn default() -> Self {
+        Names(std::sync::Mutex::new(LruMap::new(NAMES_CAP)))
+    }
+}
+
+impl Names {
+    fn map(&self) -> std::sync::MutexGuard<'_, LruMap<(Ip, Ip), Box<str>>> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Allocates only when the name for that pair changes.
+    pub fn remember(&self, client: Ip, addr: Ip, name: &str) {
+        let mut map = self.map();
+        let key = (client, addr);
+        if map.get(&key).map_or(true, |n| **n != *name) {
+            map.insert(key, name.into());
+        }
+    }
+
+    pub fn get(&self, client: Ip, addr: Ip) -> Option<Box<str>> {
+        self.map().get(&(client, addr)).cloned()
+    }
+}
 
 /// `_last_syn` / `_last_udp` — the whole 5-tuple plus the second, compared by value for
 /// burst suppression.
@@ -158,9 +189,8 @@ pub struct WorkerState {
     pub beacon: crate::heuristics::beacon::BeaconTracker,
     /// ClientHellos split across TCP segments or QUIC Initials (protocols/hello.rs).
     pub hello: crate::protocols::hello::Assembler,
-    /// `(client, address) -> name` the client resolved (DNS answer) or asked the server for (SNI),
-    /// named in the beaconing event (#19667). See `remember_name`.
-    pub names: LruMap<(Ip, Ip), Box<str>>,
+    /// Names of addresses for beaconing events - shared by every worker. See `Names`.
+    pub names: Arc<Names>,
     /// Flagged HTTP requests' events waiting for the server's status line - shared by every worker. See
     /// `HttpHold`.
     pub http_shared: Arc<HttpHold>,
@@ -220,7 +250,7 @@ impl WorkerState {
             nxdomain: NxCounters::default(),
             beacon: Default::default(),
             hello: Default::default(),
-            names: LruMap::new(NAMES_CAP),
+            names: Arc::default(),
             http_shared: Arc::default(),
             http_hold: None,
             meta,
@@ -271,10 +301,7 @@ impl WorkerState {
 
     /// `client` reached `addr` by `name`. Kept only for what a beaconing event can name: a
     /// non-local address, a name that cannot break the event's info text, and only while the
-    /// heuristic runs. Allocates only when the name for that pair changes.
-    ///
-    /// Per worker, like everything here. An SNI always lands on the client's worker; a DNS answer
-    /// does only at one worker (the default), since `source` fanout places it by the resolver.
+    /// heuristic runs.
     pub fn remember_name(&mut self, client: Ip, addr: Ip, name: &str) {
         if addr.is_local()
             || addr.is_localhost()
@@ -284,9 +311,6 @@ impl WorkerState {
         {
             return;
         }
-        let key = (client, addr);
-        if self.names.get(&key).map_or(true, |n| **n != *name) {
-            self.names.insert(key, name.into());
-        }
+        self.names.remember(client, addr, name);
     }
 }

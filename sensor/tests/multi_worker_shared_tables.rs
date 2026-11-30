@@ -1,7 +1,9 @@
-//! A flagged HTTP request gets its server's status code (process.rs:http_response) whatever the number of
-//! capture workers. With the default `source` fanout a request lands on the client's worker and its response
-//! on the server's, so the waiting requests are one table for all workers (state.rs:HttpHold). Per worker,
-//! the status reached about 1 request in N: 4 workers 24%, 8 workers 12.5%.
+//! What a request and its answer correlate must not depend on the number of capture workers. With the
+//! default `source` fanout a request lands on the client's worker and its answer on the server's, so:
+//! - a flagged HTTP request's status code (process.rs:http_response) waits in one table for all workers
+//!   (state.rs:HttpHold). Per worker it reached about 1 request in N: 4 workers 24%, 8 workers 12.5%;
+//! - the name a client resolved, for its beaconing event (#19667), is one map for all workers
+//!   (state.rs:Names). Per worker, a DNS answer named a beacon only when resolver and client hashed alike.
 use maltrail_sensor::testkit::*;
 
 /// The kernel's source-affine split, as tests/multi_worker_parity.rs models it.
@@ -20,7 +22,7 @@ fn run(workers: usize, shared: bool) -> (usize, usize, usize) {
     if shared {
         let (first, rest) = hs.split_at_mut(1);
         for h in rest {
-            h.share_http_hold(&first[0]);
+            h.share_tables(&first[0]);
         }
     }
     let mut split = 0;
@@ -53,4 +55,37 @@ fn every_worker_count_gets_the_status() {
     // the control: one table per worker loses the status of every split pair
     let (lines, annotated, split) = run(4, false);
     assert!(split > 0 && annotated < lines, "per-worker tables at 4 workers: {annotated}/{lines}, {split} split");
+}
+
+/// An A answer from 192.0.2.53 telling 10.0.0.5 that `name` is 93.184.216.34.
+fn a_answer(name: &str) -> Vec<u8> {
+    let mut dns = vec![0, 1, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0];
+    for label in name.split('.') {
+        dns.push(label.len() as u8);
+        dns.extend_from_slice(label.as_bytes());
+    }
+    dns.extend_from_slice(&[0, 0, 1, 0, 1, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34]);
+    ipv4(17, "192.0.2.53", "10.0.0.5", &udp(53, 40000, &dns))
+}
+
+#[test]
+fn a_beacon_is_named_by_an_answer_another_worker_saw() {
+    let beacon_trail = |shared: bool| {
+        let resolver_worker = Harness::with_options(&[], HarnessOptions::heuristics());
+        let mut client_worker = Harness::with_options(&[], HarnessOptions::heuristics());
+        if shared {
+            client_worker.share_tables(&resolver_worker);
+        }
+        let mut resolver_worker = resolver_worker;
+        resolver_worker.feed_ip(&a_answer("c2.example.org"), 999);
+        for i in 0..12u64 {
+            client_worker.feed_ip(&ipv4(6, "10.0.0.5", "93.184.216.34", &tcp(50000, 443, 0x02, b"")), 1000 + 30 * i);
+        }
+        let events = client_worker.events();
+        assert_eq!(events.len(), 1, "{events:?}");
+        events[0].trail.clone()
+    };
+    assert_eq!(beacon_trail(true), "93.184.216.34:443 (c2.example.org)");
+    // the control: a worker of its own never hears the answer
+    assert_eq!(beacon_trail(false), "93.184.216.34:443");
 }

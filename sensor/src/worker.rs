@@ -31,6 +31,8 @@ pub struct WorkerContext {
     pub shutdown: Arc<AtomicBool>,
     /// Flagged HTTP requests waiting for their response - one table for all workers (state.rs:HttpHold).
     pub http_hold: Arc<crate::state::HttpHold>,
+    /// Names for beaconing events - one map for all workers (state.rs:Names).
+    pub names: Arc<crate::state::Names>,
 }
 
 /// Why a worker left its capture loop.
@@ -108,6 +110,7 @@ pub fn run_all(handles: Vec<(Handle, String)>, ctx: WorkerContext) -> Result<Wor
     let view = TrailView::new(ctx.store.clone());
     let mut st = WorkerState::new(ctx.id, ctx.cfg.clone(), ctx.whitelist.clone(), view, sink);
     st.http_shared = ctx.http_hold.clone();
+    st.names = ctx.names.clone();
 
     let mut since_housekeeping = 0u64;
     let mut scratch: Vec<u8> = Vec::new();
