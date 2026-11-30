@@ -1719,10 +1719,10 @@
         d[1] + ' <b>' + (sc[d[0]] || 0) + '</b></button>';
     });
     h += '<span class="sevsep" aria-hidden="true"></span>';
-    h += '<button class="sevpill tgl' + (state.denoise ? " on" : "") + '" data-dn="1" role="switch" aria-checked="' + state.denoise + '" title="' +
+    h += '<button class="sevpill tgl' + (state.denoise ? " on" : "") + (state._busy === "dn" ? " busy" : "") + '" data-dn="1" role="switch" aria-checked="' + state.denoise + '" title="' +
       'Hide low threats whose only verdict is a bad-IP list hit on the address that came at you (known attacker, mass scanner) - ' +
       'the internet\'s background noise">' + '<i class="tgdot"></i>denoise</button>';
-    h += '<button class="sevpill tgl' + (state.newOnly ? " on" : "") + '" data-nw="1" role="switch" aria-checked="' + state.newOnly + '" title="' +
+    h += '<button class="sevpill tgl' + (state.newOnly ? " on" : "") + (state._busy === "nw" || (state.newOnly && !state._seen) ? " busy" : "") + '" data-nw="1" role="switch" aria-checked="' + state.newOnly + '" title="' +
       'Show only threats not logged on any of the 30 days before this one - same indicator, same verdict, from any host. ' +
       'Something that has been there for weeks counts as old, so this is a triage view, not a verdict">' + '<i class="tgdot"></i>novel</button>';
     el.innerHTML = h;
@@ -1749,8 +1749,18 @@
     l = [3, 2, 1].filter(function (x) { return l.some(function (y) { return +y === x; }); });
     return l.length && l.length < 3 ? l : null;
   }
-  function setDenoise(on) { state.denoise = on; lsSet("mt_denoise", on); state.page = 0; refresh(); }
-  function setNovel(on) { state.newOnly = on; lsSet("mt_newonly", on); state.page = 0; refresh(); }
+  function setDenoise(on) { state.denoise = on; lsSet("mt_denoise", on); toggled("dn"); }
+  function setNovel(on) { state.newOnly = on; lsSet("mt_newonly", on); toggled("nw"); }
+  // A switch answers the click at once - the pill flips and its dot spins - and the filtering runs after
+  // the browser has painted that, so a slow machine never shows a click that seemingly did nothing. Clicks
+  // landing before then only flip the state, and the one refresh that follows uses the last of them.
+  function toggled(which) {
+    state.page = 0; state._busy = which; renderSevFilter();
+    if (state._toggleRAF) return;
+    state._toggleRAF = requestAnimationFrame(function () {
+      setTimeout(function () { state._toggleRAF = null; state._busy = null; refresh(); }, 0);
+    });
+  }
   function renderChips() {
     var c = document.getElementById("chips"); if (!c) return; c.innerHTML = "";
     state.filters.forEach(function (f, i) {

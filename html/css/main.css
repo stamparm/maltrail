@@ -600,6 +600,10 @@ body.light .trbadge.tr-resolved{border-color:rgba(15,122,82,.4);background:rgba(
 .sevpill.tgl{display:inline-flex;align-items:center}
 .tgdot{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid currentColor;box-sizing:border-box;margin-right:6px;flex:none}
 .sevpill.tgl.on .tgdot{background:var(--accent);border-color:var(--accent)}
+/* working: the dot becomes a spinning ring (toggled(); novel also while its history loads) */
+.sevpill.tgl.busy .tgdot{background:none;border-color:var(--accent);border-right-color:transparent;animation:tgspin .7s linear infinite}
+@keyframes tgspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.sevpill.tgl.busy .tgdot{animation:none;border-style:dotted}}
 .clearall{border:none;background:none;color:var(--faint);font-family:var(--mono);font-size:11px;cursor:pointer;
   text-decoration:underline;text-underline-offset:2px;padding:2px 4px}
 .clearall:hover{color:var(--sev-high)}
