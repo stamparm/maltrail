@@ -2057,11 +2057,16 @@
     // 1b) a bare-IP trail equal to the destination = we connected TO that bad host -> traffic INTO its port
     //     (fixes a bad dst on a high, non-well-known port that the heuristics below can't disambiguate). Bad-SOURCE
     //     bare-IP trails are left to the heuristics, which correctly pick our (destination) service port.
-    if (t.trail === t.dst) return IN;
+    // Either way, a privileged port talking to an ephemeral one is a server answering a client: our :22 to a
+    // listed scanner's :50000, or a listed QUIC server's :443 (UDP) back to our :41164 - tripice logged 89 of
+    // those as "udp scanning" before the sensor learned to recognise answers, and they read as a "server"
+    // with 26 ephemeral ports.
+    var answer = function (from, to) { return from < 1024 && to >= EPHEMERAL_MIN; };
+    if (t.trail === t.dst) return answer(sp, dp) ? OUT : IN;
     // 1c) a bare-IP trail equal to the SOURCE = the listed host sent it: its request, into our port. Its source
     //     port says nothing - on tripice scanners came from :800 and :8000 into a torrent client's :13081, and
     //     the well-known rule below read those as replies.
-    if (t.trail === t.src) return IN;
+    if (t.trail === t.src) return answer(sp, dp) ? OUT : IN;
     // 2) a privileged (<1024) or registered well-known port on exactly one side is the service
     var sSvc = sp < 1024 || WELLKNOWN[t.sport], dSvc = dp < 1024 || WELLKNOWN[t.dport];
     if (dSvc && !sSvc) return IN;

@@ -1497,6 +1497,36 @@ class TestThreatGrouping(unittest.TestCase):
         self.assertEqual(threats, [["flood", 60, 60], [None, 1, 1]],
                          "the DGA verdict must stay a threat of its own, not join the long-domain flood")
 
+    def test_who_is_the_server(self):
+        # main.js:portInfo decides which address gets the service port and whether a row is a reply (the
+        # cyan curl). Every case below was shown wrong at some point, on real tripice traffic.
+        main = _read(MAIN_JS)
+        def fn(name):
+            i = main.index("\n  function %s(" % name)
+            return main[i:main.index("\n  }\n", i) + 5]
+        consts = re.search(r"\n  var WELLKNOWN = .*\n", main).group(0) + re.search(r"\n  var EPHEMERAL_MIN = .*\n", main).group(0)
+        cases = [
+            # (src, sport, dst, dport, trail, expected dir, expected port)
+            ("9.9.9.9", "53", "10.66.66.66", "40001", "(planted-sinkhole-demo).com", "out", "53"),   # sinkhole DNS answer
+            ("64.110.80.170", "55012", "192.168.0.200", "80", "(ip.ifconfig).dpdns.org", "in", "80"),  # request to our web server
+            ("223.123.72.75", "3128", "192.168.0.200", "80", "Hello, World", "in", "80"),            # both ports look like services
+            ("45.83.64.1", "800", "192.168.0.240", "13081", "45.83.64.1", "in", "13081"),             # listed scanner from :800
+            ("174.138.21.30", "2911", "192.168.0.240", "13081", "174.138.21.30", "in", "13081"),      # torrent peer, listed
+            ("139.202.229.204", "5353", "192.168.0.240", "13081", "x.example", "in", "13081"),        # nothing to go on: a request
+            ("2.18.79.136", "443", "192.168.0.49", "41164", "2.18.79.136", "out", "443"),             # listed QUIC server answering
+            ("192.168.0.200", "22", "203.0.113.9", "50000", "203.0.113.9", "out", "22"),              # our server answering a listed host
+            ("192.168.0.200", "60344", "217.197.84.140", "443", "217.197.84.140:443", "in", "443"),   # beacon (IP:port trail)
+        ]
+        script = (self._function("newSet") + self._function("accum") + self._function("setList") +
+                  "var MAX_CONDENSED = 20;\n" + consts + fn("portInfo") +
+                  "\nconsole.log(JSON.stringify(%s.map(function (c) { var s = newSet(), d = newSet(); accum(s, c[1]); accum(d, c[3]);"
+                  " var r = portInfo({src: c[0], sport: c[1], dst: c[2], dport: c[3], trail: c[4], sportS: s, dportS: d});"
+                  " return [r.dir, setList(r.set).join(',')]; })));" % json.dumps(cases))
+        import subprocess
+        got = json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8"))
+        for case, (direction, port) in zip(cases, got):
+            self.assertEqual((direction, port), (case[5], case[6]), "%s:%s -> %s:%s (trail %s)" % case[:5])
+
     def test_seen_key_is_the_dashboards_threat_identity(self):
         # 'novel' asks the server (core/httpd.py:seen_key) which threats were logged before; the
         # answer is only right if it names a threat exactly as engine.js does
