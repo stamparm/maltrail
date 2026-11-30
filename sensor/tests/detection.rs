@@ -212,6 +212,26 @@ fn duplicate_syn_bursts_collapse() {
 }
 
 #[test]
+fn answering_a_listed_host_that_asked_first_is_not_reaching_it() {
+    // A BitTorrent node with its port forwarded answers DHT queries from anyone, botted routers included:
+    // the answer goes TO a "bot mikrotik (malware)" address, but the bot started the exchange. Malware goes
+    // out; the same datagram sent unprompted is reported.
+    let listed = [("212.11.29.24", "bot mikrotik (malware)", "(static)"), ("45.83.64.1", "known attacker", "(static)")];
+    let mut h = Harness::with_options(&listed, HarnessOptions::heuristics());
+    for (k, bad) in ["212.11.29.24", "45.83.64.1"].iter().enumerate() {
+        h.feed_ip(&ipv4(17, bad, "192.168.0.240", &udp(46895, 13081, &[0u8; 94])), 1 + k as u64);
+        h.feed_ip(&ipv4(17, "192.168.0.240", bad, &udp(13081, 46895, &[0u8; 299])), 1 + k as u64);
+    }
+    let events = h.events();
+    assert_eq!(events.len(), 1, "only the attacker's own datagram, never our answers: {events:?}");
+    assert_eq!((events[0].src_ip.as_str(), events[0].info.as_str()), ("45.83.64.1", "known attacker"));
+
+    let mut h = Harness::with_options(&listed, HarnessOptions::heuristics());
+    h.feed_ip(&ipv4(17, "192.168.0.240", "212.11.29.24", &udp(13081, 46895, &[0u8; 299])), 1);
+    assert_eq!(h.trails(), vec!["212.11.29.24"], "unprompted, it is our host reaching a listed one");
+}
+
+#[test]
 fn udp_non_dns_to_bad_ip() {
     let mut h = trails(&[("66.66.66.66", "suspicious (dummy)", "ref")]);
     h.feed_ip(&ipv4(17, "10.0.0.5", "66.66.66.66", &udp(40000, 1900, &[0u8; 8])), 1);
@@ -1136,6 +1156,40 @@ fn a_listed_ja3_client_fingerprint_fires() {
     assert_eq!(h.trails(), vec!["1e7c622032b0cb79401b0f7be3793a1a"]);
     assert_eq!(h.events()[0].trail_type, "JA3");
     assert_eq!(h.events()[0].info, "malware");
+}
+
+#[test]
+fn malware_coming_in_is_not_reported_malware_going_out_is() {
+    // An outsider requesting an emotet path from our web server, naming a C2 in Host, or connecting with a
+    // tofsee JA3 is a scanner or a bot knocking - not an infection here. The same indicators leaving are.
+    let listed = [
+        ("1e7c622032b0cb79401b0f7be3793a1a", "tofsee (malware)", "abuse.ch"),
+        ("shop.example/wp-emotet.php", "emotet (malware)", "(static)"),
+        ("evil-c2.com", "asyncrat (malware)", "(static)"),
+        ("shop.example/admin.php", "attacker panel (suspicious)", "(static)"),
+    ];
+    let hello = maltrail_sensor::protocols::tls::build_client_hello("evil.com", true);
+    let traffic = |client: &str, server: &str| {
+        let mut h = Harness::with_options(&listed, HarnessOptions::heuristics());
+        h.feed_ip(&ipv4(6, client, server, &tcp(50400, 443, 0x18, &hello)), 1);
+        for (path, host) in [("/wp-emotet.php", "shop.example"), ("/", "evil-c2.com"), ("/admin.php", "shop.example")] {
+            h.feed_ip(&ipv4(6, client, server, &tcp(50401, 80, 0x18, &http_get(path, Some(host), "curl/8"))), 2);
+        }
+        let traversal = http_get("/download?file=../../../../etc/passwd", Some("shop.example"), "curl/8");
+        h.feed_ip(&ipv4(6, client, server, &tcp(50402, 80, 0x18, &traversal)), 3);
+        let mut infos: Vec<String> = h.events().into_iter().map(|e| e.info).collect();
+        infos.sort();
+        infos
+    };
+    let out = traffic("10.0.0.5", "203.0.113.30");
+    assert_eq!(out.iter().filter(|i| i.contains("malware")).count(), 3, "going out, all three are reported: {out:?}");
+    let inbound = traffic("203.0.113.30", "10.0.0.5");
+    assert!(!inbound.iter().any(|i| i.contains("malware")), "coming in: {inbound:?}");
+    assert!(inbound.iter().any(|i| i.contains("attacker panel")), "a non-malware listing still reported: {inbound:?}");
+    assert!(
+        inbound.iter().any(|i| i.contains("directory traversal")),
+        "an attack on the server still reported: {inbound:?}"
+    );
 }
 
 #[test]

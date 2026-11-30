@@ -152,52 +152,57 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
 6. **A UDP datagram to a listed address is reported.** Suppression depends on which side matched,
    as on TCP: `attacker` listings are dropped on the destination side, `malware` on the source
    side. A datagram to a listed host is the detection worth having; one from it is usually
-   backscatter.
-7. **Burst suppression compares the payload too.** A byte-for-byte repeat of a datagram within a
+   backscatter. An answer to a datagram the listed host sent first (a BitTorrent node answering a
+   botted router's DHT query) is matched only on the datagram that came in.
+7. **Malware goes out.** A `malware` listing found in what an outside client sends one of our
+   servers - URL or path, `Host`, SNI, JA3/JA4 - is not reported: it is a scanner or a bot, not an
+   infection here. "Ours" is private address space or the learned local prefix. Attacks on the
+   server found by heuristics (traversal, an IoT dropper in the URL) are reported.
+8. **Burst suppression compares the payload too.** A byte-for-byte repeat of a datagram within a
    second is skipped, but two different DNS queries on one socket are both examined: a stub
    resolver walking its `search` list, a retry or a forwarder all reuse the socket, and the
    second name would otherwise never be looked at.
-8. **An exact trail beats its whitelisted parent.** A trail that names a more specific host than
+9. **An exact trail beats its whitelisted parent.** A trail that names a more specific host than
    the closest whitelisted ancestor fires (3,082 shipped trails sit under platform domains such as
    cloudfront.net and amazonaws.com and could never fire otherwise). On a tie, or an exact
    whitelist entry, the whitelist wins; wildcard trails and all heuristics stay suppressed under
    any whitelisted ancestor.
-9. **Truncated wildcard trails are repaired.** Feeds ship patterns cut off mid-alternation. The
+10. **Truncated wildcard trails are repaired.** Feeds ship patterns cut off mid-alternation. The
    repair keeps every complete alternative and drops the dangling fragment, since keeping it
    would leave a one-character alternative that matches far more than the feed meant. Reported at
    startup; `REPAIR_TRUNCATED_TRAILS false` drops such patterns instead.
-10. **Event-log throttling summarizes instead of discarding** (`EVENT_THROTTLE_MODE`). The first
+11. **Event-log throttling summarizes instead of discarding** (`EVENT_THROTTLE_MODE`). The first
     `EVENT_THROTTLE_BURST` (3) events per `(ip, trail)` per `EVENT_THROTTLE_WINDOW` (60 s) are
     written at once; the rest are held and written as one line when the window closes, with the
     varying fields comma-joined in place. A flood beyond the held-buffer cap appends `(+N more)`.
     `legacy` reproduces the server's `core/log.py` suppression (two events per
     `sec // PROCESS_COUNT` bucket, the rest discarded); `off` writes everything.
-11. **Deterministic output.** Bundled NXDOMAIN names are sorted, scan events report their first
+12. **Deterministic output.** Bundled NXDOMAIN names are sorted, scan events report their first
     observed detail, and a condensed record with mixed field types is still written.
-12. **No root.** The sensor checks for `CAP_NET_RAW` (granted by `setcap`, an ambient set or
+13. **No root.** The sensor checks for `CAP_NET_RAW` (granted by `setcap`, an ambient set or
     root), skips the check for `-r`, and prints the exact `setcap` command when it is missing.
     `DISABLE_CHECK_SUDO` skips it entirely.
-13. **Stacked VLAN tags are followed** (`0x8100`, `0x88a8`, `0x9100`, up to 4), so QinQ links at a
+14. **Stacked VLAN tags are followed** (`0x8100`, `0x88a8`, `0x9100`, up to 4), so QinQ links at a
     carrier or datacentre edge are not invisible. So are **MPLS** label stacks (`0x8847`, `0x8848`,
     up to 8 labels) over IPv4/IPv6, or over an Ethernet pseudowire with or without its control
     word.
-14. **IPv6 extension headers are walked to the transport header** (Hop-by-Hop, Routing,
+15. **IPv6 extension headers are walked to the transport header** (Hop-by-Hop, Routing,
     Fragment, AH, Destination Options, Mobility, HIP, Shim6; up to 8; ESP ends the walk).
     Otherwise eight bytes would hide a packet's ports, DNS name, HTTP host and SNI.
-15. **Tunnels are decapsulated** - VXLAN (4789 and 8472), GENEVE, GRE (including MPLS over GRE),
+16. **Tunnels are decapsulated** - VXLAN (4789 and 8472), GENEVE, GRE (including MPLS over GRE),
     ERSPAN I/II/III (type III with its optional platform sub-header) and IP-in-IP, up to 3 deep.
     The outer header is still matched, and the inner packet is processed in its own right: on an
     overlay SPAN feed every host worth watching is inside the tunnel.
     `maltrail_packets_decapsulated_total` counts what was unwrapped. The shipped `CAPTURE_FILTER`
     passes these, PPPoE, MPLS and VLAN/QinQ-tagged frames and IPv6 with extension headers whole, since a
     BPF filter cannot see inside them (`tests/capture_filter.rs`).
-16. **Split handshakes are reassembled.** A post-quantum ClientHello is about 2 KB, so the SNI is
+17. **Split handshakes are reassembled.** A post-quantum ClientHello is about 2 KB, so the SNI is
     often in the second TCP segment, and every QUIC ClientHello now spans two Initials. Up to 64
     handshakes of 4 KB per worker are reassembled (stale after 3 s), and JA3/JA4 are computed
     over the whole hello. TLS SNI is read over IPv6 too. The shipped `CAPTURE_FILTER` passes a
     handshake record's first segment on any port, and the continuation segment on port 443 for
     both families (`tests/capture_filter.rs`).
-17. **CPU affinity is left to the operator** (`taskset`, systemd `CPUAffinity=`); with kernel
+18. **CPU affinity is left to the operator** (`taskset`, systemd `CPUAffinity=`); with kernel
     fanout the kernel already spreads the work.
 
 ---

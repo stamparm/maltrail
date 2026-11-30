@@ -55,6 +55,9 @@ fn emit(
         info: info.to_string(),
         reference: reference.to_string(),
     };
+    if inbound_malware(st, info, reference) {
+        return;
+    }
     st.metrics.events += 1;
     match st.http_pending.as_mut() {
         // Admitted (throttle, whitelist, condensing) here, on the client's worker, where the rest of this
@@ -66,6 +69,21 @@ fn emit(
         }
         None => st.sink.log_event(&event, false, false),
     }
+}
+
+/// A listed MALWARE indicator in a request or ClientHello an outsider sent to one of our servers: an
+/// emotet path, a tofsee JA3, a C2 name in Host or SNI. Malware goes out; one of these coming in is a
+/// scanner or a bot knocking, not an infection here - the rule a SYN or a datagram from a listed malware
+/// address already follows. Attacks on the server (heuristics: traversal, an IoT dropper in the URL)
+/// stay. "Ours" is private address space, or the prefix the sensor learned for a public-IP site.
+fn inbound_malware(st: &mut WorkerState, info: &str, reference: &str) -> bool {
+    let Some(ep) = st.client_request else { return false };
+    if reference == "(heuristic)" || !info.contains("malware") {
+        return false;
+    }
+    let prefix = st.local_prefix();
+    let ours = |a: crate::addr::Ip| a.is_local() || a.render().as_str().starts_with(prefix.as_str());
+    !ours(ep.src) && ours(ep.dst)
 }
 
 /// The status code of an HTTP response's status line ("HTTP/1.1 404 Not Found"), if it has one.
@@ -674,6 +692,7 @@ fn client_hello(
     ep: Endpoints,
     proto: &'static str,
 ) {
+    st.client_request = Some(ep);
     if check_sni && st.cfg.check_tls_sni {
         if let Some(ref sni) = ch.sni {
             sni_domain(st, sni, sec, usec, ep, proto);
@@ -682,6 +701,7 @@ fn client_hello(
     if st.cfg.check_tls_fingerprints {
         check_client_fingerprint(st, ch, sec, usec, ep, proto);
     }
+    st.client_request = None;
 }
 
 /// Match a TLS CLIENT hello against the trail set by its JA3 / JA4 fingerprint.
@@ -992,7 +1012,9 @@ fn tcp(st: &mut WorkerState, packet_bytes: &[u8], ip_data: &[u8], header: &packe
         // What a flagged request's events say is half the story; the server's answer on this connection is
         // the other half, so they wait for it (http_response) - see `emit`.
         st.http_pending = Some(Vec::new());
+        st.client_request = Some(ep);
         http_request(st, packet_bytes, &tcp_data, ep, sec, usec);
+        st.client_request = None;
         let events = st.http_pending.take().unwrap_or_default();
         if !events.is_empty() {
             let conn = (ep.src, ep.src_port, ep.dst, ep.dst_port);
@@ -1827,6 +1849,11 @@ fn udp(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader, sec: u64
 
     if ep.src_port != 53 && ep.dst_port != 53 {
         st.metrics.trail_lookups += 1;
+        // An answer to a datagram the destination sent us first (a BitTorrent node answering a DHT query from
+        // a botted router) is that remote's exchange, not our host reaching out: it is matched on the side
+        // that started it, the datagram that came in, and never on its destination. Malware goes out.
+        let reply =
+            crate::heuristics::scan::udp_exchange(&st.shared.udp_sent, ep.src, ep.src_port, ep.dst, ep.dst_port);
 
         // Which side matched decides which listings are suppressed, exactly as the TCP path
         // does: a datagram TO a listed host is the detection worth having, so only "attacker"
@@ -1841,6 +1868,7 @@ fn udp(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader, sec: u64
             .trails
             .db()
             .get_ip(ep.dst)
+            .filter(|_| !reply)
             .map(|v| (ep.dst, v.info.to_string(), v.reference.to_string(), "attacker"))
             .or_else(|| {
                 st.trails.db().get_ip(ep.src).map(|v| (ep.src, v.info.to_string(), v.reference.to_string(), "malware"))
@@ -1860,7 +1888,7 @@ fn udp(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader, sec: u64
         // gated the same way: the sources they record also feed local_prefix().)
         if st.cfg.use_heuristics && !ep.dst.is_localhost() && st.heuristic_enabled("udp_scanning") {
             st.scan.track_udp(
-                &st.shared.udp_sent,
+                reply,
                 ep.src,
                 ep.dst,
                 ep.dst_port,

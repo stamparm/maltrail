@@ -15,6 +15,19 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 /// their request within the seconds that separate them.
 pub const UDP_SENT_SLOTS: usize = 1 << 16;
 
+/// Records that `src:sport` sent a datagram to `dst`, and says whether it answers one `dst:dport` sent to
+/// `src` - in `sent`, recent UDP senders: a fingerprint of (sender, sender port, peer) per slot,
+/// direct-mapped and shared by all workers (state.rs:Shared), since the request was on the other side's
+/// worker. Fixed size, nothing allocated per packet; an overwritten slot only means an answer is taken for
+/// a datagram of our own.
+pub fn udp_exchange(sent: &[AtomicU64], src: Ip, sport: u16, dst: Ip, dport: u16) -> bool {
+    let mine = sender_fingerprint(src, sport, dst);
+    let theirs = sender_fingerprint(dst, dport, src);
+    let mask = sent.len() - 1;
+    sent[(mine >> 32) as usize & mask].store(mine, Relaxed);
+    sent[(theirs >> 32) as usize & mask].load(Relaxed) == theirs
+}
+
 /// 64-bit fingerprint of "`sender` sent from `port` to `peer`", never 0 (an empty slot).
 fn sender_fingerprint(sender: Ip, port: u16, peer: Ip) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -406,16 +419,9 @@ impl ScanState {
     /// tracker it used was reported as UDP-scanning it, 471 times in three hours. `nmap -sU` and
     /// other scans hit ports that never sent anything to the scanner, so they still count.
     ///
-    /// `sent`: recent UDP senders, a fingerprint of (sender, sender port, peer) per slot, direct-mapped and
-    /// shared by all workers (state.rs:Shared) - the request was on the client's worker. A datagram to a
-    /// port that has just sent to its source is a reply, not a probe. Fixed size, nothing allocated per
-    /// packet; an overwritten slot only means a reply is counted as before.
-    pub fn track_udp(&mut self, sent: &[AtomicU64], src: Ip, dst: Ip, port: u16, detail: PortDetail) {
-        let mine = sender_fingerprint(src, detail.src_port, dst);
-        let reply = sender_fingerprint(dst, port, src);
-        let mask = sent.len() - 1;
-        sent[(mine >> 32) as usize & mask].store(mine, Relaxed);
-        if sent[(reply >> 32) as usize & mask].load(Relaxed) == reply {
+    /// `reply`: this datagram answers one its destination just sent (`udp_exchange`) - not a probe.
+    pub fn track_udp(&mut self, reply: bool, src: Ip, dst: Ip, port: u16, detail: PortDetail) {
+        if reply {
             return;
         }
         let threshold = self.thresholds.udp;

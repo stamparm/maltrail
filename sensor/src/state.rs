@@ -231,6 +231,9 @@ pub struct WorkerState {
     /// Set only while `http_request` runs: the events it emits, admitted by this worker's throttle and
     /// held together until the server answers (process.rs:emit).
     pub http_pending: Option<Vec<crate::event::Event>>,
+    /// Set only while a client's request or ClientHello is examined: its endpoints, so `emit` can tell a
+    /// malware indicator an outsider sent IN (dropped) from one leaving (process.rs:inbound_malware).
+    pub client_request: Option<crate::process::Endpoints>,
 
     /// `LOG_DIR/meta.sqlite` — the condensed observable store (`core/meta.py`). Per worker and
     /// unsynchronised; drained on the worker's
@@ -285,6 +288,7 @@ impl WorkerState {
             hello: Default::default(),
             shared: Arc::default(),
             http_pending: None,
+            client_request: None,
             meta,
         }
     }
