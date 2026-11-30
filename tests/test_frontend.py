@@ -1517,8 +1517,9 @@ class TestThreatGrouping(unittest.TestCase):
             ("192.168.0.200", "22", "203.0.113.9", "50000", "203.0.113.9", "out", "22"),              # our server answering a listed host
             ("192.168.0.200", "60344", "217.197.84.140", "443", "217.197.84.140:443", "in", "443"),   # beacon (IP:port trail)
         ]
+        table = main[main.index("\n  var PORT_RULES = ["):main.index("\n  function displayPortSet(")]
         script = (self._function("newSet") + self._function("accum") + self._function("setList") +
-                  "var MAX_CONDENSED = 20;\n" + consts + fn("portInfo") +
+                  "var MAX_CONDENSED = 20;\n" + consts + table +
                   "\nconsole.log(JSON.stringify(%s.map(function (c) { var s = newSet(), d = newSet(); accum(s, c[1]); accum(d, c[3]);"
                   " var r = portInfo({src: c[0], sport: c[1], dst: c[2], dport: c[3], trail: c[4], sportS: s, dportS: d});"
                   " return [r.dir, setList(r.set).join(',')]; })));" % json.dumps(cases))
@@ -1526,6 +1527,36 @@ class TestThreatGrouping(unittest.TestCase):
         got = json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8"))
         for case, (direction, port) in zip(cases, got):
             self.assertEqual((direction, port), (case[5], case[6]), "%s:%s -> %s:%s (trail %s)" % case[:5])
+
+    def test_the_server_rules_are_consistent(self):
+        # main.js:PORT_RULES as a whole, over every combination of port kinds and trail positions:
+        # every rule fires somewhere, every packet gets an answer, and a STRONG rule's answer flips when
+        # the packet is mirrored (endpoints swapped) - a request's reverse is a reply. The two default
+        # rules cannot tell a packet from its reverse and are exempt by design.
+        main = _read(MAIN_JS)
+        consts = re.search(r"\n  var WELLKNOWN = .*\n", main).group(0) + re.search(r"\n  var EPHEMERAL_MIN = .*\n", main).group(0)
+        table = main[main.index("\n  var PORT_RULES = ["):main.index("\n  function displayPortSet(")]
+        script = consts + table + r"""
+var A = "198.51.100.7", B = "192.168.0.200", ports = ["22", "53", "80", "443", "800", "1500", "3128", "5353", "8000", "13081", "40001", "51413", "60344"];
+var trails = function (src, sp, dst, dp) { return [["none", "x.example"], ["listed src", src], ["listed dst", dst], ["ip:port src", src + ":" + sp], ["ip:port dst", dst + ":" + dp]]; };
+var out = {cases: 0, unanswered: [], broken: [], fired: {}};
+ports.forEach(function (sp) { ports.forEach(function (dp) { trails(A, sp, B, dp).forEach(function (tr) {
+  var r = portRule(A, sp, B, dp, tr[1]); out.cases++;
+  if (!r || (r.dir !== "in" && r.dir !== "out")) { out.unanswered.push([sp, dp, tr[0]]); return; }
+  out.fired[r.rule.name] = (out.fired[r.rule.name] || 0) + 1;
+  var mt = tr[1] === A ? B : tr[1] === B ? A : tr[1] === A + ":" + sp ? A + ":" + sp : tr[1] === B + ":" + dp ? B + ":" + dp : tr[1];
+  var m = portRule(B, dp, A, sp, mt);
+  if (r.rule.strong && (!m || !m.rule.strong || m.dir === r.dir)) out.broken.push([A + ":" + sp + " -> " + B + ":" + dp, tr[0], r.rule.name, r.dir, m && m.rule.name, m && m.dir]);
+}); }); });
+out.rules = PORT_RULES.map(function (r) { return r.name; });
+console.log(JSON.stringify(out));
+"""
+        import subprocess
+        got = json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8"))
+        self.assertGreater(got["cases"], 500, "positive control: the grid was walked")
+        self.assertEqual(got["unanswered"], [], "every packet with two ports gets an answer")
+        self.assertEqual(got["broken"], [], "a strong rule and its mirror image must disagree")
+        self.assertEqual(sorted(got["fired"]), sorted(got["rules"]), "every rule decides some packet: %s" % got["fired"])
 
     def test_seen_key_is_the_dashboards_threat_identity(self):
         # 'novel' asks the server (core/httpd.py:seen_key) which threats were logged before; the

@@ -2047,39 +2047,45 @@
   // DNS *query* to :53 -> "53 ←"; connection to C2 bad:54321 (IPORT trail) -> "54321 ←".
   var WELLKNOWN = { "20": 1, "21": 1, "22": 1, "23": 1, "25": 1, "53": 1, "67": 1, "68": 1, "69": 1, "80": 1, "110": 1, "123": 1, "135": 1, "137": 1, "138": 1, "139": 1, "143": 1, "161": 1, "162": 1, "389": 1, "443": 1, "445": 1, "465": 1, "514": 1, "587": 1, "636": 1, "993": 1, "995": 1, "1080": 1, "1433": 1, "1521": 1, "3128": 1, "3306": 1, "3389": 1, "5060": 1, "5432": 1, "5900": 1, "6379": 1, "6667": 1, "8000": 1, "8080": 1, "8118": 1, "8443": 1, "8888": 1, "9200": 1, "27017": 1 };
   var EPHEMERAL_MIN = 32768;   // OS-assigned client ports live here (Linux 32768-60999, IANA 49152+); a service port is below it
+  // Who is the server, as a decision table: the first rule that answers decides. A rule sees both ports and
+  // where the trail's own address sits, and says "in" (a request: the destination is the server) or "out" (a
+  // reply: the source is). STRONG rules read evidence that flips with the packet's direction, so a packet
+  // and its mirror image (endpoints swapped) always get opposite answers from them; the two defaults cannot
+  // tell a packet from its reverse and say "request". tests/test_frontend.py holds the table to that, to
+  // every rule being reachable, and to the rows tripice showed wrong before it existed (2026-11-30):
+  // scanners sending from :800/:8000 into a torrent client's :13081, a listed QUIC server answering from
+  // :443 to 26 ephemeral ports, a peer connecting from :2911 that "lower port = service" called a reply.
+  var PORT_RULES = [
+    { name: "the trail names the server (ip:port)", strong: true,
+      fn: function (c) { return c.tp === "dst" ? "in" : c.tp === "src" ? "out" : null; } },
+    { name: "a privileged port and an ephemeral one", strong: true,
+      fn: function (c) { return c.sp < 1024 && c.dp >= EPHEMERAL_MIN ? "out" : c.dp < 1024 && c.sp >= EPHEMERAL_MIN ? "in" : null; } },
+    { name: "a listed host: a request", strong: false,   // its own port says nothing (scanners send from :800)
+      fn: function (c) { return c.listed ? "in" : null; } },
+    { name: "a known service port on one side", strong: true,
+      fn: function (c) { return c.dSvc && !c.sSvc ? "in" : c.sSvc && !c.dSvc ? "out" : null; } },
+    { name: "an ephemeral port on one side", strong: true,
+      fn: function (c) { return c.sEph && !c.dEph ? "in" : c.dEph && !c.sEph ? "out" : null; } },
+    { name: "nothing to go on: a request", strong: false,
+      fn: function () { return "in"; } }
+  ];
+  function portRule(src, sport, dst, dport, trail) {
+    var sp = parseInt(sport, 10), dp = parseInt(dport, 10);
+    if (!(sp > 0 && dp > 0)) return null;   // a portless side (ICMP etc.): no server port to name
+    var m = ("" + trail).match(/^\[?(.*?)\]?:(\d+)$/);
+    var c = { sp: sp, dp: dp, tp: m ? (m[1] === dst ? "dst" : m[1] === src ? "src" : "") : "",
+              listed: !m && (trail === src || trail === dst),
+              sSvc: sp < 1024 || !!WELLKNOWN[sport], dSvc: dp < 1024 || !!WELLKNOWN[dport],
+              sEph: sp >= EPHEMERAL_MIN, dEph: dp >= EPHEMERAL_MIN };
+    for (var i = 0; i < PORT_RULES.length; i++) {
+      var d = PORT_RULES[i].fn(c);
+      if (d) return { dir: d, rule: PORT_RULES[i] };
+    }
+  }
   function portInfo(t) {
-    var sp = parseInt(t.sport, 10), dp = parseInt(t.dport, 10), haveS = sp > 0, haveD = dp > 0;
-    if (!(haveS && haveD)) return { set: haveS ? t.sportS : t.dportS, dir: "" };   // one side portless (ICMP etc.)
-    var IN = { set: t.dportS, dir: "in" }, OUT = { set: t.sportS, dir: "out" };
-    // 1) IP:port trail names the exact triggering port + endpoint -> compare its IP to src/dst (exact, any port size)
-    var m = ("" + t.trail).match(/^\[?(.*?)\]?:(\d+)$/);
-    if (m) { if (m[1] === t.dst) return IN; if (m[1] === t.src) return OUT; }
-    // 1b) a bare-IP trail equal to the destination = we connected TO that bad host -> traffic INTO its port
-    //     (fixes a bad dst on a high, non-well-known port that the heuristics below can't disambiguate). Bad-SOURCE
-    //     bare-IP trails are left to the heuristics, which correctly pick our (destination) service port.
-    // Either way, a privileged port talking to an ephemeral one is a server answering a client: our :22 to a
-    // listed scanner's :50000, or a listed QUIC server's :443 (UDP) back to our :41164 - tripice logged 89 of
-    // those as "udp scanning" before the sensor learned to recognise answers, and they read as a "server"
-    // with 26 ephemeral ports.
-    var answer = function (from, to) { return from < 1024 && to >= EPHEMERAL_MIN; };
-    if (t.trail === t.dst) return answer(sp, dp) ? OUT : IN;
-    // 1c) a bare-IP trail equal to the SOURCE = the listed host sent it: its request, into our port. Its source
-    //     port says nothing - on tripice scanners came from :800 and :8000 into a torrent client's :13081, and
-    //     the well-known rule below read those as replies.
-    if (t.trail === t.src) return answer(sp, dp) ? OUT : IN;
-    // 2) a privileged (<1024) or registered well-known port on exactly one side is the service
-    var sSvc = sp < 1024 || WELLKNOWN[t.sport], dSvc = dp < 1024 || WELLKNOWN[t.dport];
-    if (dSvc && !sSvc) return IN;
-    if (sSvc && !dSvc) return OUT;
-    // 3) ephemeral rule: the side that is NOT a high (ephemeral) port is the service — catches services on
-    //    non-well-known mid-range ports (e.g. 8081) vs a real client ephemeral, without a lookup table
-    var sEph = sp >= EPHEMERAL_MIN, dEph = dp >= EPHEMERAL_MIN;
-    if (dEph && !sEph) return OUT;   // dst is ephemeral -> src is the service (traffic came OUT of it)
-    if (sEph && !dEph) return IN;    // src is ephemeral -> dst is the service (traffic went INTO it)
-    // 4) nothing else to go on: a packet is a request to the port it was sent to. This used to guess "lower
-    //    port = service", and on tripice every reply it guessed was a torrent peer connecting INTO the
-    //    client's listening port (174.138.21.30:2911 -> .240:13081); 3128 -> 80 is a proxy-port scanner.
-    return IN;
+    var r = portRule(t.src, t.sport, t.dst, t.dport, t.trail);
+    if (!r) { var haveS = parseInt(t.sport, 10) > 0; return { set: haveS ? t.sportS : t.dportS, dir: "", rule: "" }; }
+    return { set: r.dir === "in" ? t.dportS : t.sportS, dir: r.dir, rule: r.rule.name };
   }
   function displayPortSet(t) { return portInfo(t).set; }
   function portDir(t) { return portInfo(t).dir; }
@@ -2128,6 +2134,7 @@
     var tip = ["server port" + (l.length > 1 ? "s " : " ") + l.map(portLabel).join(", ")];
     if (client.length) tip.push("client port" + (client.length > 1 ? "s " : " ") + client.join(", "));
     if (reply) tip.push(REPLY_TIP);
+    tip.push("how: " + portInfo(t).rule);
     if (rk.length) tip.push(rk.join("; "));
     return '<span class="svcport' + (rk.length ? ' risky' : '') + '" data-f="port:' + esc(l[0]) + '" data-tip="' + esc(tip.join("\n")) + '">:' +
            esc(l.slice(0, 2).join(",")) + (l.length > 2 || all.length > l.length ? "…" : "") + '</span>' +
