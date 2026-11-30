@@ -602,6 +602,10 @@ def read_config(config_file):
                 re.compile(config.get(_option))
             except (TypeError, re.error):
                 sys.exit("[!] invalid configuration value for '%s' ('%s')" % (_option, config.get(_option)))
+    # one that matches the empty string ('ransom|phish|', a stray '|') matches every info, so it disabled every
+    # feed and deleted every trail, static and custom: an install that starts cleanly and detects nothing
+    if config.get("DISABLED_TRAILS_INFO_REGEX") and re.search(config.get("DISABLED_TRAILS_INFO_REGEX"), ""):
+        sys.exit("[!] invalid configuration value for 'DISABLED_TRAILS_INFO_REGEX' ('%s'): it matches every trail" % config.get("DISABLED_TRAILS_INFO_REGEX"))
 
     if config.PROCESS_COUNT and IS_WIN:
         print("[x] multiprocessing is currently not supported on Windows OS")

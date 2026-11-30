@@ -157,6 +157,9 @@ class TestBadConfigsExitCleanly(unittest.TestCase):
         d = dict(_BASE); d["DISABLED_TRAILS_INFO_REGEX"] = "["
         self.assertEqual(_exit_message(_write(d)),
                          "[!] invalid configuration value for 'DISABLED_TRAILS_INFO_REGEX' ('[')")
+        d["DISABLED_TRAILS_INFO_REGEX"] = "(?i)ransom|phish|"
+        self.assertEqual(_exit_message(_write(d)),
+                         "[!] invalid configuration value for 'DISABLED_TRAILS_INFO_REGEX' ('(?i)ransom|phish|'): it matches every trail")
         d["DISABLED_TRAILS_INFO_REGEX"] = "(?i)ransom|phish"
         self.assertEqual(_outcome(_write(d)), "ok", "positive control: a valid pattern loads")
 
