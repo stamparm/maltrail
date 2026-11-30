@@ -1693,7 +1693,7 @@
     return list;
   }
   // Which threats were logged before the day on screen (core/httpd.py:_seen), fetched once per
-  // date and only once 'new only' is on. Until it arrives nothing is hidden: the pill shows '…'.
+  // date and only once 'novel' is on. Until it arrives nothing is hidden: the pill shows '…'.
   function loadSeen() {
     var date = currentDate();
     state._seenFor = date; state._seen = null;
@@ -1716,7 +1716,7 @@
       (state.denoise ? '\u2212' : '') + state._noiseN + '</b></button>';
     h += '<button class="sevpill nw' + (state.newOnly ? " on" : "") + '" data-nw="1" aria-pressed="' + state.newOnly + '" title="' +
       (state.newOnly ? 'Showing only' : 'Show only') + ' threats not logged on any of the 30 days before this one - same indicator, same verdict, from any host. ' +
-      'Something that has been there for weeks counts as old, so this is a triage view, not a verdict.">new only' +
+      'Something that has been there for weeks counts as old, so this is a triage view, not a verdict.">novel' +
       (state._seen ? ' <b>' + (state.newOnly ? '\u2212' : '') + state._oldN + '</b>' : (state.newOnly ? ' <b>\u2026</b>' : '')) + '</button>';
     el.innerHTML = h;
     var nwb = el.querySelector("[data-nw]");

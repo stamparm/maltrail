@@ -1653,7 +1653,7 @@ class TestHttpd(unittest.TestCase):
                          "turned every bound into the open end")
 
     def test_seen_lists_what_earlier_days_logged(self):
-        # the dashboard's "new only" toggle: indicator+verdict pairs logged BEFORE the date asked for
+        # the dashboard's "novel" toggle: indicator+verdict pairs logged BEFORE the date asked for
         import json as _json, datetime as _dt
         st, _, _ = _http(self.port, "GET", "/seen?date=2020-01-03")
         self.assertEqual(st, 401, "/seen reads the logs, so it needs a session")

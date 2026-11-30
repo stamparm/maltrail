@@ -219,7 +219,7 @@ _SEEN_MORE = re.compile(r" \(\+\d+ more\)\Z")
 
 
 def seen_key(trail, info):
-    """What makes two threats 'the same' for the dashboard's 'new only' toggle: html/js/engine.js
+    """What makes two threats 'the same' for the dashboard's 'novel' toggle: html/js/engine.js
     normTrail(trail) + infoKey(info), ported. tests/test_frontend.py holds the two to the same
     answers."""
 
@@ -3321,7 +3321,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             return json.dumps(counts)
 
         def _seen(self, params):
-            # The dashboard's "new only" toggle: every seen_key() logged on the _SEEN_LOOKBACK_DAYS
+            # The dashboard's "novel" toggle: every seen_key() logged on the _SEEN_LOOKBACK_DAYS
             # days before `date`. Scoped and cached exactly like _counts - a restricted analyst must
             # not learn what the rest of the estate saw.
             session = self.get_session()

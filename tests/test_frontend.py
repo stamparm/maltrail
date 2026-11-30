@@ -1498,7 +1498,7 @@ class TestThreatGrouping(unittest.TestCase):
                          "the DGA verdict must stay a threat of its own, not join the long-domain flood")
 
     def test_seen_key_is_the_dashboards_threat_identity(self):
-        # 'new only' asks the server (core/httpd.py:seen_key) which threats were logged before; the
+        # 'novel' asks the server (core/httpd.py:seen_key) which threats were logged before; the
         # answer is only right if it names a threat exactly as engine.js does
         from core.httpd import seen_key
         cases = [("(api).ipify.org", "ipinfo (suspicious)"), ("93.184.216.34:443 (cdn40.giants-software.com)", "potential periodic beaconing (suspicious)"),
