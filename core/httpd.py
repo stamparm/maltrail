@@ -3461,10 +3461,9 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                                             # split is what keeps a full-day scan cheap.
                                             fields = None
                                             cut = line.find(b'" ')  # end of the quoted leading timestamp
-                                            if cut >= 0 and line[cut + 2:cut + 3] != b'"':
-                                                parts = line[cut + 2:].split(b' ')  # sensor,src,sport,dst,dport,proto,type,TRAIL,...
-                                                if len(parts) <= 7:
-                                                    continue
+                                            parts = line[cut + 2:].split(b' ', 8) if cut >= 0 and line[cut + 2:cut + 3] != b'"' else ()  # sensor,src,sport,dst,dport,proto,type,TRAIL,...
+                                            # a quoted trail ('"1.2.3.4:443 (c2.example)"') has spaces of its own
+                                            if len(parts) > 7 and not parts[7].startswith(b'"'):
                                                 trail_type = parts[6].decode("latin-1")
                                                 src_ip = parts[1].decode("latin-1")
                                                 dst_ip = parts[3].decode("latin-1")

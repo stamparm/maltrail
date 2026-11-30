@@ -2247,13 +2247,14 @@ class TestGeoReadsEveryLineShape(unittest.TestCase):
     # as a WRONG answer rather than merely an absent one
     EXPECT_CC = "AU"
 
-    def _fields(self, sensor):
-        return (self.DAY + " 10:00:00.000000", sensor, "10.0.0.5", "4421", "1.1.1.1", "53",
-                "UDP", "IP", "1.1.1.1", "apt x (malware)", "(static)")
+    def _fields(self, sensor, trail="1.1.1.1"):
+        # the destination is the trail's address only for the plain trail: an annotated one must be placed BY the trail
+        return (self.DAY + " 10:00:00.000000", sensor, "10.0.0.5", "4421", "1.1.1.1" if trail == "1.1.1.1" else "10.0.0.9", "53",
+                "UDP", "IP", trail, "apt x (malware)", "(static)")
 
-    def _text(self, sensor):
+    def _text(self, sensor, trail="1.1.1.1"):
         from core.log import safe_value
-        return " ".join(safe_value(_) for _ in self._fields(sensor)) + "\n"
+        return " ".join(safe_value(_) for _ in self._fields(sensor, trail)) + "\n"
 
     def _json(self, sensor):
         import json as _json
@@ -2307,6 +2308,11 @@ class TestGeoReadsEveryLineShape(unittest.TestCase):
     def test_a_plain_text_line_is_placed(self):
         got = self._geo(self._text("box"))
         self.assertEqual(got["counts"].get(self.EXPECT_CC), 5, got)   # positive control
+
+    def test_a_quoted_trail_is_placed(self):
+        # an annotated trail has a space, so it is quoted: the byte split read '"1.1.1.1' and placed nothing
+        got = self._geo(self._text("box", "1.1.1.1:53 (one.one.one.one)"))
+        self.assertEqual(got["counts"].get(self.EXPECT_CC), 5, got)
 
     def test_a_quoted_sensor_name_does_not_shift_the_fields(self):
         for sensor in ("my sensor", "DMZ firewall 2"):
