@@ -2027,13 +2027,13 @@
   function sensorCellSet(s) { var l = setList(s); return !l.length ? "" : l.length === 1 ? '<span class="mono sensor" data-f="sensor:' + esc(l[0]) + '" title="filter: sensor ' + esc(l[0]) + '">' + esc(l[0]) + '</span>' : ellSpan(l); }
   // Which port to SHOW/FILTER for a threat + the direction the FLAGGED traffic flowed relative to it. The chosen
   // port is the SERVICE (triggering) side; the arrow is then FACTUAL — it just reports whether that port is the
-  // dst of the logged packet (traffic went INTO it: a request/attack → "in", arrow ←) or the src (traffic came
-  // OUT of it: a response → "out", arrow →). Service side is decided, in order of soundness:
+  // dst of the logged packet (traffic went INTO it: a request/attack, "in", glyph →) or the src (traffic came
+  // OUT of it: a reply, "out", glyph ↩). Service side is decided, in order of soundness:
   //   1) an IP:port trail names the exact triggering port + endpoint -> compare its IP to src/dst (any port size)
   //   2) a recognised well-known service port (53/80/443/8080/…) -> that side is the service
-  //   3) fallback: the lower port number is the service (ephemeral ports are high)
-  // Examples: SQL-inj request to 200:8080 -> "8080 ←"; sinkhole DNS *reply* from :53 -> "53 →"; malware-domain
-  // DNS *query* to :53 -> "53 ←"; connection to C2 bad:54321 (IPORT trail) -> "54321 ←".
+  //   3) the side that is not an ephemeral port; else no glyph at all (portInfo step 4)
+  // Examples: SQL-inj request to 200:8080 -> "8080 →"; sinkhole DNS *reply* from :53 -> "53 ↩"; malware-domain
+  // DNS *query* to :53 -> "53 →"; connection to C2 bad:54321 (IPORT trail) -> "54321 →".
   var WELLKNOWN = { "20": 1, "21": 1, "22": 1, "23": 1, "25": 1, "53": 1, "67": 1, "68": 1, "69": 1, "80": 1, "110": 1, "123": 1, "135": 1, "137": 1, "138": 1, "139": 1, "143": 1, "161": 1, "162": 1, "389": 1, "443": 1, "445": 1, "465": 1, "514": 1, "587": 1, "636": 1, "993": 1, "995": 1, "1080": 1, "1433": 1, "1521": 1, "3128": 1, "3306": 1, "3389": 1, "5060": 1, "5432": 1, "5900": 1, "6379": 1, "6667": 1, "8000": 1, "8080": 1, "8118": 1, "8443": 1, "8888": 1, "9200": 1, "27017": 1 };
   var EPHEMERAL_MIN = 32768;   // OS-assigned client ports live here (Linux 32768-60999, IANA 49152+); a service port is below it
   function portInfo(t) {
@@ -2047,6 +2047,10 @@
     //     (fixes a bad dst on a high, non-well-known port that the heuristics below can't disambiguate). Bad-SOURCE
     //     bare-IP trails are left to the heuristics, which correctly pick our (destination) service port.
     if (t.trail === t.dst) return IN;
+    // 1c) a bare-IP trail equal to the SOURCE = the listed host sent it: its request, into our port. Its source
+    //     port says nothing - on tripice scanners came from :800 and :8000 into a torrent client's :13081, and
+    //     the well-known rule below read those as replies.
+    if (t.trail === t.src) return IN;
     // 2) a privileged (<1024) or registered well-known port on exactly one side is the service
     var sSvc = sp < 1024 || WELLKNOWN[t.sport], dSvc = dp < 1024 || WELLKNOWN[t.dport];
     if (dSvc && !sSvc) return IN;
@@ -2056,8 +2060,10 @@
     var sEph = sp >= EPHEMERAL_MIN, dEph = dp >= EPHEMERAL_MIN;
     if (dEph && !sEph) return OUT;   // dst is ephemeral -> src is the service (traffic came OUT of it)
     if (sEph && !dEph) return IN;    // src is ephemeral -> dst is the service (traffic went INTO it)
-    // 4) last resort (both/neither look like a service): lower port = service
-    return dp <= sp ? IN : OUT;
+    // 4) neither side looks like a service, so there is nothing to say: no glyph, and the port the packet
+    //    went TO. This used to guess "lower port = service", and on tripice every guess of a reply was a
+    //    torrent peer connecting INTO the client's listening port (174.138.21.30:2911 -> .240:13081).
+    return { set: t.dportS, dir: "" };
   }
   function displayPortSet(t) { return portInfo(t).set; }
   function portDir(t) { return portInfo(t).dir; }
@@ -2091,8 +2097,10 @@
   // every browser. ← = the traffic INTO this port was flagged; → = the traffic OUT of this port was flagged.
   function _arrowSVG(paths) { return '<svg class="dir-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>'; }
   var PORT_DIR = {
-    out: [_arrowSVG('<line x1="4" y1="12" x2="18.5" y2="12"/><polyline points="13 6.5 19 12 13 17.5"/>'), "the traffic OUT of this port was flagged (e.g. a malicious response/reply)"],
-    "in": [_arrowSVG('<line x1="20" y1="12" x2="5.5" y2="12"/><polyline points="11 6.5 5 12 11 17.5"/>'), "the traffic INTO this port was flagged (e.g. a malicious request/attack)"]
+    // "80 →" is a request that went TO 80; "53 ↩" a reply that came back FROM 53 (the e-mail reply
+    // curl). The old "80 ←" pointed back at the source column and read as "from 80" - the opposite.
+    out: [_arrowSVG('<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>'), "a reply from this port was flagged (e.g. a sinkhole's DNS answer)"],
+    "in": [_arrowSVG('<line x1="4" y1="12" x2="18.5" y2="12"/><polyline points="13 6.5 19 12 13 17.5"/>'), "a request to this port was flagged (e.g. an attack, a lookup, a connection)"]
   };
   function portDirHint(t) { var d = portDir(t); return d ? '<span class="port-dir pd-' + d + '" data-f="dir:' + d + '" title="' + PORT_DIR[d][1] + ' — click to filter ' + d + '">' + PORT_DIR[d][0] + '</span>' : ""; }
   // The port column shows the SERVICE side (see portInfo); the other side and the protocol are the

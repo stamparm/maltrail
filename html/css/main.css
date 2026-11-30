@@ -306,7 +306,7 @@ thead th.sort-desc::after{content:" ▼";color:var(--accent);font-size:8px;verti
 .donut-tip{position:absolute;z-index:5;pointer-events:none;display:none;line-height:1.35;padding:6px 9px;border-radius:7px;font-family:var(--mono);font-size:12px;white-space:nowrap;background:var(--surface);border:1px solid var(--line-solid);box-shadow:0 6px 22px -8px rgba(0,0,0,.55);transform:translate(0,-2px)}
 .donut-tip b{display:block;color:var(--text);font-weight:600}
 .donut-tip span{color:var(--muted)}
-/* ingress/egress hint on port cells: inline SVG arrows (→ egress, ← ingress, ↔ lateral), tinted by direction.
+/* request/reply hint on port cells (portDirHint): "→" a request to that port, "↩" a reply from it.
    inline-flex + vertical-align:middle centers the SVG exactly on the port text in every browser. */
 .port-dir{margin-left:8px;display:inline-flex;align-items:center;vertical-align:middle;cursor:default;color:var(--muted)}
 .port-dir svg{display:block}
@@ -316,8 +316,8 @@ thead th.sort-desc::after{content:" ▼";color:var(--accent);font-size:8px;verti
   td[data-l="port"]{position:relative;padding-right:32px}
   td[data-l="port"] .port-dir{position:absolute;right:10px;top:50%;transform:translateY(-50%);margin:0}
 }
-.pd-out{color:var(--accent)}
-.pd-in{color:var(--sev-med)}      /* inbound — stands out */
+.pd-in{color:var(--muted)}       /* request: the common case, calm */
+.pd-out{color:var(--accent)}     /* reply: rare, and the one to spot */
 .pd-lat{color:var(--faint)}
 
 /* --- login modal --- */
