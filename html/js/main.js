@@ -878,7 +878,7 @@
   function saveViews() { lsSet("mt_views", savedViews); }
   var savedViews = loadViews();
   function applySavedView(v) {
-    state.filters = (v.filters || []).slice(); state.sev = (v.sev == null ? null : v.sev);
+    state.filters = (v.filters || []).slice(); state.sev = normSev(v.sev);
     state.sortKey = v.sortKey || "first"; state.sortDir = v.sortDir || -1; state.input = v.input || "";
     state.page = 0; var f = document.getElementById("filter"); if (f) f.value = state.input; refresh();
   }
@@ -1660,7 +1660,7 @@
     var filtered = state._vlList;
     if (state._vlSig !== fsig || !filtered) {
       var sv = state.sev;
-      filtered = sv == null ? base : base.filter(function (t) { return t.sev === sv; });
+      filtered = sv == null ? base : base.filter(function (t) { return sv.indexOf(t.sev) > -1; });
       state._vlSig = fsig; state._vlList = filtered; state._vsSig = null;
     }
     var ssig = fsig + "\u0001" + state.sortKey + "\u0001" + state.sortDir;
@@ -1715,7 +1715,7 @@
     var sc = state._vbSev || state.agg.sevCount, defs = [[3, "high"], [2, "med"], [1, "low"]];
     var h = '<button class="sevpill' + (state.sev == null ? " on" : "") + '" data-sev="all">all</button>';
     defs.forEach(function (d) {
-      h += '<button class="sevpill s' + d[0] + (state.sev === d[0] ? " on" : "") + '" data-sev="' + d[0] + '">' +
+      h += '<button class="sevpill s' + d[0] + (state.sev && state.sev.indexOf(d[0]) > -1 ? " on" : "") + '" data-sev="' + d[0] + '" title="shift+click to combine">' +
         d[1] + ' <b>' + (sc[d[0]] || 0) + '</b></button>';
     });
     h += '<span class="sevsep" aria-hidden="true"></span>';
@@ -1731,8 +1731,23 @@
     var dnb = el.querySelector("[data-dn]");
     if (dnb) dnb.onclick = function () { setDenoise(!state.denoise); };
     el.querySelectorAll("[data-sev]").forEach(function (b) {
-      b.onclick = function () { var v = b.getAttribute("data-sev"); state.sev = v === "all" ? null : +v; state.page = 0; refresh(); };
+      b.onclick = function (e) {
+        var v = b.getAttribute("data-sev"), cur = state.sev || [3, 2, 1];
+        // click = only this one; shift/ctrl/cmd+click adds or removes it (the Grafana/Kibana legend convention).
+        // From "all" every level is in, so shift+click low REMOVES low: "medium and up" in one click.
+        if (v === "all") state.sev = null;
+        else if (e.shiftKey || e.ctrlKey || e.metaKey) state.sev = normSev(cur.indexOf(+v) > -1 ? cur.filter(function (x) { return x !== +v; }) : cur.concat(+v));
+        else state.sev = [+v];
+        state.page = 0; refresh();
+      };
     });
+  }
+  // The severity selection: null = all, else the chosen levels, high first. Saved views and links
+  // from before it was a set carry one number; "3,2" is what a link carries now.
+  function normSev(v) {
+    var l = Array.isArray(v) ? v : (v == null ? [] : ("" + v).split(","));
+    l = [3, 2, 1].filter(function (x) { return l.some(function (y) { return +y === x; }); });
+    return l.length && l.length < 3 ? l : null;
   }
   function setDenoise(on) { state.denoise = on; lsSet("mt_denoise", on); state.page = 0; refresh(); }
   function setNovel(on) { state.newOnly = on; lsSet("mt_newonly", on); state.page = 0; refresh(); }
@@ -3024,7 +3039,7 @@
       else if (k === "dir" && v) state.sortDir = v === "asc" ? 1 : -1;
       else if (k === "limit" && v) state.limit = +v || 25;
       else if (k === "chart" && v) state._openChart = v;
-      else if (k === "sev" && v) state.sev = (v === "1" || v === "2" || v === "3") ? +v : null;
+      else if (k === "sev" && v) state.sev = normSev(v);
       else if (k === "q" && v) state.input = v;
       else if (k === "page" && v) state.page = Math.max(0, (+v || 1) - 1);
     });
