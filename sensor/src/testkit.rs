@@ -226,6 +226,12 @@ impl Harness {
     }
 
     /// Flush any condensed events so they land in the log.
+    /// Makes this harness one of several workers of one sensor: they share the table of flagged HTTP
+    /// requests waiting for a response, as the workers of a real sensor do (state.rs:HttpHold).
+    pub fn share_http_hold(&mut self, with: &Harness) {
+        self.state.http_shared = with.state.http_shared.clone();
+    }
+
     pub fn flush(&mut self) {
         crate::process::release_held_http(&mut self.state, 0, true);
         self.state.sink.flush_condensed();
@@ -354,6 +360,7 @@ pub fn worker_context(registry: &Arc<crate::metrics::Registry>, id: usize) -> cr
         }),
         slot: registry.slots[id].clone(),
         shutdown: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        http_hold: Arc::default(),
     }
 }
 

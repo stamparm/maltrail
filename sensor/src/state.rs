@@ -24,6 +24,64 @@ use crate::whitelist::Whitelist;
 /// An HTTP connection as (client, client port, server, server port).
 pub type HttpConn = (Ip, u16, Ip, u16);
 
+/// Events of flagged HTTP requests, by connection, waiting up to `HTTP_HOLD_SECS` for the server's status
+/// line (process.rs:http_response). SHARED by all capture workers: with `source` fanout a request lands on
+/// the client's worker and its response on the server's, so a per-worker table matched about 1 in N
+/// (measured: 4 workers 24%, 8 workers 12.5%). The lock is taken to hold a flagged request - rare - and to
+/// collect on an HTTP response only while `waiting` says something is held, so the per-packet path
+/// stays lock-free.
+#[derive(Default)]
+pub struct HttpHold {
+    waiting: std::sync::atomic::AtomicUsize,
+    held: std::sync::Mutex<crate::fasthash::FastMap<HttpConn, (u64, Vec<crate::event::Event>)>>,
+}
+
+impl HttpHold {
+    fn table(&self) -> std::sync::MutexGuard<'_, crate::fasthash::FastMap<HttpConn, (u64, Vec<crate::event::Event>)>> {
+        self.held.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Holds `event` until `until`; hands it back when the table is full (write it now, never drop it).
+    pub fn hold(&self, conn: HttpConn, until: u64, event: crate::event::Event) -> Option<crate::event::Event> {
+        let mut held = self.table();
+        if held.len() >= HTTP_HELD_MAX && !held.contains_key(&conn) {
+            return Some(event);
+        }
+        held.entry(conn).or_insert_with(|| (until, Vec::new())).1.push(event);
+        self.waiting.store(held.len(), std::sync::atomic::Ordering::Release);
+        None
+    }
+
+    /// The events held for `conn`, if any.
+    pub fn take(&self, conn: &HttpConn) -> Option<Vec<crate::event::Event>> {
+        if self.waiting.load(std::sync::atomic::Ordering::Acquire) == 0 {
+            return None;
+        }
+        let mut held = self.table();
+        let taken = held.remove(conn).map(|(_, events)| events);
+        self.waiting.store(held.len(), std::sync::atomic::Ordering::Release);
+        taken
+    }
+
+    /// The events whose wait is over as of `now` (all of them when `all`).
+    pub fn due(&self, now: u64, all: bool) -> Vec<crate::event::Event> {
+        if self.waiting.load(std::sync::atomic::Ordering::Acquire) == 0 {
+            return Vec::new();
+        }
+        let mut held = self.table();
+        let mut out = Vec::new();
+        held.retain(|_, (until, events)| {
+            if all || *until <= now {
+                out.append(events);
+                return false;
+            }
+            true
+        });
+        self.waiting.store(held.len(), std::sync::atomic::Ordering::Release);
+        out
+    }
+}
+
 /// How long a flagged request's events wait for the response (seconds of the packet/flush clock).
 pub const HTTP_HOLD_SECS: u64 = 2;
 
@@ -103,9 +161,9 @@ pub struct WorkerState {
     /// `(client, address) -> name` the client resolved (DNS answer) or asked the server for (SNI),
     /// named in the beaconing event (#19667). See `remember_name`.
     pub names: LruMap<(Ip, Ip), Box<str>>,
-    /// Events of a flagged HTTP request, by connection (client, client port, server, server port), waiting
-    /// up to `HTTP_HOLD_SECS` for the server's status line (process.rs:http_response). See `hold_http`.
-    pub http_held: crate::fasthash::FastMap<HttpConn, (u64, Vec<crate::event::Event>)>,
+    /// Flagged HTTP requests' events waiting for the server's status line - shared by every worker. See
+    /// `HttpHold`.
+    pub http_shared: Arc<HttpHold>,
     /// Set only while `http_request` runs: the connection its events belong to, so `emit` holds them.
     pub http_hold: Option<HttpConn>,
 
@@ -163,7 +221,7 @@ impl WorkerState {
             beacon: Default::default(),
             hello: Default::default(),
             names: LruMap::new(NAMES_CAP),
-            http_held: Default::default(),
+            http_shared: Arc::default(),
             http_hold: None,
             meta,
         }

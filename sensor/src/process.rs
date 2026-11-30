@@ -56,12 +56,13 @@ fn emit(
         reference: reference.to_string(),
     };
     st.metrics.events += 1;
-    if let Some(conn) = st.http_hold {
-        if st.http_held.len() < crate::state::HTTP_HELD_MAX || st.http_held.contains_key(&conn) {
-            st.http_held.entry(conn).or_insert_with(|| (sec + crate::state::HTTP_HOLD_SECS, Vec::new())).1.push(event);
-            return;
-        }
-    }
+    let event = match st.http_hold {
+        Some(conn) => match st.http_shared.hold(conn, sec + crate::state::HTTP_HOLD_SECS, event) {
+            None => return,
+            Some(event) => event,
+        },
+        None => event,
+    };
     st.sink.log_event(&event, false, false);
 }
 
@@ -77,19 +78,11 @@ fn http_status(tcp_data: &str) -> Option<u16> {
 }
 
 /// Writes the held events of every flagged HTTP request whose wait is over as of `now` (all of them when
-/// `all`), unchanged: no response was seen on that connection - encrypted after a redirect, lost, or answered
-/// on another worker, as `source` fanout places a response by the server's address.
+/// `all`), unchanged: no response was seen on that connection - encrypted after a redirect, or lost. Any
+/// worker may release any worker's events: the table is shared (state.rs:HttpHold).
 pub fn release_held_http(st: &mut WorkerState, now: u64, all: bool) {
-    if st.http_held.is_empty() {
-        return;
-    }
-    let due: Vec<_> = st.http_held.iter().filter(|(_, (until, _))| all || *until <= now).map(|(k, _)| *k).collect();
-    for conn in due {
-        if let Some((_, held)) = st.http_held.remove(&conn) {
-            for event in held {
-                st.sink.log_event(&event, false, false);
-            }
-        }
+    for event in st.http_shared.due(now, all) {
+        st.sink.log_event(&event, false, false);
     }
 }
 
@@ -1137,15 +1130,13 @@ fn http_response(st: &mut WorkerState, tcp_data: &str, ep: Endpoints, sec: u64, 
     // The answer to a flagged request on this connection: its events are written now, the status code
     // annotated on the trail - "192.168.0.200(/dd.php) (HTTP 404)". A fact, not a verdict: plenty of
     // servers answer 200 to anything, so the code is shown and nothing is rated on it.
-    if !st.http_held.is_empty() {
-        if let Some((_, held)) = st.http_held.remove(&(ep.dst, ep.dst_port, ep.src, ep.src_port)) {
-            let code = http_status(tcp_data);
-            for mut event in held {
-                if let (Some(code), Field::Text(trail)) = (code, &event.trail) {
-                    event.trail = Field::Text(format!("{trail} (HTTP {code})"));
-                }
-                st.sink.log_event(&event, false, false);
+    if let Some(held) = st.http_shared.take(&(ep.dst, ep.dst_port, ep.src, ep.src_port)) {
+        let code = http_status(tcp_data);
+        for mut event in held {
+            if let (Some(code), Field::Text(trail)) = (code, &event.trail) {
+                event.trail = Field::Text(format!("{trail} (HTTP {code})"));
             }
+            st.sink.log_event(&event, false, false);
         }
     }
     // GENERIC_SINKHOLE_REGEX over the first 2000 CHARACTERS (not bytes) of the response
