@@ -17,6 +17,7 @@ this file exists to make the fourth one impossible to forget.
 import json
 import os
 import re
+import shutil
 import sys
 import unittest
 
@@ -175,6 +176,45 @@ console.log("OK");
         import subprocess
         out = _run_node(node, script).decode("utf8", "replace")
         self.assertEqual("OK", out.strip(), out.strip())
+
+
+class TestTunedSeverityRegex(unittest.TestCase):
+    """A tuned REMOTE_SEVERITY_REGEX ranks an event in the dashboard as core/log.py:severity_of() does.
+
+    JS parsed three Python forms differently instead of failing: \\Z and \\A as the letters Z and A,
+    "(?i)" as a SyntaxError (so the page fell back to the shipped regex), and a group matching the
+    empty string as a match.
+    """
+
+    CASES = (
+        (r"(?P<high>\(custom\)\Z)|(?P<low>scan)", "x (custom)", ""),
+        (r"(?P<high>\Acustom)|(?P<low>.)", "custom thing", ""),
+        (r"(?P<high>\Acustom)|(?P<low>.)", "my custom thing", ""),
+        (r"(?i)(?P<high>MALWARE)|(?P<low>scan)", "Malware", ""),
+        (r"(?P<low>x?)(?P<high>evil)", "evil", ""),
+        (r"(?P<low>x?)(?P<high>evil)", "good", ""),
+        (r"(?P<high>a\\Z)", "a\\Z", ""),
+    )
+
+    def test_the_dashboard_ranks_as_the_server(self):
+        node = shutil.which("node") or shutil.which("nodejs")
+        if not node:
+            self.skipTest("needs node to evaluate severityOf()")
+        expected = []
+        for regex, info, ref in self.CASES:
+            match, rank = re.search(regex, "%s %s" % (info, ref)), 2
+            if match:
+                for value, name in ((1, "low"), (2, "medium"), (3, "high")):
+                    if match.groupdict().get(name):
+                        rank = value
+                        break
+            expected.append(rank)
+        script = _severity_js(_read(MAIN_JS)) + """
+var cases = %s;
+console.log(JSON.stringify(cases.map(function (c) { setSeverity(c[0]); return severityOf(c[1], c[2]); })));
+""" % json.dumps([list(c) for c in self.CASES])
+        got = json.loads(_run_node(node, script).decode("utf8", "replace").strip().splitlines()[-1])
+        self.assertEqual(got, expected)
 
 
 class TestOpenedFromDisk(unittest.TestCase):

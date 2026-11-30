@@ -144,12 +144,21 @@
   // the worker gets the same string in its first message. Python named groups (?P<x>) are a
   // syntax error in JS; (?P< is not valid JS either way, so rewriting it can only fix. A tuned
   // regex that does not compile falls back rather than taking the dashboard down with it.
+  // Python's syntax that JS reads differently, not just fails on: \A and \Z are anchors there and plain
+  // letters here, and leading global flags "(?i)" are a SyntaxError here - which fell back to the shipped
+  // regex, so the page ranked by a policy the server was not using.
+  function pyRegex(src) {
+    var flags = "", m = /^\(\?([aiLmsux]+)\)/.exec(src);
+    if (m) { src = src.slice(m[0].length); flags = m[1].replace(/[^ims]|(.)(?=.*\1)/g, ""); }
+    src = src.split("(?P<").join("(?<").replace(/\\(.)/g, function (all, c) { return c === "A" ? "^" : c === "Z" ? "$" : all; });
+    return new RegExp(src, flags);
+  }
   function setSeverity(raw) {
     _sevRe = null;
     for (var i = 0; i < 2; i++) {
       var src = (i === 0 ? raw : SEVERITY_FALLBACK);
       if (!src) continue;
-      try { _sevRe = new RegExp(src.split("(?P<").join("(?<")); return; } catch (e) { }
+      try { _sevRe = pyRegex(src); return; } catch (e) { }
     }
   }
   setSeverity("");
@@ -157,9 +166,10 @@
     if (!_sevRe) return 2;
     var m = ("" + (info || "") + " " + (ref || "")).match(_sevRe);
     if (!m || !m.groups) return 2;                 // unmatched is MEDIUM, as the server has it
-    if (m.groups.low !== undefined) return 1;
-    if (m.groups.medium !== undefined) return 2;
-    if (m.groups.high !== undefined) return 3;
+    // truthy, as core/log.py has it: a group that matched the empty string counts as no match
+    if (m.groups.low) return 1;
+    if (m.groups.medium) return 2;
+    if (m.groups.high) return 3;
     return 2;
   }
 
