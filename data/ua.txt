@@ -2842,7 +2842,7 @@ SupportBridge
 # Reference: https://www.virustotal.com/gui/file/b8644e7bdf468dc7d5f10960cfe4ce4b0dbdf1d0a7ee2cc91bed20b41487aedc/detection
 # Reference: https://www.virustotal.com/gui/file/fa9fa04f23d0a05cff06e24a5ec436ea4a30de40841a2a553236c64f0713e902/detection
 
-Agent/1.0
+^Agent/1\.0$
 
 # Reference: https://x.com/Malwarehunterr/status/2105568620139196904
 # Reference: https://www.virustotal.com/gui/file/51ad155fbf524318fb773d2334b0975c90e1cbbcaae1c58c98f0353fa530143e/detection

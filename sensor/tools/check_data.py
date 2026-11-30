@@ -60,6 +60,26 @@ def _suffix(line):
     return None if re.match(r"\A[^\sA-Z.][^\sA-Z]*\Z", line) else "not a lowercase suffix"
 
 
+# Clients every network has. A pattern matching one of them flags ordinary traffic on every install -
+# 'Agent/1.0', unescaped and unanchored, matched 'Windows-Update-Agent/1308...' (45 events on 3 hosts in
+# a month of one home network).
+BENIGN_UAS = (
+    "Windows-Update-Agent/1308.2408.1052.0 Client-Protocol/2.80",
+    "Microsoft-CryptoAPI/10.0",
+    "Microsoft-Delivery-Optimization/10.0",
+    "Microsoft BITS/7.8",
+    "Microsoft NCSI",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+    "Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/AP2A.240805.005)",
+    "Debian APT-HTTP/1.3 (2.6.1)",
+    "Valve/Steam HTTP Client 1.0",
+    "AppleCoreMedia/1.0.0.22A3354 (iPhone; U; CPU OS 18_0 like Mac OS X; en_us)",
+    "Microsoft Office/16.0 (Windows NT 10.0; Microsoft Outlook 16.0.18129; Pro)",
+)
+
+
 def _ua(line):
     if " (compatible" in line:
         return None
@@ -72,6 +92,9 @@ def _ua(line):
     except (re.error, Warning) as ex:
         # read_ua() would quietly match it as literal text instead
         return "not a regular expression (%s)" % ex
+    for ua in BENIGN_UAS:
+        if re.search(line, ua, re.I):
+            return "matches the ordinary client %r" % ua
     return None
 
 

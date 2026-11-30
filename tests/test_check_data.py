@@ -37,6 +37,7 @@ BAD = [
     ("worst_asns.txt", "31.59.163/24,teraflow"),
     ("whitelist.txt", "92.222.150.60   # nameserver for sci-hub.tw"),
     ("ua.txt", "(?i)a|(?i)b"),
+    ("ua.txt", "Agent/1.0"),  # matches Windows Update's 'Agent/1308...'
     ("cdn_ranges.txt", "173.245.48.0"),
     ("cdn_ranges.txt", "173.245.480.0/20"),
     ("drop.txt", "1.10.16.0/40 # SBL1"),
