@@ -1497,6 +1497,22 @@ class TestThreatGrouping(unittest.TestCase):
         self.assertEqual(threats, [["flood", 60, 60], [None, 1, 1]],
                          "the DGA verdict must stay a threat of its own, not join the long-domain flood")
 
+    def test_seen_key_is_the_dashboards_threat_identity(self):
+        # 'new only' asks the server (core/httpd.py:seen_key) which threats were logged before; the
+        # answer is only right if it names a threat exactly as engine.js does
+        from core.httpd import seen_key
+        cases = [("(api).ipify.org", "ipinfo (suspicious)"), ("93.184.216.34:443 (cdn40.giants-software.com)", "potential periodic beaconing (suspicious)"),
+                 ("88.207.32.105(/cgi-bin/.%2e/.%2e/bin/sh)", "potential directory traversal (suspicious)"),
+                 ("Nikto (Mozilla/5.00 \\(Nikto/2.1.5\\) \\(Test:000123\\))", "user agent (suspicious)"),
+                 ("/admin, /.env, /wp-login.php", "potential web scanning"), ("evil.example.", "malware (+12 more)"),
+                 ("a\\\\(b)c", "x (+3 more)"), (" 1.2.3.4 ", "known attacker")]
+        script = (self._function("charTrim") + self._function("unescParen") + "var _ntCache = Object.create(null), _ntCacheN = 0;\n" +
+                  re.search(r"\n  var PATH_LIST_RE = .*", self.js).group(0) + self._function("normTrail") + self._function("infoKey") +
+                  "\nconsole.log(JSON.stringify(%s.map(function (c) { return normTrail(c[0]) + '\\u0001' + infoKey(c[1]); })));" % json.dumps(cases))
+        import subprocess
+        js = json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8"))
+        self.assertEqual([seen_key(t, i) for t, i in cases], js)
+
     def test_denoise_hides_only_list_hits_on_the_address_that_came_in(self):
         # The dashboard's denoise toggle (on by default) hides a LOW threat whose only verdict is a
         # bad-IP list hit on the address the traffic came FROM - on tripice 119 of a day's 167.

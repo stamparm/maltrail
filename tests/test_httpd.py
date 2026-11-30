@@ -1652,6 +1652,30 @@ class TestHttpd(unittest.TestCase):
                          "a range before any log must select nothing - the guard must not have "
                          "turned every bound into the open end")
 
+    def test_seen_lists_what_earlier_days_logged(self):
+        # the dashboard's "new only" toggle: indicator+verdict pairs logged BEFORE the date asked for
+        import json as _json, datetime as _dt
+        st, _, _ = _http(self.port, "GET", "/seen?date=2020-01-03")
+        self.assertEqual(st, 401, "/seen reads the logs, so it needs a session")
+        ck = self._login("admin")
+        _, _, body = _http(self.port, "GET", "/seen?date=2020-01-03", cookie=ck)
+        self.assertEqual(set(_json.loads(body.decode("utf-8"))),
+                         {"203.0.113.7\x01count test (dummy)", "x.example\x01count test (dummy)", "y.example\x01count, test (dummy)"},
+                         "a throttle summary's ' (+4 more)' is the same verdict, as engine.js:infoKey has it")
+        _, _, body = _http(self.port, "GET", "/seen?date=2020-01-02", cookie=ck)
+        self.assertEqual(_json.loads(body.decode("utf-8")), [], "the day itself is not 'before'")
+        # scoped like /counts: today's external-only event exists for admin, not for the analyst
+        tomorrow = (_dt.datetime.strptime(self.date, "%Y-%m-%d") + _dt.timedelta(days=1)).strftime("%Y-%m-%d")
+        admin = set(_json.loads(_http(self.port, "GET", "/seen?date=" + tomorrow, cookie=ck)[2].decode("utf-8")))
+        analyst = set(_json.loads(_http(self.port, "GET", "/seen?date=" + tomorrow, cookie=self._login("analyst"))[2].decode("utf-8")))
+        self.assertIn("198.51.100.5\x01extonly (dummy)", admin, "positive control")
+        self.assertNotIn("198.51.100.5\x01extonly (dummy)", analyst, "outside the analyst's 10.0.0.0/8")
+        self.assertIn("evil.com\x01malware (dummy)", analyst)
+        # and a custom trail's name is masked for the analyst, as /events masks it
+        self.assertIn("5.5.5.5\x01supersecretname (custom)", admin)
+        self.assertNotIn("5.5.5.5\x01supersecretname (custom)", analyst)
+        self.assertIn("5.5.5.5\x01-", analyst)
+
     def test_counts_are_scoped_to_the_session_networks(self):
         # /events has always honoured netfilters; /counts reported the GLOBAL daily totals to every
         # authenticated user, so a restricted analyst could read the whole estate's volume off the

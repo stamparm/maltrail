@@ -212,6 +212,24 @@ def _confidence_lookup(key, path=None):
 _blacklist_cache = None
 _blacklist_key = None
 _version_cache = None
+_seen_cache = {}  # per past-day log: (filepath, scope_key, mask_custom) -> (mtime, size, frozenset of seen_key()s)
+_SEEN_LOOKBACK_DAYS = 30
+_SEEN_PATH_LIST = re.compile(r"\A/\S*(?:, /\S*){2,}\Z")
+_SEEN_MORE = re.compile(r" \(\+\d+ more\)\Z")
+
+
+def seen_key(trail, info):
+    """What makes two threats 'the same' for the dashboard's 'new only' toggle: html/js/engine.js
+    normTrail(trail) + infoKey(info), ported. tests/test_frontend.py holds the two to the same
+    answers."""
+
+    if _SEEN_PATH_LIST.match(trail):
+        trail = "*"
+    else:
+        trail = re.sub(r"\\([\\()])", lambda _: _.group(0) if _.group(1) == "\\" else "", trail)
+        trail = re.sub(r"\([^)]+\)", "", trail).strip(" ").strip(".")
+    return trail + "\x01" + _SEEN_MORE.sub("", info)
+
 _counts_cache = {}  # NOTE: per daily-log event count keyed by filepath -> (mtime, size, count); past-day logs are immutable so they're read once, not on every poll
 _geo_cache = {}  # NOTE: per daily-log country aggregation keyed by filepath -> running {mtime,size,offset,counts,mapped,unmapped}; grows INCREMENTALLY (only new bytes are scanned) so a live/growing current-day log stays cheap
 _geo_lock = threading.Lock()  # NOTE: the incremental read-modify-write must be serialized (concurrent /geo for the same day would otherwise double-count)
@@ -1442,7 +1460,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             # display helpers (_version, _logo, _assetver, _tzoffset, _statics, _format, _build_netfilters, _filter_events)
             # whose signature is NOT (self, params), so e.g. "GET /version" -> self._version(params) -> uncaught TypeError
             # (request crash) reachable by any client. Endpoints are an explicit allowlist, not "any _-prefixed method".
-            if splitpath[0] in ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "geo", "hunt", "meta", "reference", "ripe", "ptr", "sensors"):
+            if splitpath[0] in ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "reference", "ripe", "ptr", "sensors"):
                 if len(splitpath) > 1:
                     params["subpath"] = splitpath[1]
                 content = getattr(self, "_%s" % splitpath[0])(params)
@@ -3301,6 +3319,72 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                             _counts_cache[cache_key] = (mtime, size, count)
 
             return json.dumps(counts)
+
+        def _seen(self, params):
+            # The dashboard's "new only" toggle: every seen_key() logged on the _SEEN_LOOKBACK_DAYS
+            # days before `date`. Scoped and cached exactly like _counts - a restricted analyst must
+            # not learn what the rest of the estate saw.
+            session = self.get_session()
+            if session is None:
+                self.send_response(_http_client.UNAUTHORIZED)
+                self.send_header(HTTP_HEADER.CONNECTION, "close")
+                return None
+            scope = self._scope(session)
+            if scope is None:
+                self.send_response(_http_client.INTERNAL_SERVER_ERROR)
+                self.send_header(HTTP_HEADER.CONNECTION, "close")
+                return None
+            restricted, addresses, netmasks, regex = scope
+            scope_key = self._scope_key(session)
+            mask = bool(getattr(session, "mask_custom", False))   # /events shows such a user '-' for a custom trail's name; so must this
+
+            match = re.search(r"\d+-\d+-\d+", params.get("date", ""))
+            try:
+                until = datetime.datetime.strptime(match.group(0), DATE_FORMAT) if match else datetime.datetime.now()
+            except ValueError:
+                until = datetime.datetime.now()
+            until = until.replace(hour=0, minute=0, second=0, microsecond=0)
+            since = until - datetime.timedelta(days=_SEEN_LOOKBACK_DAYS)
+
+            self.send_response(_http_client.OK)
+            self.send_header(HTTP_HEADER.CONNECTION, "close")
+            self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
+
+            seen = set()
+            for filepath in sorted(glob.glob(os.path.join(config.LOG_DIR, "*.log"))):
+                filename = os.path.basename(filepath)
+                if not re.search(r"\A\d{4}-\d{2}-\d{2}\.log\Z", filename):
+                    continue
+                try:
+                    current = datetime.datetime.strptime(filename[:-4], DATE_FORMAT)
+                except ValueError:
+                    continue
+                if not since <= current < until:
+                    continue
+                try:
+                    size, mtime = os.path.getsize(filepath), os.path.getmtime(filepath)
+                except OSError:
+                    continue
+                cache_key = (filepath, scope_key, mask)
+                cached = _seen_cache.get(cache_key)
+                if not (cached and cached[0] == mtime and cached[1] == size):
+                    keys = set()
+                    try:
+                        with open(filepath, "rb") as f_log:
+                            for raw in f_log:
+                                values = logfmt.fields(raw)
+                                if not values:
+                                    continue
+                                if restricted and not self._line_in_scope(raw.decode(UNICODE_ENCODING, "ignore"), addresses, netmasks, regex)[0]:
+                                    continue
+                                keys.add(seen_key(values[8], "-" if mask and values[10] == "(custom)" else values[9]))
+                    except (OSError, IOError):
+                        pass
+                    cached = (mtime, size, frozenset(keys))
+                    _seen_cache[cache_key] = cached
+                seen.update(cached[2])
+
+            return json.dumps(sorted(seen))
 
         def _geo(self, params):
             # Per-country event density for one day's log, for the world map. Which IP to place depends on the trail
