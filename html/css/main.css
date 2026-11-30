@@ -602,6 +602,11 @@ body.light .trbadge.tr-resolved{border-color:rgba(15,122,82,.4);background:rgba(
 .sevpill.s3 b{color:var(--sev-high)} .sevpill.s2 b{color:var(--sev-med)} .sevpill.s1 b{color:var(--muted)}
 .sevpill.s3.on{border-color:var(--sev-high)} .sevpill.s2.on{border-color:var(--sev-med)} .sevpill.s1.on{border-color:var(--sev-low)}
 .sevpill.on:not(.s3):not(.s2):not(.s1){border-color:var(--accent)}
+/* denoise / novel: on-off switches, set apart from the severity pills (renderSevFilter) */
+.sevsep{display:inline-block;width:1px;height:18px;background:var(--line-solid);margin:0 4px}
+.sevpill.tgl{display:inline-flex;align-items:center}
+.tgdot{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid currentColor;box-sizing:border-box;margin-right:6px;flex:none}
+.sevpill.tgl.on .tgdot{background:var(--accent);border-color:var(--accent)}
 .clearall{border:none;background:none;color:var(--faint);font-family:var(--mono);font-size:11px;cursor:pointer;
   text-decoration:underline;text-underline-offset:2px;padding:2px 4px}
 .clearall:hover{color:var(--sev-high)}

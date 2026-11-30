@@ -1651,6 +1651,9 @@
         return true;
       });
       state._noiseN = noiseN; state._oldN = oldN;
+      var vs = { 1: 0, 2: 0, 3: 0 };
+      for (var si = 0; si < base.length; si++) vs[base[si].sev]++;
+      state._vbSev = vs;   // the severity pills count what the switches and filters leave
       state._vbSig = bsig; state._vbList = base; state._vlSig = null; state._vsSig = null;
     }
     var fsig = bsig + "\u0001" + state.sev;
@@ -1702,31 +1705,37 @@
       .catch(function () { return []; })
       .then(function (list) { if (state._seenFor !== date) return; state._seen = new Set(Array.isArray(list) ? list : []); refresh(); });
   }
+  // Two kinds of control share this row, and they must not look alike. The severity pills pick ONE
+  // view and their number is what that view shows - counted over the rows the switches leave, so
+  // clicking "low 23" shows 23 rows. denoise and novel are independent on/off switches: a dot says
+  // which, and what they hide is counted on the count line (renderHiddenInfo), never on the switch -
+  // a number there read as "shown" beside the severity counts, and flipped sign when clicked.
   function renderSevFilter() {
     var el = document.getElementById("sevfilter"); if (!el || !state.agg) return;
-    var sc = state.agg.sevCount, defs = [[3, "high"], [2, "med"], [1, "low"]];
+    var sc = state._vbSev || state.agg.sevCount, defs = [[3, "high"], [2, "med"], [1, "low"]];
     var h = '<button class="sevpill' + (state.sev == null ? " on" : "") + '" data-sev="all">all</button>';
     defs.forEach(function (d) {
       h += '<button class="sevpill s' + d[0] + (state.sev === d[0] ? " on" : "") + '" data-sev="' + d[0] + '">' +
         d[1] + ' <b>' + (sc[d[0]] || 0) + '</b></button>';
     });
-    h += '<button class="sevpill dn' + (state.denoise ? " on" : "") + '" data-dn="1" aria-pressed="' + state.denoise + '" title="' +
-      (state.denoise ? 'Hiding' : 'Showing') + ' low threats whose only verdict is a bad-IP list hit on the address that came at you ' +
-      '(known attacker, mass scanner) - the internet\'s background noise. Click to ' + (state.denoise ? 'show' : 'hide') + ' them.">denoise <b>' +
-      (state.denoise ? '\u2212' : '') + state._noiseN + '</b></button>';
-    h += '<button class="sevpill nw' + (state.newOnly ? " on" : "") + '" data-nw="1" aria-pressed="' + state.newOnly + '" title="' +
-      (state.newOnly ? 'Showing only' : 'Show only') + ' threats not logged on any of the 30 days before this one - same indicator, same verdict, from any host. ' +
-      'Something that has been there for weeks counts as old, so this is a triage view, not a verdict.">novel' +
-      (state._seen ? ' <b>' + (state.newOnly ? '\u2212' : '') + state._oldN + '</b>' : (state.newOnly ? ' <b>\u2026</b>' : '')) + '</button>';
+    h += '<span class="sevsep" aria-hidden="true"></span>';
+    h += '<button class="sevpill tgl' + (state.denoise ? " on" : "") + '" data-dn="1" role="switch" aria-checked="' + state.denoise + '" title="' +
+      'Hide low threats whose only verdict is a bad-IP list hit on the address that came at you (known attacker, mass scanner) - ' +
+      'the internet\'s background noise">' + '<i class="tgdot"></i>denoise</button>';
+    h += '<button class="sevpill tgl' + (state.newOnly ? " on" : "") + '" data-nw="1" role="switch" aria-checked="' + state.newOnly + '" title="' +
+      'Show only threats not logged on any of the 30 days before this one - same indicator, same verdict, from any host. ' +
+      'Something that has been there for weeks counts as old, so this is a triage view, not a verdict">' + '<i class="tgdot"></i>novel</button>';
     el.innerHTML = h;
     var nwb = el.querySelector("[data-nw]");
-    if (nwb) nwb.onclick = function () { state.newOnly = !state.newOnly; lsSet("mt_newonly", state.newOnly); state.page = 0; refresh(); };
+    if (nwb) nwb.onclick = function () { setNovel(!state.newOnly); };
     var dnb = el.querySelector("[data-dn]");
-    if (dnb) dnb.onclick = function () { state.denoise = !state.denoise; lsSet("mt_denoise", state.denoise); state.page = 0; refresh(); };
+    if (dnb) dnb.onclick = function () { setDenoise(!state.denoise); };
     el.querySelectorAll("[data-sev]").forEach(function (b) {
       b.onclick = function () { var v = b.getAttribute("data-sev"); state.sev = v === "all" ? null : +v; state.page = 0; refresh(); };
     });
   }
+  function setDenoise(on) { state.denoise = on; lsSet("mt_denoise", on); state.page = 0; refresh(); }
+  function setNovel(on) { state.newOnly = on; lsSet("mt_newonly", on); state.page = 0; refresh(); }
   function renderChips() {
     var c = document.getElementById("chips"); if (!c) return; c.innerHTML = "";
     state.filters.forEach(function (f, i) {
@@ -2335,14 +2344,19 @@
       cnt.parentNode.insertBefore(hi, cnt.nextSibling);
     }
     if (!hi) return;
-    if (!hc && !wc) { hi.style.display = "none"; hi.innerHTML = ""; return; }
-    hi.style.display = "";
     var parts = [];
+    if (state.denoise && state._noiseN) parts.push('<a href="#" data-act="dn" title="hidden by denoise - click to show them">' + state._noiseN + ' noise</a>');
+    if (state.newOnly) parts.push(!state._seen ? 'checking history\u2026' : state._oldN ? '<a href="#" data-act="nw" title="hidden by novel: logged on an earlier day - click to show them">' + state._oldN + ' seen before</a>' : '');
+    parts = parts.filter(Boolean);
+    if (!hc && !wc && !parts.length) { hi.style.display = "none"; hi.innerHTML = ""; return; }
+    hi.style.display = "";
     if (hc) parts.push(hc + ' hidden · <a href="#" data-act="toggle">' + (state.showHidden ? "conceal" : "reveal") + '</a> · <a href="#" data-act="clear">clear</a>');
     if (wc) parts.push(wc + ' whitelisted · <a href="#" data-act="wl">manage</a>');
     hi.innerHTML = '· ' + parts.join(' · ');
     var _tg = hi.querySelector('[data-act="toggle"]'); if (_tg) _tg.onclick = function (e) { e.preventDefault(); state.showHidden = !state.showHidden; refresh(); };
     var _cl = hi.querySelector('[data-act="clear"]'); if (_cl) _cl.onclick = function (e) { e.preventDefault(); unhideAll(); };
+    var _dn = hi.querySelector('[data-act="dn"]'); if (_dn) _dn.onclick = function (e) { e.preventDefault(); setDenoise(false); };
+    var _nw = hi.querySelector('[data-act="nw"]'); if (_nw) _nw.onclick = function (e) { e.preventDefault(); setNovel(false); };
     var _wm = hi.querySelector('[data-act="wl"]'); if (_wm) _wm.onclick = function (e) { e.preventDefault(); showWLManage(); };
   }
   function addFilter(tok) {
