@@ -982,11 +982,20 @@ class CrossFileTest(unittest.TestCase):
     def test_a_dns_service_record_name_warns(self):
         # #19660: names published for other parties to query, not ones malware resolves
         for name in ("_dmarc.evil.icu", "selector1._domainkey.evil.icu", "_acme-challenge.evil.icu",
-                     "_mta-sts.evil.vip", "_sip._tcp.evil.com", "_dmarc._dc-mx.bea1c9af1dbb.vegfund.icu"):
+                     "_mta-sts.evil.vip", "_sip._tcp.evil.com", "_dmarc._dc-mx.bea1c9af1dbb.vegfund.icu",
+                     "_dc-mx.0b822ece83d6.3hours.icu", "__dc-mx.bea1c9af1dbb.vegfund.icu"):
             self.assertEqual(C.classify(name)[0], "warn", name)
-        # the control: a campaign's own underscore names, and an underscore elsewhere in a label
-        for name in ("_dc-mx.0b822ece83d6.3hours.icu", "_bestwedding.icu", "my_dmarc.evil.icu", "evil.icu"):
+        # the control: an underscore elsewhere in a label, or a label that merely contains dc-mx
+        for name in ("my_dmarc.evil.icu", "evil.icu", "x_dc-mx.evil.icu", "dc-mx.evil.icu"):
             self.assertIsNone(C.classify(name), name)
+
+    def test_an_underscore_registered_name_is_inert(self):
+        # #19660: '_bestwedding.icu' cannot be registered, so it never resolves
+        self.assertEqual(C.classify("_bestwedding.icu")[0], "inert")
+        self.assertEqual(C.classify("_evil.co.uk", suffixes={"uk", "co.uk"})[0], "inert")
+        # the control: an underscore below the registered name, or inside it, can exist
+        self.assertIsNone(C.classify("_x.evil.co.uk", suffixes={"uk", "co.uk"}))
+        self.assertIsNone(C.classify("evil_x.icu"))
 
     def test_an_institutional_rmm_server_warns_only_in_bad_rmmtool(self):
         self.assertEqual(C.classify("help.example.ac.uk", info="bad rmmtool")[0], "warn")

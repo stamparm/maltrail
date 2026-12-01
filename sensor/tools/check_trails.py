@@ -130,9 +130,9 @@ MISTYPED_FINGERPRINT = re.compile(r"\A(?:ja3|ja4|cert?)\s*[=:]", re.I)
 # Underscore names a domain publishes for OTHER parties to look up (RFC 8552 attribute leaves, SRV
 # services, RFC 7929/8460/8461): mail servers ask _dmarc. and _mta-sts., CAs _acme-challenge., SIP and
 # XMPP clients their SRV names. Malware does not, so such a trail flags the victim's mail server or a
-# certificate renewal. A passive-DNS dump brings them in with the real C2 name (#19660). Only these
-# labels: `_dc-mx.<hash>.` and the like are the campaign's own names.
-SERVICE_LABEL = re.compile(r"(?:\A|\.)_(?:openpgpkey|acme-challenge|amazonses|asuid|bimi|caldav|carddav|dmarc|dns-sd|"
+# certificate renewal. A passive-DNS dump brings them in with the real C2 name (#19660). `_dc-mx.<hash>.`
+# is the MX target Cloudflare synthesizes for a proxied mail host: sending mail servers resolve it.
+SERVICE_LABEL = re.compile(r"(?:\A|\.)_(?:_?dc-mx|openpgpkey|acme-challenge|amazonses|asuid|bimi|caldav|carddav|dmarc|dns-sd|"
                            r"dnsauth|domainkey|gc|github-challenge|globalsign-domain-verification|kerberos|kpasswd|ldap|"
                            r"mta-sts|services|sip|sipfederationtls|sipinternal|sipinternaltls|sips|smtp|tls|tcp|udp|spf|"
                            r"xmpp-client|xmpp-server)\.")
@@ -486,6 +486,11 @@ def _classify_key(key, whitelist=None, info="", raw=None, suffixes=None, known_t
         return ("shadowed", "the whitelist carries this exact name: a tie goes to the whitelist, so the "
                             "build drops this trail before it reaches trails.csv")
 
+    # `_bestwedding.icu`: no registry accepts an underscore, so the name cannot exist (#19660)
+    registered = base_domain(wire, suffixes) if suffixes else (wire if wire.count(".") == 1 else None)
+    if registered and registered.startswith("_"):
+        return ("inert", "'%s' cannot be registered (no registry accepts an underscore): the name never resolves"
+                % registered)
     service = SERVICE_LABEL.search(wire)
     if service:
         return ("warn", "a DNS service record name (%s): mail servers, CAs and SRV clients query it, not malware - "
