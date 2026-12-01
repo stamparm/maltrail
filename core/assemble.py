@@ -290,6 +290,16 @@ LICENSE_HEADER = """\
 """
 
 
+def _write(path, payload):
+    """Write an artifact, reporting a destination that cannot be written as a usage error."""
+
+    try:
+        with open(path, "wb") as f:
+            f.write(payload)
+    except (IOError, OSError) as ex:
+        sys.exit("[!] unable to write '%s' ('%s')" % (path, ex))
+
+
 def main():
     import argparse
 
@@ -329,8 +339,7 @@ def main():
     payload = (LICENSE_HEADER + buf.getvalue()).encode(UNICODE_ENCODING)
 
     if options.out:
-        with open(options.out, "wb") as f:
-            f.write(payload)
+        _write(options.out, payload)
     else:
         sys.stdout.write(payload.decode(UNICODE_ENCODING))
 
@@ -341,8 +350,7 @@ def main():
         domains = malware_domains(trails)
         if not domains:
             sys.exit("[!] no malware domains derived - refusing to publish an empty blocklist")
-        with open(options.domains_out, "wb") as f:
-            f.write((LICENSE_HEADER + "\n".join(domains) + "\n").encode(UNICODE_ENCODING))
+        _write(options.domains_out, (LICENSE_HEADER + "\n".join(domains) + "\n").encode(UNICODE_ENCODING))
         print("[i] %d malware domains -> %s" % (len(domains), options.domains_out), file=sys.stderr)
 
     if options.provenance:
@@ -356,7 +364,10 @@ def main():
         # Only trails that survived into the aggregate: a key listed twice is cited by the entry
         # that actually won, and one dropped along the way is not cited at all.
         entries = [(trail, index) for trail, index in trail_index.items() if trail in trails]
-        rows, npairs = provenance_module.build(entries, table, options.provenance)
+        try:
+            rows, npairs = provenance_module.build(entries, table, options.provenance)
+        except (IOError, OSError) as ex:
+            sys.exit("[!] unable to write '%s' ('%s')" % (options.provenance, ex))
         print("[i] provenance: %d trails, %d distinct (file, reference) pair(s), %d bytes"
               % (rows, npairs, os.path.getsize(options.provenance)), file=sys.stderr)
 

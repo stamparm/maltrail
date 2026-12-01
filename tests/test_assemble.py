@@ -180,5 +180,65 @@ class SplitFilesShareTheirFamilyLabel(unittest.TestCase):
         self.assertEqual(trails["c.com"][0], "covid-19 (malware)")
 
 
+class MainReportsAnUnwritableDestination(unittest.TestCase):
+    """The three artifacts main() writes go to paths the caller chose.
+
+    A typo'd destination is a caller error like the other two main() already reports on one line
+    ("not a directory", "yielded no trails"). These used to let the OSError out as a traceback.
+    The writable path must still produce the same aggregate.
+    """
+
+    def _run(self, root, *args):
+        import subprocess
+        script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "core", "assemble.py")
+        return subprocess.run([sys.executable, script, "--root", root] + list(args),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+
+    def _tree(self, root):
+        os.makedirs(os.path.join(root, "malware"))
+        with open(os.path.join(root, "malware", "evil.txt"), "w") as f:
+            f.write("evil.example\n")
+
+    def test_an_unwritable_out_is_a_one_line_error(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            self._tree(root)
+            result = self._run(root, "--out", os.path.join(root, "missing", "trails.csv"))
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 1, output)
+            self.assertIn("[!] unable to write", output)
+            self.assertNotIn("Traceback", output)
+
+    def test_an_unwritable_domains_out_is_a_one_line_error(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            self._tree(root)
+            result = self._run(root, "--domains-out", os.path.join(root, "missing", "domains.txt"))
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 1, output)
+            self.assertIn("[!] unable to write", output)
+            self.assertNotIn("Traceback", output)
+
+    def test_an_unwritable_provenance_is_a_one_line_error(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            self._tree(root)
+            result = self._run(root, "--provenance", os.path.join(root, "missing", "provenance.bin"))
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 1, output)
+            self.assertIn("[!] unable to write", output)
+            self.assertNotIn("Traceback", output)
+
+    def test_a_writable_out_still_gets_the_aggregate(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            self._tree(root)
+            out = os.path.join(root, "trails.csv")
+            result = self._run(root, "--out", out)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with open(out) as f:
+                self.assertIn("evil.example", f.read())
+
+
 if __name__ == "__main__":
     unittest.main()
