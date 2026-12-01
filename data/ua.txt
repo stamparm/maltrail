@@ -3032,6 +3032,12 @@ WebShell
 WebShell/1.0
 ZB73570
 
+# Reference: https://x.com/ThreatrayLabs/status/2127410355961774532
+# Reference: https://github.com/threatray/threat-research/blob/main/2026-11-30-Vivacer/iocs.md
+
+VivacerBuilder/1.0
+VivacerBuilder
+
 # Misc
 
 information_schema
