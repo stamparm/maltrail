@@ -415,17 +415,27 @@ def generate(out, hosts=500, minutes=60, seed=1312, planted=10, scans=3, trails=
     return pcap, meta
 
 
+_OUTCOMES = re.compile(r"(?: \([^()]*\))+\Z")
+
+
 def events(logdir):
-    """(source, trail, info, destination) per logged event."""
+    """(source, trail, info, destination) per logged event.
+
+    Parsed as the writer quotes (core/logfmt.py), not split on spaces: a trail the sensor annotated with
+    what came of it - "66.66.66.66 (no answer)" - has a space and is quoted, which shifted every field. The
+    annotations are facts about the hit, not part of the planted trail, so they are dropped here.
+    """
+
+    from core import logfmt
 
     out = []
     for path in sorted(glob.glob(os.path.join(logdir, "*.log"))):
         if os.path.basename(path) == "error.log":
             continue
         for line in io.open(path, encoding="utf8", errors="replace"):
-            parts = line.split()
-            if len(parts) > 10:
-                out.append((parts[3], parts[9].strip('"'), line.split('"')[-2] if line.count('"') >= 4 else "", parts[5]))
+            fields = logfmt.fields(line)
+            if fields and len(fields) > 10:
+                out.append((fields[2], _OUTCOMES.sub("", fields[8]), fields[9], fields[4]))
     return out
 
 

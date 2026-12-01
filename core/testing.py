@@ -464,13 +464,17 @@ def detect_test(keep=None, serve=False):
                 with open(os.path.join(log_dir, filename), "r") as f:
                     events += f.read()
 
+        # a trail the sensor annotated with what came of it ("66.66.66.66 (no answer)") has a space, so the line
+        # quotes it: the needles are matched against the text without the quotes as well
+        unquoted = events.replace('"', "")
+
         retval = True
         passed = 0
         for description, expected, timing_window in checks:
             # `timing_window` marks the three heuristics that need the pcap's own timestamps to flush their window.
             # The sensor honours pcap timestamps, so all three fire and are asserted - the field is kept because it
             # says WHY they are the fragile ones: replayed on wall-clock time, they would never fire.
-            if all(_ in events for _ in expected):
+            if all(_ in events or _ in unquoted for _ in expected):
                 passed += 1
             else:
                 retval = False
