@@ -3039,6 +3039,11 @@ VivacerBuilder/1.0
 VivacerBuilder
 Vivacer
 
+# Reference: https://opensourcemalware.com/blog/online-casino-serves-malware
+
+aurum-pay-python/1.2.0
+aurum-pay-python
+
 # Misc
 
 information_schema
