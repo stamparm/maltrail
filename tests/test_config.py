@@ -138,7 +138,7 @@ class TestBadConfigsExitCleanly(unittest.TestCase):
     def test_a_secret_name_or_path_of_digits_stays_text(self):
         # 'LOG_SERVER_SECRET 123456' became an int, and the receiver's MAC then raised on every
         # signed datagram; 'SENSOR_NAME 01' became 1
-        d = dict(_BASE); d["LOG_SERVER_SECRET"] = "123456"; d["SENSOR_NAME"] = "01"
+        d = dict(_BASE); d["LOG_SERVER_SECRET"] = "123456"; d["SENSOR_NAME"] = "01"  # nosec B105 - test data, not a credential
         _write_and_read = _write(d)
         _so = sys.stdout; sys.stdout = open(os.devnull, "w")
         try:
