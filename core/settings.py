@@ -503,7 +503,9 @@ def read_config(config_file):
                     # false - a silent USE_SSL=off is exactly the kind of misconfig that goes unnoticed
                     print("[!] configuration switch '%s' expects a boolean (0/1/true/false), got '%s' (treated as false)" % (name, value))
                 value = value.lower() in ("1", "true")
-            elif is_decimal(value):
+            # a name, path, address or secret stays text: 'LOG_SERVER_SECRET 123456' as an int broke every signed
+            # datagram, 'SSL_PEM 8' and 'TRAILS_FILE 8' raised out of here, 'SENSOR_NAME 01' became 1
+            elif is_decimal(value) and not re.search(r"(_FILE|_PEM|_DIR|LIST|_URL|_NAME|_SECRET|_KEY|_ADDRESS|_SERVER|_INTERFACE|_FILTER|_FORMAT|_OUT)\Z", name):
                 value = int(value)
             else:
                 for match in re.finditer(r"\$([A-Z0-9_]+)", value):
@@ -606,6 +608,27 @@ def read_config(config_file):
     # feed and deleted every trail, static and custom: an install that starts cleanly and detects nothing
     if config.get("DISABLED_TRAILS_INFO_REGEX") and re.search(config.get("DISABLED_TRAILS_INFO_REGEX"), ""):
         sys.exit("[!] invalid configuration value for 'DISABLED_TRAILS_INFO_REGEX' ('%s'): it matches every trail" % config.get("DISABLED_TRAILS_INFO_REGEX"))
+
+    # Numbers read where a bad one cannot be reported: each consumer quietly fell back ('ALERT_THROTTLE 1d'
+    # turned throttling off, 'LOG_SERVER_SKEW -1' the clock check, 'SESSION_EXPIRATION_HOURS 8h' was 24) or
+    # crashed later ('IP_MINIMUM_FEEDS 3a' failed every trail update). Unset or empty keeps the default.
+    for _option, _type, _low, _high in (("HTTP_PORT", int, 1, 65535), ("UDP_PORT", int, 1, 65535), ("UPDATE_PERIOD", int, 1, None),
+                                         ("IP_MINIMUM_FEEDS", int, 1, None), ("ALERT_THROTTLE", int, 0, None), ("LOG_SERVER_SKEW", int, 0, None),
+                                         ("MAX_CONNECTIONS_PER_IP", int, 1, None), ("MAX_LIVE_STREAMS", int, 1, None), ("MAX_REQUEST_THREADS", int, 1, None),
+                                         ("SESSION_EXPIRATION_HOURS", float, 0.001, None), ("HUNT_TIME_BUDGET", float, 0.001, None),
+                                         ("TRAIL_RELOAD_MIN_RATIO", float, 0, 1), ("HOME_LAT", float, -90, 90), ("HOME_LON", float, -180, 180)):
+        _value = config.get(_option)
+        if _value is None or _value == "" or (_option == "HTTP_PORT" and IS_SENSOR):
+            continue
+        try:
+            _number = _type(_value)
+        except (TypeError, ValueError):
+            _number = None
+        if _number is None or _number != _number or _number < _low or (_high is not None and _number > _high):
+            sys.exit("[!] invalid configuration value for '%s' ('%s'): expects %s %s" % (_option, _value, "a whole number" if _type is int else "a number",
+                     "from %s to %s" % (_low, _high) if _high is not None else "of at least %s" % _low))
+    if config.ALERT_SEVERITY and str(config.ALERT_SEVERITY).strip().lower() not in ALERT_SEVERITY_ORDER:
+        sys.exit("[!] invalid configuration value for 'ALERT_SEVERITY' ('%s'): expects one of %s" % (config.ALERT_SEVERITY, ", ".join(ALERT_SEVERITY_ORDER)))
 
     if config.PROCESS_COUNT and IS_WIN:
         print("[x] multiprocessing is currently not supported on Windows OS")

@@ -5,6 +5,7 @@ traceback -- and new-code accessors must tolerate keys an ancient config lacks (
 
 Runs read_config() in-process (it clear()s config each call) and asserts the outcome class."""
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -100,6 +101,52 @@ class TestBadConfigsExitCleanly(unittest.TestCase):
         for key, val in [("HTTP_PORT", "notaport"), ("UPDATE_PERIOD", "soon"), ("CAPTURE_BUFFER", "lots")]:
             d = dict(_BASE); d[key] = val
             self.assertEqual(_outcome(_write(d)), "exit", "%s=%s should exit cleanly" % (key, val))
+
+    def test_numbers_a_consumer_would_quietly_replace(self):
+        # each of these used to fall back to a default where it was used ('ALERT_THROTTLE 1d' turned
+        # throttling off) or crash a trail update later ('IP_MINIMUM_FEEDS 3a')
+        bad = [("IP_MINIMUM_FEEDS", "3a"), ("IP_MINIMUM_FEEDS", "0"), ("ALERT_THROTTLE", "1d"), ("ALERT_THROTTLE", "-1"),
+               ("LOG_SERVER_SKEW", "-1"), ("LOG_SERVER_SKEW", "15m"), ("MAX_CONNECTIONS_PER_IP", "0"),
+               ("MAX_LIVE_STREAMS", "many"), ("MAX_REQUEST_THREADS", "2.5"), ("SESSION_EXPIRATION_HOURS", "8h"),
+               ("SESSION_EXPIRATION_HOURS", "0"), ("HUNT_TIME_BUDGET", "30s"), ("HUNT_TIME_BUDGET", "nan"),
+               ("TRAIL_RELOAD_MIN_RATIO", "50%"), ("TRAIL_RELOAD_MIN_RATIO", "2"), ("HOME_LAT", "45,8"),
+               ("HOME_LAT", "91"), ("HOME_LON", "-181"), ("HTTP_PORT", "70000"), ("HTTP_PORT", "0"),
+               ("UPDATE_PERIOD", "0"), ("ALERT_SEVERITY", "critical")]
+        for key, val in bad:
+            d = dict(_BASE); d[key] = val
+            self.assertIn("invalid configuration value for '%s'" % key, str(_exit_message(_write(d))), "%s=%s" % (key, val))
+        # the control: the edges of every range, and the documented 'off' values
+        good = [("IP_MINIMUM_FEEDS", "1"), ("ALERT_THROTTLE", "0"), ("LOG_SERVER_SKEW", "0"), ("MAX_LIVE_STREAMS", "1"),
+                ("SESSION_EXPIRATION_HOURS", "0.5"), ("HUNT_TIME_BUDGET", "0.02"), ("TRAIL_RELOAD_MIN_RATIO", "0"),
+                ("TRAIL_RELOAD_MIN_RATIO", "1"), ("HOME_LAT", "-90"), ("HOME_LON", "180"), ("HTTP_PORT", "65535"),
+                ("ALERT_SEVERITY", "Medium"), ("HOME_LAT", "")]
+        for key, val in good:
+            d = dict(_BASE); d[key] = val
+            self.assertEqual(_outcome(_write(d)), "ok", "%s=%s" % (key, val))
+
+    def test_no_value_of_any_option_tracebacks(self):
+        # every option maltrail.conf names, with values a typo or a template produces: the parser
+        # may accept or refuse each one, but never raise out of read_config()
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "maltrail.conf")) as f:
+            options = sorted(set(re.findall(r"(?m)^#?\s*([A-Z][A-Z0-9_]{2,})\s", f.read())) - {"USERS"})
+        self.assertGreater(len(options), 50)
+        for key in options:
+            for val in ("-1", "0", "1e309", "nan", u"\xb2", "abc", "50%", "$NOPE", "(", "x" * 5000, "0x10", " 8 "):
+                d = dict(_BASE); d[key] = val
+                self.assertIn(_outcome(_write(d)), ("ok", "exit"), "%s=%r" % (key, val))
+
+    def test_a_secret_name_or_path_of_digits_stays_text(self):
+        # 'LOG_SERVER_SECRET 123456' became an int, and the receiver's MAC then raised on every
+        # signed datagram; 'SENSOR_NAME 01' became 1
+        d = dict(_BASE); d["LOG_SERVER_SECRET"] = "123456"; d["SENSOR_NAME"] = "01"
+        _write_and_read = _write(d)
+        _so = sys.stdout; sys.stdout = open(os.devnull, "w")
+        try:
+            read_config(_write_and_read)
+        finally:
+            sys.stdout.close(); sys.stdout = _so; os.unlink(_write_and_read)
+        self.assertEqual((config.LOG_SERVER_SECRET, config.SENSOR_NAME), ("123456", "01"))
+        self.assertEqual(config.UPDATE_PERIOD, 86400)   # the control: a number is still a number
 
     def test_unicode_digits_that_int_rejects(self):
         # str.isdigit() is true for 128 characters int() REFUSES. Every numeric guard in
