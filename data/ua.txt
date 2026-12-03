@@ -3044,6 +3044,16 @@ Vivacer
 aurum-pay-python/1.2.0
 aurum-pay-python
 
+# Reference: https://x.com/Root0ne/status/2128546861824815259
+# Reference: https://malspark.com/blog/polycopy-filefix-olympic-rat/
+
+local-state-simple-api/1.0
+local-state-simple-api
+OlympicPackage/1
+OlympicPackage
+OlympicSignaling/0.1
+OlympicSignaling
+
 # Misc
 
 information_schema
