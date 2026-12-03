@@ -252,7 +252,7 @@ def default_conf(workdir, trails):
     with open(path, "w") as f:
         f.write(shipped)
         # the shipped file, with only what an offline replay in a scratch directory needs
-        f.write("\nLOG_DIR %s\nTRAILS_FILE %s\nUPDATE_PERIOD 999999999\nDISABLE_CHECK_SUDO true\n" % (logs, trails))
+        f.write("\nLOG_DIR %s\nTRAILS_FILE %s\nUPDATE_PERIOD 999999999\nDISABLE_TRAIL_UPDATES true\nDISABLE_CHECK_SUDO true\n" % (logs, trails))
     return path
 
 
@@ -261,7 +261,7 @@ def main():
     parser.add_argument("--sensor", default=os.path.join(ROOT, "sensor", "target", "release", "maltrail-sensor"))
     parser.add_argument("--refnet", default=os.path.join(ROOT, "refnet-run"), help="refnet output directory")
     parser.add_argument("--conf", default=None, help="sensor configuration (default: the shipped maltrail.conf)")
-    parser.add_argument("--packets", type=int, default=1000000, help="packets per row (bulk TLS: a third)")
+    parser.add_argument("--packets", type=int, default=2000000, help="packets per row (bulk TLS: a third)")
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument("--rate", type=int, default=100000, help="packets per second of capture time")
     parser.add_argument("--cpu", type=int, default=(os.cpu_count() or 1) - 1, help="CPU to pin to (-1: none)")
@@ -340,11 +340,11 @@ def main():
             row["ns"] = median / row["packets"] * 1e9
 
         print()
-        print("| Traffic | Time per packet |")
-        print("| --- | ---: |")
+        print("| Traffic | Time per packet | Packets per second |")
+        print("| --- | ---: | ---: |")
         for row in rows:
             size = ("{:,}-byte average" if row["name"] == "Refnet mix" else "{:,} bytes").format(row["avg"])
-            print("| %s, %s | %s ns |" % (row["name"], size, "{:,.0f}".format(row["ns"])))
+            print("| %s, %s | %s ns | %.1f million |" % (row["name"], size, "{:,.0f}".format(row["ns"]), 1e3 / row["ns"]))
         print()
         for row in rows:
             print("[i] %-30s %s; %s packets, %s event(s), %.3f s per run, spread %.1f%%" % (
