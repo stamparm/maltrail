@@ -169,14 +169,14 @@ local RIR table and the rest of the interface continues to work offline.
 
 ## Performance
 
-**TL;DR:** What limits the sensor is the number of packets its capture filter keeps (DNS, connection
-setups, TLS and QUIC handshakes, HTTP requests), not link bandwidth. Bulk transfer data, such as the
-encrypted payload of an established TLS connection, carries nothing a trail can match, so the filter
-drops it in the kernel. Capturing live on a 12-core desktop processor, with the shipped
-configuration and 1.6 million trails loaded, one worker took 3.4 million packets per second of
-refnet traffic without loss, and six workers took 9 million. That one worker's rate is more than a
-fully loaded 10 Gbps link carries in total once its frames average 350 bytes or more. These runs
-used a virtual interface, not a physical NIC, and the commands to reproduce them are below.
+**TL;DR:** Capturing live on a 12-core desktop processor, with the shipped configuration and 1.6
+million trails loaded, one sensor worker inspected 3.4 million packets per second without loss, and
+six workers 9 million. The test traffic is DNS, connection setups, TLS handshakes, HTTP requests and
+ICMP, so every one of those packets went through the full packet path. 3.4 million packets per second
+is more than a fully loaded 10 Gbps link carries in total once its frames average 350 bytes or more.
+On a real link the capture filter also drops bulk transfer data in the kernel, which only lowers the
+load. These runs used a virtual interface, not a physical NIC, and the commands to reproduce them
+are below.
 
 Performance depends on processor, traffic composition, trail-set size, capture driver, and network
 interface. Every figure below was measured on one AMD Ryzen 9 5900X (12 cores) with the release
@@ -225,7 +225,8 @@ the capture socket is a separate question, and one the measurements below do not
 `sensor/tools/live_bench.py` runs the sensor capturing on one end of a Linux `veth` pair and replays
 refnet into the other, on separate cores, for 60 seconds per run. Loss is packets sent minus packets
 the workers received, so a drop anywhere in between counts. Every run must report the same trail
-indicators as an offline replay of the same capture, or the tool fails.
+indicators as an offline replay of the same capture, or the tool fails. All of refnet's traffic
+passes the shipped capture filter, so every packet counted here went through the packet path.
 
 | Workers | Refnet packets per second | Packets lost | Busiest worker |
 | ---: | ---: | ---: | ---: |
