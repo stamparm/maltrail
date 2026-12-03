@@ -169,11 +169,11 @@ local RIR table and the rest of the interface continues to work offline.
 
 ## Performance
 
-Capturing live with the shipped configuration and 1.6 million trails loaded, the sensor took 9
-million packets per second for a minute without losing one, on six workers of a 12-core desktop
-processor. One worker kept up with 3 million inspected packets per second while its capture filter
-discarded 42 Gbps of bulk traffic beside them. Both were measured on a virtual interface, not a
-physical NIC; the commands to reproduce them are below.
+**TL;DR:** On a 12-core desktop processor, with the shipped configuration and 1.6 million trails
+loaded, the sensor captured 9 million packets per second live for a minute without losing one. A
+single worker handled 3 million inspected packets per second while its capture filter discarded 42
+Gbps of bulk traffic. These runs used a virtual interface, not a physical NIC. The commands to
+reproduce them are below.
 
 Performance depends on processor, traffic composition, trail-set size, capture driver, and network
 interface. Every figure below was measured on one AMD Ryzen 9 5900X (12 cores) with the release
@@ -207,11 +207,11 @@ Ethernet framing (preamble, inter-frame gap, FCS) per frame:
 
 The 85-byte column is refnet's own traffic at line rate, every packet passing the filter. Minimum-size
 frames come to more, 14.88 million per second at 10 Gbps, but that is a flood, and a SYN flood is
-also the cheapest traffic to inspect: under half the cost of refnet's average packet (below). At 10
+also the cheapest traffic to inspect, at under half the cost of refnet's average packet. At 10
 Gbps, frames averaging 350 bytes or more come to fewer than 3.4 million per second, so one worker
 would keep up with refnet's mix of traffic even if the filter let every packet through.
-And traffic the filter drops does not reach the workers at all: in the run with bulk traffic below,
-one worker took 2.96 million filtered packets per second while the filter dropped 41.9 Gbps of
+Traffic the filter drops does not reach the workers at all. In the run with bulk traffic below, one
+worker took 2.96 million filtered packets per second while the filter dropped 41.9 Gbps of
 full-size frames beside them, without loss.
 
 These are the sensor's figures. Whether a given NIC, driver and kernel deliver that many packets to
@@ -232,24 +232,24 @@ indicators as an offline replay of the same capture, or the tool fails.
 | 6 | 8.98 million, as fast as six generator cores went | 0 of 539 million | 38% |
 | 1, beside 3.50 million packets per second (41.9 Gbps) of bulk TLS the filter dropped | 2.96 million | 0 of 178 million | 100% |
 
-Offered more than they take, workers drop the excess and keep going: offered over 8 million packets
-per second for a minute, one worker took 3.59 million, two 6.96 million and four 8.50 million, and
+When offered more than they can take, workers drop the excess and keep going. Offered over 8 million
+packets per second for a minute, one worker took 3.59 million, two 6.96 million and four 8.50 million, and
 every run still reported every indicator. One other six-worker run, at 8.26 million, lost 370 of 496
-million packets; the sensor reports such drops in its capture-drop metrics.
+million packets. The sensor reports such drops in its capture-drop metrics.
 
 Workers do not split the load evenly, as the last column shows. With more than one, the sensor
 distributes packets by source address (`CAPTURE_FANOUT_MODE source`), so each scanner stays on one
-worker and the scan heuristics keep all their alerts. A busy source stays on one worker too — in
-refnet, the DNS resolver's answers are a quarter of all packets — and that worker saturates first,
-at 3.4 to 3.6 million packets per second. Plain flow hashing (`hash`) spreads load more evenly but
-splits a scanner across workers: in the documented test it kept 91% of single-worker heuristic
+worker and the scan heuristics keep all their alerts. A busy source also stays on one worker. In
+refnet, the DNS resolver's answers are a quarter of all packets, and the worker holding them
+saturates first, at 3.4 to 3.6 million packets per second. Plain flow hashing (`hash`) spreads load
+more evenly but splits a scanner across workers. In the documented test it kept 91% of single-worker heuristic
 alerts at two workers, 87% at four and 66% at eight. Exact trail matching is unaffected either way.
 
 One worker is the default. Add workers when the capture-drop metrics show that one is not keeping
 up.
 
-A `veth` pair is not a NIC: there is no driver, interrupt or PCIe link, and the kernel's receive
-work runs on the generator's cores rather than on cores serving a NIC's receive queues. Results
+A `veth` pair is not a NIC. It has no driver, interrupt or PCIe link, and the kernel's receive work
+runs on the generator's cores rather than on cores serving a NIC's receive queues. Results
 from physical 10 GbE and faster links are welcome.
 
 ```bash
@@ -259,10 +259,10 @@ sudo python3 sensor/tools/live_bench.py --workers 1,2,4 --rate 3.4,5.8,8.0
 
 ### One core, offline
 
-Offline replays measure the packet path alone: libpcap read, link layer, packet path and event
-writing, one worker pinned to one core, trail loading excluded, 2,000,000 packets per row. They
-apply no capture filter, so the bulk TLS row is work a live sensor with the shipped filter never
-does.
+Offline replays measure the packet path alone (libpcap read, link layer, packet path and event
+writing), with one worker pinned to one core, trail loading excluded and 2,000,000 packets per row.
+They apply no capture filter, so the bulk TLS row is work a live sensor with the shipped filter
+never does.
 
 | Traffic | Time per packet | Packets per second |
 | --- | ---: | ---: |
@@ -275,14 +275,14 @@ does.
 | HTTP request, 159 bytes | 509 ns | 2.0 million |
 | Refnet mix, 85-byte average | 314 ns | 3.2 million |
 
-Every row is cut out of refnet; the tool says how each row was built. Figures in this README before
+Every row is cut out of refnet, and the tool says how each row was built. Figures in this README before
 October 2026 were read off a timer quantized to 50 ms and are not comparable.
 
 ```bash
 python3 sensor/tools/perf_table.py
 ```
 
-Detection itself is asserted separately: every case of the replay corpus in
+Detection itself is asserted separately. Every case of the replay corpus in
 `sensor/tests/corpus/` declares the events it must produce, and `sensor/tests/replay.rs` checks
 them on every test run. The packet-path benchmarks are `cargo bench --bench hotpath` (see
 [`sensor/README.md`](sensor/README.md)), and live `PACKET_FANOUT` distribution is checked with
