@@ -169,6 +169,12 @@ local RIR table and the rest of the interface continues to work offline.
 
 ## Performance
 
+Capturing live with the shipped configuration and 1.6 million trails loaded, the sensor took 9
+million packets per second for a minute without losing one, on six workers of a 12-core desktop
+processor. One worker kept up with 3 million inspected packets per second while its capture filter
+discarded 42 Gbps of bulk traffic beside them. Both were measured on a virtual interface, not a
+physical NIC; the commands to reproduce them are below.
+
 Performance depends on processor, traffic composition, trail-set size, capture driver, and network
 interface. Every figure below was measured on one AMD Ryzen 9 5900X (12 cores) with the release
 binary, the shipped `maltrail.conf` (capture filter, heuristics and condensed store as shipped) and
@@ -199,9 +205,11 @@ Ethernet framing (preamble, inter-frame gap, FCS) per frame:
 | 5 Gbps | 5.73 million | 410,000 |
 | 10 Gbps | 11.5 million | 820,000 |
 
-The 85-byte column is the worst case: every frame as small as refnet's, and every one passing the
-filter. At 10 Gbps, frames averaging 350 bytes or more come to fewer than 3.4 million per second, so
-one worker would keep up with refnet's mix of traffic even if the filter let every packet through.
+The 85-byte column is refnet's own traffic at line rate, every packet passing the filter. Minimum-size
+frames come to more, 14.88 million per second at 10 Gbps, but that is a flood, and a SYN flood is
+also the cheapest traffic to inspect: under half the cost of refnet's average packet (below). At 10
+Gbps, frames averaging 350 bytes or more come to fewer than 3.4 million per second, so one worker
+would keep up with refnet's mix of traffic even if the filter let every packet through.
 And traffic the filter drops does not reach the workers at all: in the run with bulk traffic below,
 one worker took 2.96 million filtered packets per second while the filter dropped 41.9 Gbps of
 full-size frames beside them, without loss.
