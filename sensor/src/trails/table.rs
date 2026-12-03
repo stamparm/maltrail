@@ -69,25 +69,24 @@ impl NegativeFilter {
         NegativeFilter { bits: Region::filled(want_bits / 64, 0u64, spill), mask: want_bits - 1 }
     }
 
+    /// Both probe bits sit in one 64-bit word, so an absent key costs one cache miss, not two: the
+    /// word from the low half of the hash, the two bits from the high half, all avalanched by `mix()`.
     #[inline]
-    fn positions(&self, h: u64) -> (usize, usize) {
-        // Two independent positions from one hash: the low half and the high half, both already
-        // avalanched by `mix()`.
-        ((h as usize) & self.mask, ((h >> 32) as usize).wrapping_mul(0x9e37_79b9) & self.mask)
+    fn word_and_bits(&self, h: u64) -> (usize, u64) {
+        ((h as usize & self.mask) >> 6, 1u64 << ((h >> 32) & 63) | 1u64 << ((h >> 38) & 63))
     }
 
     #[inline]
     pub fn insert(&mut self, h: u64) {
-        let (a, b) = self.positions(h);
-        self.bits[a >> 6] |= 1u64 << (a & 63);
-        self.bits[b >> 6] |= 1u64 << (b & 63);
+        let (w, m) = self.word_and_bits(h);
+        self.bits[w] |= m;
     }
 
     /// `false` = definitely absent. `true` = possibly present, check the table.
     #[inline]
     pub fn maybe_contains(&self, h: u64) -> bool {
-        let (a, b) = self.positions(h);
-        (self.bits[a >> 6] >> (a & 63)) & 1 != 0 && (self.bits[b >> 6] >> (b & 63)) & 1 != 0
+        let (w, m) = self.word_and_bits(h);
+        self.bits[w] & m == m
     }
 
     pub fn memory_bytes(&self) -> usize {
@@ -103,7 +102,7 @@ impl NegativeFilter {
     }
 
     /// A filter over bits read back from a prebuilt store. The mask must cover the bits exactly,
-    /// or `positions()` would index past them.
+    /// or `word_and_bits()` would index past them.
     pub(super) fn from_parts(bits: Region<u64>, mask: usize) -> Option<NegativeFilter> {
         let size = mask.checked_add(1)?;
         (size.is_power_of_two() && Some(size) == bits.len().checked_mul(64)).then_some(NegativeFilter { bits, mask })
@@ -606,6 +605,21 @@ mod tests {
         assert_eq!(absent_hits, 0, "the table must not invent entries");
         let filter = NegativeFilter::new(10_000);
         assert!(filter.memory_bytes() >= 10_000 * 2, "filter should be ~16 bits per entry");
+
+        // At exactly 16 bits per key the filter itself passes ~1.7% of absent keys (two bits in one
+        // word; two words would be 1.4%). Over 2.5% means the bits stopped being independent.
+        let splitmix = |mut x: u64| {
+            x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            x ^ (x >> 31)
+        };
+        let mut filter = NegativeFilter::new(1 << 16);
+        assert_eq!(filter.memory_bytes() * 8, 16 << 16);
+        (0..1u64 << 16).for_each(|i| filter.insert(splitmix(i)));
+        assert!((0..1u64 << 16).all(|i| filter.maybe_contains(splitmix(i))));
+        let passed = (1u64 << 20..(1 << 20) + 200_000).filter(|&i| filter.maybe_contains(splitmix(i))).count();
+        assert!((2_000..5_000).contains(&passed), "{passed} of 200,000 absent keys passed the filter");
     }
 
     use super::*;

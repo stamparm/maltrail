@@ -35,7 +35,8 @@ use super::TrailDb;
 /// Bump on ANY change to the layout below or to what a section holds.
 /// 3: URL trail keys lose their trailing '/' (loader.rs), so a store built before holds keys
 /// that never match.
-pub const FORMAT: u64 = 3;
+/// 4: both negative-filter bits of a key in one word, so a format-3 filter misses keys.
+pub const FORMAT: u64 = 4;
 const MAGIC: u64 = u64::from_le_bytes(*b"MTSTORE\0");
 /// Written natively; a store from a host of the other byte order reads back as something else.
 const ENDIAN: u64 = 0x0102_0304_0506_0708;
