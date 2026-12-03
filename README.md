@@ -169,11 +169,14 @@ local RIR table and the rest of the interface continues to work offline.
 
 ## Performance
 
-**TL;DR:** On a 12-core desktop processor, with the shipped configuration and 1.6 million trails
-loaded, the sensor captured 9 million packets per second live for a minute without losing one. A
-single worker handled 3 million inspected packets per second while its capture filter discarded 42
-Gbps of bulk traffic. These runs used a virtual interface, not a physical NIC. The commands to
-reproduce them are below.
+**TL;DR:** What limits the sensor is the number of packets its capture filter keeps (DNS, connection
+setups, TLS and QUIC handshakes, HTTP requests), not link bandwidth. Bulk transfer data, such as the
+encrypted payload of an established TLS connection, carries nothing a trail can match, so the filter
+drops it in the kernel. Capturing live on a 12-core desktop processor, with the shipped
+configuration and 1.6 million trails loaded, one worker took 3.4 million packets per second of
+refnet traffic without loss, and six workers took 9 million. That one worker's rate is more than a
+fully loaded 10 Gbps link carries in total once its frames average 350 bytes or more. These runs
+used a virtual interface, not a physical NIC, and the commands to reproduce them are below.
 
 Performance depends on processor, traffic composition, trail-set size, capture driver, and network
 interface. Every figure below was measured on one AMD Ryzen 9 5900X (12 cores) with the release
