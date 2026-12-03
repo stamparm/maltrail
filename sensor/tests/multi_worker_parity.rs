@@ -106,14 +106,25 @@ fn fnv_worker(key: &[u8], workers: usize) -> usize {
 /// heuristics count per SOURCE while `PACKET_FANOUT_HASH` splits per FLOW - a scanner walking
 /// ephemeral source ports is a new flow every probe, so its evidence is scattered across every
 /// worker and no single one reaches the threshold.
+///
+/// One exception, as `capture/srcfanout.rs` makes it: a TCP or UDP packet FROM port 53 is keyed by
+/// its destination. A resolver's answers are a large share of a network's packets, and keyed by
+/// the resolver they all land on one worker, which then saturates first.
 fn source_worker(packet: &[u8], ip_offset: usize, workers: usize) -> usize {
     let Some(&first) = packet.get(ip_offset) else { return 0 };
-    let src = match first >> 4 {
-        4 if packet.len() >= ip_offset + 20 => &packet[ip_offset + 12..ip_offset + 16],
-        6 if packet.len() >= ip_offset + 40 => &packet[ip_offset + 8..ip_offset + 24],
+    let (src, dst, proto, transport) = match first >> 4 {
+        4 if packet.len() >= ip_offset + 20 => {
+            let frag = u16::from_be_bytes([packet[ip_offset + 6], packet[ip_offset + 7]]) & 0x1fff;
+            let transport = if frag == 0 { Some(ip_offset + ((first & 0x0f) as usize) * 4) } else { None };
+            (12..16, 16..20, packet[ip_offset + 9], transport)
+        }
+        6 if packet.len() >= ip_offset + 40 => (8..24, 24..40, packet[ip_offset + 6], Some(ip_offset + 40)),
         _ => return 0,
     };
-    fnv_worker(src, workers)
+    let answer =
+        matches!(proto, 6 | 17) && transport.and_then(|t| packet.get(t..t + 2)).is_some_and(|port| port == [0, 53]);
+    let key = if answer { dst } else { src };
+    fnv_worker(&packet[ip_offset + key.start..ip_offset + key.end], workers)
 }
 
 /// One detection, identified by what it *is* rather than when it was written.

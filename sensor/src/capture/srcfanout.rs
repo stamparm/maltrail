@@ -6,6 +6,8 @@
 //! `tests/multi_worker_parity.rs`: 91% of single-worker heuristic alerts survive at 2 workers, 87%
 //! at 4, 66% at 8 - and 100% at every count once the same traffic is distributed by source.
 //!
+//! The one packet keyed otherwise is a DNS answer, by its destination: see `DNS_PORT`.
+//!
 //! Classic BPF rather than eBPF on purpose: `PACKET_FANOUT_CBPF` takes a `sock_fprog` through
 //! `setsockopt`, so there is no `bpf()` syscall, no `CAP_BPF`, no libbpf and no compiled object to
 //! ship. The privileges are the ones the sensor already needs to open the capture at all.
@@ -50,17 +52,24 @@ const BPF_ST: u16 = 0x02;
 const BPF_ALU: u16 = 0x04;
 const BPF_JMP: u16 = 0x05;
 const BPF_RET: u16 = 0x06;
+const BPF_MISC: u16 = 0x07;
 
 const BPF_W: u16 = 0x00;
 const BPF_H: u16 = 0x08;
+const BPF_B: u16 = 0x10;
 
 const BPF_ABS: u16 = 0x20;
+const BPF_IND: u16 = 0x40;
 const BPF_MEM: u16 = 0x60;
 
+const BPF_AND: u16 = 0x50;
+const BPF_LSH: u16 = 0x60;
 const BPF_RSH: u16 = 0x70;
 const BPF_XOR: u16 = 0xa0;
 
 const BPF_JEQ: u16 = 0x10;
+const BPF_JSET: u16 = 0x40;
+const BPF_TAX: u16 = 0x00;
 const BPF_X: u16 = 0x08;
 const BPF_A: u16 = 0x10;
 
@@ -82,25 +91,85 @@ const SKF_AD_OFF: u32 = (-0x1000i32) as u32;
 const SKF_AD_PROTOCOL: u32 = 0;
 const SKF_NET_OFF: u32 = (-0x100000i32) as u32;
 
-/// A = the IPv4 source, `ip_off` bytes past the network header, mixed.
-fn emit_v4(out: &mut Vec<SockFilter>, ip_off: u32) {
-    out.push(insn(BPF_LD | BPF_W | BPF_ABS, 0, 0, SKF_NET_OFF + ip_off + 12));
-    emit_mix(out);
+/// The port a DNS answer comes from. A packet sent FROM it is keyed by its destination instead of
+/// its source: a resolver's answers are a large share of a network's packets (a quarter of
+/// refnet's), and keyed by the resolver they all land on one worker, which saturates first.
+/// Measured on a veth pair: with four workers the resolver's worker carried 43% of the load and
+/// capped the four at 8.5 Mpps. Nothing that counts per source is lost by it - an answer is not
+/// evidence about the resolver, and everything DNS answers feed is shared between workers
+/// (`state::Shared`). `tests/multi_worker_parity.rs` holds the detections to that.
+const DNS_PORT: u32 = 53;
+
+/// `ret A` for the IPv4 address at `off` past the network header, mixed.
+fn v4_address(off: u32) -> Vec<SockFilter> {
+    let mut out = vec![insn(BPF_LD | BPF_W | BPF_ABS, 0, 0, SKF_NET_OFF + off)];
+    emit_mix(&mut out);
     out.push(insn(BPF_RET | BPF_A, 0, 0, 0));
+    out
 }
 
-/// A = the four words of the IPv6 source, `ip_off` bytes past the network header, XOR-folded, then
-/// mixed.
-fn emit_v6(out: &mut Vec<SockFilter>, ip_off: u32) {
-    out.push(insn(BPF_LD | BPF_W | BPF_ABS, 0, 0, SKF_NET_OFF + ip_off + 8));
+/// `ret A` for the four words of the IPv6 address at `off` past the network header, XOR-folded,
+/// then mixed.
+fn v6_address(off: u32) -> Vec<SockFilter> {
+    let mut out = vec![insn(BPF_LD | BPF_W | BPF_ABS, 0, 0, SKF_NET_OFF + off)];
     for word in 1..4u32 {
         out.push(insn(BPF_ST, 0, 0, 0));
-        out.push(insn(BPF_LD | BPF_W | BPF_ABS, 0, 0, SKF_NET_OFF + ip_off + 8 + word * 4));
+        out.push(insn(BPF_LD | BPF_W | BPF_ABS, 0, 0, SKF_NET_OFF + off + word * 4));
         out.push(insn(BPF_LDX | BPF_MEM, 0, 0, 0));
         out.push(insn(BPF_ALU | BPF_XOR | BPF_X, 0, 0, 0));
     }
-    emit_mix(out);
+    emit_mix(&mut out);
     out.push(insn(BPF_RET | BPF_A, 0, 0, 0));
+    out
+}
+
+/// distance from the instruction at index `from` to `to`
+fn dist(from: usize, to: usize) -> u8 {
+    let delta = to - from - 1;
+    debug_assert!(delta <= u8::MAX as usize, "cBPF jump out of range");
+    delta as u8
+}
+
+/// The IPv4 packet `ip_off` bytes past the network header: its source, or its destination when it
+/// is a TCP or UDP packet from port 53 (a first fragment or none - a later one has no ports).
+fn emit_v4(out: &mut Vec<SockFilter>, ip_off: u32) {
+    const PRE: usize = 11;
+    let src = v4_address(ip_off + 12);
+    let (at_src, at_dst) = (PRE, PRE + src.len());
+    let at = SKF_NET_OFF + ip_off;
+    let start = out.len();
+    out.push(insn(BPF_LD | BPF_B | BPF_ABS, 0, 0, at + 9)); // 0: A = protocol
+    out.push(insn(BPF_JMP | BPF_JEQ, dist(1, 3), 0, 17)); // 1: UDP
+    out.push(insn(BPF_JMP | BPF_JEQ, 0, dist(2, at_src), 6)); // 2: TCP, or the source
+    out.push(insn(BPF_LD | BPF_H | BPF_ABS, 0, 0, at + 6)); // 3: A = flags and fragment offset
+    out.push(insn(BPF_JMP | BPF_JSET, dist(4, at_src), 0, 0x1fff)); // 4: a later fragment
+    out.push(insn(BPF_LD | BPF_B | BPF_ABS, 0, 0, at)); // 5: A = version and IHL
+    out.push(insn(BPF_ALU | BPF_AND, 0, 0, 0x0f)); // 6
+    out.push(insn(BPF_ALU | BPF_LSH, 0, 0, 2)); // 7: A = header length
+    out.push(insn(BPF_MISC | BPF_TAX, 0, 0, 0)); // 8: X = A
+    out.push(insn(BPF_LD | BPF_H | BPF_IND, 0, 0, at)); // 9: A = source port
+    out.push(insn(BPF_JMP | BPF_JEQ, dist(10, at_dst), 0, DNS_PORT)); // 10
+    debug_assert_eq!(out.len() - start, PRE);
+    out.extend(src);
+    out.extend(v4_address(ip_off + 16));
+}
+
+/// The IPv6 packet `ip_off` bytes past the network header, keyed like `emit_v4`. A transport
+/// header behind extension headers is not looked for: such a packet is keyed by its source.
+fn emit_v6(out: &mut Vec<SockFilter>, ip_off: u32) {
+    const PRE: usize = 5;
+    let src = v6_address(ip_off + 8);
+    let (at_src, at_dst) = (PRE, PRE + src.len());
+    let at = SKF_NET_OFF + ip_off;
+    let start = out.len();
+    out.push(insn(BPF_LD | BPF_B | BPF_ABS, 0, 0, at + 6)); // 0: A = next header
+    out.push(insn(BPF_JMP | BPF_JEQ, dist(1, 3), 0, 17)); // 1: UDP
+    out.push(insn(BPF_JMP | BPF_JEQ, 0, dist(2, at_src), 6)); // 2: TCP, or the source
+    out.push(insn(BPF_LD | BPF_H | BPF_ABS, 0, 0, at + 40)); // 3: A = source port
+    out.push(insn(BPF_JMP | BPF_JEQ, dist(4, at_dst), 0, DNS_PORT)); // 4
+    debug_assert_eq!(out.len() - start, PRE);
+    out.extend(src);
+    out.extend(v6_address(ip_off + 24));
 }
 
 /// Build the program.
@@ -126,12 +195,7 @@ pub fn source_hash_program() -> Vec<SockFilter> {
     let at_v4_vlan = at_vlan + 4; // the VLAN dispatch below is 4 instructions
     let at_v6_vlan = at_v4_vlan + v4_vlan.len();
 
-    // distance from the instruction at index `from` to `to`
-    let d = |from: usize, to: usize| -> u8 {
-        let delta = to - from - 1;
-        debug_assert!(delta <= u8::MAX as usize, "cBPF jump out of range");
-        delta as u8
-    };
+    let d = dist;
 
     // Built push-by-push rather than as a vec![] literal: every instruction carries its index in
     // a comment, and the jump distances above are expressed in those indices. A literal would put
@@ -187,6 +251,10 @@ mod tests {
         let mut steps = 0;
 
         let load = |k: u32, len: usize| -> Option<u32> {
+            if len == 1 {
+                let off = (k.checked_sub(SKF_NET_OFF).expect("byte load below the network header")) as usize;
+                return pkt.get(off).map(|b| u32::from(*b));
+            }
             if k == SKF_AD_OFF + SKF_AD_PROTOCOL {
                 return Some(u32::from(protocol));
             }
@@ -219,6 +287,22 @@ mod tests {
                         None => return 0,
                     }
                 }
+                c if c == BPF_LD | BPF_B | BPF_ABS => {
+                    a = match load(i.k, 1) {
+                        Some(v) => v,
+                        None => return 0,
+                    }
+                }
+                c if c == BPF_LD | BPF_H | BPF_IND => {
+                    a = match load(i.k.wrapping_add(x), 2) {
+                        Some(v) => v,
+                        None => return 0,
+                    }
+                }
+                c if c == BPF_ALU | BPF_AND => a &= i.k,
+                c if c == BPF_ALU | BPF_LSH => a <<= i.k,
+                c if c == BPF_MISC | BPF_TAX => x = a,
+                c if c == BPF_JMP | BPF_JSET => pc += usize::from(if a & i.k != 0 { i.jt } else { i.jf }),
                 c if c == BPF_ST => m[i.k as usize] = a,
                 c if c == BPF_LDX | BPF_MEM => x = m[i.k as usize],
                 c if c == BPF_ALU | BPF_RSH => a >>= i.k,
@@ -244,6 +328,29 @@ mod tests {
         (0x86dd, p)
     }
 
+    /// A UDP (17) or TCP (6) packet between two IPv4 addresses, `src` port to `dst` port.
+    fn ipv4_l4(proto: u8, src: [u8; 4], dst: [u8; 4], sport: u16, dport: u16) -> (u16, Vec<u8>) {
+        let mut p = vec![0u8; 40];
+        p[0] = 0x45;
+        p[9] = proto;
+        p[12..16].copy_from_slice(&src);
+        p[16..20].copy_from_slice(&dst);
+        p[20..22].copy_from_slice(&sport.to_be_bytes());
+        p[22..24].copy_from_slice(&dport.to_be_bytes());
+        (0x0800, p)
+    }
+
+    fn ipv6_l4(proto: u8, src: [u8; 16], dst: [u8; 16], sport: u16, dport: u16) -> (u16, Vec<u8>) {
+        let mut p = vec![0u8; 60];
+        p[0] = 0x60;
+        p[6] = proto;
+        p[8..24].copy_from_slice(&src);
+        p[24..40].copy_from_slice(&dst);
+        p[40..42].copy_from_slice(&sport.to_be_bytes());
+        p[42..44].copy_from_slice(&dport.to_be_bytes());
+        (0x86dd, p)
+    }
+
     /// Still tagged: the network header is the 4-byte tag, then the inner packet.
     fn vlan(inner: (u16, Vec<u8>)) -> (u16, Vec<u8>) {
         let mut p = vec![0x00, 0x64];
@@ -264,6 +371,56 @@ mod tests {
             other.1[16..20].copy_from_slice(&[8, 8, 8, 8]);
             assert_eq!(a, run(&prog, &other) % workers, "same source split across workers");
         }
+    }
+
+    /// A resolver's answer goes where its client's own traffic goes, not where the resolver's does:
+    /// over UDP and TCP, IPv4 and IPv6, tagged or not. Every other packet still follows its source.
+    #[test]
+    fn a_dns_answer_follows_its_client() {
+        let prog = source_hash_program();
+        let (resolver, client, other) = ([10, 0, 0, 1], [10, 1, 0, 7], [10, 1, 0, 8]);
+        let by_client = run(&prog, &ipv4_l4(17, client, resolver, 40000, 53));
+        let by_resolver = run(&prog, &ipv4_l4(17, resolver, other, 40000, 443));
+        assert_ne!(by_client, by_resolver, "fixture: client and resolver must hash apart");
+        for proto in [17u8, 6] {
+            let answer = ipv4_l4(proto, resolver, client, 53, 40000);
+            assert_eq!(run(&prog, &answer), by_client, "IPv4 proto {proto}: answer not keyed by its client");
+            assert_eq!(run(&prog, &vlan(answer)), by_client, "tagged IPv4 proto {proto}");
+        }
+        // not an answer: from another port, to port 53, or neither TCP nor UDP
+        assert_eq!(run(&prog, &ipv4_l4(17, resolver, client, 5353, 53)), by_resolver);
+        assert_eq!(run(&prog, &ipv4_l4(47, resolver, client, 53, 40000)), by_resolver, "GRE has no ports");
+
+        // IPv4 options move the ports: the header length is read, not assumed
+        let mut opts = vec![0u8; 44];
+        opts[0] = 0x46;
+        opts[9] = 17;
+        opts[12..16].copy_from_slice(&resolver);
+        opts[16..20].copy_from_slice(&client);
+        opts[24..26].copy_from_slice(&53u16.to_be_bytes());
+        assert_eq!(run(&prog, &(0x0800, opts)), by_client, "IPv4 with options");
+
+        // a later fragment carries no ports, so whatever sits there is not one
+        let mut frag = ipv4_l4(17, resolver, client, 53, 40000);
+        frag.1[6..8].copy_from_slice(&0x00b9u16.to_be_bytes());
+        assert_eq!(run(&prog, &frag), by_resolver, "a later fragment is keyed by its source");
+
+        let (mut r6, mut c6) = ([0u8; 16], [0u8; 16]);
+        r6[0..2].copy_from_slice(&[0x20, 0x01]);
+        c6[0..2].copy_from_slice(&[0x20, 0x01]);
+        r6[15] = 1;
+        c6[15] = 7;
+        let by_client6 = run(&prog, &ipv6_l4(17, c6, r6, 40000, 53));
+        for proto in [17u8, 6] {
+            let answer = ipv6_l4(proto, r6, c6, 53, 40000);
+            assert_eq!(run(&prog, &answer), by_client6, "IPv6 proto {proto}");
+            assert_eq!(run(&prog, &vlan(answer)), by_client6, "tagged IPv6 proto {proto}");
+        }
+        assert_eq!(
+            run(&prog, &ipv6_l4(17, r6, c6, 443, 40000)),
+            run(&prog, &ipv6_l4(17, r6, c6, 443, 1)),
+            "IPv6 non-answer by source"
+        );
     }
 
     #[test]
