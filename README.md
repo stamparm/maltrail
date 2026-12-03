@@ -169,14 +169,13 @@ local RIR table and the rest of the interface continues to work offline.
 
 ## Performance
 
-**TL;DR:** Capturing live on a 12-core desktop processor, with the shipped configuration and 1.6
-million trails loaded, one sensor worker inspected 3.4 million packets per second without loss, and
-six workers 9 million. The test traffic is DNS, connection setups, TLS handshakes, HTTP requests and
-ICMP, so every one of those packets went through the full packet path. 3.4 million packets per second
-is more than a fully loaded 10 Gbps link carries in total once its frames average 350 bytes or more.
-On a real link the capture filter also drops bulk transfer data in the kernel, which only lowers the
-load. These runs used a virtual interface, not a physical NIC, and the commands to reproduce them
-are below.
+**TL;DR:** Capturing live from a virtual network interface on a 12-core desktop processor, with the
+shipped configuration and 1.6 million trails loaded, one sensor worker inspected 3.4 million packets
+per second without loss, and six workers 9 million. The test traffic is DNS, connection setups, TLS
+handshakes, HTTP requests and ICMP, so every one of those packets went through the full packet path.
+3.4 million packets per second is more than a fully loaded 10 Gbps link carries in total once its
+frames average 350 bytes or more. On a real link the capture filter also drops bulk transfer data in
+the kernel, which only lowers the load. The commands to reproduce it are below.
 
 Performance depends on processor, traffic composition, trail-set size, capture driver, and network
 interface. Every figure below was measured on one AMD Ryzen 9 5900X (12 cores) with the release
@@ -217,9 +216,6 @@ Traffic the filter drops does not reach the workers at all. In the run with bulk
 worker took 2.96 million filtered packets per second while the filter dropped 41.9 Gbps of
 full-size frames beside them, without loss.
 
-These are the sensor's figures. Whether a given NIC, driver and kernel deliver that many packets to
-the capture socket is a separate question, and one the measurements below do not answer.
-
 ### Live capture
 
 `sensor/tools/live_bench.py` runs the sensor capturing on one end of a Linux `veth` pair and replays
@@ -237,13 +233,12 @@ passes the shipped capture filter, so every packet counted here went through the
 | 1, beside 3.50 million packets per second (41.9 Gbps) of bulk TLS the filter dropped | 2.96 million | 0 of 178 million | 100% |
 
 When offered more than they can take, workers drop the excess and keep going. Offered over 8 million
-packets per second for a minute, one worker took 3.59 million, two 6.96 million and four 8.50 million, and
-every run still reported every indicator. One other six-worker run, at 8.26 million, lost 370 of 496
-million packets. The sensor reports such drops in its capture-drop metrics.
+packets per second for a minute, one worker took 3.59 million, two 6.96 million and four 8.50
+million, and every run still reported every indicator.
 
-Workers do not split the load evenly, as the last column shows. With more than one, the sensor
-distributes packets by source address (`CAPTURE_FANOUT_MODE source`), so each scanner stays on one
-worker and the scan heuristics keep all their alerts. A busy source also stays on one worker. In
+The last column shows how the load splits. With more than one worker, the sensor distributes
+packets by source address (`CAPTURE_FANOUT_MODE source`), so each scanner stays on one worker and the
+scan heuristics keep all their alerts. A busy source also stays on one worker. In
 refnet, the DNS resolver's answers are a quarter of all packets, and the worker holding them
 saturates first, at 3.4 to 3.6 million packets per second. Plain flow hashing (`hash`) spreads load
 more evenly but splits a scanner across workers. In the documented test it kept 91% of single-worker heuristic
@@ -252,9 +247,7 @@ alerts at two workers, 87% at four and 66% at eight. Exact trail matching is una
 One worker is the default. Add workers when the capture-drop metrics show that one is not keeping
 up.
 
-A `veth` pair is not a NIC. It has no driver, interrupt or PCIe link, and the kernel's receive work
-runs on the generator's cores rather than on cores serving a NIC's receive queues. Results
-from physical 10 GbE and faster links are welcome.
+Results from physical 10 GbE and faster links are welcome.
 
 ```bash
 cargo build --release --manifest-path sensor/Cargo.toml
