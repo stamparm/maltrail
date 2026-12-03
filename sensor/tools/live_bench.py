@@ -9,8 +9,12 @@
 
 WHAT RUNS. The release sensor, with the shipped maltrail.conf (CAPTURE_FILTER, heuristics and
 fanout as shipped) and refnet's trail set, capturing live on one end of a veth pair. On the other
-end, one `pcap_blast` per generator core replays refnet's capture (`sensor/tools/refnet.py`) in a
-loop - `--rate` million packets per second between them, or as fast as they go when it is 0.
+end, one `pcap_blast` per logical CPU of the generator cores replays refnet's capture
+(`sensor/tools/refnet.py`) in a loop - `--rate` million packets per second between them, or as
+fast as they go when it is 0. A veth pair runs the kernel's half of capture (filter, fanout, ring
+copy) on the sending core, so the sensor's cores do the workers' share only, as on a host whose
+NIC interrupts are on other cores. Steering it to the sensor's cores with RPS was tried: veth then
+drops at the ring after the full receive path, which no NIC does, and the run turns into livelock.
 `--bulk K` turns K of the generator cores into senders of 1,500-byte TLS application data at full
 speed: the traffic that is most of a real link's packets, and that the shipped filter drops in
 the kernel before a worker sees it.
@@ -112,7 +116,7 @@ def run(args, workdir, workers, rate, mix, bulk, gen_cpus, sensor_cpus):
             time.sleep(0.2)
         time.sleep(1)
 
-        mix_gens = len(gen_cpus) - args.bulk
+        mix_gens = len(gen_cpus) - args.bulk_cpus
         gens = []
         for i, cpu in enumerate(gen_cpus):
             pcap, pps = (bulk, 0) if i >= mix_gens else (mix, rate * 1e6 / mix_gens)
@@ -177,8 +181,9 @@ def main():
     n_gen = args.generators or max(1, len(physical) // 2)
     if n_gen >= len(physical) or args.bulk >= n_gen:
         sys.exit("[!] %d physical core(s): too few for %d generator(s), %d of them bulk, and a sensor" % (len(physical), n_gen, args.bulk))
-    gen_cpus = [group[0] for group in physical[:n_gen]]
+    gen_cpus = [cpu for group in physical[:n_gen] for cpu in group]
     sensor_cpus = [cpu for group in physical[n_gen:] for cpu in group]
+    args.bulk_cpus = sum(len(group) for group in physical[n_gen - args.bulk:n_gen]) if args.bulk else 0
 
     workdir = tempfile.mkdtemp(prefix="maltrail-live-")
     try:

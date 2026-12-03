@@ -171,12 +171,12 @@ local RIR table and the rest of the interface continues to work offline.
 
 **TL;DR:** Capturing live from a virtual network interface on a 12-core desktop processor, with the
 shipped configuration and 1.6 million trails loaded, one sensor worker inspected 3.6 million packets
-per second without loss, and two workers 7.35 million. The test traffic is DNS, connection setups,
-TLS handshakes, HTTP requests and ICMP, so every one of those packets went through the full packet
-path. Two workers keep up with a fully loaded 10 Gbps link once its frames average 150 bytes or
-more, and one worker once they average 330 bytes. These figures include fingerprinting every TLS
-handshake, which refnet's test trail set asks for and a real install's does not. Without it one
-worker took 4.8 million. On a real link the capture filter also drops bulk transfer data in the
+per second without loss, two workers 7.35 million and three 10.2 million. The test traffic is DNS,
+connection setups, TLS handshakes, HTTP requests and ICMP, so every one of those packets went
+through the full packet path. Three workers keep up with a fully loaded 10 Gbps link once its
+frames average 100 bytes or more, two once they average 150 bytes and one once they average 330.
+These figures include fingerprinting every TLS handshake, which refnet's test trail set asks for
+and a real install's does not. Without it one worker took 4.8 million. On a real link the capture filter also drops bulk transfer data in the
 kernel, which only lowers the load. The commands to reproduce it are below.
 
 Performance depends on processor, traffic composition, trail-set size, capture driver, and network
@@ -199,7 +199,7 @@ sudo timeout 60 tcpdump -i eth0 -w /dev/null "$(sed -n 's/^CAPTURE_FILTER //p' m
 ```
 
 Then compare it with what the workers took in the [live measurements](#live-capture) below: 3.6
-million filtered packets per second for one worker, 7.35 million for two. For scale, with 24 bytes
+million filtered packets per second for one worker, 7.35 million for two and 10.2 million for three. For scale, with 24 bytes
 of Ethernet framing (preamble, inter-frame gap, FCS) per frame:
 
 | Mirrored traffic | Packets per second, 85-byte frames | Packets per second, 1,500-byte frames |
@@ -214,9 +214,9 @@ frames come to more, 14.88 million per second at 10 Gbps, but that is a flood, a
 also the cheapest traffic to inspect, at under half the cost of refnet's average packet. At 10
 Gbps, frames averaging 330 bytes or more come to fewer than 3.6 million per second, so one worker
 would keep up with refnet's mix of traffic even if the filter let every packet through. At 150
-bytes or more, two workers would.
+bytes or more, two workers would, and at 100 bytes or more, three.
 Traffic the filter drops does not reach the workers at all. In the run with bulk traffic below, one
-worker took 2.96 million filtered packets per second while the filter dropped 42.6 Gbps of
+worker took 3.39 million filtered packets per second while the filter dropped 47.4 Gbps of
 full-size frames beside them, without loss.
 
 ### Live capture
@@ -231,9 +231,18 @@ passes the shipped capture filter, so every packet counted here went through the
 | ---: | ---: | ---: | ---: |
 | 1 | 3.60 million | 0 of 216 million | 100% |
 | 2 | 7.35 million | 0 of 441 million | 52% |
-| 4 | 8.82 million, as fast as six generator cores went | 0 of 529 million | 27% |
-| 6 | 8.99 million, as fast as six generator cores went | 0 of 539 million | 20% |
-| 1, beside 3.55 million packets per second (42.6 Gbps) of bulk TLS the filter dropped | 2.96 million | 0 of 178 million | 100% |
+| 3 | 10.23 million | 0 of 614 million | 35% |
+| 4 | 10.40 million, as fast as the generators went | 0 of 624 million | 27% |
+| 6 | 10.49 million, as fast as the generators went | 0 of 629 million | 20% |
+| 1, beside 3.96 million packets per second (47.4 Gbps) of bulk TLS the filter dropped | 3.39 million | 0 of 203 million | 100% |
+
+Workers add up. The busiest of three ran at about 3.6 million, what one worker takes alone. With
+four and six workers the busiest carried 2.8 and 2.1 million, so they had capacity to spare, and the
+limit was the machine sending the traffic. Its six generator cores push 15.6 million packets per
+second into the pair when nothing captures. A veth pair also runs the kernel's half of capture
+(filter, fanout, ring copy) on the sending core, which brings them to about 10.5 million. The
+sensor's cores do the workers' work, as on a host whose network interrupts are handled on other
+cores.
 
 When offered more than they can take, workers drop the excess and keep going. Offered over 7.5
 million packets per second for a minute, one worker took 3.73 million and two 7.45 million, and
@@ -259,7 +268,7 @@ Results from physical 10 GbE and faster links are welcome.
 
 ```bash
 cargo build --release --manifest-path sensor/Cargo.toml
-sudo python3 sensor/tools/live_bench.py --workers 1,2,6 --rate 3.6,7.35,0
+sudo python3 sensor/tools/live_bench.py --workers 1,2,3,6 --rate 3.6,7.35,0,0
 # without refnet's two fingerprint trails
 mkdir -p nofp && ln -sf ../refnet-run/network.pcap nofp/
 grep -vE '^([0-9a-f]{32}|[^,]*_[0-9a-f]{12}_[0-9a-f]{12}),' refnet-run/trails.csv > nofp/trails.csv
