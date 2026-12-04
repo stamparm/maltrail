@@ -3054,6 +3054,56 @@ OlympicPackage
 OlympicSignaling/0.1
 OlympicSignaling
 
+# Reference: https://x.com/pedrinazziM/status/2128563823590211738
+# Reference: https://posts.inthecyber.com/tales-of-an-ollama-honeypot-part-1-abuse-patterns-29ba0b000b7f
+# Reference: https://posts.inthecyber.com/tales-of-an-ollama-honeypot-part-2-llmjacking-08741d5b726c
+# Reference: https://posts.inthecyber.com/tales-of-an-ollama-honeypot-part-3-more-traffic-more-findings-cb965e85fc8d
+# Reference: https://posts.inthecyber.com/tales-of-an-ollama-honeypot-llmjacking-for-ssh-credential-recon-part-4-43970d6636e2
+# Reference: https://posts.inthecyber.com/tales-of-an-ollama-honeypot-part-5-ghost-jailbreak-aims-to-steal-secrets-and-drain-crypto-26d5253f3b56
+# Reference: https://posts.inthecyber.com/tales-of-an-ollama-honeypot-part-6-phantomblue-jailbreak-3f2321aeec65
+# Reference: https://posts.inthecyber.com/tales-of-an-ollama-honeypot-part-7-llmjacking-to-fuel-autonomous-offensive-operations-with-190dee95379d
+# Reference: https://posts.inthecyber.com/tales-of-an-ollama-honeypot-part-8-inside-a-large-scale-llmjacking-operation-073a3600264e
+
+AI3-Research-Scanner/1.0
+AIExposure-Scanner/1.0
+AiServerScanner/1.0
+LLM-Scanner/2.0-Fast
+model-scanner/1.0
+model-scanner/2.0
+model-scanner/4.1
+model-scanner/4.2
+NetScope/1.0
+ollama-audit/1.0
+ollama-endpoint-scanner/1.1
+ollama-probe/1.0
+ollama-router/0.1
+ollama-scanner/1.0
+ollama-scanner/5.0
+ollama-scanner/6.0
+ollama-shodan-scraper/1.0
+OllamaProbe/2.1
+OllamaScan/2.0
+OpenClaw-ShodanCLI-Ollama-Report/1.0
+Umai-Scanner/1.0
+Umai-Scanner/2.0
+AI3-Research-Scanner
+AIExposure-Scanner
+AiServerScanner
+codex-ollama-scan
+LLM-Scanner
+model-scanner
+ollama-audit
+ollama-endpoint-scanner
+ollama-probe
+ollama-router
+ollama-scanner
+ollama-shodan-scraper
+OllamaProbe
+OllamaScan
+OpenClaw-ShodanCLI-Ollama-Report
+security-research
+Umai-Scanner
+
 # Misc
 
 information_schema
