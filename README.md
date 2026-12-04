@@ -6,10 +6,12 @@
 
 <div align="center">
 
-[![License](https://img.shields.io/badge/license-MIT-red.svg)](#license)
+[![CI](https://github.com/stamparm/maltrail/actions/workflows/ci.yml/badge.svg)](https://github.com/stamparm/maltrail/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/stamparm/maltrail)](https://github.com/stamparm/maltrail/releases/latest)
 [![Sensor](https://img.shields.io/badge/sensor-Rust%201.74%2B-orange.svg)](sensor/)
 [![Server](https://img.shields.io/badge/server-Python%203.6%2B-blue.svg)](server.py)
 [![Trails](https://img.shields.io/badge/trails-%3E1.5M-brightgreen.svg)](#trails)
+[![License](https://img.shields.io/badge/license-MIT-red.svg)](#license)
 [![X](https://img.shields.io/badge/X-%40maltrail-black.svg)](https://x.com/maltrail)
 
 </div>
