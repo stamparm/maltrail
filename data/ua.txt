@@ -3104,6 +3104,11 @@ OpenClaw-ShodanCLI-Ollama-Report
 security-research
 Umai-Scanner
 
+# Reference: https://www.pointwild.com/threat-intelligence/hidden-in-plain-sight-stormstealers-mp4-steganography-infection-chain/
+
+^0\.0\.0\.1-spectre$
+^\d+\.\d+\.\d+\.\d+-spectre$
+
 # Misc
 
 information_schema
