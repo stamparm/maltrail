@@ -4491,6 +4491,7 @@ aileak.zip
 
 
 # Reference: https://www.hexacorn.com/blog/2020/03/20/windows-symbols-a-d-2020/
+# Reference: https://github.com/stamparm/trails/actions/runs/48783350448/job/149977222921
 
 vsblobprodscussu5shard1.vsblob.vsassets.io
 vsblobprodscussu5shard2.vsblob.vsassets.io
@@ -4583,14 +4584,6 @@ vsblobprodscussu5shard88.vsblob.vsassets.io
 vsblobprodscussu5shard89.vsblob.vsassets.io
 vsblobprodscussu5shard90.vsblob.vsassets.io
 vsblobprodscussu5shard1.blob.core.windows.net
-vsblobprodscussu5shard2.blob.core.windows.net
-vsblobprodscussu5shard3.blob.core.windows.net
-vsblobprodscussu5shard4.blob.core.windows.net
-vsblobprodscussu5shard5.blob.core.windows.net
-vsblobprodscussu5shard6.blob.core.windows.net
-vsblobprodscussu5shard7.blob.core.windows.net
-vsblobprodscussu5shard8.blob.core.windows.net
-vsblobprodscussu5shard9.blob.core.windows.net
 vsblobprodscussu5shard10.blob.core.windows.net
 vsblobprodscussu5shard11.blob.core.windows.net
 vsblobprodscussu5shard12.blob.core.windows.net
@@ -4601,6 +4594,7 @@ vsblobprodscussu5shard16.blob.core.windows.net
 vsblobprodscussu5shard17.blob.core.windows.net
 vsblobprodscussu5shard18.blob.core.windows.net
 vsblobprodscussu5shard19.blob.core.windows.net
+vsblobprodscussu5shard2.blob.core.windows.net
 vsblobprodscussu5shard20.blob.core.windows.net
 vsblobprodscussu5shard21.blob.core.windows.net
 vsblobprodscussu5shard22.blob.core.windows.net
@@ -4611,6 +4605,7 @@ vsblobprodscussu5shard26.blob.core.windows.net
 vsblobprodscussu5shard27.blob.core.windows.net
 vsblobprodscussu5shard28.blob.core.windows.net
 vsblobprodscussu5shard29.blob.core.windows.net
+vsblobprodscussu5shard3.blob.core.windows.net
 vsblobprodscussu5shard30.blob.core.windows.net
 vsblobprodscussu5shard31.blob.core.windows.net
 vsblobprodscussu5shard32.blob.core.windows.net
@@ -4621,6 +4616,7 @@ vsblobprodscussu5shard36.blob.core.windows.net
 vsblobprodscussu5shard37.blob.core.windows.net
 vsblobprodscussu5shard38.blob.core.windows.net
 vsblobprodscussu5shard39.blob.core.windows.net
+vsblobprodscussu5shard4.blob.core.windows.net
 vsblobprodscussu5shard40.blob.core.windows.net
 vsblobprodscussu5shard41.blob.core.windows.net
 vsblobprodscussu5shard42.blob.core.windows.net
@@ -4631,6 +4627,7 @@ vsblobprodscussu5shard46.blob.core.windows.net
 vsblobprodscussu5shard47.blob.core.windows.net
 vsblobprodscussu5shard48.blob.core.windows.net
 vsblobprodscussu5shard49.blob.core.windows.net
+vsblobprodscussu5shard5.blob.core.windows.net
 vsblobprodscussu5shard50.blob.core.windows.net
 vsblobprodscussu5shard51.blob.core.windows.net
 vsblobprodscussu5shard52.blob.core.windows.net
@@ -4641,6 +4638,7 @@ vsblobprodscussu5shard56.blob.core.windows.net
 vsblobprodscussu5shard57.blob.core.windows.net
 vsblobprodscussu5shard58.blob.core.windows.net
 vsblobprodscussu5shard59.blob.core.windows.net
+vsblobprodscussu5shard6.blob.core.windows.net
 vsblobprodscussu5shard60.blob.core.windows.net
 vsblobprodscussu5shard61.blob.core.windows.net
 vsblobprodscussu5shard62.blob.core.windows.net
@@ -4651,6 +4649,7 @@ vsblobprodscussu5shard66.blob.core.windows.net
 vsblobprodscussu5shard67.blob.core.windows.net
 vsblobprodscussu5shard68.blob.core.windows.net
 vsblobprodscussu5shard69.blob.core.windows.net
+vsblobprodscussu5shard7.blob.core.windows.net
 vsblobprodscussu5shard70.blob.core.windows.net
 vsblobprodscussu5shard71.blob.core.windows.net
 vsblobprodscussu5shard72.blob.core.windows.net
@@ -4661,6 +4660,7 @@ vsblobprodscussu5shard76.blob.core.windows.net
 vsblobprodscussu5shard77.blob.core.windows.net
 vsblobprodscussu5shard78.blob.core.windows.net
 vsblobprodscussu5shard79.blob.core.windows.net
+vsblobprodscussu5shard8.blob.core.windows.net
 vsblobprodscussu5shard80.blob.core.windows.net
 vsblobprodscussu5shard81.blob.core.windows.net
 vsblobprodscussu5shard82.blob.core.windows.net
@@ -4671,4 +4671,5 @@ vsblobprodscussu5shard86.blob.core.windows.net
 vsblobprodscussu5shard87.blob.core.windows.net
 vsblobprodscussu5shard88.blob.core.windows.net
 vsblobprodscussu5shard89.blob.core.windows.net
+vsblobprodscussu5shard9.blob.core.windows.net
 vsblobprodscussu5shard90.blob.core.windows.net
