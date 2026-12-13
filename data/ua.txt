@@ -3109,6 +3109,10 @@ Umai-Scanner
 ^0\.0\.0\.1-spectre$
 ^\d+\.\d+\.\d+\.\d+-spectre$
 
+# Reference: https://www.greynoise.io/blog/check-point-security-management-servers-intrusion-campaign
+
+Mozilla/5\.0.*\bresearch$
+
 # Misc
 
 information_schema
