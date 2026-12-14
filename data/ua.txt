@@ -3113,6 +3113,10 @@ Umai-Scanner
 
 Mozilla/5\.0.*\bresearch$
 
+# Reference: https://x.com/stop_spammerz/status/2132390617770500286
+
+nemesiis-go
+
 # Misc
 
 information_schema
