@@ -93,14 +93,14 @@ pub const SUSPICIOUS_DIRECT_DOWNLOAD_EXTENSIONS: &[&str] = &[
 pub const WHITELIST_DIRECT_DOWNLOAD_KEYWORDS: &[&str] =
     &["cgi", "/scripts/", "/_vti_bin/", "/bin/", "/pub/softpaq/", "/bios/", "/pc-axis/"];
 
-pub const SUSPICIOUS_HTTP_REQUEST_PRE_CONDITION: &[&str] = &["?", "..", ".ht", "=", " ", "'"];
+pub const SUSPICIOUS_HTTP_REQUEST_PRE_CONDITION: &[&str] =
+    &["?", "..", ".ht", "=", " ", "'", "/.", "config", "/proc/", "%2e", "%2E"];
 
 pub const SUSPICIOUS_PROXY_PROBE_PRE_CONDITION: &[&str] = &["probe", "proxy", "echo", "check"];
 
 pub const WHITELIST_HTTP_REQUEST_PATHS: &[&str] = &[
     "fql",
     "yql",
-    "ads",
     "../images/",
     "../themes/",
     "../design/",
@@ -284,14 +284,18 @@ pub const SUSPICIOUS_HTTP_REQUEST_REGEXES: &[(&str, &str)] = &[
         "potential data leakage",
         r#"im[es]i=\d{15}|iccid=[a-zA-Z0-9]{18,22}|(mac([aA]ddress)?|sid)=([0-9a-f]{2}:){5}[0-9a-f]{2}|sim=\d{20}|([a-z0-9_.+-]+@[a-z0-9-.]+\.[a-z]+\b.{0,100}){4}|(telnum|telcompany)=[a-zA-Z0-9-]+"#,
     ),
-    ("config file access", r#"\.ht(access|passwd)|\bwp-config\.php"#),
     (
-        "potential remote code execution",
-        r#"\$_(REQUEST|GET|POST)\[|xp_cmdshell|shell_exec|exec_code|shell:::\{|oscmd\(|\bping(\.exe)? -[nc] \d+|timeout(\.exe)? /T|tftp -|wget http|curl -O|sh /tmp/|touch /tmp/|cmd\.exe|/bin/(ba)?sh\b|/sbin/launchd\b|2>&1|\b(cat|ls) /|chmod [0-7]{3,4}\b|chmod +x\b|base64 -d|nc -l -p \d+|>\s*/dev/null|-d (allow_url_include|safe_mode|auto_prepend_file)|ms-msdt:|mhtml:ftp:|jndi:(corba|dns|http|iiop|n(d|i)s|ldap[s]?|rmi):?|base64:JHtqbmRp|ipconfig|net (config|view)|nltest|netsh (firewall|wlan)|\$\{IFS\}|getRuntime\(\)\.exec\(|\.execSync\(|freemaker\.template\.utility\.Execute\(\)\.exec\("#,
+        "config file access",
+        r#"\.ht(access|passwd)|\bwp-config\.php|/\.env\b|/\.git/(config|head|index)\b|\bweb\.config\b|/\.aws/(credentials|config)\b|/\.ssh/(id_\w+|authorized_keys)\b|/\.docker/config\.json"#,
     ),
     (
+        "potential remote code execution",
+        r#"\$_(REQUEST|GET|POST)\[|xp_cmdshell|shell_exec|exec_code|shell:::\{|oscmd\(|\bping(\.exe)? -[nc] \d+|timeout(\.exe)? /T|tftp -|wget http|curl -O|sh /tmp/|touch /tmp/|cmd\.exe|/bin/(ba)?sh\b|/sbin/launchd\b|2>&1|\b(cat|ls) /|chmod [0-7]{3,4}\b|chmod +x\b|base64 -d|nc -l -p \d+|>\s*/dev/null|-d (allow_url_include|safe_mode|auto_prepend_file)|ms-msdt:|mhtml:ftp:|jndi:(corba|dns|http|iiop|n(d|i)s|ldap[s]?|rmi):?|base64:JHtqbmRp|ipconfig|net (config|view)|nltest|netsh (firewall|wlan)|\$\{IFS\}|getRuntime\(\)\.exec\(|\.execSync\(|freemaker\.template\.utility\.Execute\(\)\.exec\(|\bpowershell(\.exe)?\s+[-/]|\biex\s*\(|\.downloadstring\(|/dev/(tcp|udp)/|\bbash\s+-i\b|_memberaccess|class\.module\.classloader|java\.lang\.(runtime|processbuilder)\b|\b(system|passthru|popen|proc_open)\(\s*['\"]|[;|`]\s*(id|whoami|uname\s+-a)(\s|;|\||`|$)|httpcontext\.current"#,
+    ),
+    ("potential ssrf", r#"169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200/latest"#),
+    (
         "potential directory traversal",
-        r#"(\.{2,}[/\\]+){3,}|/etc/(group|passwd|shadow|issue|hostname|hosts|sudoers)|[/\\](boot|system|win)\.ini|[/\\]system32\b|%SYSTEMROOT%"#,
+        r#"(\.{2,}[/\\]+){3,}|/etc/(group|passwd|shadow|issue|hostname|hosts|sudoers)|[/\\](boot|system|win)\.ini|[/\\]system32\b|%SYSTEMROOT%|%2e%2e(%2f|%5c|/|\\)|\.\.%(2f|5c)|\.\.;/|/proc/self/(environ|cmdline|maps)\b"#,
     ),
     (
         "potential web scan",
