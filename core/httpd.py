@@ -52,6 +52,7 @@ from core.enums import HTTP_HEADER
 from core.geo import ip_to_country
 from core.geo import event_country
 from core import meta
+from core import triage
 from core.settings import config
 from core.settings import CONTENT_EXTENSIONS_EXCLUSIONS
 from core.settings import DATE_FORMAT
@@ -1484,7 +1485,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             # display helpers (_version, _logo, _assetver, _tzoffset, _statics, _format, _build_netfilters, _filter_events)
             # whose signature is NOT (self, params), so e.g. "GET /version" -> self._version(params) -> uncaught TypeError
             # (request crash) reachable by any client. Endpoints are an explicit allowlist, not "any _-prefixed method".
-            if splitpath[0] in ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "reference", "ripe", "ptr", "sensors"):
+            if splitpath[0] in ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "triage", "reference", "ripe", "ptr", "sensors"):
                 if len(splitpath) > 1:
                     params["subpath"] = splitpath[1]
                 content = getattr(self, "_%s" % splitpath[0])(params)
@@ -2023,6 +2024,27 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             self.send_response(_http_client.FOUND)
             self.send_header(HTTP_HEADER.CONNECTION, "close")
             self.send_header(HTTP_HEADER.LOCATION, "/")
+
+        def _triage(self, params):
+            # The account's dashboard state (core/triage.py): POST delta=<json> applies changes,
+            # every call answers the merged whole. {"available": false} -> the client keeps it local.
+            session = self.get_session()
+
+            if session is None:
+                self.send_response(_http_client.UNAUTHORIZED)
+                self.send_header(HTTP_HEADER.CONNECTION, "close")
+                return None
+
+            self.send_response(_http_client.OK)
+            self.send_header(HTTP_HEADER.CONNECTION, "close")
+            self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
+
+            try:
+                delta = json.loads(params.get("delta") or "{}")
+            except ValueError:
+                delta = None
+            state = triage.sync(session.username or "", delta if isinstance(delta, dict) else None)
+            return json.dumps({"available": state is not None, "account": session.username or "", "state": state or {}})
 
         def _whoami(self, params):
             session = self.get_session()

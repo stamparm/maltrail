@@ -727,8 +727,63 @@
   // Everything else that goes through here - hidden, whitelist, tags, triage, notes, aliases - is
   // a filter input, so the default stays "invalidate", and a preference added later gets correct
   // behaviour without anyone having to remember to wire it up.
-  var LS_NOT_A_FILTER = { "mt_ripe": 1, "mt_prefs": 1, "mt_live": 1 };
-  function lsSet(k, v) { if (!LS_NOT_A_FILTER[k]) _viewVer++; try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
+  var LS_NOT_A_FILTER = { "mt_ripe": 1, "mt_prefs": 1, "mt_live": 1, "mt_sync": 1 };
+  function lsSet(k, v) { if (!LS_NOT_A_FILTER[k]) _viewVer++; try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } if (SYNCED_LS[k]) syncSoon(); }
+
+  // ---- server-side copy of the analyst's state (core/triage.py), merged per item ----
+  // localStorage stays the working copy. A sync sends only the items that changed since the last one
+  // (against "mt_sync", the last state the server confirmed) and adopts the merged state it answers,
+  // so two tabs or two machines marking different alerts both keep their marks.
+  var SYNCED_LS = { "mt_hidden_v2": 1, "mt_triage_v2": 1, "mt_tags_v2": 1, "mt_notes_v2": 1, "mt_aliases_v2": 1, "mt_whitelist_v2": 1 };
+  var _sync = { on: false, busy: false, again: false, timer: null };
+  function syncMaps() {
+    return { triage: state.triage, hidden: state.hidden, tags: state.tags, notes: state.notes, aliases: state.aliases, "wl.src": state.wl.src, "wl.trail": state.wl.trail };
+  }
+  function syncSnap(maps) {   // {kind: {key: JSON}}: comparable, and a copy
+    var o = {}; Object.keys(maps).forEach(function (k) { o[k] = {}; Object.keys(maps[k] || {}).forEach(function (i) { o[k][i] = JSON.stringify(maps[k][i]); }); }); return o;
+  }
+  function syncDiff(a, b) {   // what turns snapshot a into snapshot b; null when nothing
+    var d = {}, n = 0;
+    Object.keys(b).forEach(function (k) {
+      var x = a[k] || {}, y = b[k];
+      Object.keys(y).forEach(function (i) { if (x[i] !== y[i]) { (d[k] = d[k] || {})[i] = JSON.parse(y[i]); n++; } });
+      Object.keys(x).forEach(function (i) { if (!(i in y)) { (d[k] = d[k] || {})[i] = null; n++; } });
+    });
+    return n ? d : null;
+  }
+  function syncSoon() { if (_sync.on) { clearTimeout(_sync.timer); _sync.timer = setTimeout(syncState, 400); } }
+  function syncState() {
+    if (DEMO) return;
+    if (_sync.busy) { _sync.again = true; return; }
+    var base = lsGet("mt_sync", null), sent = syncSnap(syncMaps());
+    var delta = syncDiff(base && base.state || {}, sent);   // first sync from this browser: every local item, merged in
+    _sync.busy = true;
+    // the server URL-decodes a POST body twice (do_POST, then parse_qs): encode twice, or a note with "&" splits
+    fetch("/triage", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                       body: delta ? "delta=" + encodeURIComponent(encodeURIComponent(JSON.stringify(delta))) : "" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        _sync.busy = false;
+        if (!d || !d.available) return;
+        var late = syncDiff(sent, syncSnap(syncMaps()));     // edited while the request was out: keep, send next
+        var st = d.state, m = {};
+        Object.keys(st).forEach(function (k) { m[k] = st[k]; });
+        if (late) Object.keys(late).forEach(function (k) { m[k] = m[k] || {}; Object.keys(late[k]).forEach(function (i) { if (late[k][i] === null) delete m[k][i]; else m[k][i] = late[k][i]; }); });
+        var changed = syncDiff(sent, syncSnap(m)) !== null;
+        lsSet("mt_sync", { account: d.account, state: syncSnap(st) });
+        _sync.on = true;
+        if (changed) {
+          state.triage = m.triage || {}; state.hidden = m.hidden || {}; state.tags = m.tags || {}; state.notes = m.notes || {}; state.aliases = m.aliases || {};
+          state.wl = { src: m["wl.src"] || {}, trail: m["wl.trail"] || {} };
+          _sync.on = false;   // these saves are the server's state, not edits to send back
+          saveTriage(); saveHidden(); saveTags(); saveNotes(); saveAliases(); saveWL();
+          _sync.on = true; refresh();
+        }
+        if (late || _sync.again) { _sync.again = false; syncState(); }
+      })
+      .catch(function () { _sync.busy = false; });
+  }
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") syncState(); });
   function loadHidden() { var o = lsGet(LS_HIDDEN, {}); return (o && typeof o === "object") ? o : {}; }
   function saveHidden() { lsSet(LS_HIDDEN, state.hidden); }
   function toggleHide(uid) { if (!uid) return; if (state.hidden[uid]) delete state.hidden[uid]; else state.hidden[uid] = 1; saveHidden(); refresh(); }
@@ -3481,6 +3536,7 @@
       .then(function (r) { return r.status === 200 ? r.text() : ""; })
       .then(function (u) {
         var link = document.getElementById("login_link"); if (!link) return;
+        if (u) syncState();   // logged in, or no auth configured ("?")
         if (u && u !== "?") { link.textContent = "Log out (" + u + ")"; link.onclick = function () { location.href = "logout"; }; }
         else if (u === "?") { link.style.display = "none"; }              // no auth configured
         else { link.textContent = "Log in"; link.onclick = showLogin; }   // anonymous, auth required

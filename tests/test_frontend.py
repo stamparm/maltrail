@@ -939,7 +939,7 @@ class TestViewCacheInvalidation(unittest.TestCase):
     entry has to be argued for in this test rather than slipped in.
     """
 
-    ALLOWED = {"mt_ripe", "mt_prefs", "mt_live"}   # mt_live: whether to follow new events; never which rows match
+    ALLOWED = {"mt_ripe", "mt_prefs", "mt_live", "mt_sync"}   # mt_live: whether to follow new events; mt_sync: the last state the server confirmed. Never which rows match
 
     def test_only_non_filtering_keys_skip_invalidation(self):
         js = _read(MAIN_JS)

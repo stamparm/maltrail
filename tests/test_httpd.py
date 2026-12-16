@@ -960,6 +960,24 @@ class TestHttpd(unittest.TestCase):
         self.assertEqual(_json.loads(_http(self.port, "GET", "/meta?new=" + day, cookie=ck)[2].decode("utf-8"))["domains"], [])
         self.assertIn("error", _json.loads(_http(self.port, "GET", "/meta?new=yesterday", cookie=ck)[2].decode("utf-8")))
 
+    def test_triage_state_merges_per_item(self):
+        st, _, _ = _http(self.port, "GET", "/triage")
+        self.assertEqual(st, 401)
+        ck = self._login()
+        post = lambda delta, user_ck=ck: json.loads(_http(self.port, "POST", "/triage", cookie=user_ck,
+                                                           body="delta=" + _urllib_quote(_urllib_quote(json.dumps(delta))))[2].decode("utf-8"))
+        # the dashboard encodes twice, because the server URL-decodes a POST body twice
+        got = post({"triage": {"u1": "fp"}, "notes": {"u1": "a&b=c +100%"}})
+        self.assertEqual((got["available"], got["account"], got["state"]["notes"]), (True, "admin", {"u1": "a&b=c +100%"}))
+        got = post({"triage": {"u2": "resolved"}, "nonsense": {"x": 1}})       # another tab: merged, not replaced
+        self.assertEqual(got["state"]["triage"], {"u1": "fp", "u2": "resolved"})
+        self.assertNotIn("nonsense", got["state"])
+        got = post({"triage": {"u1": None}})
+        self.assertEqual(got["state"]["triage"], {"u2": "resolved"})
+        other = self._login("analyst")
+        self.assertEqual(post({}, other)["state"]["triage"], {})              # per account
+        self.assertEqual(json.loads(_http(self.port, "GET", "/triage", cookie=ck)[2].decode("utf-8"))["state"]["triage"], {"u2": "resolved"})
+
     def test_reference_endpoint(self):
         # on-demand trail source citation: requires auth; unknown trail -> empty (valid JSON) not an error
         import json as _json
