@@ -27,6 +27,13 @@
 //!   `observable`), which is folded into `observables` past `DELTA_MAX_ROWS`, on each prune and on a
 //!   clean shutdown. Readers combine both. The table is additive: a store from before it gains it
 //!   on the first flush, and an older reader that ignores it only sees counts as of the last fold.
+//! * Schema 2 adds, all additively (a v1 store is upgraded in place on its first write):
+//!   - `peer`: a recent LOCAL address on the other side (the latest client that used a name, the
+//!     first host that talked to an address in the latest window), so "seen" also says "by whom";
+//!   - `days` (main table only): on how many distinct UTC days the observable was seen. The fold
+//!     counts the delta's distinct days and does not count the main row's last day twice. A row
+//!     carried over from v1 starts at the lower bound its first/last seen allow (1 or 2);
+//!   - `dns_pairs` (+ `dns_pairs_delta`): local passive DNS, which name resolved to which address.
 //!
 //! # Concurrency
 //!
@@ -86,16 +93,37 @@ impl Row {
     }
 }
 
+/// A row and its `peer`. Address rows keep their peers in a parallel vector instead
+/// (`MetaStore::ip_peers`): carried inside the row, a peer doubled the 32-byte row the packet path
+/// bumps, which cost 4 ns of the 14 ns an `observe_conn` takes.
+type PeerRow = (Row, Option<Ip>);
+
+/// Is `ip` a host of this network, for `peer`: `Ip::is_local()` plus the IPv6 ranges
+/// `ip_flags()` calls local (ULA `fc00::/7`, link-local `fe80::/10`), compared numerically.
+#[inline]
+pub fn is_local_peer(ip: Ip) -> bool {
+    match ip {
+        Ip::V4(_) => ip.is_local() && !ip.is_localhost(),
+        Ip::V6(v) => (v >> 121) == 0x7e || (v >> 118) == 0x3fa,
+    }
+}
+
 /// Per-worker aggregate plus everything needed to drain it.
 pub struct MetaStore {
     enabled: bool,
     db_path: PathBuf,
     /// The window's addresses and their rows, in the order first seen; `index` finds one.
     ips: Vec<(Ip, Row)>,
+    /// `peer` of each row of `ips`, same positions.
+    ip_peers: Vec<Option<Ip>>,
     index: FastMap<Ip, u32>,
     recent: Recent,
     /// Seeded hasher: these keys are attacker-chosen DNS names.
-    names: StrMap<String, Row>,
+    names: StrMap<String, PeerRow>,
+    /// DNS answers: queried name -> the addresses it resolved to (at most `dns::MAX_ADDRS` per
+    /// answer). Keyed by name so a repeat answer is found without allocating.
+    pairs: StrMap<String, Vec<(Ip, Row)>>,
+    pair_rows: usize,
     max_window_keys: usize,
     flush_period: u64,
     last_flush: u64,
@@ -155,7 +183,9 @@ enum Job {
     Write {
         db_path: PathBuf,
         ips: Vec<(Ip, Row)>,
-        names: StrMap<String, Row>,
+        ip_peers: Vec<Option<Ip>>,
+        names: StrMap<String, PeerRow>,
+        pairs: StrMap<String, Vec<(Ip, Row)>>,
         fold: bool,
         results: Arc<FlushResults>,
     },
@@ -176,9 +206,9 @@ fn writer() -> &'static Mutex<mpsc::SyncSender<Job>> {
             .spawn(move || {
                 for job in rx {
                     match job {
-                        Job::Write { db_path, ips, names, fold, results } => {
-                            let rows = (ips.len() + names.len()) as u64;
-                            match write(&db_path, &ips, &names, fold) {
+                        Job::Write { db_path, ips, ip_peers, names, pairs, fold, results } => {
+                            let rows = (ips.len() + names.len() + pairs.values().map(Vec::len).sum::<usize>()) as u64;
+                            match write(&db_path, &ips, &ip_peers, &names, &pairs, fold) {
                                 Ok(()) => {
                                     results.flushed.fetch_add(rows, Ordering::Relaxed);
                                 }
@@ -209,9 +239,12 @@ impl MetaStore {
             enabled: false,
             db_path: PathBuf::new(),
             ips: Vec::new(),
+            ip_peers: Vec::new(),
             index: FastMap::default(),
             recent: Recent::new(),
             names: StrMap::default(),
+            pairs: StrMap::default(),
+            pair_rows: 0,
             max_window_keys: settings::CONDENSED_MAX_WINDOW_KEYS,
             flush_period: settings::CONDENSED_FLUSH_PERIOD,
             last_flush: 0,
@@ -250,7 +283,7 @@ impl MetaStore {
 
     #[inline]
     pub fn pending(&self) -> usize {
-        self.ips.len() + self.names.len()
+        self.ips.len() + self.names.len() + self.pair_rows
     }
 
     /// Hot path: record both endpoints of a connection. `core/meta.py:observe_conn()`.
@@ -259,24 +292,27 @@ impl MetaStore {
         if !self.enabled {
             return;
         }
-        self.observe_ip(dst, sec);
-        self.observe_ip(src, sec);
+        self.observe_ip(dst, sec, src);
+        self.observe_ip(src, sec, dst);
     }
 
+    /// `other` is the far end. It becomes the row's `peer` (when local) only as the window's row is
+    /// created: setting it on every sighting cost 4 ns of the 14 ns this call takes. So for an
+    /// address `peer` is "the first local host that talked to it in the latest window".
     #[inline]
-    fn observe_ip(&mut self, ip: Ip, sec: u64) {
+    fn observe_ip(&mut self, ip: Ip, sec: u64, other: Ip) {
         if let Ip::V4(v4) = ip {
             if let Some(at) = self.recent.get(v4) {
                 self.ips[at].1.bump(sec);
                 return;
             }
         }
-        self.observe_ip_slow(ip, sec);
+        self.observe_ip_slow(ip, sec, other);
     }
 
     /// Not in `recent`: the map, and a new row if the address is new.
     #[inline(never)]
-    fn observe_ip_slow(&mut self, ip: Ip, sec: u64) {
+    fn observe_ip_slow(&mut self, ip: Ip, sec: u64, other: Ip) {
         let at = if let Some(&at) = self.index.get(&ip) {
             let at = at as usize;
             self.ips[at].1.bump(sec);
@@ -291,6 +327,7 @@ impl MetaStore {
             }
             let at = self.ips.len();
             self.ips.push((ip, Row::new(ip_flags(ip), sec)));
+            self.ip_peers.push(is_local_peer(other).then_some(other));
             self.index.insert(ip, at as u32);
             at
         };
@@ -300,27 +337,64 @@ impl MetaStore {
     }
 
     /// The window's address rows, leaving it empty.
-    fn take_ips(&mut self) -> Vec<(Ip, Row)> {
+    fn take_ips(&mut self) -> (Vec<(Ip, Row)>, Vec<Option<Ip>>) {
         self.index.clear();
         self.recent.clear();
-        std::mem::take(&mut self.ips)
+        (std::mem::take(&mut self.ips), std::mem::take(&mut self.ip_peers))
     }
 
-    /// Hot path: record a queried domain name. `core/meta.py:observe_dns()`.
+    /// Hot path: record a domain name seen on the wire (asked over DNS, or named in SNI / an HTTP
+    /// `Host`), with the local client that used it when there is one.
     #[inline]
-    pub fn observe_dns(&mut self, name: &str, sec: u64) {
+    pub fn observe_dns(&mut self, name: &str, sec: u64, client: Ip) {
         if !self.enabled || name.is_empty() {
             return;
         }
-        if let Some(row) = self.names.get_mut(name) {
+        let peer = is_local_peer(client).then_some(client);
+        if let Some((row, last)) = self.names.get_mut(name) {
             row.bump(sec);
+            if peer.is_some() {
+                *last = peer;
+            }
             return;
         }
         if self.pending() >= self.max_window_keys {
             self.saturations += 1;
             return;
         }
-        self.names.insert(name.to_string(), Row::new(FLAG_DNS, sec));
+        self.names.insert(name.to_string(), (Row::new(FLAG_DNS, sec), peer));
+    }
+
+    /// Hot path: `name` resolved to `addr` in a successful DNS answer (local passive DNS).
+    #[inline]
+    pub fn observe_dns_pair(&mut self, name: &str, addr: Ip, sec: u64) {
+        if !self.enabled || name.is_empty() {
+            return;
+        }
+        let full = self.pending() >= self.max_window_keys;
+        if let Some(addrs) = self.pairs.get_mut(name) {
+            if let Some((_, row)) = addrs.iter_mut().find(|(a, _)| *a == addr) {
+                row.bump(sec);
+            } else if full {
+                self.saturations += 1;
+            } else {
+                addrs.push((addr, Row::new(0, sec)));
+                self.pair_rows += 1;
+            }
+            return;
+        }
+        if full {
+            self.saturations += 1;
+            return;
+        }
+        self.pairs.insert(name.to_string(), vec![(addr, Row::new(0, sec))]);
+        self.pair_rows += 1;
+    }
+
+    /// The window's passive-DNS rows, leaving it empty.
+    fn take_pairs(&mut self) -> StrMap<String, Vec<(Ip, Row)>> {
+        self.pair_rows = 0;
+        std::mem::take(&mut self.pairs)
     }
 
     /// Drain into SQLite if the flush period has elapsed. `now` is wall-clock seconds.
@@ -348,10 +422,19 @@ impl MetaStore {
         if !self.enabled || self.pending() == 0 {
             return;
         }
-        let ips = self.take_ips();
+        let rows = self.pending() as u64;
+        let (ips, ip_peers) = self.take_ips();
         let names = std::mem::take(&mut self.names);
-        let rows = (ips.len() + names.len()) as u64;
-        let job = Job::Write { db_path: self.db_path.clone(), ips, names, fold: false, results: self.results.clone() };
+        let pairs = self.take_pairs();
+        let job = Job::Write {
+            db_path: self.db_path.clone(),
+            ips,
+            ip_peers,
+            names,
+            pairs,
+            fold: false,
+            results: self.results.clone(),
+        };
         let sent = match writer().lock() {
             Ok(tx) => tx.try_send(job).is_ok(),
             Err(_) => false,
@@ -369,9 +452,18 @@ impl MetaStore {
         }
         // Sent even when the window is empty: it also folds the delta table, so a clean stop
         // leaves every row in `observables`.
-        let ips = self.take_ips();
+        let (ips, ip_peers) = self.take_ips();
         let names = std::mem::take(&mut self.names);
-        let job = Job::Write { db_path: self.db_path.clone(), ips, names, fold: true, results: self.results.clone() };
+        let pairs = self.take_pairs();
+        let job = Job::Write {
+            db_path: self.db_path.clone(),
+            ips,
+            ip_peers,
+            names,
+            pairs,
+            fold: true,
+            results: self.results.clone(),
+        };
         // Blocking here is right: nothing is capturing any more, and this window is the tail.
         let tx = match writer().lock() {
             Ok(tx) => tx.clone(),
@@ -400,11 +492,24 @@ impl MetaStore {
 /// the file whatever the delta holds, so the larger this is the rarer that cost.
 const DELTA_MAX_ROWS: i64 = 500_000;
 
-const FOLD_SQL: &str = "INSERT INTO observables (observable, flags, first_seen, last_seen, count) \
-     SELECT observable, MAX(flags), MIN(first_seen), MAX(last_seen), SUM(count) FROM observables_delta WHERE true GROUP BY observable \
-     ON CONFLICT(observable) DO UPDATE SET first_seen = MIN(first_seen, excluded.first_seen), \
+/// Every SET expression reads the row as it was before the update, so `days` and `peer` compare
+/// against the main row's OLD `last_seen`. A delta row covers one flush window (minutes), so its
+/// `last_seen` day is the day it was seen on.
+const FOLD_SQL: &str = "INSERT INTO observables (observable, flags, first_seen, last_seen, count, peer, days) \
+     SELECT observable, MAX(flags), MIN(first_seen), MAX(last_seen), SUM(count), \
+     (SELECT p.peer FROM observables_delta p WHERE p.observable = d.observable AND p.peer IS NOT NULL ORDER BY p.last_seen DESC LIMIT 1), \
+     COUNT(DISTINCT last_seen / 86400) FROM observables_delta d WHERE true GROUP BY observable \
+     ON CONFLICT(observable) DO UPDATE SET \
+     days = days + excluded.days - EXISTS (SELECT 1 FROM observables_delta o WHERE o.observable = excluded.observable AND o.last_seen / 86400 = observables.last_seen / 86400), \
+     peer = CASE WHEN excluded.peer IS NULL THEN peer WHEN peer IS NULL OR excluded.last_seen >= last_seen THEN excluded.peer ELSE peer END, \
+     first_seen = MIN(first_seen, excluded.first_seen), \
      last_seen = MAX(last_seen, excluded.last_seen), count = count + excluded.count; \
-     DELETE FROM observables_delta;";
+     DELETE FROM observables_delta; \
+     INSERT INTO dns_pairs (name, address, first_seen, last_seen, count) \
+     SELECT name, address, MIN(first_seen), MAX(last_seen), SUM(count) FROM dns_pairs_delta WHERE true GROUP BY name, address \
+     ON CONFLICT(name, address) DO UPDATE SET first_seen = MIN(first_seen, excluded.first_seen), \
+     last_seen = MAX(last_seen, excluded.last_seen), count = count + excluded.count; \
+     DELETE FROM dns_pairs_delta;";
 
 /// One window into SQLite, as a single transaction.
 ///
@@ -413,7 +518,14 @@ const FOLD_SQL: &str = "INSERT INTO observables (observable, flags, first_seen, 
 /// rows, ~9 KB of data, cost 2.8 MB per flush, and at the 2M-row cap a flush cost ~2x the file
 /// (76 MB) whatever it held. Appended, the same window is 0.16 MB. The pages are rewritten once
 /// per fold instead of once per flush.
-fn write(db_path: &Path, ips: &[(Ip, Row)], names: &StrMap<String, Row>, fold: bool) -> rusqlite::Result<()> {
+fn write(
+    db_path: &Path,
+    ips: &[(Ip, Row)],
+    ip_peers: &[Option<Ip>],
+    names: &StrMap<String, PeerRow>,
+    pairs: &StrMap<String, Vec<(Ip, Row)>>,
+    fold: bool,
+) -> rusqlite::Result<()> {
     let mut con = open_rw(db_path)?;
     // IMMEDIATE, not the default DEFERRED: this transaction only ever writes, and taking the
     // reserved lock up front is what lets `busy_timeout` do its job. A deferred transaction
@@ -423,30 +535,52 @@ fn write(db_path: &Path, ips: &[(Ip, Row)], names: &StrMap<String, Row>, fold: b
     let tx = con.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     {
         let mut append = tx.prepare_cached(
-            "INSERT INTO observables_delta (observable, flags, first_seen, last_seen, count) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO observables_delta (observable, flags, first_seen, last_seen, count, peer) VALUES (?, ?, ?, ?, ?, ?)",
         )?;
-        for (ip, row) in ips {
+        for ((ip, row), peer) in ips.iter().zip(ip_peers.iter().chain(std::iter::repeat(&None))) {
             let key = pack_ip(*ip);
+            let peer = peer.map(pack_ip);
             append.execute(rusqlite::params![
                 key.as_slice(),
                 row.flags,
                 row.first_seen as i64,
                 row.last_seen as i64,
-                row.count as i64
+                row.count as i64,
+                peer.as_ref().map(PackedIp::as_slice)
             ])?;
         }
-        for (name, row) in names {
+        for (name, (row, peer)) in names {
+            let peer = peer.map(pack_ip);
             append.execute(rusqlite::params![
                 name,
                 row.flags,
                 row.first_seen as i64,
                 row.last_seen as i64,
-                row.count as i64
+                row.count as i64,
+                peer.as_ref().map(PackedIp::as_slice)
             ])?;
+        }
+        let mut append = tx.prepare_cached(
+            "INSERT INTO dns_pairs_delta (name, address, first_seen, last_seen, count) VALUES (?, ?, ?, ?, ?)",
+        )?;
+        for (name, addrs) in pairs {
+            for (addr, row) in addrs {
+                append.execute(rusqlite::params![
+                    name,
+                    pack_ip(*addr).as_slice(),
+                    row.first_seen as i64,
+                    row.last_seen as i64,
+                    row.count as i64
+                ])?;
+            }
         }
     }
     // MAX(rowid) is a B-tree edge read, and the table is emptied by every fold, so it is the row count.
-    let held: i64 = tx.query_row("SELECT IFNULL(MAX(rowid), 0) FROM observables_delta", [], |r| r.get(0))?;
+    let held: i64 = tx.query_row(
+        "SELECT MAX((SELECT IFNULL(MAX(rowid), 0) FROM observables_delta), (SELECT IFNULL(MAX(rowid), 0) FROM dns_pairs_delta))",
+        [],
+        |r| r.get(0),
+    )?;
     if fold || held > DELTA_MAX_ROWS {
         tx.execute_batch(FOLD_SQL)?;
     }
@@ -527,17 +661,64 @@ fn open_rw(path: &Path) -> rusqlite::Result<Connection> {
     con.pragma_update(None, "journal_mode", "DELETE")?;
     con.pragma_update(None, "synchronous", "NORMAL")?;
     con.busy_timeout(std::time::Duration::from_millis(8000))?;
-    con.execute_batch(
-        "CREATE TABLE IF NOT EXISTS observables (observable, flags INTEGER, first_seen INTEGER, last_seen INTEGER, count INTEGER, PRIMARY KEY(observable)) WITHOUT ROWID;
-         CREATE TABLE IF NOT EXISTS observables_delta (observable, flags INTEGER, first_seen INTEGER, last_seen INTEGER, count INTEGER);
-         CREATE INDEX IF NOT EXISTS observables_delta_key ON observables_delta (observable);
-         CREATE TABLE IF NOT EXISTS meta_info (key TEXT PRIMARY KEY, value);
-         INSERT OR IGNORE INTO meta_info (key, value) VALUES ('schema_version', 1);",
-    )?;
+    install_schema(&con)?;
     // World-readable like the daily event logs: the sensor writes this as root and the server
     // typically reads it as a non-root user.
     make_readable(path);
     Ok(con)
+}
+
+pub const SCHEMA_VERSION: i64 = 2;
+
+/// Create what is missing, and upgrade a v1 store in place: the two v2 columns are added inside
+/// one IMMEDIATE transaction (the writer thread and a prune may both get here first), and the
+/// rows carried over get the `days` lower bound their first/last seen allow.
+fn install_schema(con: &Connection) -> rusqlite::Result<()> {
+    con.execute_batch(&format!(
+        "CREATE TABLE IF NOT EXISTS observables (observable, flags INTEGER, first_seen INTEGER, last_seen INTEGER, count INTEGER, peer BLOB, days INTEGER DEFAULT 1, PRIMARY KEY(observable)) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS observables_delta (observable, flags INTEGER, first_seen INTEGER, last_seen INTEGER, count INTEGER, peer BLOB);
+         CREATE INDEX IF NOT EXISTS observables_delta_key ON observables_delta (observable);
+         CREATE TABLE IF NOT EXISTS dns_pairs (name TEXT, address BLOB, first_seen INTEGER, last_seen INTEGER, count INTEGER, PRIMARY KEY(name, address)) WITHOUT ROWID;
+         CREATE INDEX IF NOT EXISTS dns_pairs_address ON dns_pairs (address);
+         CREATE TABLE IF NOT EXISTS dns_pairs_delta (name TEXT, address BLOB, first_seen INTEGER, last_seen INTEGER, count INTEGER);
+         CREATE INDEX IF NOT EXISTS dns_pairs_delta_key ON dns_pairs_delta (name);
+         CREATE INDEX IF NOT EXISTS dns_pairs_delta_address ON dns_pairs_delta (address);
+         CREATE TABLE IF NOT EXISTS meta_info (key TEXT PRIMARY KEY, value);
+         INSERT OR IGNORE INTO meta_info (key, value) VALUES ('schema_version', {SCHEMA_VERSION});"
+    ))?;
+    let has = |table: &str, column: &str| -> rusqlite::Result<bool> {
+        con.query_row("SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2", [table, column], |r| {
+            r.get::<_, i64>(0)
+        })
+        .map(|n| n > 0)
+    };
+    if has("observables", "days")? && has("observables_delta", "peer")? {
+        return Ok(());
+    }
+    con.execute_batch("BEGIN IMMEDIATE")?;
+    let upgrade = || -> rusqlite::Result<()> {
+        if !has("observables", "peer")? {
+            con.execute_batch("ALTER TABLE observables ADD COLUMN peer BLOB")?;
+        }
+        if !has("observables", "days")? {
+            con.execute_batch(
+                "ALTER TABLE observables ADD COLUMN days INTEGER DEFAULT 1;
+                 UPDATE observables SET days = CASE WHEN last_seen / 86400 > first_seen / 86400 THEN 2 ELSE 1 END;",
+            )?;
+        }
+        if !has("observables_delta", "peer")? {
+            con.execute_batch("ALTER TABLE observables_delta ADD COLUMN peer BLOB")?;
+        }
+        con.execute("UPDATE meta_info SET value = ?1 WHERE key = 'schema_version'", [SCHEMA_VERSION])?;
+        Ok(())
+    };
+    match upgrade() {
+        Ok(()) => con.execute_batch("COMMIT"),
+        Err(e) => {
+            let _ = con.execute_batch("ROLLBACK");
+            Err(e)
+        }
+    }
 }
 
 /// Make the aggregate world-readable, so a sensor dropped to an unprivileged user can read what
@@ -572,6 +753,10 @@ pub struct Observation {
     pub first_seen: i64,
     pub last_seen: i64,
     pub count: i64,
+    /// Distinct UTC days seen on (0 for an address read from a v1 store).
+    pub days: i64,
+    /// The latest local address on the other side, rendered.
+    pub peer: Option<String>,
 }
 
 /// Read side: an O(1) primary-key lookup, exactly what `/meta` performs.
@@ -588,7 +773,7 @@ pub fn lookup(db_path: &Path, observable: &str) -> Option<Observation> {
     // root-owned and the reader is not.
     let con = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
         .ok()?;
-    let row = |flags: i64, first_seen: i64, last_seen: i64, count: i64| Observation {
+    let row = |flags: i64, first_seen: i64, last_seen: i64, count: i64, days: i64, peer: Option<Vec<u8>>| Observation {
         observable: observable.to_string(),
         kind: if flags as u8 & FLAG_DNS != 0 { "dns" } else { "ip" },
         scope: match (flags >> 1) as u8 & 0x3 {
@@ -599,16 +784,30 @@ pub fn lookup(db_path: &Path, observable: &str) -> Option<Observation> {
         first_seen,
         last_seen,
         count,
+        days,
+        peer: peer.and_then(|b| match b.len() {
+            4 => Some(Ip::V4(u32::from_be_bytes(b[..4].try_into().ok()?)).render().as_str().to_string()),
+            16 => Some(Ip::V6(u128::from_be_bytes(b[..16].try_into().ok()?)).render().as_str().to_string()),
+            _ => None,
+        }),
     };
-    // The main row and the not-yet-folded delta rows, combined the way a fold would combine them.
-    // A store from before the delta table has only `observables`, and gets the original query.
-    const SQL: &str = "SELECT MAX(flags), MIN(first_seen), MAX(last_seen), SUM(count) FROM ( \
-        SELECT flags, first_seen, last_seen, count FROM observables WHERE observable = ?1 \
+    // The main row and the not-yet-folded delta rows, combined the way a fold would combine them
+    // (`FOLD_SQL`). The tests only read stores this sensor wrote, so always schema 2.
+    const SQL: &str = "SELECT MAX(flags), MIN(first_seen), MAX(last_seen), SUM(count), \
+        IFNULL((SELECT days FROM observables WHERE observable = ?1), 0) \
+          + (SELECT COUNT(DISTINCT last_seen / 86400) FROM observables_delta WHERE observable = ?1) \
+          - EXISTS (SELECT 1 FROM observables m JOIN observables_delta o ON o.observable = m.observable \
+                    WHERE m.observable = ?1 AND o.last_seen / 86400 = m.last_seen / 86400), \
+        (SELECT peer FROM (SELECT peer, last_seen FROM observables WHERE observable = ?1 \
+                           UNION ALL SELECT peer, last_seen FROM observables_delta WHERE observable = ?1) \
+         WHERE peer IS NOT NULL ORDER BY last_seen DESC LIMIT 1) \
+        FROM (SELECT flags, first_seen, last_seen, count FROM observables WHERE observable = ?1 \
         UNION ALL SELECT flags, first_seen, last_seen, count FROM observables_delta WHERE observable = ?1) HAVING COUNT(*) > 0";
-    const SQL_V1: &str = "SELECT flags, first_seen, last_seen, count FROM observables WHERE observable = ?1";
-    let has_delta =
-        con.query_row("SELECT 1 FROM sqlite_master WHERE name = 'observables_delta'", [], |_| Ok(())).is_ok();
-    let sql = if has_delta { SQL } else { SQL_V1 };
+    // A v1 store (not yet written by this version) has no `days`/`peer`, and maybe no delta table.
+    const SQL_V1: &str = "SELECT flags, first_seen, last_seen, count, 0, NULL FROM observables WHERE observable = ?1";
+    let v2 =
+        con.query_row("SELECT 1 FROM pragma_table_info('observables') WHERE name = 'days'", [], |_| Ok(())).is_ok();
+    let sql = if v2 { SQL } else { SQL_V1 };
     // `core/meta.py:_pack_lookup()`: an IP if it parses as one, otherwise a domain. Deliberately
     // NOT `parse_canonical_ip()` — that one additionally requires the text to be Maltrail's own
     // rendering of the address, which is right for trail keys but wrong here: a user typing
@@ -618,11 +817,10 @@ pub fn lookup(db_path: &Path, observable: &str) -> Option<Observation> {
     } else {
         crate::addr::addr_to_int(observable).map(Ip::V4)
     };
+    let read = |r: &rusqlite::Row| Ok(row(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?));
     let found = match parsed {
-        Some(ip) => {
-            con.query_row(sql, [pack_ip(ip).as_slice()], |r| Ok(row(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-        }
-        None => con.query_row(sql, [observable], |r| Ok(row(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))),
+        Some(ip) => con.query_row(sql, [pack_ip(ip).as_slice()], read),
+        None => con.query_row(sql, [observable], read),
     };
     found.ok()
 }
@@ -647,21 +845,25 @@ pub fn prune(db_path: &Path, max_rows: usize) -> rusqlite::Result<usize> {
     let con =
         Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     con.busy_timeout(std::time::Duration::from_millis(8000))?;
+    // The fold below names the v2 columns and tables, so a v1 store is upgraded first.
+    install_schema(&con)?;
     // Fold first (runs once per trail update): the budget is on all rows, and this is what keeps a
     // quiet sensor's delta table from growing towards DELTA_MAX_ROWS over weeks.
-    if con.query_row("SELECT 1 FROM sqlite_master WHERE name = 'observables_delta'", [], |_| Ok(())).is_ok() {
-        con.execute_batch(&format!("BEGIN IMMEDIATE; {FOLD_SQL} COMMIT;"))?;
-    }
+    con.execute_batch(&format!("BEGIN IMMEDIATE; {FOLD_SQL} COMMIT;"))?;
     let total: i64 = match con.query_row("SELECT COUNT(*) FROM observables", [], |r| r.get(0)) {
         Ok(n) => n,
         // No table yet: nothing has ever been flushed.
         Err(_) => return Ok(0),
     };
     let total = total.max(0) as usize;
-    if total <= max_rows {
+    // Passive DNS gets a quarter of the budget, on top: answers rotate through CDN addresses, so
+    // without a bound of its own this table would grow while `observables` stays under its cap.
+    let pairs: i64 = con.query_row("SELECT COUNT(*) FROM dns_pairs", [], |r| r.get(0))?;
+    let pairs_overflow = (pairs.max(0) as usize).saturating_sub(max_rows / 4);
+    if total <= max_rows && pairs_overflow == 0 {
         return Ok(0);
     }
-    let overflow = total - max_rows;
+    let overflow = total.saturating_sub(max_rows);
 
     con.create_scalar_function(
         "meta_score",
@@ -674,9 +876,13 @@ pub fn prune(db_path: &Path, max_rows: usize) -> rusqlite::Result<usize> {
         "DELETE FROM observables WHERE observable IN (SELECT observable FROM observables ORDER BY meta_score(count, first_seen, last_seen) ASC LIMIT ?)",
         [overflow as i64],
     )?;
+    con.execute(
+        "DELETE FROM dns_pairs WHERE (name, address) IN (SELECT name, address FROM dns_pairs ORDER BY meta_score(count, first_seen, last_seen) ASC LIMIT ?)",
+        [pairs_overflow as i64],
+    )?;
     // Reclaim the pages: the point of the budget is a bound on the file, not on the row count.
     con.execute_batch("VACUUM")?;
-    Ok(overflow)
+    Ok(overflow + pairs_overflow)
 }
 
 #[cfg(test)]
@@ -732,7 +938,7 @@ mod tests {
     fn disabled_store_records_nothing() {
         let mut store = MetaStore::disabled();
         store.observe_conn(v4(1, 1, 1, 1), v4(2, 2, 2, 2), 10);
-        store.observe_dns("evil.com", 10);
+        store.observe_dns("evil.com", 10, Ip::V4(0));
         assert_eq!(store.pending(), 0);
     }
 
@@ -743,10 +949,10 @@ mod tests {
         dir.join("meta.sqlite")
     }
 
-    fn window(names: &[(&str, u64, u64, u64)]) -> StrMap<String, Row> {
+    fn window(names: &[(&str, u64, u64, u64)]) -> StrMap<String, PeerRow> {
         let mut map = StrMap::default();
         for &(name, first, last, count) in names {
-            map.insert(name.to_string(), Row { flags: FLAG_DNS, first_seen: first, last_seen: last, count });
+            map.insert(name.to_string(), (Row { flags: FLAG_DNS, first_seen: first, last_seen: last, count }, None));
         }
         map
     }
@@ -773,7 +979,8 @@ mod tests {
         assert_eq!((got.first_seen, got.last_seen, got.count), (100, 200, 5));
 
         // A flush appends: observables is not touched, the lookup combines both.
-        write(&db, &[], &window(&[("evil.com", 50, 300, 2), ("new.com", 400, 400, 1)]), false).unwrap();
+        write(&db, &[], &[], &window(&[("evil.com", 50, 300, 2), ("new.com", 400, 400, 1)]), &StrMap::default(), false)
+            .unwrap();
         assert_eq!(rows_in(&db, "observables"), 1);
         assert_eq!(rows_in(&db, "observables_delta"), 2);
         let got = lookup(&db, "evil.com").unwrap();
@@ -792,18 +999,44 @@ mod tests {
     }
 
     #[test]
+    fn days_and_peer_combine_main_and_delta_like_a_fold() {
+        let db = scratch_db("days");
+        let day = 86400;
+        let peer = |d| Some(v4(192, 168, 0, d));
+        let w = |name: &str, sec: u64, p: Option<Ip>| {
+            let mut map = StrMap::default();
+            map.insert(name.to_string(), (Row { flags: FLAG_DNS, first_seen: sec, last_seen: sec, count: 1 }, p));
+            map
+        };
+        let none: StrMap<String, Vec<(Ip, Row)>> = StrMap::default();
+        write(&db, &[], &[], &w("a.com", 10, peer(1)), &none, true).unwrap(); // main: day 0
+        write(&db, &[], &[], &w("a.com", 20, None), &none, false).unwrap(); // delta: day 0 again
+        write(&db, &[], &[], &w("a.com", 2 * day, peer(2)), &none, false).unwrap(); // delta: day 2
+        write(&db, &[], &[], &w("a.com", 2 * day + 9, None), &none, false).unwrap(); // delta: day 2 again
+        let read = lookup(&db, "a.com").unwrap();
+        assert_eq!((read.count, read.days, read.peer.as_deref()), (4, 2, Some("192.168.0.2")));
+        write(&db, &[], &[], &StrMap::default(), &none, true).unwrap();
+        let folded = lookup(&db, "a.com").unwrap();
+        assert_eq!(folded, read, "a fold changes nothing a reader sees");
+        // an older window with a peer does not displace the newer peer
+        write(&db, &[], &[], &w("a.com", 5, peer(9)), &none, true).unwrap();
+        assert_eq!(lookup(&db, "a.com").unwrap().peer.as_deref(), Some("192.168.0.2"));
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
     fn a_flush_folds_on_request_and_past_the_delta_cap() {
         let db = scratch_db("fold");
-        write(&db, &[], &window(&[("a.com", 1, 1, 1)]), false).unwrap();
+        write(&db, &[], &[], &window(&[("a.com", 1, 1, 1)]), &StrMap::default(), false).unwrap();
         assert_eq!((rows_in(&db, "observables"), rows_in(&db, "observables_delta")), (0, 1));
-        write(&db, &[], &window(&[("a.com", 2, 2, 1)]), true).unwrap();
+        write(&db, &[], &[], &window(&[("a.com", 2, 2, 1)]), &StrMap::default(), true).unwrap();
         assert_eq!((rows_in(&db, "observables"), rows_in(&db, "observables_delta")), (1, 0));
         // Past the cap the delta folds by itself. MAX(rowid) is the trigger, so jump it there.
         Connection::open(&db)
             .unwrap()
             .execute("INSERT INTO observables_delta (rowid, observable, flags, first_seen, last_seen, count) VALUES (?, 'b.com', 1, 3, 3, 1)", [DELTA_MAX_ROWS])
             .unwrap();
-        write(&db, &[], &window(&[("c.com", 4, 4, 1)]), false).unwrap();
+        write(&db, &[], &[], &window(&[("c.com", 4, 4, 1)]), &StrMap::default(), false).unwrap();
         assert_eq!((rows_in(&db, "observables"), rows_in(&db, "observables_delta")), (3, 0));
         assert_eq!(lookup(&db, "a.com").unwrap().count, 2);
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
@@ -812,14 +1045,14 @@ mod tests {
     #[test]
     fn window_cap_refuses_new_keys_but_still_bumps() {
         let mut store = MetaStore::new(PathBuf::from("/nonexistent/meta.sqlite"), 2, 60);
-        store.observe_dns("a.com", 1);
-        store.observe_dns("b.com", 1);
-        store.observe_dns("c.com", 1); // over cap
+        store.observe_dns("a.com", 1, Ip::V4(0));
+        store.observe_dns("b.com", 1, Ip::V4(0));
+        store.observe_dns("c.com", 1, Ip::V4(0)); // over cap
         assert_eq!(store.pending(), 2);
         assert_eq!(store.saturations, 1);
-        store.observe_dns("a.com", 2); // an existing key bumps regardless
-        assert_eq!(store.names["a.com"].count, 2);
-        assert_eq!(store.names["a.com"].last_seen, 2);
+        store.observe_dns("a.com", 2, Ip::V4(0)); // an existing key bumps regardless
+        assert_eq!(store.names["a.com"].0.count, 2);
+        assert_eq!(store.names["a.com"].0.last_seen, 2);
     }
     /// `Recent` is a shortcut only: every row must come out exactly as a plain map keyed by the
     /// address makes it - times, count, flags, and every refusal at the cap - with slots taken
@@ -849,7 +1082,7 @@ mod tests {
                     };
                     let hit = matches!(ip, Ip::V4(a) if store.recent.get(a).is_some());
                     shortcuts += usize::from(hit);
-                    store.observe_ip(ip, sec);
+                    store.observe_ip(ip, sec, Ip::V4(0));
                     if let Some(r) = reference.get_mut(&ip) {
                         r.1 = sec;
                         r.2 += 1;
@@ -863,7 +1096,7 @@ mod tests {
                 }
                 assert_eq!(store.saturations, refused, "cap {cap} window {window}");
                 store.saturations = 0;
-                let rows = store.take_ips();
+                let (rows, _) = store.take_ips();
                 assert_eq!(rows.len(), reference.len());
                 for (ip, row) in &rows {
                     let (first, last, count) = reference[ip];

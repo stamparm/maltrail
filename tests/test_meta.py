@@ -112,5 +112,62 @@ class TestDelta(MetaTestCase):
         self.assertIsNone(M.lookup("other.com"))
 
 
+
+def write_store_v2(path, main, delta, pairs=(), pairs_delta=()):
+    """Schema 2 as sensor/src/meta.rs creates it. main: (observable, flags, first, last, count, peer, days);
+    delta: (observable, flags, first, last, count, peer); pairs: (name, address, first, last, count)."""
+    pack = lambda value: None if value is None else M._pack_lookup(value)[0]
+    con = sqlite3.connect(path)
+    con.executescript("""
+        CREATE TABLE observables (observable, flags INTEGER, first_seen INTEGER, last_seen INTEGER, count INTEGER, peer BLOB, days INTEGER DEFAULT 1, PRIMARY KEY(observable)) WITHOUT ROWID;
+        CREATE TABLE observables_delta (observable, flags INTEGER, first_seen INTEGER, last_seen INTEGER, count INTEGER, peer BLOB);
+        CREATE TABLE dns_pairs (name TEXT, address BLOB, first_seen INTEGER, last_seen INTEGER, count INTEGER, PRIMARY KEY(name, address)) WITHOUT ROWID;
+        CREATE TABLE dns_pairs_delta (name TEXT, address BLOB, first_seen INTEGER, last_seen INTEGER, count INTEGER);
+        CREATE TABLE meta_info (key TEXT PRIMARY KEY, value);
+        INSERT INTO meta_info VALUES ('schema_version', 2);""")
+    key = lambda observable, flags: observable if flags & M.FLAG_DNS else pack(observable)
+    for o, f, fs, ls, c, peer, days in main:
+        con.execute("INSERT INTO observables VALUES (?, ?, ?, ?, ?, ?, ?)", (key(o, f), f, fs, ls, c, pack(peer), days))
+    for o, f, fs, ls, c, peer in delta:
+        con.execute("INSERT INTO observables_delta VALUES (?, ?, ?, ?, ?, ?)", (key(o, f), f, fs, ls, c, pack(peer)))
+    for table, rows in (("dns_pairs", pairs), ("dns_pairs_delta", pairs_delta)):
+        for name, address, fs, ls, c in rows:
+            con.execute("INSERT INTO %s VALUES (?, ?, ?, ?, ?)" % table, (name, pack(address), fs, ls, c))
+    con.commit()
+    con.close()
+
+
+class TestSchema2(MetaTestCase):
+    DAY = 86400
+
+    def test_days_and_peer_combine_like_the_sensor_fold(self):
+        # the same rows as src/meta.rs:days_and_peer_combine_main_and_delta_like_a_fold
+        d = self.DAY
+        write_store_v2(self.db, [("a.com", M.FLAG_DNS, 10, 10, 1, "192.168.0.1", 1)],
+                       [("a.com", M.FLAG_DNS, 20, 20, 1, None), ("a.com", M.FLAG_DNS, 2 * d, 2 * d, 1, "192.168.0.2"),
+                        ("a.com", M.FLAG_DNS, 2 * d + 9, 2 * d + 9, 1, None)])
+        got = M.lookup("a.com")
+        self.assertEqual((got["count"], got["days"], got["peer"]), (4, 2, "192.168.0.2"))
+
+    def test_delta_only_and_address_peers(self):
+        write_store_v2(self.db, [], [("203.0.113.9", M.SCOPE_REMOTE << 1, 5, 5, 1, "fd00::7")])
+        got = M.lookup("203.0.113.9")
+        self.assertEqual((got["scope"], got["days"], got["peer"]), ("remote", 1, "fd00::7"))
+
+    def test_a_v1_store_keeps_the_v1_shape(self):
+        write_store(self.db, [("evil.com", M.FLAG_DNS, 1, 2, 3)])
+        self.assertNotIn("days", M.lookup("evil.com"))
+        self.assertEqual(M.related("evil.com"), [])
+
+    def test_passive_dns_both_ways(self):
+        write_store_v2(self.db, [], [], pairs=[("cdn.example", "198.51.100.1", 10, 20, 2), ("other.example", "198.51.100.1", 5, 30, 1)],
+                       pairs_delta=[("cdn.example", "198.51.100.1", 40, 50, 1), ("cdn.example", "2001:db8::1", 60, 60, 1)])
+        self.assertEqual(M.related("cdn.example"), [{"observable": "2001:db8::1", "first_seen": 60, "last_seen": 60, "count": 1},
+                                                    {"observable": "198.51.100.1", "first_seen": 10, "last_seen": 50, "count": 3}])
+        self.assertEqual([_["observable"] for _ in M.related("198.51.100.1")], ["cdn.example", "other.example"])
+        self.assertEqual(M.related("CDN.example")[0]["observable"], "2001:db8::1")
+        self.assertEqual(M.related("nothing.example"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

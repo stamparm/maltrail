@@ -83,9 +83,13 @@ The sensor shares its files with the Maltrail server, so the formats below are a
 ### Condensed observable store
 
 `USE_CONDENSED_STORAGE` (on by default) writes `LOG_DIR/meta.sqlite`, one cumulative row per
-domain or address with `first_seen`, `last_seen` and `count`, which the server's `/meta` novelty
-and retro-hunt views read through `core/meta.py`. The file is that module's format exactly: the
-same schema (`WITHOUT ROWID`, `meta_info.schema_version = 1`), addresses as 4/16-byte BLOBs and
+domain or address with `first_seen`, `last_seen`, `count`, `days` (distinct UTC days seen) and
+`peer` (a local host on the other side), plus `dns_pairs`, the name-to-address answers seen
+(local passive DNS). Names come from DNS questions and also from SNI, HTTP `Host` and proxy
+requests, so a client using DoH still leaves its names here. The server's `/meta` novelty and
+retro-hunt views read it through `core/meta.py`. The file is that module's format exactly: the
+same schema (`WITHOUT ROWID`, `meta_info.schema_version = 2`, a v1 store is upgraded in place on
+the first write), addresses as 4/16-byte BLOBs and
 domains as TEXT, the same min/max/count merge, a rollback journal rather than WAL, and mode 0644
 so a non-root server can read a store the sensor wrote as root. Junk addresses are filtered, each
 window is capped at `CONDENSED_MAX_WINDOW_KEYS`, and the file is pruned to `META_MAX_ROWS` by

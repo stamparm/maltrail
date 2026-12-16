@@ -249,6 +249,26 @@ fn emit_ep(
 
 /// Check a domain name against the trails, the whitelist and the domain heuristics.
 pub fn check_domain(st: &mut WorkerState, query: &str, sec: u64, usec: u32, ep: Endpoints, proto: &str) {
+    // A name in SNI, an HTTP Host header or a proxy request is as much "seen on the wire" as a DNS
+    // question, and for a client using DoH/DoT it is the ONLY place the name shows: on tripice,
+    // replaying an hour added 18% names (dns.google, mask.icloud.com, ...). Same normalisation as
+    // the DNS path: lower-case, no port, no trailing dot, valid name, not an address.
+    if st.meta.is_enabled() {
+        let name = query.split(':').next().unwrap_or(query).trim_end_matches('.');
+        let last_label = name.rsplit('.').next().unwrap_or(name);
+        if !name.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            && !st.statics.ignore_dns_query_suffixes.contains(last_label)
+        {
+            if name.bytes().any(|b| b.is_ascii_uppercase()) {
+                let lowered = name.to_ascii_lowercase();
+                if settings::is_valid_dns_name(&lowered) {
+                    st.meta.observe_dns(&lowered, sec, ep.src);
+                }
+            } else if settings::is_valid_dns_name(name) {
+                st.meta.observe_dns(name, sec, ep.src);
+            }
+        }
+    }
     check_domain_inner(st, query, sec, usec, ep, proto, None, None);
 }
 
@@ -2157,8 +2177,10 @@ fn dns_name(
     }
 
     // Condensed store: the queried name, recorded after the validity/ignore filter above and
-    // before the standard-query check, so a response-only capture still contributes.
-    st.meta.observe_dns(query, sec);
+    // before the standard-query check, so a response-only capture still contributes. The client
+    // is the source of a query and the destination of a response.
+    let client = if dns_data.get(2).is_some_and(|b| b & 0x80 != 0) { ep.dst } else { ep.src };
+    st.meta.observe_dns(query, sec, client);
 
     let label_count = dots.label_count();
     // The whitelist DEPTH for the FULL query name, computed once for this packet. `query` is
@@ -2319,14 +2341,20 @@ fn dns_name(
         dns_outcome(st, dns_data, ep, name_end, flags_low, sec);
     }
 
-    // The addresses a successful answer handed the client, remembered under the name it asked for.
-    if flags_high & 0x80 != 0 && flags_low & 0x0f == 0 && st.wants_name(query) {
+    // The addresses a successful answer handed the client: remembered under the name it asked for,
+    // and kept as local passive DNS (before the heuristics gate, so USE_HEURISTICS false still
+    // builds it).
+    let wants = st.wants_name(query);
+    if flags_high & 0x80 != 0 && flags_low & 0x0f == 0 && (wants || st.meta.is_enabled()) {
         let (mut addrs, mut n) = ([None; dns::MAX_ADDRS], 0);
         dns::for_each_addr(dns_data, name_end, |addr| {
             addrs[n] = Some(addr);
             n += 1;
         });
-        if n > 0 {
+        for addr in addrs[..n].iter().flatten() {
+            st.meta.observe_dns_pair(query, *addr, sec);
+        }
+        if n > 0 && wants {
             st.shared.names.remember(ep.dst, query, addrs[..n].iter().flatten().copied());
         }
     }

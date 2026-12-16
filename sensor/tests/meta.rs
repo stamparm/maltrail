@@ -128,7 +128,7 @@ fn schema_matches_the_python_reader() {
     let version: i64 = con
         .query_row("SELECT value FROM meta_info WHERE key = 'schema_version'", [], |r| r.get(0))
         .expect("schema_version");
-    assert_eq!(version, 1);
+    assert_eq!(version, meta::SCHEMA_VERSION);
 
     // NOT WAL: the server reads this as a non-root user and cannot create the -shm sidecar.
     let journal: String = con.query_row("PRAGMA journal_mode", [], |r| r.get(0)).expect("journal_mode");
@@ -201,11 +201,11 @@ fn prune_sheds_junk_and_keeps_established_observables() {
         let name = format!("good-{i}.net");
         // 500 sightings spread over 20 days.
         for k in 0..500 {
-            store.observe_dns(&name, 1000 + (k * 20 * 86400 / 499));
+            store.observe_dns(&name, 1000 + (k * 20 * 86400 / 499), maltrail_sensor::addr::Ip::V4(0));
         }
     }
     for i in 0..200 {
-        store.observe_dns(&format!("dga-{i}.xyz"), 100_000 + i);
+        store.observe_dns(&format!("dga-{i}.xyz"), 100_000 + i, maltrail_sensor::addr::Ip::V4(0));
     }
     store.flush();
 
@@ -230,7 +230,7 @@ fn prune_is_a_no_op_under_budget_and_on_a_missing_store() {
     assert!(!db.exists());
 
     let mut store = MetaStore::new(db.clone(), 100_000, 60);
-    store.observe_dns("a.com", 1);
+    store.observe_dns("a.com", 1, maltrail_sensor::addr::Ip::V4(0));
     store.flush();
     assert_eq!(meta::prune(&db, 10).expect("under budget"), 0);
     assert!(meta::lookup(&db, "a.com").is_some());
@@ -285,8 +285,12 @@ fn concurrent_workers_merge_into_one_file_without_losing_a_count() {
             let mut store = MetaStore::new(db, 100_000, 60);
             for round in 0..PER_WORKER {
                 // One name every worker touches, plus one only this worker touches.
-                store.observe_dns("shared.example.net", 1000 + round);
-                store.observe_dns(&format!("worker-{worker}.example.net"), 1000 + round);
+                store.observe_dns("shared.example.net", 1000 + round, maltrail_sensor::addr::Ip::V4(0));
+                store.observe_dns(
+                    &format!("worker-{worker}.example.net"),
+                    1000 + round,
+                    maltrail_sensor::addr::Ip::V4(0),
+                );
                 if round % 10 == 9 {
                     store.flush();
                 }
@@ -315,10 +319,120 @@ fn a_failing_flush_does_not_take_the_sensor_down() {
     // The log directory is gone (a mount that vanished, a disk gone read-only). The window is
     // lost and counted; nothing panics and the sensor keeps processing packets.
     let mut store = MetaStore::new(std::path::PathBuf::from("/nonexistent-dir/meta.sqlite"), 100_000, 60);
-    store.observe_dns("a.com", 1);
+    store.observe_dns("a.com", 1, maltrail_sensor::addr::Ip::V4(0));
     store.flush();
     assert_eq!(store.flush_errors(), 1);
     assert_eq!(store.pending(), 0, "the window is dropped, not retried into an unbounded backlog");
-    store.observe_dns("b.com", 2);
+    store.observe_dns("b.com", 2, maltrail_sensor::addr::Ip::V4(0));
     assert_eq!(store.pending(), 1, "and the store keeps accepting observations");
+}
+
+/// A successful A answer for `name`: the query with QR set, one answer record per address.
+fn answer(name: &str, addrs: &[[u8; 4]]) -> Vec<u8> {
+    let mut m = dns_query(name, 1, 1, 0x8180);
+    m[6..8].copy_from_slice(&(addrs.len() as u16).to_be_bytes());
+    for a in addrs {
+        m.extend_from_slice(&[0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+        m.extend_from_slice(a);
+    }
+    m
+}
+
+#[test]
+fn a_name_seen_only_in_an_http_host_header_is_remembered_with_its_client() {
+    let mut h = harness();
+    let get = maltrail_sensor::testkit::http_get("/", Some("NoDns.Example.org:8080"), "curl/8");
+    h.feed_ip(&ipv4(6, "192.168.0.7", "203.0.113.9", &tcp(40000, 80, 0x18, &get)), 100);
+    h.state.meta.flush();
+    let row = meta::lookup(&db_of(&h), "nodns.example.org").expect("Host-only name");
+    assert_eq!((row.kind, row.count, row.days), ("dns", 1, 1));
+    assert_eq!(row.peer.as_deref(), Some("192.168.0.7"));
+    // the remote address learns its local peer too, and the local one gets none (its peer is remote)
+    assert_eq!(meta::lookup(&db_of(&h), "203.0.113.9").unwrap().peer.as_deref(), Some("192.168.0.7"));
+    assert_eq!(meta::lookup(&db_of(&h), "192.168.0.7").unwrap().peer, None);
+}
+
+#[test]
+fn successful_answers_are_kept_as_passive_dns() {
+    let mut h = harness();
+    let resp = answer("cdn.example.net", &[[198, 51, 100, 1], [198, 51, 100, 2]]);
+    h.feed_ip(&ipv4(17, "8.8.8.8", "192.168.0.5", &udp(53, 33333, &resp)), 100);
+    h.feed_ip(&ipv4(17, "8.8.8.8", "192.168.0.5", &udp(53, 33333, &resp)), 200);
+    h.state.meta.flush();
+    let con = rusqlite::Connection::open(db_of(&h)).unwrap();
+    let rows: Vec<(String, Vec<u8>, i64, i64, i64)> = con
+        .prepare("SELECT name, address, first_seen, last_seen, count FROM dns_pairs ORDER BY address")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("cdn.example.net".into(), vec![198, 51, 100, 1], 100, 200, 2),
+            ("cdn.example.net".into(), vec![198, 51, 100, 2], 100, 200, 2)
+        ]
+    );
+    // the client of a response is its destination
+    assert_eq!(meta::lookup(&db_of(&h), "cdn.example.net").unwrap().peer.as_deref(), Some("192.168.0.5"));
+}
+
+#[test]
+fn days_count_distinct_days_across_flushes_and_folds() {
+    let dir = std::env::temp_dir().join(format!("mt-meta-days-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("meta.sqlite");
+    let mut store = MetaStore::new(db.clone(), 100_000, 60);
+    let day = 86400u64;
+    let local = |d| maltrail_sensor::addr::Ip::V4(u32::from_be_bytes([192, 168, 0, d]));
+    // day 0 twice (two windows, the second folded), day 1, day 1 again after a fold, day 5
+    for (sec, fold, client) in
+        [(10, false, 1), (20, true, 2), (day + 5, false, 3), (day + 50, true, 4), (5 * day, false, 5)]
+    {
+        // flush() folds every time; the unfolded-delta arithmetic is a unit test in src/meta.rs
+        // (flush_async drops a window when parallel tests fill the shared writer's backlog)
+        let _ = fold;
+        store.observe_dns("recurring.example", sec, local(client));
+        store.flush();
+    }
+    store.flush();
+    assert_eq!((store.flush_errors(), store.saturations), (0, 0));
+    let row = meta::lookup(&db, "recurring.example").unwrap();
+    assert_eq!((row.count, row.days), (5, 3), "{row:?}");
+    assert_eq!(row.peer.as_deref(), Some("192.168.0.5"), "the latest client");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_v1_store_is_upgraded_in_place() {
+    let dir = std::env::temp_dir().join(format!("mt-meta-v1-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("meta.sqlite");
+    let con = rusqlite::Connection::open(&db).unwrap();
+    con.execute_batch(
+        "CREATE TABLE observables (observable, flags INTEGER, first_seen INTEGER, last_seen INTEGER, count INTEGER, PRIMARY KEY(observable)) WITHOUT ROWID;
+         CREATE TABLE observables_delta (observable, flags INTEGER, first_seen INTEGER, last_seen INTEGER, count INTEGER);
+         CREATE TABLE meta_info (key TEXT PRIMARY KEY, value);
+         INSERT INTO meta_info VALUES ('schema_version', 1);
+         INSERT INTO observables VALUES ('old.example', 1, 100, 100 + 10 * 86400, 7);
+         INSERT INTO observables VALUES ('sameday.example', 1, 100, 200, 3);
+         INSERT INTO observables_delta VALUES ('old.example', 1, 100 + 11 * 86400, 100 + 11 * 86400, 1);",
+    )
+    .unwrap();
+    drop(con);
+    let mut store = MetaStore::new(db.clone(), 100_000, 60);
+    store.observe_dns("old.example", 100 + 11 * 86400 + 5, maltrail_sensor::addr::Ip::V4(0));
+    store.flush();
+    let old = meta::lookup(&db, "old.example").unwrap();
+    // lower bound 2 from v1, plus day 11 (the v1 delta row and the new one share it)
+    assert_eq!((old.count, old.days), (9, 3), "{old:?}");
+    assert_eq!(meta::lookup(&db, "sameday.example").unwrap().days, 1);
+    let con = rusqlite::Connection::open(&db).unwrap();
+    let version: i64 =
+        con.query_row("SELECT value FROM meta_info WHERE key = 'schema_version'", [], |r| r.get(0)).unwrap();
+    assert_eq!(version, meta::SCHEMA_VERSION);
+    let _ = std::fs::remove_dir_all(&dir);
 }

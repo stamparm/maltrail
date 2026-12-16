@@ -75,8 +75,60 @@ def _connect():
     return None
 
 
+def _columns(con, table):
+    """The table's column names, or an empty set when it does not exist (PRAGMA: any SQLite)."""
+    return set(row[1] for row in con.execute("PRAGMA table_info(%s)" % table))
+
+
+def _render_address(value):
+    value = bytes(value or b"")
+    try:
+        if len(value) == 4:
+            return socket.inet_ntoa(value)
+        if len(value) == 16:
+            return socket.inet_ntop(socket.AF_INET6, value)
+    except Exception:
+        pass
+    return None
+
+
+def _read(con, key):
+    """The main row and the unfolded delta rows of one key, combined the way the sensor's fold
+    combines them (sensor/src/meta.rs:FOLD_SQL). Plain SELECTs and Python arithmetic: the floor is
+    the SQLite of CentOS 7 (3.7.17) and RHEL 8, so no upsert, no row values, no bare HAVING."""
+    main_cols = _columns(con, "observables")
+    if not main_cols:
+        return None
+    v2 = "days" in main_cols
+    row = con.execute("SELECT flags, first_seen, last_seen, count%s FROM observables WHERE observable = ?" % (", peer, days" if v2 else ""), (key,)).fetchone()
+    delta_cols = _columns(con, "observables_delta")
+    delta = []
+    if delta_cols:
+        delta = con.execute("SELECT flags, first_seen, last_seen, count%s FROM observables_delta WHERE observable = ?" % (", peer" if "peer" in delta_cols else ""), (key,)).fetchall()
+    if row is None and not delta:
+        return None
+    flags, first_seen, last_seen, count = row[:4] if row else (delta[0][0], delta[0][1], delta[0][2], 0)
+    peer, peer_seen = (row[4], last_seen) if (row and v2 and row[4] is not None) else (None, -1)
+    for d in delta:
+        flags, first_seen, last_seen, count = max(flags, d[0]), min(first_seen, d[1]), max(last_seen, d[2]), count + d[3]
+        if len(d) > 4 and d[4] is not None and d[2] >= peer_seen:
+            peer, peer_seen = d[4], d[2]
+    retval = {"flags": flags, "first_seen": first_seen, "last_seen": last_seen, "count": count}
+    if v2:
+        delta_days = set(d[2] // 86400 for d in delta)
+        if row:
+            retval["days"] = (row[5] or 0) + len(delta_days) - (1 if row[2] // 86400 in delta_days else 0)
+        else:
+            retval["days"] = len(delta_days)
+        retval["peer"] = _render_address(peer)
+    return retval
+
+
 def lookup(observable):
-    """Read side (/meta): O(1) PK lookup. Returns dict or None."""
+    """Read side (/meta): O(1) PK lookup. Returns dict or None.
+
+    A store the sensor wrote with schema 2 also answers `days` (distinct UTC days seen on) and `peer`
+    (the latest local host on the other side); a v1 store keeps answering the v1 shape."""
     if not observable:
         return None
     con = _connect()
@@ -84,27 +136,60 @@ def lookup(observable):
         return None
     try:
         key, _ = _pack_lookup(observable)
-        row = con.execute("SELECT flags, first_seen, last_seen, count FROM observables WHERE observable = ?", (key,)).fetchone()
-        # The sensor appends each flush to observables_delta and folds it in later; combine the two the
-        # way the fold will. A store written before that table existed simply has no delta rows.
-        if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'observables_delta'").fetchone():
-            delta = con.execute("SELECT MAX(flags), MIN(first_seen), MAX(last_seen), SUM(count), COUNT(*) FROM observables_delta WHERE observable = ?", (key,)).fetchone()
-            if delta[4]:
-                row = (row[0], min(row[1], delta[1]), max(row[2], delta[2]), row[3] + delta[3]) if row else delta[:4]
+        row = _read(con, key)
         if row is None:
             return None
-        flags, fs, ls, cnt = row
-        return {
+        retval = {
             "observable": observable,
-            "kind": "dns" if (flags & FLAG_DNS) else "ip",
-            "scope": _SCOPE_NAME.get((flags >> 1) & 0x3, ""),
-            "first_seen": fs,
-            "last_seen": ls,
-            "count": cnt,
+            "kind": "dns" if (row["flags"] & FLAG_DNS) else "ip",
+            "scope": _SCOPE_NAME.get((row["flags"] >> 1) & 0x3, ""),
+            "first_seen": row["first_seen"],
+            "last_seen": row["last_seen"],
+            "count": row["count"],
         }
+        for extra in ("days", "peer"):
+            if row.get(extra) is not None:
+                retval[extra] = row[extra]
+        return retval
     except Exception:
         traceback.print_exc()
         return None
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
+
+def related(observable, limit=16):
+    """Local passive DNS (schema 2): for a name, the addresses it resolved to; for an address, the
+    names that resolved to it. Newest first, main and delta tables combined. [] when there are none
+    or the store predates the table."""
+    if not observable:
+        return []
+    con = _connect()
+    if con is None:
+        return []
+    try:
+        key, kind = _pack_lookup(observable)
+        if kind == "dns":
+            key = key.lower()
+        column, other = ("name", "address") if kind == "dns" else ("address", "name")
+        merged = {}
+        for table in ("dns_pairs", "dns_pairs_delta"):
+            if not _columns(con, table):
+                continue
+            for value, first_seen, last_seen, count in con.execute("SELECT %s, first_seen, last_seen, count FROM %s WHERE %s = ?" % (other, table, column), (key,)):
+                value = _render_address(value) if other == "address" else value
+                if not value:
+                    continue
+                prev = merged.get(value)
+                merged[value] = (min(prev[0], first_seen), max(prev[1], last_seen), prev[2] + count) if prev else (first_seen, last_seen, count)
+        rows = sorted(merged.items(), key=lambda _: -_[1][1])[:limit]
+        return [{"observable": value, "first_seen": fs, "last_seen": ls, "count": cnt} for value, (fs, ls, cnt) in rows]
+    except Exception:
+        traceback.print_exc()
+        return []
     finally:
         try:
             con.close()
