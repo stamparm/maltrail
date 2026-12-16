@@ -240,6 +240,48 @@ def _lookup_with(con, observable):
     return retval
 
 
+_CCSLD = frozenset(("ac", "co", "com", "edu", "gov", "go", "ne", "net", "or", "org"))
+
+def registered_domain(name):
+    """Heuristic registrable domain: the last two labels, three under a ccTLD's generic second level
+    (example.co.uk, example.com.hr). No public suffix list, so a dynamic DNS or hosting suffix
+    (foo.duckdns.org) counts as one domain."""
+    labels = name.split(".")
+    n = 3 if len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _CCSLD else 2
+    return ".".join(labels[-n:])
+
+def new_domains(start, end, limit=500, db_path=None):
+    """Registered domains this network had never seen a name under before `start`, whose first name
+    appeared in [start, end). Oldest first, each with its names. A new subdomain of a known domain
+    (another cdn node of a vendor already in use) is only counted, in "subdomains"."""
+    con = _connect(db_path)
+    if con is None:
+        return None
+    try:
+        union = " UNION ALL ".join("SELECT observable, first_seen FROM %s WHERE typeof(observable) = 'text'" % table
+                                   for table in ("observables", "observables_delta") if _columns(con, table))
+        known, fresh = set(), {}
+        for name, first_seen in con.execute("SELECT observable, MIN(first_seen) FROM (%s) GROUP BY observable HAVING MIN(first_seen) < ?" % union, (end,)):
+            if not name or name.rpartition(".")[2].isdigit():   # no TLD is numeric: r94.75.215.179, 1.2.3.4
+                continue
+            domain = registered_domain(name)
+            if first_seen < start:
+                known.add(domain)
+            else:
+                fresh.setdefault(domain, []).append((first_seen, name))
+        subdomains = sum(len(_) for domain, _ in fresh.items() if domain in known)
+        domains = sorted(((min(_)[0], domain, sorted(name for _, name in _)) for domain, _ in fresh.items() if domain not in known))
+        return {"domains": [{"domain": domain, "first_seen": first_seen, "names": names} for first_seen, domain, names in domains[:limit]],
+                "total": len(domains), "subdomains": subdomains}
+    except Exception:
+        traceback.print_exc()
+        return None
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
 def related(observable, limit=16, db_path=None):
     """Local passive DNS (schema 2): for a name, the addresses it resolved to; for an address, the
     names that resolved to it. Newest first, main and delta tables combined. [] when there are none

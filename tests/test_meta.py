@@ -169,5 +169,25 @@ class TestSchema2(MetaTestCase):
         self.assertEqual(M.related("nothing.example"), [])
 
 
+    def test_new_domains_are_registered_domains_never_seen_before_that_day(self):
+        d, n = self.DAY, M.FLAG_DNS
+        write_store_v2(self.db,
+                       [("www.known.com", n, 1, 9, 5, None, 1),            # known since day 0
+                        ("cdn.known.com", n, 2 * d + 5, 2 * d + 5, 1, None, 1),   # new name, known domain
+                        ("a.bbc.co.uk", n, 2 * d + 7, 2 * d + 9, 2, None, 1),
+                        ("r94.75.215.179", n, 2 * d + 1, 2 * d + 1, 1, None, 1),  # numeric "TLD": not a domain
+                        ("198.51.100.1", M.SCOPE_REMOTE << 1, 2 * d, 2 * d, 1, None, 1)],
+                       [("b.bbc.co.uk", n, 2 * d + 3, 2 * d + 3, 1, None),
+                        ("late.example", n, 3 * d + 1, 3 * d + 1, 1, None),        # the next day
+                        ("old.example", n, 2 * d + 2, 2 * d + 2, 1, None),
+                        ("old.example", n, d, d, 1, None)])                       # first seen the day before
+        got = M.new_domains(2 * d, 3 * d)
+        self.assertEqual(got["domains"], [{"domain": "bbc.co.uk", "first_seen": 2 * d + 3, "names": ["a.bbc.co.uk", "b.bbc.co.uk"]}])
+        self.assertEqual((got["total"], got["subdomains"]), (1, 1))
+        self.assertEqual([_["domain"] for _ in M.new_domains(d, 2 * d)["domains"]], ["old.example"])
+        self.assertEqual(M.registered_domain("x.y.example.com.hr"), "example.com.hr")
+        self.assertEqual(M.registered_domain("foo.duckdns.org"), "duckdns.org")
+
+
 if __name__ == "__main__":
     unittest.main()

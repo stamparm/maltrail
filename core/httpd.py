@@ -2183,6 +2183,14 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
 
             try:
+                day = params.get("new")
+                if day is not None:
+                    # registered domains first seen on this network on that (server-local) day
+                    try:
+                        start = int(time.mktime(time.strptime(day, "%Y-%m-%d")))
+                    except ValueError:
+                        return json.dumps({"error": "bad date"})
+                    return json.dumps(dict(meta.new_domains(start, start + 86400) or {}, available=meta.available(), date=day))
                 batch = params.get("observables")
                 if batch is not None:
                     # Many at once (the hunt modal's pasted IOC list), one connection. The client sends

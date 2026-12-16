@@ -952,6 +952,13 @@ class TestHttpd(unittest.TestCase):
         got = dict((_["observable"], (_["key"], bool(_["row"]))) for _ in obj["results"])
         self.assertEqual(got, {"evil.com": ("evil.com", True), "8.8.8.8": ("8.8.8.8", True), "neverseen.invalid": ("neverseen.invalid", False),
                                "not": (None, False), "an": (None, False), "ioc": (None, False)})
+        # new domains on the (server-local) day evil.com was first seen, and the day after
+        day = time.strftime("%Y-%m-%d", time.localtime(1700000000))
+        obj = _json.loads(_http(self.port, "GET", "/meta?new=" + day, cookie=ck)[2].decode("utf-8"))
+        self.assertEqual(([_["domain"] for _ in obj["domains"]], obj["date"], obj["available"]), (["evil.com"], day, True))
+        day = time.strftime("%Y-%m-%d", time.localtime(1700000000 + 86400))
+        self.assertEqual(_json.loads(_http(self.port, "GET", "/meta?new=" + day, cookie=ck)[2].decode("utf-8"))["domains"], [])
+        self.assertIn("error", _json.loads(_http(self.port, "GET", "/meta?new=yesterday", cookie=ck)[2].decode("utf-8")))
 
     def test_reference_endpoint(self):
         # on-demand trail source citation: requires auth; unknown trail -> empty (valid JSON) not an error

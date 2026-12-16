@@ -2929,6 +2929,7 @@
     o.innerHTML = '<div class="modal hunt-modal" role="dialog" aria-label="retro-hunt" aria-modal="true">' +
       '<div class="modal-h">Retro-hunt <small>search the entire log history for an IOC</small><button class="modal-x" id="hunt_x" type="button" aria-label="close" title="close (Esc)">' + icon("close", 13) + '</button></div>' +
       '<div class="hunt-in"><textarea id="hunt_q" rows="1" placeholder="domain, IP, or CIDR — e.g. evil.com · 1.2.3.4 · 5.6.0.0/16 — or paste a list of IOCs" autocomplete="off" spellcheck="false"></textarea><button class="btn-primary" id="hunt_go">Hunt</button></div>' +
+      (DEMO ? '' : '<button class="hunt-newdom" id="hunt_new" type="button" title="registered domains this network had never seen a name under before that day">new domains on ' + esc(currentDate() || todayStr()) + '</button>') +
       '<div class="modal-err" id="hunt_err"></div><div class="hunt-results" id="hunt_results"></div></div>';
     document.body.appendChild(o);
     var ret = document.activeElement;
@@ -2941,6 +2942,7 @@
     function grow() { inp.rows = Math.min(8, Math.max(1, inp.value.split("\n").length)); }
     inp.oninput = grow;
     o.querySelector("#hunt_go").onclick = function () { runHunt(o); };
+    var nd = o.querySelector("#hunt_new"); if (nd) nd.onclick = function () { newDomains(o, currentDate() || todayStr()); };
     inp.onkeydown = function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); runHunt(o); } };
     if (pre) runHunt(o);   // a search is already active -> hunt it immediately
   }
@@ -3012,6 +3014,28 @@
           }).join("") + '</div>';
         }
         if (misses.length) h += '<div class="hunt-meta"><span class="hm-tag">not seen</span>' + misses.map(function (r) { return esc(r.key || r.observable); }).join(", ") + '</div>';
+        res.innerHTML = h;
+        res.querySelectorAll(".ioc-row").forEach(function (b) {
+          b.onclick = function () { var inp = o.querySelector("#hunt_q"); inp.value = b.getAttribute("data-k"); inp.rows = 1; runHunt(o); };
+        });
+      })
+      .catch(function (e) { err.textContent = e === 403 ? "network memory covers the whole network, so it is not available to a scoped account." : "lookup failed (network)."; res.innerHTML = ""; });
+  }
+  function newDomains(o, date) {
+    var err = o.querySelector("#hunt_err"), res = o.querySelector("#hunt_results");
+    err.textContent = ""; res.innerHTML = '<div class="hunt-empty">reading network memory…</div>';
+    fetch("/meta?new=" + encodeURIComponent(date), { credentials: "same-origin" })
+      .then(function (r) { if (r.status === 403) throw 403; return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !d.available) { err.textContent = "this server has no network memory (meta.sqlite) to read."; res.innerHTML = ""; return; }
+        var h = '<div class="hunt-sum"><b>' + fmtN(d.total || 0) + '</b> domain(s) first seen on this network on ' + esc(date) +
+                (d.subdomains ? ' &middot; plus ' + fmtN(d.subdomains) + ' new name(s) under known domains' : '') + '</div>';
+        if ((d.domains || []).length) h += '<div class="hunt-samples ioc-rows">' + d.domains.map(function (g) {
+          return '<button class="hunt-samp ioc-row" data-k="' + esc(g.domain) + '" title="hunt the logs for ' + esc(g.domain) + '">' +
+            '<span class="hs-line ioc-key">' + esc(g.domain) + '</span><span class="hs-date">' + esc(g.names.slice(0, 3).join(", ")) +
+            (g.names.length > 3 ? " +" + (g.names.length - 3) : "") + ' &middot; ' + new Date(g.first_seen * 1000).toTimeString().slice(0, 5) + '</span></button>';
+        }).join("") + '</div>';
+        if (d.total > (d.domains || []).length) h += '<div class="hunt-trunc">showing the first ' + fmtN(d.domains.length) + '</div>';
         res.innerHTML = h;
         res.querySelectorAll(".ioc-row").forEach(function (b) {
           b.onclick = function () { var inp = o.querySelector("#hunt_q"); inp.value = b.getAttribute("data-k"); inp.rows = 1; runHunt(o); };

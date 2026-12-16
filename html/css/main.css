@@ -336,6 +336,8 @@ body.light .modal-overlay{background:rgba(120,140,170,.45)}
 .hunt-in textarea~button{align-self:flex-start;min-height:38px}
 .hunt-in input:focus,.hunt-in textarea:focus{border-color:var(--accent)}
 .ioc-rows{max-height:50vh;overflow:auto}
+.hunt-newdom{background:none;border:0;padding:6px 0 0;color:var(--muted);font-size:11.5px;cursor:pointer;text-decoration:underline dotted}
+.hunt-newdom:hover{color:var(--accent)}
 .hunt-samp.ioc-row{width:100%;background:none;border:0;cursor:pointer;text-align:left;justify-content:space-between;color:inherit}
 .hunt-samp.ioc-row:hover .ioc-key{color:var(--accent)}
 .ioc-row .ioc-key{color:var(--text);font-weight:600}
