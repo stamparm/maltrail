@@ -22,16 +22,17 @@ See the file 'LICENSE' for copying permission
 #   * The first run ever is a baseline: an upgrade must not call the whole existing set "new".
 
 import csv
+import hashlib
 import os
 import re
 import socket
 import sqlite3
+import struct
 import time
 import traceback
 
 from core import log as _log
 from core import meta
-from core import trailsbin
 from core.settings import config
 from core.settings import CEF_FORMAT
 from core.settings import HOSTNAME
@@ -52,9 +53,9 @@ def history_path(trails_file=None):
     return "%s.listed" % (trails_file or config.TRAILS_FILE)
 
 
-def _hash(trail):
-    value = trailsbin.stable_hash(trail)
-    return value - (1 << 64) if value >= (1 << 63) else value
+def _hash(trail, _md5=hashlib.md5, _unpack=struct.Struct("<q").unpack_from):
+    """trailsbin.stable_hash() as a signed 64-bit SQLite INTEGER. Spelled out: it runs 2M times an update."""
+    return _unpack(_md5(trail.encode("utf-8", "replace")).digest())[0]
 
 
 def _rows(path):
@@ -80,6 +81,7 @@ def record(trails_file=None, now=None):
     con = sqlite3.connect(hpath, timeout=30)
     try:
         con.execute("PRAGMA journal_mode=DELETE")
+        con.execute("PRAGMA temp_store=MEMORY")   # the 2M-row "current" table: ~40 MB of RAM, not a pass through the disk
         con.execute("CREATE TABLE IF NOT EXISTS listed (hash INTEGER PRIMARY KEY, first_seen INTEGER NOT NULL, removed INTEGER)")
         con.execute("CREATE TEMP TABLE current (hash INTEGER PRIMARY KEY)")
         batch = []
