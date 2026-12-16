@@ -89,13 +89,16 @@ class TestHunt(ListingTestCase):
                         ("evil.com.example.org", dns, 10 * DAY, 10 * DAY, 1, None, 1),
                         ("203.0.113.5", remote, 11 * DAY, 11 * DAY, 2, "192.168.0.9", 1),
                         ("198.51.100.66", remote, 11 * DAY, 11 * DAY, 9, "192.168.0.200", 1),
+                        ("198.51.100.77", remote, 11 * DAY, 11 * DAY, 3, "192.168.0.9", 1),
                         ("late.com", dns, 30 * DAY, 30 * DAY, 1, None, 1)],
                        [("www.evil.com", dns, 13 * DAY, 13 * DAY, 1, "192.168.0.8")],
-                       pairs=[("www.evil.com", "198.51.100.1", 10 * DAY, 13 * DAY, 4)])
+                       pairs=[("www.evil.com", "198.51.100.1", 10 * DAY, 13 * DAY, 4),
+                              ("c2.example", "203.0.113.5", 11 * DAY, 11 * DAY, 1)])
 
     def test_pre_listing_contacts_are_hits_and_nothing_else(self):
         new = [("evil.com", "apt x (malware)", "(static)"),       # a subdomain was seen
-               ("203.0.113.5", "c2 y (malware)", "feed"),         # an address was seen
+               ("203.0.113.5", "c2 y (malware)", "feed"),         # an address a local client resolved
+               ("198.51.100.77", "tor exit node", "feed"),        # seen, never resolved: an inbound scanner
                ("198.51.100.66", "known attacker", "feed"),       # LOW: inbound noise, skipped
                ("late.com", "z (malware)", "feed"),               # seen only after listing
                ("never.com", "z (malware)", "feed"),

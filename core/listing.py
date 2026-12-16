@@ -149,8 +149,16 @@ def hunt(new, listed_at, db_path=None):
     hits = []
     try:
         candidates = []
-        for trail in ips:
-            candidates.append((trail, ips[trail], meta._pack_lookup(trail)[0]))
+        # The store keeps both ends of every packet, so an address alone is mostly inbound noise: on
+        # tripice every listed address it had ever seen (2,784) was a scanner or tor exit hitting the
+        # box, and the first live run wrote 5 of 5 such. An address a local client RESOLVED a name to
+        # (dns_pairs, schema 2) is one this network chose to contact.
+        # ponytail: an address contacted without DNS is missed; needs a "local side initiated" flag in the store.
+        if ips and meta._columns(con, "dns_pairs"):
+            for trail in ips:
+                key = meta._pack_lookup(trail)[0]
+                if con.execute("SELECT 1 FROM dns_pairs WHERE address = ? LIMIT 1", (key,)).fetchone():
+                    candidates.append((trail, ips[trail], key))
         if domains:
             labels = max(_.count('.') for _ in domains) + 1
             tables = [_ for _ in ("observables", "observables_delta") if meta._columns(con, _)]
