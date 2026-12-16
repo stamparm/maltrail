@@ -24,8 +24,8 @@
 //!   older than 3.24; the sensor's bundled SQLite does the same as one upsert. The file is the
 //!   same either way - the statement is not part of the format.
 //! * Flushes append to `observables_delta` (same columns, plain rowid table, indexed on
-//!   `observable`), which is folded into `observables` past `DELTA_MAX_ROWS`, on each prune and on a
-//!   clean shutdown. Readers combine both. The table is additive: a store from before it gains it
+//!   `observable`), which is folded into `observables` past `DELTA_MAX_ROWS` and on each prune (not
+//!   at shutdown, see `flush`). Readers combine both. The table is additive: a store from before it gains it
 //!   on the first flush, and an older reader that ignores it only sees counts as of the last fold.
 //! * Schema 2 adds, all additively (a v1 store is upgraded in place on its first write):
 //!   - `peer`: a recent LOCAL address on the other side (the latest client that used a name, the
@@ -179,14 +179,12 @@ struct FlushResults {
 
 /// One drained window on its way to the writer, or a request to say when it has caught up.
 enum Job {
-    /// `fold`: also merge the delta table into `observables` (on the way out, and in tests).
     Write {
         db_path: PathBuf,
         ips: Vec<(Ip, Row)>,
         ip_peers: Vec<Option<Ip>>,
         names: StrMap<String, PeerRow>,
         pairs: StrMap<String, Vec<(Ip, Row)>>,
-        fold: bool,
         results: Arc<FlushResults>,
     },
     Barrier(mpsc::Sender<()>),
@@ -206,9 +204,9 @@ fn writer() -> &'static Mutex<mpsc::SyncSender<Job>> {
             .spawn(move || {
                 for job in rx {
                     match job {
-                        Job::Write { db_path, ips, ip_peers, names, pairs, fold, results } => {
+                        Job::Write { db_path, ips, ip_peers, names, pairs, results } => {
                             let rows = (ips.len() + names.len() + pairs.values().map(Vec::len).sum::<usize>()) as u64;
-                            match write(&db_path, &ips, &ip_peers, &names, &pairs, fold) {
+                            match write(&db_path, &ips, &ip_peers, &names, &pairs, false) {
                                 Ok(()) => {
                                     results.flushed.fetch_add(rows, Ordering::Relaxed);
                                 }
@@ -426,15 +424,8 @@ impl MetaStore {
         let (ips, ip_peers) = self.take_ips();
         let names = std::mem::take(&mut self.names);
         let pairs = self.take_pairs();
-        let job = Job::Write {
-            db_path: self.db_path.clone(),
-            ips,
-            ip_peers,
-            names,
-            pairs,
-            fold: false,
-            results: self.results.clone(),
-        };
+        let job =
+            Job::Write { db_path: self.db_path.clone(), ips, ip_peers, names, pairs, results: self.results.clone() };
         let sent = match writer().lock() {
             Ok(tx) => tx.try_send(job).is_ok(),
             Err(_) => false,
@@ -450,20 +441,15 @@ impl MetaStore {
         if !self.enabled {
             return;
         }
-        // Sent even when the window is empty: it also folds the delta table, so a clean stop
-        // leaves every row in `observables`.
+        // Appended, not folded. A fold rewrites about twice the file, and on tripice's USB stick
+        // that outlasted the 10 s main waits for a worker on the way out: the process exited
+        // inside the transaction, so the fold AND this last window were rolled back by the next
+        // writer. Readers combine both tables, and prune folds on every trail-update cycle.
         let (ips, ip_peers) = self.take_ips();
         let names = std::mem::take(&mut self.names);
         let pairs = self.take_pairs();
-        let job = Job::Write {
-            db_path: self.db_path.clone(),
-            ips,
-            ip_peers,
-            names,
-            pairs,
-            fold: true,
-            results: self.results.clone(),
-        };
+        let job =
+            Job::Write { db_path: self.db_path.clone(), ips, ip_peers, names, pairs, results: self.results.clone() };
         // Blocking here is right: nothing is capturing any more, and this window is the tail.
         let tx = match writer().lock() {
             Ok(tx) => tx.clone(),

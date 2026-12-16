@@ -98,7 +98,8 @@ fn addresses_are_packed_blobs_and_domains_stay_text() {
     h.state.meta.flush();
 
     let db = db_of(&h);
-    // 8.8.4.4 and 1.1.1.1, plus the two endpoints the DNS packet itself carries.
+    meta::prune(&db, usize::MAX).unwrap(); // the fold: this test reads `observables` itself
+                                           // 8.8.4.4 and 1.1.1.1, plus the two endpoints the DNS packet itself carries.
     assert_eq!(key_typeof(&db, "flags & 1 = 0 AND length(observable) = 4").len(), 4, "four IPv4 rows");
     assert_eq!(key_typeof(&db, "flags & 1 = 0 AND length(observable) = 16").len(), 2, "two IPv6 rows");
     for (class, _) in key_typeof(&db, "flags & 1 = 0") {
@@ -359,6 +360,7 @@ fn successful_answers_are_kept_as_passive_dns() {
     h.feed_ip(&ipv4(17, "8.8.8.8", "192.168.0.5", &udp(53, 33333, &resp)), 100);
     h.feed_ip(&ipv4(17, "8.8.8.8", "192.168.0.5", &udp(53, 33333, &resp)), 200);
     h.state.meta.flush();
+    meta::prune(&db_of(&h), usize::MAX).unwrap(); // the fold: this test reads `dns_pairs` itself
     let con = rusqlite::Connection::open(db_of(&h)).unwrap();
     let rows: Vec<(String, Vec<u8>, i64, i64, i64)> = con
         .prepare("SELECT name, address, first_seen, last_seen, count FROM dns_pairs ORDER BY address")
