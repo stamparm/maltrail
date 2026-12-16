@@ -300,6 +300,11 @@ pub struct WorkerState {
     /// Set only while a client's request or ClientHello is examined: its endpoints, so `emit` can tell a
     /// malware indicator an outsider sent IN (dropped) from one leaving (process.rs:inbound_malware).
     pub client_request: Option<crate::process::Endpoints>,
+    /// TCP messages split across segments, examined again once whole (protocols/stream.rs).
+    pub streams: crate::protocols::stream::Streams,
+    pub dedup: crate::protocols::stream::Dedup,
+    /// (flow, trail) pairs the per-segment pass fired on flows with a slot; a short ring.
+    pub stream_fired: Vec<(u64, u64)>,
 
     /// `LOG_DIR/meta.sqlite` — the condensed observable store (`core/meta.py`). Per worker and
     /// unsynchronised; drained on the worker's
@@ -355,6 +360,9 @@ impl WorkerState {
             shared: Arc::default(),
             pending: None,
             client_request: None,
+            streams: Default::default(),
+            dedup: crate::protocols::stream::Dedup::Off,
+            stream_fired: Vec::new(),
             meta,
         }
     }

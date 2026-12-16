@@ -6,14 +6,16 @@
 //! where they look odd — see `docs/BEHAVIOUR.md`.
 
 use std::borrow::Cow;
+use std::hash::{Hash, Hasher};
 
 use crate::addr::Ip;
 use crate::event::{proto as PROTO, trail_type as TRAIL, Event, Field};
-use crate::fasthash::name_key;
+use crate::fasthash::{name_key, SeededHasher};
 use crate::heuristics::dns_exhaustion::Outcome;
 use crate::heuristics::nxdomain::{consonant_count, label_entropy, NxAlert};
 use crate::heuristics::scan::{InfectionDetail, PathDetail, PortDetail};
 use crate::packet::{self, tunnel, Drop};
+use crate::protocols::stream::{self, Dedup, Kind};
 use crate::protocols::{dns, hello, http};
 use crate::settings;
 use crate::state::{FlowStamp, WorkerState};
@@ -57,6 +59,21 @@ fn emit(
     };
     if inbound_malware(st, info, reference) {
         return;
+    }
+    if st.dedup != Dedup::Off {
+        let mut h = SeededHasher::default();
+        (event.trail_type, &event.trail).hash(&mut h);
+        let fired = h.finish();
+        match st.dedup {
+            Dedup::Record(key) => {
+                if st.stream_fired.len() >= 64 {
+                    st.stream_fired.remove(0);
+                }
+                st.stream_fired.push((key, fired));
+            }
+            Dedup::Filter(key) if st.stream_fired.contains(&(key, fired)) => return,
+            _ => {}
+        }
     }
     st.metrics.events += 1;
     match st.pending.as_mut() {
@@ -1107,10 +1124,87 @@ fn tcp(st: &mut WorkerState, packet_bytes: &[u8], ip_data: &[u8], header: &packe
     }
 
     let payload = tcph.payload(ip_data, header.header_len);
-    if ep.dst_port == 53 || ep.src_port == 53 {
+    let dns = ep.dst_port == 53 || ep.src_port == 53;
+    // A message split across segments is examined again once whole (protocols/stream.rs). The
+    // segment itself goes through the same path as always; while it does, `emit` notes what it
+    // fired, so the whole-message pass adds only what the split hid.
+    let stream = stream_flow(st, ep, payload, dns, sec);
+    if let Some((key, _)) = stream {
+        st.dedup = Dedup::Record(key);
+    }
+    tcp_payload(st, packet_bytes, payload, ep, dns, sec, usec);
+    if let Some((key, opens)) = stream {
+        st.dedup = Dedup::Off;
+        reassemble(st, key, opens, packet::tcp_seq(ip_data, header.header_len), payload, ep, sec, usec);
+    }
+}
+
+/// `Some((flow, opens))` when a segment opens a reassembly or continues one. Bulk TLS with no
+/// reassembly running pays `http_opens`' first-byte test and nothing else, the flow is hashed
+/// only while some slot is live.
+#[inline]
+fn stream_flow(st: &mut WorkerState, ep: Endpoints, payload: &[u8], dns: bool, sec: u64) -> Option<(u64, bool)> {
+    if payload.is_empty() {
+        return None;
+    }
+    let opens = if dns { stream::dns_opens(payload) } else { stream::http_opens(payload) };
+    if !opens && st.streams.idle() {
+        return None;
+    }
+    let key = stream::flow_key(ep.src, ep.src_port, ep.dst, ep.dst_port);
+    (opens || st.streams.has(key, sec)).then_some((key, opens))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reassemble(
+    st: &mut WorkerState,
+    key: u64,
+    opens: bool,
+    seq: u32,
+    payload: &[u8],
+    ep: Endpoints,
+    sec: u64,
+    usec: u32,
+) {
+    let kind = if ep.dst_port == 53 || ep.src_port == 53 { Kind::Dns } else { Kind::Http };
+    // A new request on the connection restarts its slot; DNS bytes always continue the stream.
+    if opens && !(kind == Kind::Dns && st.streams.has(key, sec)) {
+        st.streams.open(key, kind, seq, sec, payload);
+    } else {
+        st.streams.append(key, seq, sec, payload);
+    }
+    while let Some((kind, message)) = st.streams.take(key, sec) {
+        st.dedup = Dedup::Filter(key);
+        match kind {
+            Kind::Dns => dns_packet(st, &message, ep, PROTO::TCP, sec, usec),
+            Kind::Http => http_payload(st, &message, &message, ep, sec, usec),
+        }
+        st.dedup = Dedup::Off;
+    }
+    if !st.streams.has(key, sec) {
+        st.stream_fired.retain(|&(k, _)| k != key);
+    }
+}
+
+/// One segment's payload, exactly as it was handled before reassembly existed.
+#[inline]
+fn tcp_payload(
+    st: &mut WorkerState,
+    packet_bytes: &[u8],
+    payload: &[u8],
+    ep: Endpoints,
+    dns: bool,
+    sec: u64,
+    usec: u32,
+) {
+    if dns {
         dns_over_tcp(st, payload, ep, sec, usec);
         return;
     }
+    http_payload(st, packet_bytes, payload, ep, sec, usec);
+}
+
+fn http_payload(st: &mut WorkerState, packet_bytes: &[u8], payload: &[u8], ep: Endpoints, sec: u64, usec: u32) {
     // Only HTTP is acted on below, so skip the (costly) full-payload decode for the bulk of
     // line-rate traffic (TLS/443).
     //

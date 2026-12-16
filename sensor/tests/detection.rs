@@ -2146,11 +2146,78 @@ fn dns_over_tcp_is_checked() {
     h.feed_ip(&dns_tcp(&[&clean, &evil]), 1);
     assert_eq!(h.trails(), vec!["evil.com"]);
 
-    // negative controls: a clean query; a segment that is not whole messages (a length prefix sent
-    // on its own, then the message without one) is not guessed at
+    // negative controls: a clean query; a segment that is not whole messages is not guessed at (a
+    // length prefix, then the message at the SAME sequence number: no stream to put them in; with
+    // consecutive sequence numbers it is reassembled, reassembly_is_additive_for_split_dns_over_tcp)
     let mut h = trails(&[("evil.com", MALWARE.0, MALWARE.1)]);
     h.feed_ip(&dns_tcp(&[&clean]), 1);
     h.feed_ip(&ipv4(6, "10.0.0.5", "8.8.8.8", &tcp(40000, 53, 0x18, &(evil.len() as u16).to_be_bytes())), 1);
     h.feed_ip(&ipv4(6, "10.0.0.5", "8.8.8.8", &tcp(40000, 53, 0x18, &evil)), 1);
+    assert!(h.events().is_empty(), "{:?}", h.events());
+}
+
+/// Every split of `message` into two segments yields at least the trails the whole message does,
+/// and none twice: the whole-message pass adds what a split hid, `emit` drops what the segments
+/// already fired (protocols/stream.rs).
+fn split_everywhere(make: impl Fn() -> Harness, message: &[u8], packet: impl Fn(u32, &[u8]) -> Vec<u8>) {
+    let key = |e: &LoggedEvent| (e.trail.clone(), e.info.clone());
+    let mut whole = make();
+    whole.feed_ip(&packet(1000, message), 1);
+    let want: Vec<_> = whole.events().iter().map(key).collect();
+    assert!(!want.is_empty(), "positive control: the whole message must be detected");
+    for k in 1..message.len() {
+        let mut h = make();
+        h.feed_ip(&packet(1000, &message[..k]), 1);
+        h.feed_ip(&packet(1000 + k as u32, &message[k..]), 1);
+        let got: Vec<_> = h.events().iter().map(key).collect();
+        for w in &want {
+            assert!(got.contains(w), "split at {k}: {w:?} lost, got {got:?}");
+        }
+        let mut unique = got.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), got.len(), "split at {k}: a trail fired twice {got:?}");
+    }
+}
+
+#[test]
+fn reassembly_is_additive_for_split_http_requests() {
+    let http = |seq: u32, p: &[u8]| ipv4(6, "10.0.0.5", "203.0.113.20", &tcp_seq(50000, 80, 0x18, seq, p));
+    split_everywhere(
+        || trails(&[("evil.com/gate.php", MALWARE.0, MALWARE.1), ("evil.com", MALWARE.0, MALWARE.1)]),
+        b"GET /gate.php?id=1 HTTP/1.1\r\nHost: evil.com\r\nUser-Agent: Mozilla/5.0\r\n\r\n",
+        http,
+    );
+    // the body only counts once it is all there: Content-Length
+    split_everywhere(
+        || Harness::with_options(&[], HarnessOptions::heuristics()),
+        b"POST /submit HTTP/1.1\r\nHost: postsqli.example\r\nContent-Length: 35\r\n\r\nq=1 UNION ALL SELECT pwd FROM users",
+        http,
+    );
+}
+
+#[test]
+fn reassembly_is_additive_for_split_dns_over_tcp() {
+    let evil = dns_query("evil.com", 1, 1, 0x0100);
+    let message = [&(evil.len() as u16).to_be_bytes()[..], &evil].concat();
+    split_everywhere(
+        || trails(&[("evil.com", MALWARE.0, MALWARE.1)]),
+        &message,
+        |seq, p| ipv4(6, "10.0.0.5", "8.8.8.8", &tcp_seq(40000, 53, 0x18, seq, p)),
+    );
+}
+
+#[test]
+fn reassembly_finds_what_no_single_segment_shows() {
+    // the URL trail is only whole across the two segments; a gap (a lost segment) gives nothing
+    let mut h = trails(&[("evil.com/gate.php", MALWARE.0, MALWARE.1)]);
+    let a: &[u8] = b"GET /ga";
+    let b: &[u8] = b"te.php HTTP/1.1\r\nHost: evil.com\r\n\r\n";
+    h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.20", &tcp_seq(50000, 80, 0x18, 7, a)), 1);
+    h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.20", &tcp_seq(50000, 80, 0x18, 7 + a.len() as u32, b)), 1);
+    assert_eq!(h.trails(), vec!["evil.com/gate.php"]);
+    let mut h = trails(&[("evil.com/gate.php", MALWARE.0, MALWARE.1)]);
+    h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.20", &tcp_seq(50000, 80, 0x18, 7, a)), 1);
+    h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.20", &tcp_seq(50000, 80, 0x18, 99, b)), 1);
     assert!(h.events().is_empty(), "{:?}", h.events());
 }

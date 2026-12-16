@@ -4,6 +4,7 @@ pub mod dns;
 pub mod hello;
 pub mod http;
 pub mod quic;
+pub mod stream;
 pub mod tls;
 
 /// `haystack.contains(needle)` for a short literal needle on a short haystack - a DNS name or

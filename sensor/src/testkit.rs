@@ -509,10 +509,15 @@ pub fn ipv6_ext(proto: u8, src: &str, dst: &str, exts: &[(u8, usize)], payload: 
 }
 
 pub fn tcp(sport: u16, dport: u16, flags: u8, payload: &[u8]) -> Vec<u8> {
+    tcp_seq(sport, dport, flags, 1, payload)
+}
+
+/// A TCP segment with its sequence number, for messages split across segments.
+pub fn tcp_seq(sport: u16, dport: u16, flags: u8, seq: u32, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(20 + payload.len());
     out.extend_from_slice(&sport.to_be_bytes());
     out.extend_from_slice(&dport.to_be_bytes());
-    out.extend_from_slice(&1u32.to_be_bytes());
+    out.extend_from_slice(&seq.to_be_bytes());
     out.extend_from_slice(&1u32.to_be_bytes());
     out.push(0x50);
     out.push(flags);

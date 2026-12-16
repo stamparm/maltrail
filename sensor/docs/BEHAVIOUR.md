@@ -212,7 +212,12 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
     over the whole hello. TLS SNI is read over IPv6 too. The shipped `CAPTURE_FILTER` passes a
     handshake record's first segment on any port, and the continuation segment on port 443 for
     both families (`tests/capture_filter.rs`).
-18. **CPU affinity is left to the operator** (`taskset`, systemd `CPUAffinity=`); with kernel
+18. **HTTP requests and DNS over TCP split across segments are examined again once whole.** Every
+    segment is still read on its own, as before. When a request's headers or its `Content-Length`
+    or chunked body, or a DNS message, spans segments, up to 16 flows of 8 KB per worker are
+    reassembled in order (stale after 10 s) and the whole message goes through the same checks. A
+    trail the segments already fired is not logged twice (`tests/detection.rs`, `reassembly_*`).
+19. **CPU affinity is left to the operator** (`taskset`, systemd `CPUAffinity=`); with kernel
     fanout the kernel already spreads the work.
 
 ---
@@ -224,9 +229,9 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
    IPv6 trails match in any spelling.
 2. **`.example`, `.local`, `.test`, `.arpa` and the other `IGNORE_DNS_QUERY_SUFFIXES` are never
    checked**, which is easy to trip over when writing test traffic.
-3. **An HTTP header cut off by the snap length is skipped, and DNS over TCP is not reassembled**:
-   a segment is read only when it holds whole length-prefixed messages, so a prefix sent in its
-   own segment, or an answer larger than one segment, is not examined.
+3. **An HTTP header cut off by the snap length is skipped, and reassembly is in order only**: a
+   message split across segments is examined whole (§3, item 18) unless a segment of it was lost or
+   arrived out of order. Each segment is still examined on its own.
 4. **`SNAP_LEN` (2000 bytes) applies to offline records too**, so a `-s 0` capture is analysed on
    the bytes live capture would have seen.
 5. **A wildcard trail that defines a group named `g<digits>` is refused**, because those names
