@@ -331,8 +331,14 @@ body.light .modal-overlay{background:rgba(120,140,170,.45)}
 .hunt-modal{width:600px}
 .hunt-modal .modal-h small{color:var(--muted);font-weight:400;font-size:11px;margin-left:8px;font-family:var(--sans)}
 .hunt-in{display:flex;gap:8px}
-.hunt-in input{flex:1;background:var(--input-bg);border:1px solid var(--line-solid);border-radius:8px;padding:9px 11px;color:var(--text);font-family:var(--mono);font-size:13px;outline:none}
-.hunt-in input:focus{border-color:var(--accent)}
+.hunt-in input,.hunt-in textarea{flex:1;background:var(--input-bg);border:1px solid var(--line-solid);border-radius:8px;padding:9px 11px;color:var(--text);font-family:var(--mono);font-size:13px;outline:none}
+.hunt-in textarea{resize:none;line-height:1.35}
+.hunt-in textarea~button{align-self:flex-start;min-height:38px}
+.hunt-in input:focus,.hunt-in textarea:focus{border-color:var(--accent)}
+.ioc-rows{max-height:50vh;overflow:auto}
+.hunt-samp.ioc-row{width:100%;background:none;border:0;cursor:pointer;text-align:left;justify-content:space-between;color:inherit}
+.hunt-samp.ioc-row:hover .ioc-key{color:var(--accent)}
+.ioc-row .ioc-key{color:var(--text);font-weight:600}
 .hunt-results{margin-top:14px;max-height:52vh;overflow:auto}
 .hunt-results:empty,.hunt-modal .modal-err:empty{margin:0;min-height:0}   /* before a hunt: no empty block under the input */
 .hunt-modal .modal-h{display:flex;align-items:baseline}

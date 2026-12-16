@@ -2183,8 +2183,24 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
 
             try:
-                observable = (params.get("observable") or "").strip()
+                batch = params.get("observables")
+                if batch is not None:
+                    # Many at once (the hunt modal's pasted IOC list), one connection. The client sends
+                    # them already reduced to bare hosts, one per line; normalize() runs again here for
+                    # any other caller.
+                    values = [_ for _ in re.split(r"[\s,;]+", batch) if _]
+                    payload = json.dumps({"available": meta.available(), "results": meta.lookup_many(values)})
+                    callback = params.get("callback")
+                    if callback and re.match(r"\A[\w.$]{1,64}\Z", callback):
+                        return "%s(%s)" % (callback, payload)
+                    return payload
+                observable = meta.normalize(params.get("observable") or "")
                 row = meta.lookup(observable) if observable else None
+                if row:
+                    # local passive DNS: the addresses a name resolved to, the names an address served
+                    relations = meta.related(observable, limit=8)
+                    if relations:
+                        row["resolved" if row.get("kind") == "dns" else "resolved_from"] = relations
                 if row and row.get("kind") == "ip":
                     # automatic enrichment: same category/reputation/country the /check_ip tooltip uses (air-gap safe).
                     # wrapped so an enrichment hiccup never breaks the first-seen/count payload.

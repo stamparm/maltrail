@@ -5,6 +5,7 @@ actual HTTP contract the dashboard relies on: challenge-response login, /events 
 /counts, /check_ip, and malformed/edge inputs -- asserting the server answers correctly and never
 5xx/crashes. Raw-socket HTTP client -> no urllib py2/py3 differences. Skips cleanly if the server
 can't bind (e.g. sandbox)."""
+from urllib.parse import quote as _urllib_quote
 import datetime
 import gzip
 import json
@@ -940,6 +941,17 @@ class TestHttpd(unittest.TestCase):
         # never-seen observable -> empty object
         _, _, body = _http(self.port, "GET", "/meta?observable=neverseen.invalid", cookie=ck)
         self.assertEqual(_json.loads(body.decode("utf-8")), {})
+        # defanged / URL / mixed-case forms find the same row
+        _, _, body = _http(self.port, "GET", "/meta?observable=" + _urllib_quote("hxxps://EVIL[.]com/gate.php"), cookie=ck)
+        self.assertEqual(_json.loads(body.decode("utf-8")).get("observable"), "evil.com")
+        # a batch, as the hunt modal posts it
+        st, _, body = _http(self.port, "POST", "/meta", body="observables=" + _urllib_quote("evil.com\n8.8.8.8\nneverseen.invalid\nnot an ioc"), cookie=ck)
+        self.assertEqual(st, 200)
+        obj = _json.loads(body.decode("utf-8"))
+        self.assertTrue(obj["available"])
+        got = dict((_["observable"], (_["key"], bool(_["row"]))) for _ in obj["results"])
+        self.assertEqual(got, {"evil.com": ("evil.com", True), "8.8.8.8": ("8.8.8.8", True), "neverseen.invalid": ("neverseen.invalid", False),
+                               "not": (None, False), "an": (None, False), "ioc": (None, False)})
 
     def test_reference_endpoint(self):
         # on-demand trail source citation: requires auth; unknown trail -> empty (valid JSON) not an error

@@ -2928,7 +2928,7 @@
     var o = document.createElement("div"); o.id = "hunt_overlay"; o.className = "modal-overlay";
     o.innerHTML = '<div class="modal hunt-modal" role="dialog" aria-label="retro-hunt" aria-modal="true">' +
       '<div class="modal-h">Retro-hunt <small>search the entire log history for an IOC</small><button class="modal-x" id="hunt_x" type="button" aria-label="close" title="close (Esc)">' + icon("close", 13) + '</button></div>' +
-      '<div class="hunt-in"><input id="hunt_q" placeholder="domain, IP, or CIDR — e.g. evil.com · 1.2.3.4 · 5.6.0.0/16" autocomplete="off" spellcheck="false"><button class="btn-primary" id="hunt_go">Hunt</button></div>' +
+      '<div class="hunt-in"><textarea id="hunt_q" rows="1" placeholder="domain, IP, or CIDR — e.g. evil.com · 1.2.3.4 · 5.6.0.0/16 — or paste a list of IOCs" autocomplete="off" spellcheck="false"></textarea><button class="btn-primary" id="hunt_go">Hunt</button></div>' +
       '<div class="modal-err" id="hunt_err"></div><div class="hunt-results" id="hunt_results"></div></div>';
     document.body.appendChild(o);
     var ret = document.activeElement;
@@ -2937,15 +2937,37 @@
     o.querySelector("#hunt_x").onclick = close;
     o.onkeydown = function (e) { if (e.key === "Escape") { e.preventDefault(); close(); } };
     var inp = o.querySelector("#hunt_q"); inp.value = pre; inp.focus(); inp.select();
+    // a textarea, so a pasted IOC list keeps its line breaks (an <input> strips them); Enter still hunts
+    function grow() { inp.rows = Math.min(8, Math.max(1, inp.value.split("\n").length)); }
+    inp.oninput = grow;
     o.querySelector("#hunt_go").onclick = function () { runHunt(o); };
-    inp.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); runHunt(o); } };
+    inp.onkeydown = function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); runHunt(o); } };
     if (pre) runHunt(o);   // a search is already active -> hunt it immediately
+  }
+  // What an analyst pastes -> the key network memory holds, or null. Mirrors core/meta.py:normalize():
+  // IOC lists arrive defanged (evil[.]com, hxxps://...), as URLs, mixed case, with ports.
+  function iocKey(v) {
+    v = ("" + (v || "")).trim().replace(/^[<>"'`,;]+|[<>"'`,;]+$/g, "");
+    v = v.replace(/\[\s*(?:\.|dot)\s*\]|\(\s*(?:\.|dot)\s*\)|\{\s*(?:\.|dot)\s*\}/gi, ".").replace(/\[(:|:\/\/)\]/g, "$1").replace(/^h(?:xx|\*\*|00)p(s?)(?=\[?:)/i, "http$1");
+    if (v.indexOf("://") >= 0) { v = v.split("://")[1].split(/[\/?#]/)[0]; v = v.slice(v.lastIndexOf("@") + 1); }
+    v = v.trim().replace(/\.+$/, "").toLowerCase();
+    if (v.charAt(0) === "[" && v.indexOf("]") > 0) v = v.slice(1, v.indexOf("]"));
+    else if (v.split(":").length === 2) v = v.split(":")[0];
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v)) return v.split(".").every(function (x) { return +x < 256; }) ? v.split(".").map(Number).join(".") : null;
+    if (v.indexOf(":") >= 0) return /^[0-9a-f:.]+$/.test(v) && v.split("::").length <= 2 ? v : null;
+    return /^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$/.test(v) && !/^[\d.]+$/.test(v) ? v : null;
   }
   function runHunt(o) {
     var q = (o.querySelector("#hunt_q").value || "").trim();
     var err = o.querySelector("#hunt_err"), res = o.querySelector("#hunt_results");
     err.textContent = "";
     if (DEMO) { err.textContent = "retro-hunt needs a running server (unavailable in the static demo)."; res.innerHTML = ""; return; }
+    // A pasted list (more than one line), or several tokens that are all IOCs, is checked against network
+    // memory in one request; anything else - one IOC, a CIDR, a search with operators - is a log hunt.
+    var lines = q.split("\n").filter(function (l) { return l.trim() && l.trim().charAt(0) !== "#"; });
+    var tokens = lines.join(" ").split(/[\s,;]+/).filter(Boolean), keys = tokens.map(iocKey);
+    if (tokens.length > 1 && (lines.length > 1 || keys.every(Boolean))) { runBatch(o, tokens, keys); return; }
+    if (tokens.length === 1 && keys[0]) q = keys[0];
     if (q.length < 3) { err.textContent = "enter at least 3 characters."; res.innerHTML = ""; return; }
     res.innerHTML = '<div class="hunt-empty">hunting…</div>';
     fetch("/hunt?q=" + encodeURIComponent(q), { credentials: "same-origin" })
@@ -2959,11 +2981,55 @@
   }
   function _huntObservable(q) {
     // a single domain / IP is a valid /meta key; search operators / wildcards / CIDR / grouping are not
-    if (/[\s()*]/.test(q) || q.indexOf("/") >= 0) return null;
-    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(q)) return q;                       // ipv4
-    if (q.indexOf(":") >= 0 && /^[0-9a-f:]+$/i.test(q)) return q;          // ipv6
-    if (/^(?=.{1,253}$)([a-z0-9_-]+\.)+[a-z0-9-]{2,}$/i.test(q)) return q; // domain
-    return null;
+    if (/[\s()*]/.test(q) || /^[\d.:a-f]+\/\d+$/i.test(q)) return null;
+    return iocKey(q);
+  }
+  function runBatch(o, tokens, keys) {
+    var err = o.querySelector("#hunt_err"), res = o.querySelector("#hunt_results");
+    var wanted = [], seenKey = {}, skipped = [];
+    keys.forEach(function (k, i) { if (!k) skipped.push(tokens[i]); else if (!seenKey[k]) { seenKey[k] = 1; wanted.push(k); } });
+    if (!wanted.length) { err.textContent = "nothing in the list is a domain or an IP address."; res.innerHTML = ""; return; }
+    if (wanted.length > 1000) { err.textContent = "only the first 1000 indicators are checked."; wanted = wanted.slice(0, 1000); }
+    res.innerHTML = '<div class="hunt-empty">checking ' + fmtN(wanted.length) + ' indicator(s) against network memory…</div>';
+    fetch("/meta", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                     body: "observables=" + encodeURIComponent(wanted.join("\n")) })
+      .then(function (r) { if (r.status === 403) throw 403; return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d) { err.textContent = "lookup failed."; res.innerHTML = ""; return; }
+        var hits = (d.results || []).filter(function (r) { return r.row; }).sort(function (a, b) { return b.row.last_seen - a.row.last_seen; });
+        var misses = (d.results || []).filter(function (r) { return !r.row; });
+        var now = Date.now() / 1000, h = "";
+        if (!d.available) h += '<div class="hunt-trunc">⚠ this server has no network memory (meta.sqlite) to check against: is USE_CONDENSED_STORAGE on, and does the sensor run on this host?</div>';
+        h += '<div class="hunt-sum"><b>' + fmtN(hits.length) + '</b> of ' + fmtN(wanted.length) + ' seen on this network' +
+             (skipped.length ? ' &middot; ' + fmtN(skipped.length) + ' not a domain or IP, skipped' : '') + '</div>';
+        if (hits.length) {
+          h += '<div class="hunt-samples ioc-rows">' + hits.map(function (r) {
+            var m = r.row;
+            return '<button class="hunt-samp ioc-row" data-k="' + esc(r.key) + '" title="hunt the full log history for ' + esc(r.key) + '">' +
+              '<span class="hs-line ioc-key">' + esc(r.key) + '</span>' +
+              '<span class="hs-date">first ' + _agoTxt(Math.floor((now - m.first_seen) / 86400)) + ' &middot; last ' + _agoTxt(Math.floor((now - m.last_seen) / 86400)) +
+              ' &middot; ' + fmtN(m.count) + ' obs' + (m.days ? ' on ' + fmtN(m.days) + ' day(s)' : '') + (m.peer ? ' &middot; by ' + esc(m.peer) : '') + '</span></button>';
+          }).join("") + '</div>';
+        }
+        if (misses.length) h += '<div class="hunt-meta"><span class="hm-tag">not seen</span>' + misses.map(function (r) { return esc(r.key || r.observable); }).join(", ") + '</div>';
+        res.innerHTML = h;
+        res.querySelectorAll(".ioc-row").forEach(function (b) {
+          b.onclick = function () { var inp = o.querySelector("#hunt_q"); inp.value = b.getAttribute("data-k"); inp.rows = 1; runHunt(o); };
+        });
+      })
+      .catch(function (e) { err.textContent = e === 403 ? "network memory covers the whole network, so it is not available to a scoped account." : "lookup failed (network)."; res.innerHTML = ""; });
+  }
+  function _memoryTxt(m) {
+    // the schema-2 extras of a /meta row: on how many days, by which local host, resolved to / from what
+    var s = "";
+    if (m.days) s += " on " + fmtN(m.days) + " day(s)";
+    if (m.peer) s += " &middot; by " + esc(m.peer);
+    var rel = m.resolved || m.resolved_from;
+    if (rel && rel.length) {
+      s += " &middot; " + (m.resolved ? "resolved to " : "served ") + rel.slice(0, 3).map(function (r) { return esc(r.observable); }).join(", ") +
+           (rel.length > 3 ? " +" + (rel.length - 3) : "");
+    }
+    return s;
   }
   function _agoTxt(d) { return d <= 0 ? "today" : (d === 1 ? "yesterday" : d + " days ago"); }
   function _metaEnrich(m) {   // optional auto-enrichment fields from /meta (IP observables): country / category / bad-ASN
@@ -2985,7 +3051,7 @@
         var now = Date.now() / 1000, ageD = Math.max(0, Math.floor((now - m.first_seen) / 86400));
         var isNew = ageD === 0;
         el.className = "dwr-netfirst" + (isNew ? " is-new" : "");
-        el.innerHTML = "network memory: first seen <b>" + _agoTxt(ageD) + "</b> · " + fmtN(m.count) + " observation(s)" + _metaEnrich(m) + (isNew ? ' <span class="nf-new">NEW</span>' : "");
+        el.innerHTML = "network memory: first seen <b>" + _agoTxt(ageD) + "</b> · " + fmtN(m.count) + " observation(s)" + _memoryTxt(m) + _metaEnrich(m) + (isNew ? ' <span class="nf-new">NEW</span>' : "");
       }).catch(function () {});
   }
   function _drawerSource(d, trail) {
@@ -3043,7 +3109,7 @@
         div.className = "hunt-meta" + (isNew ? " is-new" : "");
         div.innerHTML = '<span class="hm-tag">' + (isNew ? "new to network" : "traffic memory") + '</span>' +
           "first seen <b>" + _agoTxt(ageD) + "</b> · last seen " + _agoTxt(lastD) +
-          " · " + fmtN(m.count) + " obs" + (m.scope ? " · " + esc(m.scope) : "") + _metaEnrich(m);
+          " · " + fmtN(m.count) + " obs" + _memoryTxt(m) + (m.scope ? " · " + esc(m.scope) : "") + _metaEnrich(m);
         res.appendChild(div);
       }).catch(function () {});
   }

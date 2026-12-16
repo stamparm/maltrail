@@ -56,6 +56,48 @@ def _pack_lookup(observable):
     return observable, "dns"
 
 
+_REFANG = ((re.compile(r"\[\s*(?:\.|dot)\s*\]|\(\s*(?:\.|dot)\s*\)|\{\s*(?:\.|dot)\s*\}", re.I), "."),
+           (re.compile(r"\[:\]|\[://\]", re.I), lambda m: m.group(0)[1:-1]),
+           (re.compile(r"\Ah(?:xx|\*\*|00)p(s?)(?=\[?:)", re.I), r"http\1"))
+_DOMAIN_RE = re.compile(r"\A(?=.{1,253}\Z)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}\Z")
+
+
+def normalize(observable):
+    """What an analyst pastes -> the key the store holds, or None when it is not an address or a name.
+
+    IOC lists come defanged (evil[.]com, hxxps://evil[.]com/x, 1.2.3[.]4), as URLs, in mixed case,
+    with ports: the store holds bare lower-case names and canonical addresses. Measured against
+    tripice's store: of `oast.fun`, `OAST.fun`, `oast[.]fun`, `hxxps://oast[.]fun/x` and
+    `https://oast.fun/`, only the first was found before this.
+
+    >>> [normalize(_) for _ in ("OAST.fun", "oast[.]fun", "hxxps://oast[.]fun/x?a=1", "<1.2.3[.]4>", "[2001:db8::1]:443", "evil.com:8080", "not an ioc", "5.6.0.0/16")]
+    ['oast.fun', 'oast.fun', 'oast.fun', '1.2.3.4', '2001:db8::1', 'evil.com', None, None]
+    """
+    value = (observable or "").strip().strip("<>\"'`,;")
+    for regex, replacement in _REFANG:
+        value = regex.sub(replacement, value)
+    if "://" in value:
+        value = value.split("://", 1)[1]
+        value = re.split(r"[/?#]", value, 1)[0]
+        value = value.rsplit("@", 1)[-1]
+    value = value.strip().rstrip(".").lower()
+    if value.startswith("[") and "]" in value:          # [v6] or [v6]:port
+        value = value[1:value.index("]")]
+    elif value.count(":") == 1:                         # host:port or v4:port
+        value = value.split(":")[0]
+    if ":" in value:
+        try:
+            return socket.inet_ntop(socket.AF_INET6, socket.inet_pton(socket.AF_INET6, value))
+        except Exception:
+            return None
+    if _V4_RE.match(value):
+        try:
+            return socket.inet_ntoa(socket.inet_aton(value))
+        except Exception:
+            return None
+    return value if _DOMAIN_RE.match(value) and not value.replace(".", "").isdigit() else None
+
+
 def _ro_uri(path):
     return "file:" + os.path.abspath(path).replace("?", "%3F").replace("#", "%23") + "?mode=ro"
 
@@ -130,28 +172,14 @@ def lookup(observable):
 
     A store the sensor wrote with schema 2 also answers `days` (distinct UTC days seen on) and `peer`
     (the latest local host on the other side); a v1 store keeps answering the v1 shape."""
+    observable = normalize(observable)
     if not observable:
         return None
     con = _connect()
     if con is None:
         return None
     try:
-        key, _ = _pack_lookup(observable)
-        row = _read(con, key)
-        if row is None:
-            return None
-        retval = {
-            "observable": observable,
-            "kind": "dns" if (row["flags"] & FLAG_DNS) else "ip",
-            "scope": _SCOPE_NAME.get((row["flags"] >> 1) & 0x3, ""),
-            "first_seen": row["first_seen"],
-            "last_seen": row["last_seen"],
-            "count": row["count"],
-        }
-        for extra in ("days", "peer"):
-            if row.get(extra) is not None:
-                retval[extra] = row[extra]
-        return retval
+        return _lookup_with(con, observable)
     except Exception:
         traceback.print_exc()
         return None
@@ -160,6 +188,56 @@ def lookup(observable):
             con.close()
         except Exception:
             pass
+
+
+def available():
+    """Is there a store to answer from? A batch answer of all-misses means something else without one."""
+    return bool(_db_path) and os.path.isfile(_db_path)
+
+
+def lookup_many(observables, limit=1000):
+    """Batch lookup over one connection: [{"observable": as given, "key": normalized or None, "row": dict or None}]."""
+    results, seen = [], set()
+    con = _connect()
+    try:
+        for raw in observables:
+            if len(results) >= limit:
+                break
+            raw = (raw or "").strip()
+            if not raw or raw in seen:
+                continue
+            seen.add(raw)
+            key = normalize(raw)
+            row = None
+            if key and con is not None:
+                try:
+                    row = _lookup_with(con, key)
+                except Exception:
+                    row = None
+            results.append({"observable": raw, "key": key, "row": row})
+    finally:
+        if con is not None:
+            con.close()
+    return results
+
+
+def _lookup_with(con, observable):
+    key, _ = _pack_lookup(observable)
+    row = _read(con, key)
+    if row is None:
+        return None
+    retval = {
+        "observable": observable,
+        "kind": "dns" if (row["flags"] & FLAG_DNS) else "ip",
+        "scope": _SCOPE_NAME.get((row["flags"] >> 1) & 0x3, ""),
+        "first_seen": row["first_seen"],
+        "last_seen": row["last_seen"],
+        "count": row["count"],
+    }
+    for extra in ("days", "peer"):
+        if row.get(extra) is not None:
+            retval[extra] = row[extra]
+    return retval
 
 
 def related(observable, limit=16, db_path=None):
