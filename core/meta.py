@@ -60,14 +60,15 @@ def _ro_uri(path):
     return "file:" + os.path.abspath(path).replace("?", "%3F").replace("#", "%23") + "?mode=ro"
 
 
-def _connect():
-    if _db_path is None or not os.path.exists(_db_path):
+def _connect(db_path=None):
+    db_path = db_path or _db_path
+    if db_path is None or not os.path.exists(db_path):
         return None
     # The sensor writes this as root; the server usually reads it as a NON-root user. A truly read-only
     # open (URI mode=ro) needs no write access to the DB or any journal sidecar -> works across that uid
     # split. Fall back to a plain open (same-user / world-writable case).
-    for opener in (lambda: sqlite3.connect(_ro_uri(_db_path), uri=True, timeout=5),
-                   lambda: sqlite3.connect(_db_path, timeout=5)):
+    for opener in (lambda: sqlite3.connect(_ro_uri(db_path), uri=True, timeout=5),
+                   lambda: sqlite3.connect(db_path, timeout=5)):
         try:
             return opener()
         except Exception:
@@ -161,13 +162,13 @@ def lookup(observable):
             pass
 
 
-def related(observable, limit=16):
+def related(observable, limit=16, db_path=None):
     """Local passive DNS (schema 2): for a name, the addresses it resolved to; for an address, the
     names that resolved to it. Newest first, main and delta tables combined. [] when there are none
     or the store predates the table."""
     if not observable:
         return []
-    con = _connect()
+    con = _connect(db_path)
     if con is None:
         return []
     try:

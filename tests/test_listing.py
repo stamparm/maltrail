@@ -1,0 +1,136 @@
+# coding: utf-8
+"""core/listing.py: the trail-listing memory and the retro events written after a trail update.
+Pure stdlib, no network. The store fixtures are schema 2 as sensor/src/meta.rs writes it."""
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from core import listing as L
+from core import logfmt
+from core import meta as M
+from core.settings import config
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_meta import write_store_v2
+
+SEVERITY = r"(?P<high>(remote )?custom\)|malware(?! (distribution|site))|adversary|ransomware)|(?P<medium>potential malware site|malware distribution)|(?P<low>mass scanner|reputation|attacker|spammer)"
+DAY = 86400
+
+
+class ListingTestCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.trails = os.path.join(self.tmp, "trails.csv")
+        self.log_dir = os.path.join(self.tmp, "log")
+        os.mkdir(self.log_dir)
+        self.db = os.path.join(self.log_dir, "meta.sqlite")
+        self.saved = dict((_, getattr(config, _, None)) for _ in ("TRAILS_FILE", "LOG_DIR", "REMOTE_SEVERITY_REGEX", "SENSOR_NAME", "LOG_SERVER", "SYSLOG_SERVER", "LOGSTASH_SERVER", "DISABLE_LOCAL_LOG_STORAGE", "LOCAL_LOG_FORMAT"))
+        config.TRAILS_FILE, config.LOG_DIR, config.REMOTE_SEVERITY_REGEX, config.SENSOR_NAME = self.trails, self.log_dir, SEVERITY, "s1"
+        for _ in ("LOG_SERVER", "SYSLOG_SERVER", "LOGSTASH_SERVER", "DISABLE_LOCAL_LOG_STORAGE", "LOCAL_LOG_FORMAT"):
+            setattr(config, _, None)
+
+    def tearDown(self):
+        for key, value in self.saved.items():
+            setattr(config, key, value)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write_trails(self, rows):
+        with open(self.trails, "w") as f:
+            for row in rows:
+                f.write("%s,%s,%s\n" % row)
+
+    def events(self):
+        out = []
+        for name in sorted(os.listdir(self.log_dir)):
+            if name.endswith(".log"):
+                with open(os.path.join(self.log_dir, name), "rb") as f:
+                    out.extend(logfmt.fields(line) for line in f)
+        return out
+
+
+class TestRecord(ListingTestCase):
+    def test_baseline_then_only_the_difference(self):
+        self.write_trails([("a.com", "x (malware)", "f"), ("1.2.3.4", "y (malware)", "f")])
+        first = L.record(now=1000)
+        self.assertEqual((first["baseline"], first["new"]), (True, []), "an upgrade must not call the existing set new")
+        self.write_trails([("a.com", "x (malware)", "f"), ("b.com", "z (malware)", "g")])
+        second = L.record(now=2000)
+        self.assertEqual((second["baseline"], second["listed_at"], second["new"]), (False, 2000, [("b.com", "z (malware)", "g")]))
+        self.assertEqual(L.record(now=3000)["new"], [], "nothing changed, nothing new")
+
+    def test_a_flapping_trail_is_new_only_after_the_grace(self):
+        self.write_trails([("a.com", "x (malware)", "f"), ("flap.com", "x (malware)", "f")])
+        L.record(now=0)
+        self.write_trails([("a.com", "x (malware)", "f")])
+        L.record(now=DAY)
+        self.write_trails([("a.com", "x (malware)", "f"), ("flap.com", "x (malware)", "f")])
+        self.assertEqual(L.record(now=2 * DAY)["new"], [], "back within the grace: not new")
+        self.write_trails([("a.com", "x (malware)", "f")])
+        L.record(now=3 * DAY)
+        L.record(now=3 * DAY + L.GRACE + 1)
+        self.write_trails([("a.com", "x (malware)", "f"), ("flap.com", "x (malware)", "f")])
+        self.assertEqual(L.record(now=4 * DAY + L.GRACE)["new"], [("flap.com", "x (malware)", "f")])
+
+    def test_a_missing_or_empty_trail_file_keeps_the_memory(self):
+        self.assertIsNone(L.record(now=1))
+        self.write_trails([])
+        self.assertIsNone(L.record(now=1))
+
+
+class TestHunt(ListingTestCase):
+    def setUp(self):
+        ListingTestCase.setUp(self)
+        dns, remote = M.FLAG_DNS, M.SCOPE_REMOTE << 1
+        write_store_v2(self.db,
+                       [("www.evil.com", dns, 10 * DAY, 12 * DAY, 5, "192.168.0.7", 3),
+                        ("evil.com.example.org", dns, 10 * DAY, 10 * DAY, 1, None, 1),
+                        ("203.0.113.5", remote, 11 * DAY, 11 * DAY, 2, "192.168.0.9", 1),
+                        ("198.51.100.66", remote, 11 * DAY, 11 * DAY, 9, "192.168.0.200", 1),
+                        ("late.com", dns, 30 * DAY, 30 * DAY, 1, None, 1)],
+                       [("www.evil.com", dns, 13 * DAY, 13 * DAY, 1, "192.168.0.8")],
+                       pairs=[("www.evil.com", "198.51.100.1", 10 * DAY, 13 * DAY, 4)])
+
+    def test_pre_listing_contacts_are_hits_and_nothing_else(self):
+        new = [("evil.com", "apt x (malware)", "(static)"),       # a subdomain was seen
+               ("203.0.113.5", "c2 y (malware)", "feed"),         # an address was seen
+               ("198.51.100.66", "known attacker", "feed"),       # LOW: inbound noise, skipped
+               ("late.com", "z (malware)", "feed"),               # seen only after listing
+               ("never.com", "z (malware)", "feed"),
+               ("evil.com/gate.php", "z (malware)", "feed")]      # a URL: not in the store
+        hits = L.hunt(new, 20 * DAY, self.db)
+        self.assertEqual([(_["observable"], _["trail"]) for _ in hits], [("www.evil.com", "evil.com"), ("203.0.113.5", "203.0.113.5")])
+        self.assertEqual((hits[0]["count"], hits[0]["peer"], hits[0]["days"]), (6, "192.168.0.8", 4))
+        self.assertNotIn("evil.com.example.org", [_["observable"] for _ in hits], "a suffix match, not a substring one")
+
+    def test_hits_are_written_as_events_a_reader_parses(self):
+        hits = L.hunt([("evil.com", "apt x (malware)", "(static)"), ("203.0.113.5", "c2 y (malware)", "feed")], 20 * DAY, self.db)
+        self.assertEqual(L.emit(hits, now=20 * DAY + 3600, db_path=self.db), 2)
+        events = self.events()
+        self.assertEqual(len(events), 2)
+        sensor, src, dst, kind, trail, info, reference = [events[0][_] for _ in (1, 2, 4, 7, 8, 9, 10)]
+        self.assertEqual((sensor, src, dst, kind, trail, reference), ("s1", "192.168.0.8", "198.51.100.1", "DNS", "(www).evil.com", "(static)"))
+        self.assertTrue(info.startswith("apt x (malware) (retro, seen since "), info)
+        self.assertEqual([events[1][_] for _ in (2, 4, 7, 8)], ["192.168.0.9", "203.0.113.5", "IP", "203.0.113.5"])
+
+    def test_after_update_end_to_end(self):
+        self.write_trails([("old.com", "a (malware)", "f")])
+        self.assertEqual(L.after_update(), 0, "baseline")
+        self.write_trails([("old.com", "a (malware)", "f"), ("evil.com", "apt x (malware)", "(static)")])
+        self.assertEqual(L.after_update(), 1)
+        self.assertEqual([_[8] for _ in self.events()], ["(www).evil.com"])
+        self.assertEqual(L.after_update(), 0, "reported once")
+
+    def test_no_store_no_events(self):
+        os.remove(self.db)
+        self.write_trails([("old.com", "a (malware)", "f")])
+        L.after_update()
+        self.write_trails([("old.com", "a (malware)", "f"), ("evil.com", "apt x (malware)", "(static)")])
+        self.assertEqual(L.after_update(), 0)
+        self.assertEqual(self.events(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

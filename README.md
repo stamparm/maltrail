@@ -676,7 +676,10 @@ updated by another process are detected automatically and published to workers w
 the sensor.
 
 The condensed observable store (`USE_CONDENSED_STORAGE`, `meta.sqlite`) supports the server's
-novelty and retro-hunt views. What the sensor reads and writes, every detection, and its design
+novelty and retro-hunt views. It also powers retro events. When a trail update lists a domain or
+address that this network had already contacted, an ordinary event is written for it, with
+`(retro, seen since <date>)` in its info. It reaches the dashboard, the alert webhook and every
+remote sink like any other detection. Low severity trails (scanners, reputation lists) are left out. What the sensor reads and writes, every detection, and its design
 decisions and limitations are documented in [`sensor/docs/BEHAVIOUR.md`](sensor/docs/BEHAVIOUR.md).
 
 ### Event retention

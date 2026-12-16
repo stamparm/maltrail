@@ -33,6 +33,7 @@ from core.addr import leading_ipv4
 from core.addr import make_mask
 from core import assemble
 from core import custom_trails
+from core import listing
 from core.common import bogon_ip
 from core.common import cdn_ip
 from core.common import check_whitelisted
@@ -1152,6 +1153,7 @@ def update_trails(force=False, offline=False):
             # told it is current.
             _store_etag(etag_file, (response.get("headers") or {}).get("etag"))
             print("[i] trails stored to '%s'" % config.TRAILS_FILE)
+            listing.after_update()
 
         try:
             if os.path.exists(tmp_trails_file):
@@ -1384,6 +1386,7 @@ def update_trails(force=False, offline=False):
 
             if success:
                 print("[i] trails stored to '%s'" % config.TRAILS_FILE)
+                listing.after_update()
 
     return trails
 

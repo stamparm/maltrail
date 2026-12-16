@@ -1,0 +1,255 @@
+#!/usr/bin/env python
+
+"""
+Copyright (c) 2014-present Maltrail developers (https://github.com/stamparm/maltrail/)
+See the file 'LICENSE' for copying permission
+"""
+
+# Retro events: a trail listed today that this network already contacted before today.
+#
+# The condensed store (LOG_DIR/meta.sqlite) remembers every name and address seen on the wire. What
+# it cannot say on its own is which of those became an indicator only LATER. So update_trails()
+# keeps a small memory of when each trail entered the set (TRAILS_FILE.listed: a 64-bit hash, the
+# first listing time, and when it left the set), and after every update crosses the trails that are
+# new against the store. An observation whose first_seen predates the listing is a contact made
+# before intelligence knew about it, and it is written as an ordinary event - so the dashboard, the
+# alert webhook, LOG_SERVER and LOGSTASH_SERVER/SYSLOG_SERVER all get it with nothing new to learn.
+#
+# What is reported, and why (measured on tripice, 47 days of store against the live trail set):
+#   * Only medium/high severity per REMOTE_SEVERITY_REGEX. 98% of the IP matches were "known
+#     attacker", "mass scanner" and "tor exit": inbound scanners hitting the box, not contacts.
+#   * A trail that leaves the set and comes back within GRACE is not new again (feeds flap).
+#   * The first run ever is a baseline: an upgrade must not call the whole existing set "new".
+
+import csv
+import os
+import re
+import socket
+import sqlite3
+import time
+import traceback
+
+from core import log as _log
+from core import meta
+from core import trailsbin
+from core.settings import config
+from core.settings import CEF_FORMAT
+from core.settings import HOSTNAME
+from core.settings import META_DB_FILENAME
+from core.settings import NAME
+from core.settings import TIME_FORMAT
+from core.settings import UNICODE_ENCODING
+from core.settings import VERSION
+
+GRACE = 30 * 86400          # a trail gone for less than this is not "new" when it comes back
+MAX_EVENTS = 200            # per update; the rest is counted, not written
+
+_DOMAIN_RE = re.compile(r"\A(?=.{4,253}\Z)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}\Z")
+_V4_RE = re.compile(r"\A\d{1,3}(?:\.\d{1,3}){3}\Z")
+
+
+def history_path(trails_file=None):
+    return "%s.listed" % (trails_file or config.TRAILS_FILE)
+
+
+def _hash(trail):
+    value = trailsbin.stable_hash(trail)
+    return value - (1 << 64) if value >= (1 << 63) else value
+
+
+def _rows(path):
+    with open(path, "r", encoding=UNICODE_ENCODING, newline="") as f:
+        for row in csv.reader(f, delimiter=",", quotechar='"'):
+            if len(row) == 3 and row[0] and not row[0].startswith("#"):
+                yield row
+
+
+def record(trails_file=None, now=None):
+    """Remember the current trail set; return {"baseline", "listed_at", "new": [(trail, info, reference)]}.
+
+    Only the difference is written (new trails, trails that left, trails that came back), so a daily
+    update of a 2M-trail set rewrites a few thousand rows, not the whole file. Plain SQL that runs on
+    the SQLite of CentOS 7 (3.7.17): no upsert, no row values. None when the trail file is missing or
+    empty - the last known set is kept rather than replaced by nothing."""
+
+    path = trails_file or config.TRAILS_FILE
+    if not path or not os.path.isfile(path) or os.path.getsize(path) == 0:
+        return None
+    now = int(time.time()) if now is None else int(now)
+    hpath = history_path(path)
+    con = sqlite3.connect(hpath, timeout=30)
+    try:
+        con.execute("PRAGMA journal_mode=DELETE")
+        con.execute("CREATE TABLE IF NOT EXISTS listed (hash INTEGER PRIMARY KEY, first_seen INTEGER NOT NULL, removed INTEGER)")
+        con.execute("CREATE TEMP TABLE current (hash INTEGER PRIMARY KEY)")
+        batch = []
+        for row in _rows(path):
+            batch.append((_hash(row[0]),))
+            if len(batch) >= 50000:
+                con.executemany("INSERT OR IGNORE INTO temp.current VALUES (?)", batch)
+                batch = []
+        con.executemany("INSERT OR IGNORE INTO temp.current VALUES (?)", batch)
+        if not con.execute("SELECT 1 FROM temp.current LIMIT 1").fetchone():
+            return None
+        baseline = not con.execute("SELECT 1 FROM listed LIMIT 1").fetchone()
+        new = set() if baseline else set(_[0] for _ in con.execute("SELECT hash FROM temp.current WHERE hash NOT IN (SELECT hash FROM listed)"))
+        con.execute("INSERT OR IGNORE INTO listed (hash, first_seen) SELECT hash, ? FROM temp.current", (now,))
+        con.execute("UPDATE listed SET removed = NULL WHERE removed IS NOT NULL AND hash IN (SELECT hash FROM temp.current)")
+        con.execute("UPDATE listed SET removed = ? WHERE removed IS NULL AND hash NOT IN (SELECT hash FROM temp.current)", (now,))
+        con.execute("DELETE FROM listed WHERE removed < ?", (now - GRACE,))
+        con.commit()
+    finally:
+        con.close()
+    try:
+        os.chmod(hpath, 0o644)
+    except OSError:
+        pass
+    rows = [tuple(row) for row in _rows(path) if _hash(row[0]) in new] if new else []
+    return {"baseline": baseline, "listed_at": now, "new": rows}
+
+
+def _kind(trail):
+    trail = trail.lower()
+    if _V4_RE.match(trail):
+        try:
+            socket.inet_aton(trail)
+            return "ip"
+        except socket.error:
+            return None
+    if ":" in trail:
+        try:
+            socket.inet_pton(socket.AF_INET6, trail)
+            return "ip"
+        except (socket.error, ValueError):
+            return None
+    return "dns" if _DOMAIN_RE.match(trail) else None
+
+
+def hunt(new, listed_at, db_path=None):
+    """The retro hits among `new` trails: observations in the store first seen before `listed_at`."""
+
+    db_path = db_path or os.path.join(config.LOG_DIR or "", META_DB_FILENAME)
+    domains, ips = {}, {}
+    for trail, info, reference in new:
+        if _log.severity_of(info, reference) == "low":
+            continue
+        kind = _kind(trail)
+        if kind == "dns":
+            domains[trail.lower()] = (trail, info, reference)
+        elif kind == "ip":
+            ips[trail] = (trail, info, reference)
+    if not (domains or ips) or not os.path.isfile(db_path):
+        return []
+
+    con = meta._connect(db_path)
+    if con is None:
+        return []
+    hits = []
+    try:
+        candidates = []
+        for trail in ips:
+            candidates.append((trail, ips[trail], meta._pack_lookup(trail)[0]))
+        if domains:
+            labels = max(_.count('.') for _ in domains) + 1
+            tables = [_ for _ in ("observables", "observables_delta") if meta._columns(con, _)]
+            seen = set()
+            for table in tables:
+                for (name,) in con.execute("SELECT observable FROM %s WHERE flags & 1" % table):
+                    if name in seen or not isinstance(name, str):
+                        continue
+                    seen.add(name)
+                    parts = name.split('.')
+                    for i in range(max(0, len(parts) - labels), len(parts) - 1):
+                        suffix = '.'.join(parts[i:])
+                        if suffix in domains:
+                            candidates.append((name, domains[suffix], name))
+                            break
+        for observable, (trail, info, reference), key in candidates:
+            row = meta._read(con, key)
+            if row and row["first_seen"] < listed_at:
+                hits.append(dict(row, observable=observable, trail=trail, info=info, reference=reference,
+                                 kind="ip" if observable in ips else "dns"))
+    finally:
+        con.close()
+    hits.sort(key=lambda _: _["first_seen"])
+    return hits
+
+
+def _event(hit, sec, db_path):
+    """The event tuple core/log.py's event_json takes (sec, usec, src_ip, src_port, dst_ip, dst_port, proto, type, trail, info, reference)."""
+
+    observable, trail = hit["observable"], hit["trail"]
+    if hit["kind"] == "ip":
+        dst, shown, trail_type = observable, observable, "IP"
+    else:
+        resolved = meta.related(observable, limit=1, db_path=db_path)
+        dst = resolved[0]["observable"] if resolved else "-"
+        shown = observable if observable == trail.lower() else "(%s).%s" % (observable[:-len(trail) - 1], trail)
+        trail_type = "DNS"
+    info = "%s (retro, seen since %s)" % (hit["info"], time.strftime("%Y-%m-%d", time.localtime(hit["first_seen"])))
+    return (sec, 0, hit.get("peer") or "-", "-", dst, "-", "-", trail_type, shown, info, hit["reference"])
+
+
+def emit(hits, now=None, db_path=None):
+    """Write the hits as events: the local log, LOG_SERVER, SYSLOG_SERVER, LOGSTASH_SERVER - the sinks
+    the sensor writes a detection to (sensor/src/output.rs:write_line). Returns the number written."""
+
+    now = int(time.time()) if now is None else int(now)
+    sensor = getattr(config, "SENSOR_NAME", None) or HOSTNAME
+    localtime = "%s.%06d" % (time.strftime(TIME_FORMAT, time.localtime(now)), 0)
+    written = 0
+    for hit in hits[:MAX_EVENTS]:
+        event = _event(hit, now, db_path or os.path.join(config.LOG_DIR or "", META_DB_FILENAME))
+        line = " ".join(_log.safe_value(_) for _ in (localtime, sensor) + event[2:]) + "\n"
+        severity = _log.severity_of(event[9], event[10])
+        try:
+            if not getattr(config, "DISABLE_LOCAL_LOG_STORAGE", False):
+                if (getattr(config, "LOCAL_LOG_FORMAT", None) or "").lower() == "json":
+                    text = _log.event_json(event, severity, sensor, localtime) + "\n"
+                else:
+                    text = line
+                handle = _log.get_event_log_handle(now, reuse=False)
+                try:
+                    os.write(handle, text.encode(UNICODE_ENCODING))
+                finally:
+                    os.close(handle)
+            if getattr(config, "LOG_SERVER", None):
+                payload = ("%d %s" % (now, line)).encode(UNICODE_ENCODING)
+                _log._send_datagram(config.LOG_SERVER, _log.mts_sign(getattr(config, "LOG_SERVER_SECRET", None), payload))
+            if getattr(config, "SYSLOG_SERVER", None):
+                extension = "src=%s spt=%s dst=%s dpt=%s trail=%s ref=%s" % (event[2], event[3], event[4], event[5], _log._cef_escape(event[8], True), _log._cef_escape(event[10], True))
+                payload = CEF_FORMAT.format(syslog_time=time.strftime("%b %d %H:%M:%S", time.localtime(now)), host=HOSTNAME,
+                                            device_vendor=NAME, device_product="sensor", device_version=VERSION, signature_id="retro",
+                                            name=_log._cef_escape(event[9]), severity={"low": 0, "medium": 1, "high": 2}[severity],
+                                            extension=extension).encode(UNICODE_ENCODING)
+                for endpoint in _log._endpoints(config.SYSLOG_SERVER):
+                    _log._send_datagram(endpoint, payload)
+            if getattr(config, "LOGSTASH_SERVER", None):
+                payload = _log.event_json(event, severity, HOSTNAME).encode(UNICODE_ENCODING)
+                for endpoint in _log._endpoints(config.LOGSTASH_SERVER):
+                    _log._send_datagram(endpoint, payload)
+            written += 1
+        except Exception:
+            if config.SHOW_DEBUG:
+                traceback.print_exc()
+    return written
+
+
+def after_update(trails_file=None):
+    """update_trails()'s hook: remember the set, hunt what is new, write the hits. Never raises."""
+
+    try:
+        result = record(trails_file)
+        if not result or result["baseline"] or not result["new"]:
+            return 0
+        if not config.LOG_DIR or not os.path.isfile(os.path.join(config.LOG_DIR, META_DB_FILENAME)):
+            return 0
+        hits = hunt(result["new"], result["listed_at"])
+        written = emit(hits, result["listed_at"])
+        if hits:
+            print("[!] %d newly listed trail(s) had been seen on this network before they were listed (written as events%s)" %
+                  (len(hits), "" if len(hits) <= MAX_EVENTS else ", first %d" % MAX_EVENTS))
+        return written
+    except Exception as ex:
+        print("[!] retro check after the trail update failed ('%s')" % ex)
+        return 0
