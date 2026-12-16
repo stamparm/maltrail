@@ -1,8 +1,9 @@
 //! DNS extraction for the packet path.
 //!
 //! Compatibility notes (all deliberate; the emitted names are part of the log format):
-//!  * The question-section walk does **not** honour compression pointers: a label length
-//!    byte of `0xc0` is taken as a 192-byte label.
+//!  * Question names follow compression pointers (RFC 1035 4.1.4), like answer names do. A
+//!    legitimate client never compresses its question, but a resolver may accept one, and a
+//!    pointer used to be read as a 192-byte label: the query was dropped before any trail check.
 //!  * A truncated question leaves the trailing dot on the name, which then fails
 //!    `VALID_DNS_NAME_REGEX` and drops the packet.
 //!  * Non-UTF-8 label bytes become U+FFFD (a lossy decode), which also fails the name regex.
@@ -56,12 +57,28 @@ fn decode_name(dns_data: &[u8], name: &mut String) -> (usize, bool) {
     let mut offset = 12usize;
     let mut truncated = true;
     let mut non_ascii = false;
+    // Where the question's own name field ends once a pointer was followed: `name_end` keeps
+    // meaning "the last byte of the name field" (QTYPE starts right after it), whichever bytes
+    // the name itself was read from.
+    let mut field_end = None;
+    let mut jumps = 0u8;
     // Built as bytes: every part is valid UTF-8 on its own (see the end).
     let mut buf = std::mem::take(name).into_bytes();
     buf.clear();
 
     while dns_data.len() > offset {
         let length = dns_data[offset] as usize;
+        if length & 0xc0 == 0xc0 {
+            // Bounded, so a pointer loop cannot hang a worker; a broken chain stays truncated.
+            jumps += 1;
+            let Some(&low) = dns_data.get(offset + 1) else { break };
+            if jumps > 16 {
+                break;
+            }
+            field_end.get_or_insert(offset + 1);
+            offset = ((length & 0x3f) << 8) | low as usize;
+            continue;
+        }
         if length == 0 {
             // query = query[:-1] - drop the trailing dot
             buf.pop();
@@ -99,7 +116,7 @@ fn decode_name(dns_data: &[u8], name: &mut String) -> (usize, bool) {
     if non_ascii {
         *name = name.to_lowercase();
     }
-    (offset, truncated)
+    (field_end.unwrap_or(offset), truncated)
 }
 
 /// QTYPE and QCLASS, the two big-endian u16s after the question name.
@@ -323,6 +340,21 @@ mod tests {
     fn lowercases_the_name() {
         let m = query_message("EVIL.CoM", 1, 1, 0x0100);
         assert_eq!(question(&m).unwrap().name, "evil.com");
+    }
+
+    #[test]
+    fn question_name_follows_a_compression_pointer() {
+        // header, then a QNAME that is only a pointer to a name stored after QTYPE/QCLASS
+        let mut m = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+        m.extend_from_slice(&[0xc0, 18, 0, 1, 0, 1]);
+        m.extend_from_slice(b"\x04evil\x03com\x00");
+        let q = question(&m).unwrap();
+        assert_eq!((q.name.as_str(), q.truncated), ("evil.com", false));
+        assert_eq!(question_type_class(&m, q.name_end), Some((1, 1)), "QTYPE right after the pointer");
+        // a pointer loop ends, truncated, instead of spinning
+        let mut l = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+        l.extend_from_slice(&[0xc0, 12]);
+        assert!(question(&l).unwrap().truncated);
     }
 
     #[test]

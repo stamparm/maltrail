@@ -31,6 +31,16 @@ fn exact_domain_hit() {
 }
 
 #[test]
+fn a_compressed_question_name_is_still_checked() {
+    // the QNAME is a pointer to the name, stored after QTYPE/QCLASS
+    let mut m = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0, 0xc0, 18, 0, 1, 0, 1];
+    m.extend_from_slice(b"\x04evil\x03com\x00");
+    let mut h = trails(&[("evil.com", MALWARE.0, MALWARE.1)]);
+    h.feed_ip(&ipv4(17, "10.0.0.5", "8.8.8.8", &udp(40000, 53, &m)), 1);
+    assert_eq!(h.trails(), vec!["evil.com"]);
+}
+
+#[test]
 fn subdomain_hit_marks_parent() {
     let mut h = trails(&[("evil.com", MALWARE.0, MALWARE.1)]);
     h.feed_ip(&ipv4(17, "10.0.0.5", "8.8.8.8", &udp(40000, 53, &dns("www.evil.com"))), 1);

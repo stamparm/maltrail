@@ -218,28 +218,26 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
 1. **IPv6 is rendered Maltrail's way, not per RFC 5952**: the last longest zero run is collapsed
    (`1:0:0:2:0:0:0:3` → `1:0:0:2::3`) and `::` renders as `::0`. Events always carry that form;
    IPv6 trails match in any spelling.
-2. **DNS question names do not follow compression pointers**: a `0xc0` length byte reads as a
-   192-byte label, the name fails validation, and the query is dropped. Answers do follow them.
-3. **`.example`, `.local`, `.test`, `.arpa` and the other `IGNORE_DNS_QUERY_SUFFIXES` are never
+2. **`.example`, `.local`, `.test`, `.arpa` and the other `IGNORE_DNS_QUERY_SUFFIXES` are never
    checked**, which is easy to trip over when writing test traffic.
-4. **An HTTP header cut off by the snap length is skipped, and DNS over TCP is not reassembled**:
+3. **An HTTP header cut off by the snap length is skipped, and DNS over TCP is not reassembled**:
    a segment is read only when it holds whole length-prefixed messages, so a prefix sent in its
    own segment, or an answer larger than one segment, is not examined.
-5. **`SNAP_LEN` (2000 bytes) applies to offline records too**, so a `-s 0` capture is analysed on
+4. **`SNAP_LEN` (2000 bytes) applies to offline records too**, so a `-s 0` capture is analysed on
    the bytes live capture would have seen.
-6. **A wildcard trail that defines a group named `g<digits>` is refused**, because those names
+5. **A wildcard trail that defines a group named `g<digits>` is refused**, because those names
    identify which trail matched inside the alternation.
-7. **Burst suppression is one slot per protocol**, not per flow: a repeat of the same 5-tuple in
+6. **Burst suppression is one slot per protocol**, not per flow: a repeat of the same 5-tuple in
    the same second is skipped, two interleaved flows are not.
-8. **Certificates are matched only from TLS 1.2 and below** (1.3 encrypts them) and only when the
+7. **Certificates are matched only from TLS 1.2 and below** (1.3 encrypts them) and only when the
    server's certificate flight fits one segment.
-9. **Heuristic state is per worker, except what correlates sources.** With `CAPTURE_FANOUT_MODE hash`,
+8. **Heuristic state is per worker, except what correlates sources.** With `CAPTURE_FANOUT_MODE hash`,
    a scan spread across many flows needs each worker to cross the threshold on its own (decision 4).
    What pairs a request with its answer (HTTP status, UDP replies, names from DNS answers) or counts
    one domain across many sources (DNS exhaustion, NXDOMAIN) is shared by all workers, so it counts
    at N workers what it counts at one (`tests/multi_worker_shared_tables.rs`).
-10. **Event order between workers is not deterministic**; lines never interleave (§1).
-11. **`-r -` (a pcap on stdin) is not supported**; use a file or a FIFO.
-12. **`PACKET_FANOUT` is Linux-only.** Elsewhere (macOS, the BSDs, Windows with Npcap) capture
+9. **Event order between workers is not deterministic**; lines never interleave (§1).
+10. **`-r -` (a pcap on stdin) is not supported**; use a file or a FIFO.
+11. **`PACKET_FANOUT` is Linux-only.** Elsewhere (macOS, the BSDs, Windows with Npcap) capture
     works, but `CAPTURE_WORKERS` above 1 cannot be honoured, and `MONITOR_INTERFACE any` is
     expanded to the interfaces the machine has.
