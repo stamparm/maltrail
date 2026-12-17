@@ -14,6 +14,50 @@
 
 
 
+- Version 3.7 -> 3.8 (17 Dec 2026)
+
+[+] Retro events: after a trail update, a newly listed name this network had already looked up, or
+    an address a local client had resolved a name to, is written as an ordinary event ('... (retro,
+    seen since 2026-11-18)'), so every alert channel gets it. Low-severity listings are skipped, a
+    trail back within 30 days is not new, and the first run only takes a baseline.
+[+] Hunt: paste a list of indicators (defanged, URLs, mixed case) and it is checked against network
+    memory in one request.
+[+] Hunt: 'new domains on <day>' lists the registered domains this network had never seen a name
+    under before that day, for a day or a range. New names under known domains are only counted.
+[+] Dashboard: triage status, notes, tags, hidden threats, aliases and the view whitelist are kept
+    per account on the server and merged per item. They follow the analyst to another browser, and
+    two tabs no longer undo each other.
+[+] Sensor: network memory (meta.sqlite, schema 2) also keeps TLS SNI and HTTP Host names, the
+    local host that used a name or address, on how many days it was seen, and what each name
+    resolved to. The drawer and the hunt show it. Older stores are upgraded in place.
+[+] Sensor: an HTTP request or a DNS-over-TCP message split across TCP segments is examined again
+    once whole. Every segment is still examined on its own, and a trail is never logged twice.
+[!] Sensor: a DNS question name written with a compression pointer was never checked.
+[!] Sensor: an HTTP request sent from source port 53 was never examined (taken for a DNS answer).
+[!] Sensor: the daily prune of network memory held its write lock for ~45 s on a USB stick, so a
+    flush failed ('database is locked') and its window was lost, and the dashboard read 'never
+    seen' meanwhile. It now runs on the writer thread with a larger cache (45 s -> 18 s, readers
+    wait only for the commit), no longer VACUUMs, and a shutdown interrupts it.
+[!] Sensor: stopping the sensor folded network memory on the way out, which outlasted the 10 s
+    stop wait on slow storage: the last window was lost, and the hot journal left behind failed
+    every read-only reader. The last window is now only appended.
+[!] Server: network memory reads take one snapshot, roll back a hot journal, and a busy store
+    answers 'busy' instead of 'never seen'.
+[=] Sensor: with more than one worker, a DNS answer goes to its client's worker instead of the
+    resolver's (the resolver's worker carried 43% of the load and capped four workers at 8.5 Mpps),
+    and the negative filter answers from one memory word.
+[!] Config: 13 more numeric options and ALERT_SEVERITY are refused when bad instead of quietly
+    defaulted, and a name, path or secret made of digits stays text (LOG_SERVER_SECRET 123456 broke
+    every signed datagram).
+[=] Generic HTTP rules: config files, PowerShell/OGNL/Spring/Java/shell RCE, double-encoded and
+    ..;/ traversal, cloud metadata SSRF. 'ads' no longer exempts every /uploads/ path (attack probe
+    4/20 -> 20/20, no new hits on 559k Common Crawl paths).
+[!] check_trails: Cloudflare's _dc-mx MX targets are service names (#19660).
+[=] Cost of this release on the sensor's hot path: bulk TLS 46.6 -> 48.4 ns/packet, mixed traffic
+    173 -> 180 ns/packet.
+
+
+
 - Version 3.6 -> 3.7 (1 Dec 2026)
 
 [+] Sensor: an outbound hit says what came of it, appended to the trail as ' (fact)': a SYN to a
