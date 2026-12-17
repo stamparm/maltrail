@@ -14,7 +14,7 @@
 
 
 
-- Version 3.7 -> 3.8 (17 Dec 2026)
+- Version 3.7 -> 3.8 (unreleased)
 
 [+] Retro events: after a trail update, a newly listed name this network had already looked up, or
     an address a local client had resolved a name to, is written as an ordinary event ('... (retro,
