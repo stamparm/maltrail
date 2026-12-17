@@ -6,7 +6,7 @@
 //! second segment of a ~2 KB browser ClientHello, which carries the SNI half of the time, was
 //! dropped for not starting with a TLS record header.
 
-use maltrail_sensor::testkit::{erspan, eth, gre, ipv4, ipv6, ipv6_ext, repo_root, tcp, udp};
+use maltrail_sensor::testkit::{erspan, eth, geneve, gre, gtpu, ipv4, ipv6, ipv6_ext, repo_root, tcp, udp, vxlan};
 
 fn shipped_filter() -> String {
     let conf = std::fs::read_to_string(repo_root().join("maltrail.conf")).unwrap();
@@ -144,6 +144,7 @@ fn shipped_filter_passes_what_the_parser_unwraps() {
     let inner6 = ipv6(6, "2001:db8::5", "2001:db8::9", &bulk);
     let dns4 = ipv4(17, "10.1.1.5", "10.9.9.9", &dns);
     let mirrored = eth(&inner4, 0x0800, None);
+    let gtp4 = gtpu("192.0.2.1", "192.0.2.2", 0x04, &[(0x85, &[0x00, 0x09])], &inner4);
     let ext_bulk = |exts: &[(u8, usize)]| eth(&ipv6_ext(6, "2001:db8::1", "2001:db8::2", exts, &bulk), 0x86dd, None);
     let pppoe = |payload: &[u8], ppp: u16| {
         [&[0x11, 0x00, 0x00, 0x01][..], &((payload.len() + 2) as u16).to_be_bytes(), &ppp.to_be_bytes(), payload]
@@ -166,6 +167,11 @@ fn shipped_filter_passes_what_the_parser_unwraps() {
             "GRE over IPv6",
             eth(&ipv6(47, "2001:db8::1", "2001:db8::2", &[&[0, 0, 0x08, 0][..], &inner4].concat()), 0x86dd, None),
         ),
+        // the UDP tunnels pass on the filter's leading `udp`, which nothing else pinned (#19677)
+        ("VXLAN", eth(&vxlan("192.0.2.1", "192.0.2.2", 42, &mirrored), 0x0800, None)),
+        ("GENEVE", eth(&geneve("192.0.2.1", "192.0.2.2", 0x6558, 8, &mirrored), 0x0800, None)),
+        ("GTP-U, 5G PDU Session Container", eth(&gtp4, 0x0800, None)),
+        ("GTP-U over IPv6", eth(&ipv6(17, "2001:db8::1", "2001:db8::2", &gtp4[20..]), 0x86dd, None)),
         ("IP-in-IP", eth(&ipv4(4, "192.0.2.1", "192.0.2.2", &inner4), 0x0800, None)),
         ("6in4", eth(&ipv4(41, "192.0.2.1", "192.0.2.2", &inner6), 0x0800, None)),
         ("4in6", eth(&ipv6(4, "2001:db8::1", "2001:db8::2", &inner4), 0x86dd, None)),
@@ -197,6 +203,7 @@ fn shipped_filter_passes_what_the_parser_unwraps() {
     assert!(!sll_program.filter(&cooked(0x0800, &inner4)), "control: SLL bulk TCP");
     assert!(sll_program.filter(&cooked(0x0800, &dns4)), "control: SLL DNS");
     assert!(sll_program.filter(&cooked(0x8864, &pppoe(&dns4, 0x0021))), "SLL PPPoE");
+    assert!(sll_program.filter(&cooked(0x0800, &gtp4)), "SLL GTP-U");
     assert!(sll_program.filter(&cooked(0x8100, &vlan10(0x0800, &dns4))), "SLL QinQ inner tag");
     assert!(sll_program.filter(&cooked(0x8847, &[&[0x00, 0x01, 0x01, 0x40][..], &inner4].concat())), "SLL MPLS");
     assert!(
