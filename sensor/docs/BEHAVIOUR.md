@@ -215,8 +215,10 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
 18. **HTTP requests and DNS over TCP split across segments are examined again once whole.** Every
     segment is still read on its own, as before. When a request's headers or its `Content-Length`
     or chunked body, or a DNS message, spans segments, up to 16 flows of 8 KB per worker are
-    reassembled in order (stale after 10 s) and the whole message goes through the same checks. A
-    trail the segments already fired is not logged twice (`tests/detection.rs`, `reassembly_*`).
+    reassembled in order (freed on FIN or RST, or after 10 s of silence) and the whole message
+    goes through the same checks. A trail the segments already fired is not logged twice, and what
+    the whole message adds carries the same HTTP status (`tests/detection.rs`, `reassembly_*`). An
+    HTTP request sent from source port 53 is examined as HTTP, not taken for a DNS answer.
 19. **CPU affinity is left to the operator** (`taskset`, systemd `CPUAffinity=`); with kernel
     fanout the kernel already spreads the work.
 

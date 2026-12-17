@@ -2221,3 +2221,64 @@ fn reassembly_finds_what_no_single_segment_shows() {
     h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.20", &tcp_seq(50000, 80, 0x18, 99, b)), 1);
     assert!(h.events().is_empty(), "{:?}", h.events());
 }
+
+/// What a reassembled request adds waits for the same answer its segments' events do: queued
+/// apart, it took the NEXT response's status, and every later request on the connection was off by one.
+#[test]
+fn a_split_requests_events_all_carry_its_own_status() {
+    let mut h = Harness::with_options(&[("evil.com", MALWARE.0, MALWARE.1)], HarnessOptions::heuristics());
+    let req = |seq: u32, p: &[u8]| ipv4(6, "10.0.0.5", "203.0.113.20", &tcp_seq(50000, 80, 0x18, seq, p));
+    let resp = |p: &[u8]| ipv4(6, "203.0.113.20", "10.0.0.5", &tcp_seq(80, 50000, 0x18, 1, p));
+    let a: &[u8] = b"POST /submit HTTP/1.1\r\nHost: evil.com\r\nContent-Length: 35\r\n\r\nq=1 UNION ";
+    h.feed_ip(&req(1000, a), 1);
+    h.feed_ip(&req(1000 + a.len() as u32, b"ALL SELECT pwd FROM users"), 1);
+    h.feed_ip(&resp(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"), 1);
+    h.feed_ip(&req(2000, b"GET /ok HTTP/1.1\r\nHost: fine.example\r\n\r\n"), 2);
+    h.feed_ip(&resp(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"), 2);
+    let trails = h.trails();
+    assert_eq!(trails.len(), 2, "{trails:?}");
+    assert!(trails.iter().all(|t| t.ends_with("(HTTP 404)")), "{trails:?}");
+}
+
+/// A flow's segments' trails are kept with its own slot: other flows' events cannot push them out
+/// (they did, from a 64-entry ring shared by all, and the whole message fired them again).
+#[test]
+fn a_split_request_fires_its_trail_once_whatever_other_flows_do() {
+    let mut h = trails(&[("evil.com", MALWARE.0, MALWARE.1)]);
+    let a: &[u8] = b"GET /a HTTP/1.1\r\nHost: evil.com\r\nAccept: x";
+    h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.20", &tcp_seq(50000, 80, 0x18, 100, a)), 1);
+    for i in 0..70u32 {
+        // another client's partial requests, each restarting its slot and firing
+        let p: &[u8] = b"GET /b HTTP/1.1\r\nHost: evil.com\r\n";
+        h.feed_ip(&ipv4(6, "10.0.0.7", "203.0.113.20", &tcp_seq(51000, 80, 0x18, i * 1000, p)), 1);
+    }
+    h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.20", &tcp_seq(50000, 80, 0x18, 100 + a.len() as u32, b"\r\n\r\n")), 1);
+    assert_eq!(h.events().iter().filter(|e| e.src_port == "50000").count(), 1, "{:?}", h.events());
+}
+
+/// A request that never completes stops costing other traffic: RST frees its slot, and silence
+/// past the TTL does too (it used to stay live for good, +32% on every TCP segment).
+#[test]
+fn an_abandoned_split_request_is_forgotten() {
+    let partial = ipv4(6, "10.0.0.5", "203.0.113.20", &tcp_seq(50000, 80, 0x18, 5, b"GET / HTTP/1.1\r\nHost: x\r\n"));
+    let tls = ipv4(6, "10.0.0.9", "203.0.113.9", &tcp_seq(40000, 443, 0x18, 7, &[0x17, 3, 3, 0, 2, 1, 2]));
+    let mut h = Harness::new(&[]);
+    h.feed_ip(&partial, 1);
+    assert!(!h.state.streams.idle(1));
+    h.feed_ip(&ipv4(6, "203.0.113.20", "10.0.0.5", &tcp_seq(80, 50000, 0x04, 1, &[])), 2); // the server's RST
+    assert!(h.state.streams.idle(2));
+    let mut h = Harness::new(&[]);
+    h.feed_ip(&partial, 1);
+    h.feed_ip(&tls, 60);
+    assert!(h.state.streams.idle(60));
+}
+
+/// An HTTP request sent FROM port 53 (firewalls pass it for DNS) is examined as HTTP, not
+/// dropped as a malformed DNS answer.
+#[test]
+fn http_from_source_port_53_is_examined() {
+    let mut h = trails(&[("evil.com", MALWARE.0, MALWARE.1)]);
+    let req = b"GET /gate.php HTTP/1.1\r\nHost: evil.com\r\n\r\n";
+    h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.20", &tcp_seq(53, 80, 0x18, 1, req)), 1);
+    assert_eq!(h.trails(), vec!["evil.com"]);
+}

@@ -131,9 +131,12 @@ fn dist(from: usize, to: usize) -> u8 {
 }
 
 /// The IPv4 packet `ip_off` bytes past the network header: its source, or its destination when it
-/// is a TCP or UDP packet from port 53 (a first fragment or none - a later one has no ports).
+/// is a UDP packet from port 53, or a TCP one with ACK set (a first fragment or none - a later one
+/// has no ports). A SYN from port 53 is a client, not an answer: `nmap -g 53` and `masscan
+/// --source-port 53` sweep from it, and keyed by destination the sweep scattered across workers
+/// (infection heuristic: 1 alert at one worker, 0 at four).
 fn emit_v4(out: &mut Vec<SockFilter>, ip_off: u32) {
-    const PRE: usize = 11;
+    const PRE: usize = 15;
     let src = v4_address(ip_off + 12);
     let (at_src, at_dst) = (PRE, PRE + src.len());
     let at = SKF_NET_OFF + ip_off;
@@ -148,7 +151,11 @@ fn emit_v4(out: &mut Vec<SockFilter>, ip_off: u32) {
     out.push(insn(BPF_ALU | BPF_LSH, 0, 0, 2)); // 7: A = header length
     out.push(insn(BPF_MISC | BPF_TAX, 0, 0, 0)); // 8: X = A
     out.push(insn(BPF_LD | BPF_H | BPF_IND, 0, 0, at)); // 9: A = source port
-    out.push(insn(BPF_JMP | BPF_JEQ, dist(10, at_dst), 0, DNS_PORT)); // 10
+    out.push(insn(BPF_JMP | BPF_JEQ, 0, dist(10, at_src), DNS_PORT)); // 10
+    out.push(insn(BPF_LD | BPF_B | BPF_ABS, 0, 0, at + 9)); // 11: A = protocol
+    out.push(insn(BPF_JMP | BPF_JEQ, dist(12, at_dst), 0, 17)); // 12: UDP
+    out.push(insn(BPF_LD | BPF_B | BPF_IND, 0, 0, at + 13)); // 13: A = TCP flags
+    out.push(insn(BPF_JMP | BPF_JSET, dist(14, at_dst), dist(14, at_src), 0x10)); // 14: ACK
     debug_assert_eq!(out.len() - start, PRE);
     out.extend(src);
     out.extend(v4_address(ip_off + 16));
@@ -157,7 +164,7 @@ fn emit_v4(out: &mut Vec<SockFilter>, ip_off: u32) {
 /// The IPv6 packet `ip_off` bytes past the network header, keyed like `emit_v4`. A transport
 /// header behind extension headers is not looked for: such a packet is keyed by its source.
 fn emit_v6(out: &mut Vec<SockFilter>, ip_off: u32) {
-    const PRE: usize = 5;
+    const PRE: usize = 9;
     let src = v6_address(ip_off + 8);
     let (at_src, at_dst) = (PRE, PRE + src.len());
     let at = SKF_NET_OFF + ip_off;
@@ -166,7 +173,11 @@ fn emit_v6(out: &mut Vec<SockFilter>, ip_off: u32) {
     out.push(insn(BPF_JMP | BPF_JEQ, dist(1, 3), 0, 17)); // 1: UDP
     out.push(insn(BPF_JMP | BPF_JEQ, 0, dist(2, at_src), 6)); // 2: TCP, or the source
     out.push(insn(BPF_LD | BPF_H | BPF_ABS, 0, 0, at + 40)); // 3: A = source port
-    out.push(insn(BPF_JMP | BPF_JEQ, dist(4, at_dst), 0, DNS_PORT)); // 4
+    out.push(insn(BPF_JMP | BPF_JEQ, 0, dist(4, at_src), DNS_PORT)); // 4
+    out.push(insn(BPF_LD | BPF_B | BPF_ABS, 0, 0, at + 6)); // 5: A = next header
+    out.push(insn(BPF_JMP | BPF_JEQ, dist(6, at_dst), 0, 17)); // 6: UDP
+    out.push(insn(BPF_LD | BPF_B | BPF_ABS, 0, 0, at + 53)); // 7: A = TCP flags
+    out.push(insn(BPF_JMP | BPF_JSET, dist(8, at_dst), dist(8, at_src), 0x10)); // 8: ACK
     debug_assert_eq!(out.len() - start, PRE);
     out.extend(src);
     out.extend(v6_address(ip_off + 24));
@@ -293,6 +304,12 @@ mod tests {
                         None => return 0,
                     }
                 }
+                c if c == BPF_LD | BPF_B | BPF_IND => {
+                    a = match load(i.k.wrapping_add(x), 1) {
+                        Some(v) => v,
+                        None => return 0,
+                    }
+                }
                 c if c == BPF_LD | BPF_H | BPF_IND => {
                     a = match load(i.k.wrapping_add(x), 2) {
                         Some(v) => v,
@@ -337,6 +354,7 @@ mod tests {
         p[16..20].copy_from_slice(&dst);
         p[20..22].copy_from_slice(&sport.to_be_bytes());
         p[22..24].copy_from_slice(&dport.to_be_bytes());
+        p[33] = 0x10; // TCP: ACK, mid-connection
         (0x0800, p)
     }
 
@@ -348,6 +366,7 @@ mod tests {
         p[24..40].copy_from_slice(&dst);
         p[40..42].copy_from_slice(&sport.to_be_bytes());
         p[42..44].copy_from_slice(&dport.to_be_bytes());
+        p[53] = 0x10; // TCP: ACK, mid-connection
         (0x86dd, p)
     }
 
@@ -389,6 +408,13 @@ mod tests {
         }
         // not an answer: from another port, to port 53, or neither TCP nor UDP
         assert_eq!(run(&prog, &ipv4_l4(17, resolver, client, 5353, 53)), by_resolver);
+        // a SYN from port 53 is a client sweeping from it (nmap -g 53): keyed by that client
+        for syn in [ipv4_l4(6, resolver, client, 53, 445), vlan(ipv4_l4(6, resolver, client, 53, 445))] {
+            let mut syn = syn;
+            let flags = syn.1.len() - 7;
+            syn.1[flags] = 0x02;
+            assert_eq!(run(&prog, &syn), by_resolver, "a SYN from port 53 went by its destination");
+        }
         assert_eq!(run(&prog, &ipv4_l4(47, resolver, client, 53, 40000)), by_resolver, "GRE has no ports");
 
         // IPv4 options move the ports: the header length is read, not assumed

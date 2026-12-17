@@ -26,10 +26,14 @@ const TTL: u64 = 10;
 pub enum Dedup {
     Off,
     /// The per-segment pass over a flow with a slot: remember each trail it fires.
-    Record(u64),
+    Record,
     /// The whole-message pass: drop a trail the segments already fired.
-    Filter(u64),
+    Filter,
 }
+
+/// Trails a slot remembers its segments firing; past this a duplicate may slip through, and the
+/// event throttle is still in front of the log.
+const FIRED_MAX: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -44,12 +48,19 @@ struct Slot {
     next: u32,
     sec: u64,
     buf: Vec<u8>,
+    /// What this flow's segments fired (`Dedup::Record`), so the whole message adds only the rest.
+    /// Kept with the slot, it lives and dies with the flow: in one ring shared by every flow, 64
+    /// other events pushed a flow's out and its whole message fired them a second time.
+    fired: Vec<u64>,
+    /// A segment of this request is holding events for the server's answer (process.rs:hold_answer).
+    held: bool,
 }
 
 #[derive(Default)]
 pub struct Streams {
     slots: Vec<Slot>,
     live: usize,
+    next_sweep: u64,
 }
 
 pub fn flow_key(src: Ip, src_port: u16, dst: Ip, dst_port: u16) -> u64 {
@@ -58,10 +69,16 @@ pub fn flow_key(src: Ip, src_port: u16, dst: Ip, dst_port: u16) -> u64 {
     h.finish() | 1 // 0 marks a free slot
 }
 
+const METHODS: [&[u8]; 8] = [b"GET ", b"POST ", b"PUT ", b"HEAD ", b"DELETE ", b"OPTIONS ", b"PATCH ", b"CONNECT "];
+
+/// A segment that starts an HTTP request.
+pub fn is_http_request(payload: &[u8]) -> bool {
+    METHODS.iter().any(|m| payload.starts_with(m))
+}
+
 /// The first segment of an HTTP request that this segment does not complete. Rejects everything
 /// else on the first byte, so bulk TLS pays one comparison.
 pub fn http_opens(payload: &[u8]) -> bool {
-    const METHODS: [&[u8]; 8] = [b"GET ", b"POST ", b"PUT ", b"HEAD ", b"DELETE ", b"OPTIONS ", b"PATCH ", b"CONNECT "];
     if !matches!(payload.first(), Some(b'G' | b'P' | b'H' | b'D' | b'O' | b'C')) {
         return false;
     }
@@ -129,10 +146,55 @@ fn http_end(buf: &[u8]) -> Option<usize> {
 }
 
 impl Streams {
-    /// No flow is being reassembled: the caller skips hashing the segment's flow at all.
+    /// No flow is being reassembled: the caller skips hashing the segment's flow at all. Slots
+    /// silent past `TTL` are swept here, at most once per `TTL`: a flow that never sent again
+    /// (a client gone, an upload refused after `Expect: 100-continue`) kept `live` above zero, and
+    /// every TCP segment after it paid the flow hash and a slot scan, ~32% on bulk TLS, for good.
     #[inline]
-    pub fn idle(&self) -> bool {
+    pub fn idle(&mut self, sec: u64) -> bool {
+        if self.live != 0 && sec >= self.next_sweep {
+            self.sweep(sec);
+        }
         self.live == 0
+    }
+
+    #[cold]
+    fn sweep(&mut self, sec: u64) {
+        for i in 0..self.slots.len() {
+            if sec > self.slots[i].sec + TTL {
+                self.free(i);
+            }
+        }
+        self.next_sweep = sec + TTL;
+    }
+
+    /// The flow ended (FIN or RST): its slot is free for the next one.
+    pub fn close(&mut self, key: u64) {
+        if let Some(i) = self.slots.iter().position(|s| s.key == key) {
+            self.free(i);
+        }
+    }
+
+    /// Adds what a segment of the flow fired (and whether it held events for the answer) to
+    /// what its slot remembers.
+    pub fn remember(&mut self, key: u64, fired: &[u64], held: bool) {
+        if let Some(s) = self.slots.iter_mut().find(|s| s.key == key) {
+            let room = FIRED_MAX.saturating_sub(s.fired.len());
+            s.fired.extend(fired.iter().take(room));
+            s.held |= held;
+        }
+    }
+
+    /// Everything the flow's segments fired, into `out`; whether one of them holds events.
+    pub fn recall(&self, key: u64, out: &mut Vec<u64>) -> bool {
+        out.clear();
+        match self.slots.iter().find(|s| s.key == key) {
+            Some(s) => {
+                out.extend_from_slice(&s.fired);
+                s.held
+            }
+            None => false,
+        }
     }
 
     fn slot(&mut self, key: u64, sec: u64) -> Option<usize> {
@@ -159,7 +221,9 @@ impl Streams {
     /// taken, the flow heard from longest ago gives its slot up.
     pub fn open(&mut self, key: u64, kind: Kind, seq: u32, sec: u64, data: &[u8]) {
         if self.slots.is_empty() {
-            self.slots = (0..SLOTS).map(|_| Slot { key: 0, kind, next: 0, sec: 0, buf: Vec::new() }).collect();
+            self.slots = (0..SLOTS)
+                .map(|_| Slot { key: 0, kind, next: 0, sec: 0, buf: Vec::new(), fired: Vec::new(), held: false })
+                .collect();
         }
         let i = self
             .slots
@@ -177,6 +241,8 @@ impl Streams {
         s.next = seq.wrapping_add(data.len() as u32);
         s.buf.clear();
         s.buf.extend_from_slice(&data[..data.len().min(CAP)]);
+        s.fired.clear();
+        s.held = false;
     }
 
     /// Adds a flow's next segment. A retransmission adds what it carries past `next`, a gap
@@ -212,6 +278,13 @@ impl Streams {
             }
             Kind::Dns => {
                 let len = usize::from(u16::from_be_bytes([*s.buf.first()?, *s.buf.get(1)?]));
+                if len < 12 {
+                    // Shorter than a DNS header: not a message, so not a stream worth following.
+                    // Taken one by one, 730 of them in a segment of zeros drained the buffer 730
+                    // times (12 us a packet pair, 220 us at CAP).
+                    self.free(i);
+                    return None;
+                }
                 if s.buf.len() < 2 + len {
                     if full {
                         self.free(i); // longer than CAP: the next boundary cannot be found
@@ -247,7 +320,7 @@ mod tests {
         s.append(K, 100 + a.len() as u32 + 2, 1, b"abcde"); // a retransmission of "ab", then "cde"
         let (kind, m) = s.take(K, 1).unwrap();
         assert_eq!((kind, &m[m.len() - 5..]), (Kind::Http, &b"abcde"[..]));
-        assert!(s.idle());
+        assert!(s.idle(1));
     }
 
     #[test]
@@ -265,10 +338,41 @@ mod tests {
         let mut s = Streams::default();
         s.open(K, Kind::Http, 1, 1, b"GET /");
         s.append(K, 50, 1, b"x HTTP/1.1\r\n\r\n");
-        assert!(s.idle(), "a gap");
+        assert!(s.idle(1), "a gap");
         s.open(K, Kind::Http, 1, 1, b"GET /");
         assert!(!s.has(K, 1 + TTL + 1));
-        assert!(s.idle());
+        assert!(s.idle(1));
+        // a flow that never sends again is swept by time alone, so other traffic stops paying for it
+        s.open(K, Kind::Http, 1, 1, b"GET /");
+        assert!(!s.idle(2));
+        assert!(s.idle(2 + 2 * TTL));
+        // and FIN/RST frees it at once
+        s.open(K, Kind::Http, 1, 100, b"GET /");
+        s.close(K);
+        assert!(s.idle(100));
+    }
+
+    #[test]
+    fn a_slot_remembers_what_its_flow_fired_until_it_is_reopened() {
+        let mut s = Streams::default();
+        let mut out = vec![9];
+        s.open(K, Kind::Http, 1, 1, b"GET /");
+        s.remember(K, &[1, 2], false);
+        s.remember(K, &[3], true);
+        s.remember(8, &[4], true); // no slot: nothing
+        assert!(s.recall(K, &mut out));
+        assert_eq!(out, vec![1, 2, 3]);
+        s.open(K, Kind::Http, 1, 1, b"GET /");
+        assert!(!s.recall(K, &mut out) && out.is_empty(), "a new request starts clean");
+    }
+
+    #[test]
+    fn a_dns_length_below_a_header_ends_the_stream() {
+        let mut s = Streams::default();
+        s.open(K, Kind::Dns, 0, 1, &[0]);
+        s.append(K, 1, 1, &[0u8; 1459]);
+        assert!(s.take(K, 1).is_none());
+        assert!(s.idle(1));
     }
 
     #[test]
@@ -283,7 +387,7 @@ mod tests {
         assert!(s.take(K, 1).is_none(), "the second is not whole yet");
         s.append(K, 11 + 19, 1, &q[5..]);
         assert_eq!(s.take(K, 1).unwrap().1, q.to_vec());
-        assert!(s.idle());
+        assert!(s.idle(1));
     }
 
     #[test]

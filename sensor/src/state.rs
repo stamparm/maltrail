@@ -109,13 +109,22 @@ impl Held {
         conn: Conn,
         until: u64,
         awaits: Await,
-        events: Vec<crate::event::Event>,
+        mut events: Vec<crate::event::Event>,
+        merge: bool,
     ) -> Option<Vec<crate::event::Event>> {
         let mut held = lock(&self.held);
         if held.len() >= HELD_MAX && !held.contains_key(&conn) {
             return Some(events);
         }
-        held.entry(conn).or_default().push_back((until, awaits, events));
+        let queue = held.entry(conn).or_default();
+        // `merge`: these belong with the newest entry, the same request's (see process.rs:hold_answer).
+        if merge {
+            if let Some(newest) = queue.back_mut().filter(|e| matches!((&e.1, &awaits), (Await::Http, Await::Http))) {
+                newest.2.append(&mut events);
+                return None;
+            }
+        }
+        queue.push_back((until, awaits, events));
         self.waiting.store(held.len(), std::sync::atomic::Ordering::Release);
         None
     }
@@ -304,7 +313,9 @@ pub struct WorkerState {
     pub streams: crate::protocols::stream::Streams,
     pub dedup: crate::protocols::stream::Dedup,
     /// (flow, trail) pairs the per-segment pass fired on flows with a slot; a short ring.
-    pub stream_fired: Vec<(u64, u64)>,
+    pub stream_fired: Vec<u64>,
+    /// The segment pass held events for the server's answer (`process.rs:hold_answer`).
+    pub stream_held: bool,
 
     /// `LOG_DIR/meta.sqlite` — the condensed observable store (`core/meta.py`). Per worker and
     /// unsynchronised; drained on the worker's
@@ -363,6 +374,7 @@ impl WorkerState {
             streams: Default::default(),
             dedup: crate::protocols::stream::Dedup::Off,
             stream_fired: Vec::new(),
+            stream_held: false,
             meta,
         }
     }

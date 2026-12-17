@@ -107,8 +107,8 @@ fn fnv_worker(key: &[u8], workers: usize) -> usize {
 /// ephemeral source ports is a new flow every probe, so its evidence is scattered across every
 /// worker and no single one reaches the threshold.
 ///
-/// One exception, as `capture/srcfanout.rs` makes it: a TCP or UDP packet FROM port 53 is keyed by
-/// its destination. A resolver's answers are a large share of a network's packets, and keyed by
+/// One exception, as `capture/srcfanout.rs` makes it: a UDP packet FROM port 53, or a TCP one with
+/// ACK set, is keyed by its destination. A resolver's answers are a large share of a network's packets, and keyed by
 /// the resolver they all land on one worker, which then saturates first.
 fn source_worker(packet: &[u8], ip_offset: usize, workers: usize) -> usize {
     let Some(&first) = packet.get(ip_offset) else { return 0 };
@@ -121,8 +121,8 @@ fn source_worker(packet: &[u8], ip_offset: usize, workers: usize) -> usize {
         6 if packet.len() >= ip_offset + 40 => (8..24, 24..40, packet[ip_offset + 6], Some(ip_offset + 40)),
         _ => return 0,
     };
-    let answer =
-        matches!(proto, 6 | 17) && transport.and_then(|t| packet.get(t..t + 2)).is_some_and(|port| port == [0, 53]);
+    let answer = transport.and_then(|t| packet.get(t..t + 2)).is_some_and(|port| port == [0, 53])
+        && (proto == 17 || (proto == 6 && transport.and_then(|t| packet.get(t + 13)).is_some_and(|f| f & 0x10 != 0)));
     let key = if answer { dst } else { src };
     fnv_worker(&packet[ip_offset + key.start..ip_offset + key.end], workers)
 }

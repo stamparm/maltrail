@@ -105,6 +105,12 @@ fn decode_name(dns_data: &[u8], name: &mut String) -> (usize, bool) {
         }
         buf.push(b'.');
         offset += length + 1;
+        // Past a pointer, no real name is longer. Bounded by the jump count alone, a loop of
+        // 63-byte labels was decoded 16 times over: a 1400-byte query became a 24 KB name, 16x
+        // the CPU of an uncompressed one. An uncompressed name is still decoded whole, as always.
+        if field_end.is_some() && buf.len() > 255 {
+            break;
+        }
     }
 
     // SAFETY: `buf` is a concatenation of whole UTF-8 strings: ASCII labels, '.', and the
@@ -355,6 +361,15 @@ mod tests {
         let mut l = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
         l.extend_from_slice(&[0xc0, 12]);
         assert!(question(&l).unwrap().truncated);
+        // a loop of long labels stops one label past the pointer, not after 16 laps of the packet
+        let mut big = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+        while big.len() < 1400 {
+            big.push(63);
+            big.extend_from_slice(&[b'a'; 63]);
+        }
+        big.extend_from_slice(&[0xc0, 12]);
+        let q = question(&big).unwrap();
+        assert!(q.truncated && q.name.len() < big.len() + 64, "{} bytes", q.name.len());
     }
 
     #[test]

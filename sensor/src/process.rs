@@ -65,13 +65,8 @@ fn emit(
         (event.trail_type, &event.trail).hash(&mut h);
         let fired = h.finish();
         match st.dedup {
-            Dedup::Record(key) => {
-                if st.stream_fired.len() >= 64 {
-                    st.stream_fired.remove(0);
-                }
-                st.stream_fired.push((key, fired));
-            }
-            Dedup::Filter(key) if st.stream_fired.contains(&(key, fired)) => return,
+            Dedup::Record => st.stream_fired.push(fired),
+            Dedup::Filter if st.stream_fired.contains(&fired) => return,
             _ => {}
         }
     }
@@ -142,7 +137,11 @@ fn hold_answer(
     question(st);
     let events = st.pending.take().unwrap_or_default();
     if !events.is_empty() {
-        for event in st.shared.held.hold(conn, sec + wait, awaits, events).unwrap_or_default() {
+        // A split request's whole-message events join what its segments already hold: queued
+        // apart, they took the NEXT response's status ("(HTTP 200)" for a request answered 404).
+        let merge = st.dedup == Dedup::Filter && st.stream_held;
+        st.stream_held |= st.dedup == Dedup::Record;
+        for event in st.shared.held.hold(conn, sec + wait, awaits, events, merge).unwrap_or_default() {
             st.sink.write_admitted(&event);
         }
     }
@@ -219,7 +218,8 @@ fn dns_outcome(st: &mut WorkerState, dns_data: &[u8], ep: Endpoints, name_end: u
             (0, Some(at)) => write_annotated(st, events, Some(&format!("sinkholed {}", at.render().as_str()))),
             (0, None) => {
                 let until = sec + crate::state::CONNECT_WAIT_SECS;
-                let back = st.shared.held.hold((client, 0, client, 0), until, Await::Connect(addrs.clone()), events);
+                let back =
+                    st.shared.held.hold((client, 0, client, 0), until, Await::Connect(addrs.clone()), events, false);
                 if let Some(events) = back {
                     write_annotated(st, events, Some(&format!("resolved {}", addr_list(&addrs))));
                 }
@@ -1124,18 +1124,28 @@ fn tcp(st: &mut WorkerState, packet_bytes: &[u8], ip_data: &[u8], header: &packe
     }
 
     let payload = tcph.payload(ip_data, header.header_len);
-    let dns = ep.dst_port == 53 || ep.src_port == 53;
+    // From port 53 it is an answer, unless it is an HTTP request: sent from source port 53 (which
+    // firewalls let through for DNS), a request was never examined at all.
+    let dns = ep.dst_port == 53 || (ep.src_port == 53 && !stream::is_http_request(payload));
     // A message split across segments is examined again once whole (protocols/stream.rs). The
     // segment itself goes through the same path as always; while it does, `emit` notes what it
     // fired, so the whole-message pass adds only what the split hid.
     let stream = stream_flow(st, ep, payload, dns, sec);
-    if let Some((key, _)) = stream {
-        st.dedup = Dedup::Record(key);
+    if stream.is_some() {
+        st.stream_fired.clear();
+        st.stream_held = false;
+        st.dedup = Dedup::Record;
     }
     tcp_payload(st, packet_bytes, payload, ep, dns, sec, usec);
     if let Some((key, opens)) = stream {
         st.dedup = Dedup::Off;
-        reassemble(st, key, opens, packet::tcp_seq(ip_data, header.header_len), payload, ep, sec, usec);
+        let kind = if dns { Kind::Dns } else { Kind::Http };
+        reassemble(st, key, kind, opens, packet::tcp_seq(ip_data, header.header_len), payload, ep, sec, usec);
+    }
+    // The flow is over: its slot (either direction) is free now, not at the sweep.
+    if tcph.flags & 0x05 != 0 && !st.streams.idle(sec) {
+        st.streams.close(stream::flow_key(ep.src, ep.src_port, ep.dst, ep.dst_port));
+        st.streams.close(stream::flow_key(ep.dst, ep.dst_port, ep.src, ep.src_port));
     }
 }
 
@@ -1148,7 +1158,7 @@ fn stream_flow(st: &mut WorkerState, ep: Endpoints, payload: &[u8], dns: bool, s
         return None;
     }
     let opens = if dns { stream::dns_opens(payload) } else { stream::http_opens(payload) };
-    if !opens && st.streams.idle() {
+    if !opens && st.streams.idle(sec) {
         return None;
     }
     let key = stream::flow_key(ep.src, ep.src_port, ep.dst, ep.dst_port);
@@ -1159,6 +1169,7 @@ fn stream_flow(st: &mut WorkerState, ep: Endpoints, payload: &[u8], dns: bool, s
 fn reassemble(
     st: &mut WorkerState,
     key: u64,
+    kind: Kind,
     opens: bool,
     seq: u32,
     payload: &[u8],
@@ -1166,23 +1177,23 @@ fn reassemble(
     sec: u64,
     usec: u32,
 ) {
-    let kind = if ep.dst_port == 53 || ep.src_port == 53 { Kind::Dns } else { Kind::Http };
     // A new request on the connection restarts its slot; DNS bytes always continue the stream.
     if opens && !(kind == Kind::Dns && st.streams.has(key, sec)) {
         st.streams.open(key, kind, seq, sec, payload);
     } else {
         st.streams.append(key, seq, sec, payload);
     }
+    // What this segment fired joins what the flow's earlier ones did; the whole message is
+    // filtered against all of it.
+    st.streams.remember(key, &st.stream_fired, st.stream_held);
+    st.stream_held = st.streams.recall(key, &mut st.stream_fired);
     while let Some((kind, message)) = st.streams.take(key, sec) {
-        st.dedup = Dedup::Filter(key);
+        st.dedup = Dedup::Filter;
         match kind {
             Kind::Dns => dns_packet(st, &message, ep, PROTO::TCP, sec, usec),
             Kind::Http => http_payload(st, &message, &message, ep, sec, usec),
         }
         st.dedup = Dedup::Off;
-    }
-    if !st.streams.has(key, sec) {
-        st.stream_fired.retain(|&(k, _)| k != key);
     }
 }
 
