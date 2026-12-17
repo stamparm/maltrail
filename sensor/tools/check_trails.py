@@ -124,15 +124,15 @@ SEARCH_DOMAIN = re.compile(r"\A(.+\.([a-z]+))\.ovh\.net\Z")
 # A typed fingerprint with the prefix mistyped (`ja3=`, `cer:`, `ja4 :`): judged as a name or an
 # address it got a verdict about DNS or ports, or for `ja4=` only "a bare fingerprint" (#19658).
 MISTYPED_FINGERPRINT = re.compile(r"\A(?:ja3|ja4|cert?)\s*[=:]", re.I)
+SPACED_FINGERPRINT = re.compile(r"\A(?:ja3|ja4|cert):\s", re.I)
 # Underscore names a domain publishes for OTHER parties to look up (RFC 8552 attribute leaves, SRV
 # services, RFC 7929/8460/8461): mail servers ask _dmarc. and _mta-sts., CAs _acme-challenge., SIP and
 # XMPP clients their SRV names. Malware does not, so such a trail flags the victim's mail server or a
 # certificate renewal. A passive-DNS dump brings them in with the real C2 name (#19660). `_dc-mx.<hash>.`
 # is the MX target Cloudflare synthesizes for a proxied mail host: sending mail servers resolve it.
-SERVICE_LABEL = re.compile(r"(?:\A|\.)_(?:_?dc-mx|openpgpkey|acme-challenge|amazonses|asuid|bimi|caldav|carddav|dmarc|dns-sd|"
-                           r"dnsauth|domainkey|gc|github-challenge|globalsign-domain-verification|kerberos|kpasswd|ldap|"
-                           r"mta-sts|services|sip|sipfederationtls|sipinternal|sipinternaltls|sips|smtp|tls|tcp|udp|spf|"
-                           r"xmpp-client|xmpp-server)\.")
+# Any underscore-led label, not a list of known ones: an underscore label is an attribute leaf (RFC 8552), a
+# TXT/SRV/verification record that services query, never a host. The list missed _domainconnect (#19673).
+SERVICE_LABEL = re.compile(r"(?:\A|\.)_[a-z0-9_-]+\.")
 # suspicious/bad_rmmtool.txt lists RMM servers an attacker runs. A university's or a government's own
 # ScreenConnect/SimpleHelp is not that - 79 of them arrived in one bulk "every server running X" import
 # (removed 2026-11), and each one flags that institution's IT department talking to its own helpdesk.
@@ -399,6 +399,9 @@ def _classify_key(key, whitelist=None, info="", raw=None, suffixes=None, known_t
 
     # Typed TLS fingerprints ("ja3:", "ja4:", "cert:") are matched against a handshake, never as a
     # name - judged as one, a JA4 was "not a valid DNS name" and the gate refused every static JA4.
+    if SPACED_FINGERPRINT.match(raw if raw is not None else key or ""):
+        # core/assemble.py tolerates it, but the format is `cert:<value>` and the gate said so (#19658)
+        return ("warn", "whitespace after the TLS fingerprint prefix: write ja3:, ja4: or cert: directly followed by the value")
     typed = fingerprint(raw if raw is not None else key)
     if typed is not None:
         if typed[1] is None:
@@ -521,6 +524,7 @@ def _classify_key(key, whitelist=None, info="", raw=None, suffixes=None, known_t
 # tooling reads both. A typo ('# Referecne:', '# Reference:https://...', a second colon) is invisible
 # in review, survives forever, and silently drops the citation - which is what #19597 is about.
 HEADER_KEYS = ("reference", "aliases")
+COPYRIGHT = "# Copyright (c) 2014-present Maltrail developers ("
 HEADER_CANONICAL = re.compile(r"^# (Reference|Aliases): \S")
 # A comment that OPENS with a word and a colon is a header candidate; anything else is prose.
 HEADER_CANDIDATE = re.compile(r"^(#+)(\s*)([A-Za-z][A-Za-z ]{2,20}?)\s*(:+)(.*)$")
@@ -572,7 +576,8 @@ def header_problem(raw):
 
 
 def header_problems(root):
-    """[(path, line, text, reason)] for every malformed Reference/Aliases header under `root`."""
+    """[(path, line, text, reason)] for every malformed Reference/Aliases header under `root`, and every file
+    that does not open with the Maltrail copyright line (a headerless file passed the gate, #19665)."""
     found = []
     for base, _, files in os.walk(root):
         for name in sorted(files):
@@ -581,6 +586,9 @@ def header_problems(root):
             path = os.path.join(base, name)
             with io.open(path, encoding="utf8", errors="replace") as handle:
                 for number, line in enumerate(handle, 1):
+                    if number == 1 and not line.startswith(COPYRIGHT):
+                        found.append((path, 1, line.rstrip('\n'), "no Maltrail copyright header on line 1 "
+                                                                   "(copy the two header lines of any other trail file)"))
                     if not line.startswith('#'):
                         continue
                     why = header_problem(line)

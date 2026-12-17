@@ -236,15 +236,27 @@ class HeaderTest(unittest.TestCase):
         try:
             os.makedirs(os.path.join(tmp, "malware"))
             with open(os.path.join(tmp, "malware", "sample.txt"), "wb") as f:
-                f.write(u"# Reference: https://example.invalid/a\n"
+                f.write(u"# Copyright (c) 2014-present Maltrail developers (https://github.com/stamparm/trails/)\n"
+                        u"# See the file 'LICENSE.md' for copying permission\n"
+                        u"# Reference: https://example.invalid/a\n"
                         u"good.biz\n"
                         u"# Referecne: https://example.invalid/b\n"
                         u"other.biz\n".encode("utf8"))
             found = C.header_problems(tmp)
-            self.assertEqual([(_[1], "misspelled" in _[3]) for _ in found], [(3, True)])
+            self.assertEqual([(_[1], "misspelled" in _[3]) for _ in found], [(5, True)])
         finally:
             import shutil
             shutil.rmtree(tmp)
+
+    def test_a_file_without_the_copyright_header_is_caught(self):
+        # #19665: malware/easyshellrat.txt opened straight with '# Reference:' and the gate was green
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, tmp, True)
+        os.makedirs(os.path.join(tmp, "malware"))
+        with open(os.path.join(tmp, "malware", "easyshellrat.txt"), "w") as f:
+            f.write("# Reference: https://example.invalid/a\n\n192.0.2.1:8443\n")
+        found = C.header_problems(tmp)
+        self.assertEqual([(_[1], "copyright" in _[3]) for _ in found], [(1, True)])
 
     def test_the_real_static_pile_has_clean_headers(self):
         static = trails_root()
@@ -330,7 +342,8 @@ class WhitelistShadowTest(unittest.TestCase):
         for name in ("wordpress.org", "wordpress-org-update.com"):
             with tempfile.TemporaryDirectory() as tmp:
                 with open(os.path.join(tmp, "fakeapp.txt"), "w") as f:
-                    f.write("# Reference: https://example.com/report\n\n%s\n" % name)
+                    f.write("# Copyright (c) 2014-present Maltrail developers (https://github.com/stamparm/trails/)\n"
+                            "# Reference: https://example.com/report\n\n%s\n" % name)
                 codes.append(subprocess.call([sys.executable, script, "--path", tmp, "--quiet"],
                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         self.assertEqual(codes, [1, 0])
@@ -987,13 +1000,17 @@ class CrossFileTest(unittest.TestCase):
             self.assertIn("mistyped TLS fingerprint prefix", verdict[1], raw)
         for raw in ("ja3:" + md5, "ja4:" + ja4, "cert:" + sha1):
             self.assertIsNone(C.classify(raw), raw)
+        # the space after the colon, which the build tolerates but the format does not (#19658, gh0strat)
+        for raw in ("ja3: " + md5, "ja4: " + ja4, "cert: " + sha1):
+            self.assertEqual(C.classify(raw)[0], "warn", raw)
         self.assertIsNone(C.classify("cert.example.com"), "a name that merely starts with 'cert'")
 
     def test_a_dns_service_record_name_warns(self):
         # #19660: names published for other parties to query, not ones malware resolves
         for name in ("_dmarc.evil.icu", "selector1._domainkey.evil.icu", "_acme-challenge.evil.icu",
                      "_mta-sts.evil.vip", "_sip._tcp.evil.com", "_dmarc._dc-mx.bea1c9af1dbb.vegfund.icu",
-                     "_dc-mx.0b822ece83d6.3hours.icu", "__dc-mx.bea1c9af1dbb.vegfund.icu"):
+                     "_dc-mx.0b822ece83d6.3hours.icu", "__dc-mx.bea1c9af1dbb.vegfund.icu",
+                     "_domainconnect.na-vn.com", "_anything-new.evil.icu"):        # #19673: any underscore label
             self.assertEqual(C.classify(name)[0], "warn", name)
         # the control: an underscore elsewhere in a label, or a label that merely contains dc-mx
         for name in ("my_dmarc.evil.icu", "evil.icu", "x_dc-mx.evil.icu", "dc-mx.evil.icu"):
@@ -1004,7 +1021,7 @@ class CrossFileTest(unittest.TestCase):
         self.assertEqual(C.classify("_bestwedding.icu")[0], "inert")
         self.assertEqual(C.classify("_evil.co.uk", suffixes={"uk", "co.uk"})[0], "inert")
         # the control: an underscore below the registered name, or inside it, can exist
-        self.assertIsNone(C.classify("_x.evil.co.uk", suffixes={"uk", "co.uk"}))
+        self.assertEqual(C.classify("_x.evil.co.uk", suffixes={"uk", "co.uk"})[0], "warn")   # exists, as a service label
         self.assertIsNone(C.classify("evil_x.icu"))
 
     def test_an_institutional_rmm_server_warns_only_in_bad_rmmtool(self):
