@@ -54,7 +54,7 @@
 //! minute, off the packet path.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 
 use rusqlite::{Connection, OpenFlags};
@@ -188,6 +188,31 @@ enum Job {
         results: Arc<FlushResults>,
     },
     Barrier(mpsc::Sender<()>),
+    /// `prune()`, run here so a prune never contends with a window for the write lock.
+    Prune {
+        db_path: PathBuf,
+        max_rows: usize,
+        reply: mpsc::Sender<rusqlite::Result<usize>>,
+    },
+}
+
+/// Set once shutdown is requested: a fold or an eviction not yet started is skipped, and one in
+/// progress is interrupted (rolled back whole, redone at the next prune), so the last window is not
+/// stuck behind it on the way out.
+static STOP: AtomicBool = AtomicBool::new(false);
+
+/// The connection a fold or an eviction is running on, for `request_stop()` to interrupt.
+static RUNNING: Mutex<Option<rusqlite::InterruptHandle>> = Mutex::new(None);
+
+/// Called by the main thread once shutdown is requested. Not from the signal handler:
+/// `sqlite3_interrupt` is thread-safe, not async-signal-safe.
+pub fn request_stop() {
+    STOP.store(true, Ordering::Relaxed);
+    if let Ok(running) = RUNNING.lock() {
+        if let Some(handle) = running.as_ref() {
+            handle.interrupt();
+        }
+    }
 }
 
 /// Windows waiting for the writer. A worker never blocks on it: past this many, a window is
@@ -221,6 +246,9 @@ fn writer() -> &'static Mutex<mpsc::SyncSender<Job>> {
                         }
                         Job::Barrier(done) => {
                             let _ = done.send(());
+                        }
+                        Job::Prune { db_path, max_rows, reply } => {
+                            let _ = reply.send(prune_now(&db_path, max_rows, &STOP));
                         }
                     }
                 }
@@ -480,14 +508,18 @@ const DELTA_MAX_ROWS: i64 = 500_000;
 
 /// Every SET expression reads the row as it was before the update, so `days` and `peer` compare
 /// against the main row's OLD `last_seen`. A delta row covers one flush window (minutes), so its
-/// `last_seen` day is the day it was seen on.
+/// `last_seen` day is the day it was seen on. The delta's peer replaces the main one when the delta
+/// row CARRYING it is at least as recent (`core/meta.py:_read()` and `lookup()` decide the same way),
+/// not when any delta row is.
 const FOLD_SQL: &str = "INSERT INTO observables (observable, flags, first_seen, last_seen, count, peer, days) \
      SELECT observable, MAX(flags), MIN(first_seen), MAX(last_seen), SUM(count), \
      (SELECT p.peer FROM observables_delta p WHERE p.observable = d.observable AND p.peer IS NOT NULL ORDER BY p.last_seen DESC LIMIT 1), \
      COUNT(DISTINCT last_seen / 86400) FROM observables_delta d WHERE true GROUP BY observable \
      ON CONFLICT(observable) DO UPDATE SET \
      days = days + excluded.days - EXISTS (SELECT 1 FROM observables_delta o WHERE o.observable = excluded.observable AND o.last_seen / 86400 = observables.last_seen / 86400), \
-     peer = CASE WHEN excluded.peer IS NULL THEN peer WHEN peer IS NULL OR excluded.last_seen >= last_seen THEN excluded.peer ELSE peer END, \
+     peer = CASE WHEN excluded.peer IS NULL THEN peer WHEN peer IS NULL \
+       OR (SELECT MAX(p.last_seen) FROM observables_delta p WHERE p.observable = excluded.observable AND p.peer IS NOT NULL) >= last_seen \
+       THEN excluded.peer ELSE peer END, \
      first_seen = MIN(first_seen, excluded.first_seen), \
      last_seen = MAX(last_seen, excluded.last_seen), count = count + excluded.count; \
      DELETE FROM observables_delta; \
@@ -496,6 +528,46 @@ const FOLD_SQL: &str = "INSERT INTO observables (observable, flags, first_seen, 
      ON CONFLICT(name, address) DO UPDATE SET first_seen = MIN(first_seen, excluded.first_seen), \
      last_seen = MAX(last_seen, excluded.last_seen), count = count + excluded.count; \
      DELETE FROM dns_pairs_delta;";
+
+/// Page cache for a fold or an eviction: 64 MB (the default is 2 MB). With the default the dirty
+/// pages spilled to the file mid-transaction, which takes the EXCLUSIVE lock early and shuts readers
+/// out for the rest of it: on tripice's USB stick (800k rows, a day's 170k-row delta) the fold held
+/// readers off 45 s, and 18 s with this, most of it with readers still served. Chunking it was
+/// measured too and is worse: random keys make every chunk rewrite most of the file's pages.
+const FOLD_CACHE_KB: i64 = 65_536;
+
+/// `sql` as one IMMEDIATE transaction that `request_stop()` can interrupt. Ok(false) when stopped
+/// (before it began, or rolled back mid-way).
+fn interruptible(con: &Connection, sql: &str, stop: &AtomicBool) -> rusqlite::Result<bool> {
+    con.pragma_update(None, "cache_size", -FOLD_CACHE_KB)?;
+    if let Ok(mut running) = RUNNING.lock() {
+        *running = Some(con.get_interrupt_handle());
+    }
+    let result = if stop.load(Ordering::Relaxed) {
+        Ok(false)
+    } else {
+        con.execute_batch(&format!("BEGIN IMMEDIATE; {sql} COMMIT;")).map(|()| true)
+    };
+    if let Ok(mut running) = RUNNING.lock() {
+        *running = None;
+    }
+    match result {
+        Err(e) => {
+            let _ = con.execute_batch("ROLLBACK");
+            if stop.load(Ordering::Relaxed) {
+                Ok(false)
+            } else {
+                Err(e)
+            }
+        }
+        done => done,
+    }
+}
+
+/// Fold both delta tables into the main ones.
+fn fold(con: &Connection, stop: &AtomicBool) -> rusqlite::Result<bool> {
+    interruptible(con, FOLD_SQL, stop)
+}
 
 /// One window into SQLite, as a single transaction.
 ///
@@ -567,10 +639,12 @@ fn write(
         [],
         |r| r.get(0),
     )?;
+    tx.commit()?;
+    // The window is stored first: a fold that fails or is interrupted does not take it along.
     if fold || held > DELTA_MAX_ROWS {
-        tx.execute_batch(FOLD_SQL)?;
+        self::fold(&con, &STOP)?;
     }
-    tx.commit()
+    Ok(())
 }
 
 /// `os.path.join(config.LOG_DIR, META_DB_FILENAME)`.
@@ -823,33 +897,43 @@ fn score(count: f64, first_seen: f64, last_seen: f64) -> f64 {
 /// store; scoring sheds `count = 1` zero-span junk and protects established low-and-slow
 /// observables, which are the ones a retro-hunt is for. Returns the number of rows deleted.
 ///
-/// Runs on the trail-update thread, off the packet path.
+/// Runs on the writer thread (the caller waits): run beside it, its fold held the write lock long
+/// enough for a window to time out and be dropped.
 pub fn prune(db_path: &Path, max_rows: usize) -> rusqlite::Result<usize> {
+    let (reply, answer) = mpsc::channel();
+    let job = Job::Prune { db_path: db_path.to_path_buf(), max_rows, reply };
+    let tx = writer().lock().map(|tx| tx.clone());
+    if let Ok(tx) = tx {
+        if tx.send(job).is_ok() {
+            if let Ok(result) = answer.recv() {
+                return result;
+            }
+        }
+    }
+    // No writer thread to run it (it died): run it here rather than not at all.
+    prune_now(db_path, max_rows, &STOP)
+}
+
+fn prune_now(db_path: &Path, max_rows: usize, stop: &AtomicBool) -> rusqlite::Result<usize> {
     if !db_path.exists() {
         return Ok(0);
     }
-    let con =
-        Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-    con.busy_timeout(std::time::Duration::from_millis(8000))?;
-    // The fold below names the v2 columns and tables, so a v1 store is upgraded first.
-    install_schema(&con)?;
+    // Also upgrades a v1 store: the fold names the v2 columns and tables.
+    let con = open_rw(db_path)?;
     // Fold first (runs once per trail update): the budget is on all rows, and this is what keeps a
     // quiet sensor's delta table from growing towards DELTA_MAX_ROWS over weeks.
-    con.execute_batch(&format!("BEGIN IMMEDIATE; {FOLD_SQL} COMMIT;"))?;
-    let total: i64 = match con.query_row("SELECT COUNT(*) FROM observables", [], |r| r.get(0)) {
-        Ok(n) => n,
-        // No table yet: nothing has ever been flushed.
-        Err(_) => return Ok(0),
-    };
-    let total = total.max(0) as usize;
+    if !fold(&con, stop)? {
+        return Ok(0);
+    }
+    let total: i64 = con.query_row("SELECT COUNT(*) FROM observables", [], |r| r.get(0))?;
+    let overflow = (total.max(0) as usize).saturating_sub(max_rows);
     // Passive DNS gets a quarter of the budget, on top: answers rotate through CDN addresses, so
     // without a bound of its own this table would grow while `observables` stays under its cap.
     let pairs: i64 = con.query_row("SELECT COUNT(*) FROM dns_pairs", [], |r| r.get(0))?;
     let pairs_overflow = (pairs.max(0) as usize).saturating_sub(max_rows / 4);
-    if total <= max_rows && pairs_overflow == 0 {
+    if overflow == 0 && pairs_overflow == 0 {
         return Ok(0);
     }
-    let overflow = total.saturating_sub(max_rows);
 
     con.create_scalar_function(
         "meta_score",
@@ -857,18 +941,15 @@ pub fn prune(db_path: &Path, max_rows: usize) -> rusqlite::Result<usize> {
         rusqlite::functions::FunctionFlags::SQLITE_UTF8 | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
         |ctx| Ok(score(ctx.get::<f64>(0)?, ctx.get::<f64>(1)?, ctx.get::<f64>(2)?)),
     )?;
-    // WITHOUT ROWID tables have no rowid, so eviction goes by primary key.
-    con.execute(
-        "DELETE FROM observables WHERE observable IN (SELECT observable FROM observables ORDER BY meta_score(count, first_seen, last_seen) ASC LIMIT ?)",
-        [overflow as i64],
-    )?;
-    con.execute(
-        "DELETE FROM dns_pairs WHERE (name, address) IN (SELECT name, address FROM dns_pairs ORDER BY meta_score(count, first_seen, last_seen) ASC LIMIT ?)",
-        [pairs_overflow as i64],
-    )?;
-    // Reclaim the pages: the point of the budget is a bound on the file, not on the row count.
-    con.execute_batch("VACUUM")?;
-    Ok(overflow + pairs_overflow)
+    // WITHOUT ROWID tables have no rowid, so eviction goes by primary key. No VACUUM afterwards:
+    // SQLite reuses the freed pages for the next rows, so the file stays bounded by its high-water
+    // mark (measured: a 200k-row cap levels off at 1.5x a vacuumed file). VACUUM rewrote the whole
+    // file under an EXCLUSIVE lock every cycle at the cap, and needed as much free space again.
+    let evict = format!(
+        "DELETE FROM observables WHERE observable IN (SELECT observable FROM observables ORDER BY meta_score(count, first_seen, last_seen) ASC LIMIT {overflow}); \
+         DELETE FROM dns_pairs WHERE (name, address) IN (SELECT name, address FROM dns_pairs ORDER BY meta_score(count, first_seen, last_seen) ASC LIMIT {pairs_overflow});"
+    );
+    Ok(if interruptible(&con, &evict, stop)? { overflow + pairs_overflow } else { 0 })
 }
 
 #[cfg(test)]
@@ -1096,5 +1177,61 @@ mod tests {
         }
         // not vacuous: the slots answered most sightings
         assert!(shortcuts > 100_000, "{shortcuts}");
+    }
+
+    #[test]
+    fn a_fold_keeps_the_peer_a_reader_shows() {
+        // The main row's peer is newer than the delta row carrying one; a later delta row has none.
+        // The fold must not hand the peer to the delta just because some delta row is newer.
+        let db = scratch_db("peerfold");
+        let w = |sec: u64, p: Option<Ip>| {
+            let mut map = StrMap::default();
+            map.insert("a.com".to_string(), (Row { flags: FLAG_DNS, first_seen: sec, last_seen: sec, count: 1 }, p));
+            map
+        };
+        let none: StrMap<String, Vec<(Ip, Row)>> = StrMap::default();
+        write(&db, &[], &[], &w(100, Some(v4(192, 168, 0, 1))), &none, true).unwrap();
+        write(&db, &[], &[], &w(50, Some(v4(192, 168, 0, 2))), &none, false).unwrap();
+        write(&db, &[], &[], &w(200, None), &none, false).unwrap();
+        let read = lookup(&db, "a.com").unwrap();
+        assert_eq!(read.peer.as_deref(), Some("192.168.0.1"));
+        write(&db, &[], &[], &StrMap::default(), &none, true).unwrap();
+        assert_eq!(lookup(&db, "a.com").unwrap(), read, "a fold changes nothing a reader sees");
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn a_stopped_fold_moves_nothing_and_the_eviction_meets_the_budget() {
+        let db = scratch_db("stopfold");
+        let keys = 12_345;
+        let names: Vec<(String, u64)> = (0..keys).map(|i| (format!("n{i}.example"), i as u64)).collect();
+        let mut map = StrMap::default();
+        for (name, sec) in &names {
+            map.insert(name.clone(), (Row { flags: FLAG_DNS, first_seen: *sec, last_seen: *sec, count: 1 }, None));
+        }
+        let mut pairs: StrMap<String, Vec<(Ip, Row)>> = StrMap::default();
+        for (name, sec) in &names {
+            pairs.insert(
+                name.clone(),
+                vec![(v4(10, 0, 0, 1), Row { flags: 0, first_seen: *sec, last_seen: *sec, count: 1 })],
+            );
+        }
+        write(&db, &[], &[], &map, &pairs, false).unwrap();
+        let con = open_rw(&db).unwrap();
+        // Stopped: nothing moves, and the delta waits for the next cycle.
+        assert!(!fold(&con, &AtomicBool::new(true)).unwrap());
+        assert_eq!(rows_in(&db, "observables_delta"), keys as i64);
+        assert!(fold(&con, &AtomicBool::new(false)).unwrap());
+        drop(con);
+        assert_eq!((rows_in(&db, "observables_delta"), rows_in(&db, "observables")), (0, keys as i64));
+        assert_eq!((rows_in(&db, "dns_pairs_delta"), rows_in(&db, "dns_pairs")), (0, keys as i64));
+        // Evicting: exactly down to the budget, the oldest first.
+        let budget = 1000;
+        let deleted = prune_now(&db, budget, &AtomicBool::new(false)).unwrap();
+        assert_eq!(deleted, (keys - budget) + (keys - budget / 4));
+        assert_eq!((rows_in(&db, "observables"), rows_in(&db, "dns_pairs")), (budget as i64, (budget / 4) as i64));
+        assert!(lookup(&db, &format!("n{}.example", keys - 1)).is_some(), "the newest is kept");
+        assert!(lookup(&db, "n0.example").is_none(), "the oldest is gone");
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
     }
 }

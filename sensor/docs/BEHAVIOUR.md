@@ -94,9 +94,15 @@ domains as TEXT, the same min/max/count merge, a rollback journal rather than WA
 so a non-root server can read a store the sensor wrote as root. Junk addresses are filtered, each
 window is capped at `CONDENSED_MAX_WINDOW_KEYS`, and the file is pruned to `META_MAX_ROWS` by
 score on the trail-update cycle. Workers hand their window to one writer thread, so a slow disk
-never stalls capture. A window is flushed every `CONDENSED_FLUSH_PERIOD` (5 min) by appending it
-to `observables_delta`; that table is folded into `observables` when it passes 500k rows and on each
-prune (not at shutdown, where a slow disk outlasts the stop), and the server's lookup combines the two. Upserting each window
+never stalls capture, and the prune runs on that thread too, so it never competes with a window
+for the lock. A window is flushed every `CONDENSED_FLUSH_PERIOD` (5 min) by appending it
+to `observables_delta`. That table is folded into `observables` when it passes 500k rows and on each
+prune (not at shutdown, where a slow disk outlasts the stop), and the server's lookup combines the two.
+A fold gets a 64 MB page cache, so it holds readers off only while it commits: a day's fold on a
+Raspberry Pi's USB stick took 45 s with the default cache, and 18 s with this. A shutdown interrupts
+a fold in progress, which is rolled back and redone at the next prune. No `VACUUM`: freed pages are
+reused, so the file stays bounded. When the store cannot be read (locked, or a journal left by a
+killed writer), `/meta` says so instead of answering "never seen". Upserting each window
 straight into `observables` rewrote every page a changed row sat on: ~2.8 MB to store ~9 KB of
 rows on a 362k-row store, and ~2x the file per flush at the 2M-row cap.
 

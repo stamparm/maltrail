@@ -829,7 +829,12 @@ fn run() -> i32 {
         }
         if shutdown.load(Ordering::Relaxed) || SHUTDOWN.load(Ordering::Relaxed) {
             match grace_deadline {
-                None => grace_deadline = Some(Instant::now() + Duration::from_secs(10)),
+                None => {
+                    grace_deadline = Some(Instant::now() + Duration::from_secs(10));
+                    // A fold of the condensed store in progress would hold the workers' last windows
+                    // behind it past the grace: interrupted, it is rolled back and redone next cycle.
+                    maltrail_sensor::meta::request_stop();
+                }
                 Some(deadline) if Instant::now() >= deadline => {
                     stuck = remaining;
                     break;
