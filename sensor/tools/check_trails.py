@@ -94,7 +94,7 @@ def _default_trails_path():
 sys.path.insert(0, ROOT)
 
 from core.assemble import fingerprint  # noqa: E402
-from core.common import bogon_ip, cdn_ip  # noqa: E402
+from core.common import bogon_ip, cdn_ip, check_whitelisted  # noqa: E402
 from core.settings import IGNORE_DNS_QUERY_SUFFIXES  # noqa: E402
 from core.settings import VALID_DNS_NAME_REGEX  # noqa: E402
 from core.settings import read_bogon_ranges, read_cdn_ranges  # noqa: E402
@@ -282,7 +282,7 @@ def tlds(suffixes):
     return frozenset(_.rsplit('.', 1)[-1] for _ in suffixes or ())
 
 
-def address_problem(key, info=""):
+def address_problem(key, info="", whitelist=None):
     """(verdict, name) for a key that looks like an address: `verdict` as classify() returns it, and `name`
     set only when the key turned out to be a NAME with a port, which the caller then judges as a name.
 
@@ -315,6 +315,13 @@ def address_problem(key, info=""):
                              "is rendered as %r" % key), None
         return None, host                        # `evil.com:443`: a name with a port
 
+    # Before the parking/sinkhole exemption: update_trails() drops a whitelisted key whatever its info.
+    # A whitelisted ADDRESS (exact or in a range) kills an ip:port trail too: the sensor drops every non-DNS
+    # event to or from it (output.rs). 35.184.0.0/13, whitelisted as "Google crawlers" but 85% Google Cloud
+    # customer space, killed 1,292 such trails, Sliver/Mythic/Covenant C2 among them, with this check blind.
+    if whitelist and (str(address) in whitelist or check_whitelisted(str(address))):
+        return ("shadowed", "%s is whitelisted (data/whitelist.txt, an address or a range): the build drops a bare "
+                            "address trail and the sensor drops every non-DNS event to or from it" % address), None
     # update_trails() spares parking/sinkhole entries, whose whole point is to name shared
     # infrastructure. Mirror that, or this reports them as broken when they are deliberate.
     if any(_ in info for _ in ("parking", "sinkhole")):
@@ -404,7 +411,7 @@ def _classify_key(key, whitelist=None, info="", raw=None, suffixes=None, known_t
     if not key:
         return None                              # a host-less path trail: path_problem() judges it
     if IPV4.match(key) or ':' in key:
-        verdict, key = address_problem(key, info)
+        verdict, key = address_problem(key, info, whitelist)
         if verdict or key is None:
             return verdict
         # else `key` was a NAME with a port (`evil.com:443/gate.php`), and the name is judged below
@@ -1225,7 +1232,7 @@ def main():
         if shadowed:
             by_name = {}
             for path, number, key, _, why in shadowed:
-                by_name.setdefault(key, []).append((path, number, "never examines" in why))
+                by_name.setdefault(key, []).append((path, number, "never examines" in why, "non-DNS event" in why))
             print("\n[!] the whitelist carries this name too, so the trail can never fire (%d entr(ies), %d name(s))"
                   % (len(shadowed), len(by_name)))
             print("      one of the two lists is wrong about it: drop the trail, or the name from data/whitelist.txt")
@@ -1233,7 +1240,7 @@ def main():
                 where = ", ".join("%s:%d" % (os.path.relpath(_[0], ROOT), _[1]) for _ in places[:3])
                 # bare-domain trails die at build time; URL trails on the same host survive the build and
                 # are vetoed when the request arrives. Different mechanisms, so say which.
-                kind = "URL trail on a cleared host" if places[0][2] else "dropped at build"
+                kind = "URL trail on a cleared host" if places[0][2] else "whitelisted address" if places[0][3] else "dropped at build"
                 print("      %-30s %2d  %-27s %s%s"
                       % (name, len(places), kind, where, " ..." if len(places) > 3 else ""))
             if len(by_name) > options.limit:

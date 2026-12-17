@@ -13,6 +13,7 @@ be. wire_form() is pinned against the transformation core/update.py actually per
 import datetime
 import io
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -334,6 +335,16 @@ class WhitelistShadowTest(unittest.TestCase):
                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         self.assertEqual(codes, [1, 0])
 
+    def test_a_whitelisted_address_or_range_shadows_address_trails(self):
+        # the sensor drops every non-DNS event to or from a whitelisted address (output.rs), so an ip:port
+        # trail there was dead with the gate blind: 1,367 of them, mostly under 35.184.0.0/13 (Google Cloud)
+        self.assertEqual(C.classify("66.66.66.66:443", {"66.66.66.66"})[0], "shadowed")
+        self.assertEqual(C.classify("66.66.66.66", {"66.66.66.66"})[0], "shadowed")
+        self.assertIsNone(C.classify("66.66.66.67:443", {"66.66.66.66"}))
+        wl = C.whitelisted_parents()                      # the real one: 17.0.0.0/8 (Apple) is a range in it
+        self.assertEqual(C.classify("17.1.2.3:443", wl)[0], "shadowed")
+        self.assertIsNone(C.classify("35.189.222.198:443", wl), "35.184.0.0/13 is rentable Google Cloud space")
+
     def test_no_whitelist_means_no_shadow_reports(self):
         self.assertIsNone(C.classify("cloudfront.net", None))
         self.assertIsNone(C.classify("cloudfront.net", set()))
@@ -364,7 +375,9 @@ class WhitelistShadowTest(unittest.TestCase):
             self.skipTest(NO_CHECKOUT)
         whitelist = C.whitelisted_parents()
         shadowed = [_ for _ in C.problems(static, whitelist) if _[3] == "shadowed"]
-        stale = [_ for _ in shadowed if _[2].lower() not in whitelist]
+        # an address trail may also be shadowed by a whitelisted RANGE, which is what check_whitelisted() asks
+        stale = [_ for _ in shadowed if _[2].lower() not in whitelist
+                 and not C.check_whitelisted(re.sub(r":\d+\Z", "", _[2]))]
         self.assertEqual(stale[:3], [], "reported as shadowed without being in the whitelist itself")
 
 
