@@ -321,9 +321,18 @@ class WhitelistShadowTest(unittest.TestCase):
         self.assertIsNone(C.classify("notcloudfront.net", self.WL))
         self.assertIsNone(C.classify("evil.biz.org", self.WL))
 
-    def test_shadowing_does_not_fail_the_gate(self):
-        # it is a collision between two operator-visible lists, not a broken entry
-        self.assertEqual(C.classify("cloudfront.net", self.WL)[0], "shadowed")
+    def test_shadowing_fails_the_gate(self):
+        # #19678: wordpress.org (data/whitelist.txt) went into malware/fakeapp.txt with the gate green
+        import subprocess
+        script = os.path.join(os.path.dirname(C.__file__), "check_trails.py")
+        codes = []
+        for name in ("wordpress.org", "wordpress-org-update.com"):
+            with tempfile.TemporaryDirectory() as tmp:
+                with open(os.path.join(tmp, "fakeapp.txt"), "w") as f:
+                    f.write("# Reference: https://example.com/report\n\n%s\n" % name)
+                codes.append(subprocess.call([sys.executable, script, "--path", tmp, "--quiet"],
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        self.assertEqual(codes, [1, 0])
 
     def test_no_whitelist_means_no_shadow_reports(self):
         self.assertIsNone(C.classify("cloudfront.net", None))

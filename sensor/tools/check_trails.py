@@ -55,12 +55,9 @@ dead feed - it looks exactly like "no detections". The cases:
   * an UNDERSCORE in the last label. `_` is legal in every other label; a TLD does not have one.
   * a last label in `IGNORE_DNS_QUERY_SUFFIXES` - the query is dropped before the lookup.
 
-Reported but NOT failing the gate: a trail whose PARENT domain is whitelisted. The sensor's loader drops it
-(`whitelist::check_domain_member` walks parents), while the updater's own `check_whitelisted()` does not walk
-parents - so it survives the build, lands in trails.csv, and is discarded at load. 3,082 static entries are in
-that state, most of them specific malicious names on shared platforms (676 under cloudfront.net, 491 under
-amazonaws.com, 398 under azurewebsites.net). Which list should win is a policy call, not a typo, so this is a
-report: the point is that the number was invisible.
+Also failing the gate: a trail the whitelist carries by exact name ("shadowed"). The build drops it, so it
+can never fire, and one of the two lists is wrong about it. wordpress.org went into malware/fakeapp.txt (#19678)
+with this reported and the gate green. A whitelisted PARENT does not shadow: the more specific trail wins.
 
 A bare TLD like `xyz` is NOT reported. Those come from the `.xyz`-style entries in
 suspicious/domain.txt, the loader strips the leading dot, and the sensor's parent-domain walk
@@ -1231,7 +1228,7 @@ def main():
                 by_name.setdefault(key, []).append((path, number, "never examines" in why))
             print("\n[!] the whitelist carries this name too, so the trail can never fire (%d entr(ies), %d name(s))"
                   % (len(shadowed), len(by_name)))
-            print("      one of the two lists is wrong about it; which one is a policy call")
+            print("      one of the two lists is wrong about it: drop the trail, or the name from data/whitelist.txt")
             for name, places in sorted(by_name.items(), key=lambda kv: -len(kv[1]))[:options.limit]:
                 where = ", ".join("%s:%d" % (os.path.relpath(_[0], ROOT), _[1]) for _ in places[:3])
                 # bare-domain trails die at build time; URL trails on the same host survive the build and
@@ -1245,9 +1242,7 @@ def main():
         if not inert and not overbroad and not warned and not shadowed and not headers and not repeated and not sunk:
             print("[i] no unreachable trails")
 
-    # Shadowing is a COLLISION between two operator-visible lists, not a defect in the entry, so it is reported
-    # and does not fail the gate: which of the two wins is a policy call (see the note in the module docstring).
-    return 1 if (inert or overbroad or headers or repeated or sunk or (options.strict and warned)) else 0
+    return 1 if (inert or overbroad or shadowed or headers or repeated or sunk or (options.strict and warned)) else 0
 
 
 if __name__ == "__main__":

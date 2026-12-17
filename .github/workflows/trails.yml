@@ -50,8 +50,7 @@ jobs:
       - uses: actions/checkout@v7
 
       # Entries that can never match: a non-ASCII key idna refuses, a wire form VALID_DNS_NAME_REGEX
-      # rejects, a last label in IGNORE_DNS_QUERY_SUFFIXES. Also reports (without failing) the trails
-      # a whitelisted parent domain shadows.
+      # rejects, a last label in IGNORE_DNS_QUERY_SUFFIXES, a name the whitelist also carries.
       # The scanner lists are trails, so they get the same two checks the content repository runs.
       # check_trails.py walks a DIRECTORY of trail files, and data/ also holds whitelists and the
       # UA patterns, so stage just these two rather than pointing it at data/ wholesale.
