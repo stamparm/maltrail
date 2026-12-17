@@ -2039,12 +2039,9 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             self.send_header(HTTP_HEADER.CONNECTION, "close")
             self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
 
-            try:
-                delta = json.loads(params.get("delta") or "{}")
-            except ValueError:
-                delta = None
-            state = triage.sync(session.username or "", delta if isinstance(delta, dict) else None)
-            return json.dumps({"available": state is not None, "account": session.username or "", "state": state or {}})
+            refused = {}
+            state = triage.sync(session.username or "", triage.parse(params.get("delta")), refused)
+            return json.dumps({"available": state is not None, "account": session.username or "", "state": state or {}, "refused": refused})
 
         def _whoami(self, params):
             session = self.get_session()
@@ -2207,23 +2204,24 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             try:
                 day = params.get("new")
                 if day is not None:
-                    # registered domains first seen on this network on that (server-local) day
-                    try:
-                        start = int(time.mktime(time.strptime(day, "%Y-%m-%d")))
-                    except ValueError:
+                    # registered domains first seen on this network on that (server-local) day, or range
+                    days = _selected_days(day)
+                    if not days:
                         return json.dumps({"error": "bad date"})
-                    return json.dumps(dict(meta.new_domains(start, start + 86400) or {}, available=meta.available(), date=day))
+                    # local midnights: a DST day is 23 or 25 hours, not 86400 s
+                    midnight = lambda d, plus=0: int(time.mktime(d.timetuple()[:2] + (d.day + plus, 0, 0, 0, 0, 0, -1)))
+                    first, last = [datetime.datetime.strptime(_, "%Y-%m-%d") for _ in (days[0], days[-1])]
+                    return json.dumps(dict(meta.new_domains(midnight(first), midnight(last, 1)) or {}, available=meta.available(), date=day))
                 batch = params.get("observables")
                 if batch is not None:
                     # Many at once (the hunt modal's pasted IOC list), one connection. The client sends
                     # them already reduced to bare hosts, one per line; normalize() runs again here for
                     # any other caller.
-                    values = [_ for _ in re.split(r"[\s,;]+", batch) if _]
-                    payload = json.dumps({"available": meta.available(), "results": meta.lookup_many(values)})
-                    callback = params.get("callback")
-                    if callback and re.match(r"\A[\w.$]{1,64}\Z", callback):
-                        return "%s(%s)" % (callback, payload)
-                    return payload
+                    # Cut before splitting: lookup_many stops at 1000 anyway, and splitting a 10 MB body
+                    # first cost ~240 MB a request (6 at once: 1.4 GB). No JSONP here: nothing needs a
+                    # thousand answers cross-origin, and with USERS unset any page could read them.
+                    values = [_ for _ in re.split(r"[\s,;]+", batch[:256 * 1024]) if _]
+                    return json.dumps({"available": meta.available(), "results": meta.lookup_many(values)})
                 observable = meta.normalize(params.get("observable") or "")
                 row = meta.lookup(observable) if observable else None
                 if row:

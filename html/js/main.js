@@ -735,7 +735,10 @@
   // (against "mt_sync", the last state the server confirmed) and adopts the merged state it answers,
   // so two tabs or two machines marking different alerts both keep their marks.
   var SYNCED_LS = { "mt_hidden_v2": 1, "mt_triage_v2": 1, "mt_tags_v2": 1, "mt_notes_v2": 1, "mt_aliases_v2": 1, "mt_whitelist_v2": 1 };
-  var _sync = { on: false, busy: false, again: false, timer: null };
+  // `base` is what the server last confirmed TO THIS TAB, in memory. Shared through localStorage, a tab
+  // whose state was older than another tab's base sent that tab's new marks as deletions. It starts
+  // from the stored copy, which was read together with the state it describes.
+  var _sync = { on: false, busy: false, again: false, timer: null, base: lsGet("mt_sync", null), account: null };
   function syncMaps() {
     return { triage: state.triage, hidden: state.hidden, tags: state.tags, notes: state.notes, aliases: state.aliases, "wl.src": state.wl.src, "wl.trail": state.wl.trail };
   }
@@ -755,8 +758,11 @@
   function syncState() {
     if (DEMO) return;
     if (_sync.busy) { _sync.again = true; return; }
-    var base = lsGet("mt_sync", null), sent = syncSnap(syncMaps());
-    var delta = syncDiff(base && base.state || {}, sent);   // first sync from this browser: every local item, merged in
+    var base = _sync.base, sent = syncSnap(syncMaps());
+    // a base another account confirmed (a shared browser, a re-login): this state is that account's,
+    // so nothing is sent and the server's is adopted. No base at all: every local item, merged in.
+    var other = base && _sync.account !== null && base.account !== _sync.account;
+    var delta = other ? null : syncDiff(base && base.state || {}, sent);
     _sync.busy = true;
     // the server URL-decodes a POST body twice (do_POST, then parse_qs): encode twice, or a note with "&" splits
     fetch("/triage", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -768,9 +774,13 @@
         var late = syncDiff(sent, syncSnap(syncMaps()));     // edited while the request was out: keep, send next
         var st = d.state, m = {};
         Object.keys(st).forEach(function (k) { m[k] = st[k]; });
+        // too big or over the account's budget: still the analyst's, kept here (and offered again)
+        Object.keys(d.refused || {}).forEach(function (k) { (d.refused[k] || []).forEach(function (i) { if (sent[k] && i in sent[k]) { m[k] = m[k] || {}; m[k][i] = JSON.parse(sent[k][i]); } }); });
         if (late) Object.keys(late).forEach(function (k) { m[k] = m[k] || {}; Object.keys(late[k]).forEach(function (i) { if (late[k][i] === null) delete m[k][i]; else m[k][i] = late[k][i]; }); });
         var changed = syncDiff(sent, syncSnap(m)) !== null;
-        lsSet("mt_sync", { account: d.account, state: syncSnap(st) });
+        _sync.base = { account: d.account, state: syncSnap(st) };
+        _sync.account = d.account;
+        lsSet("mt_sync", _sync.base);
         _sync.on = true;
         if (changed) {
           state.triage = m.triage || {}; state.hidden = m.hidden || {}; state.tags = m.tags || {}; state.notes = m.notes || {}; state.aliases = m.aliases || {};
@@ -3536,7 +3546,7 @@
       .then(function (r) { return r.status === 200 ? r.text() : ""; })
       .then(function (u) {
         var link = document.getElementById("login_link"); if (!link) return;
-        if (u) syncState();   // logged in, or no auth configured ("?")
+        if (u) { _sync.account = u; syncState(); }   // logged in, or no auth configured ("?")
         if (u && u !== "?") { link.textContent = "Log out (" + u + ")"; link.onclick = function () { location.href = "logout"; }; }
         else if (u === "?") { link.style.display = "none"; }              // no auth configured
         else { link.textContent = "Log in"; link.onclick = showLogin; }   // anonymous, auth required

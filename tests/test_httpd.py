@@ -959,6 +959,12 @@ class TestHttpd(unittest.TestCase):
         day = time.strftime("%Y-%m-%d", time.localtime(1700000000 + 86400))
         self.assertEqual(_json.loads(_http(self.port, "GET", "/meta?new=" + day, cookie=ck)[2].decode("utf-8"))["domains"], [])
         self.assertIn("error", _json.loads(_http(self.port, "GET", "/meta?new=yesterday", cookie=ck)[2].decode("utf-8")))
+        # a range, as the date picker can select (it answered "bad date", read by the UI as no network memory)
+        days = "%s_%s" % (time.strftime("%Y-%m-%d", time.localtime(1700000000 - 86400)), day)
+        self.assertEqual([_["domain"] for _ in _json.loads(_http(self.port, "GET", "/meta?new=" + days, cookie=ck)[2].decode("utf-8"))["domains"]], ["evil.com"])
+        # no JSONP for a batch: a cross-origin <script> could read a thousand answers
+        _, _, body = _http(self.port, "POST", "/meta", body="observables=evil.com&callback=leak", cookie=ck)
+        self.assertTrue(body.startswith(b"{"), body[:40])
 
     def test_triage_state_merges_per_item(self):
         st, _, _ = _http(self.port, "GET", "/triage")
@@ -977,6 +983,15 @@ class TestHttpd(unittest.TestCase):
         other = self._login("analyst")
         self.assertEqual(post({}, other)["state"]["triage"], {})              # per account
         self.assertEqual(json.loads(_http(self.port, "GET", "/triage", cookie=ck)[2].decode("utf-8"))["state"]["triage"], {"u2": "resolved"})
+        # a note in Cyrillic is counted in characters (it was 6 bytes each, refused, and wiped locally);
+        # one too big comes back in "refused", so the client keeps it
+        got = post({"notes": {"u3": u"\u0436" * 2000, "u4": "x" * 5000}})
+        self.assertEqual((len(got["state"]["notes"].get("u3", "")), got["refused"]), (2000, {"notes": ["u4"]}))
+        # nesting is refused before json.loads: 20,000 levels segfaulted Python 3.12+ in a 1 MB request thread
+        deep = "delta=" + _urllib_quote(_urllib_quote('{"notes": {"u": ' + "[" * 20000 + "]" * 20000 + "}}"))
+        st, _, body = _http(self.port, "POST", "/triage", cookie=ck, body=deep)
+        self.assertEqual((st, json.loads(body.decode("utf-8"))["available"]), (200, True))
+        self.assertEqual(_http(self.port, "GET", "/ping")[0], 200, "the server survived")
 
     def test_reference_endpoint(self):
         # on-demand trail source citation: requires auth; unknown trail -> empty (valid JSON) not an error

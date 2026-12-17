@@ -14,6 +14,7 @@ saving one tab's whole copy would silently undo the other's.
 
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -23,7 +24,11 @@ from core.settings import config
 
 KINDS = frozenset(("triage", "hidden", "tags", "notes", "aliases", "wl.src", "wl.trail"))
 MAX_ITEMS = 50000       # per account, all kinds together
-MAX_KEY, MAX_VALUE = 256, 4096
+MAX_BYTES = 16 * 1024 * 1024    # per account: with USERS unset everyone shares one, and 50k items of 4 KB were ~220 MB
+MAX_KEY, MAX_VALUE = 256, 4096  # characters
+MAX_DELTA, MAX_DEPTH = 4 * 1024 * 1024, 8
+
+_TOKEN_RE = re.compile(r'"(?:[^"\\]|\\.)*"|[\[\]{}]')
 
 _lock = threading.Lock()   # ponytail: one lock for every account; a dashboard save is a few rows
 
@@ -38,6 +43,27 @@ def _connect():
     con.execute("CREATE TABLE IF NOT EXISTS state (account TEXT, kind TEXT, key TEXT, value TEXT, updated INTEGER, PRIMARY KEY(account, kind, key))")
     return con
 
+def parse(text):
+    """A client's delta as a dict, or None. The nesting is checked BEFORE json.loads: the C decoder
+    recurses per level, and on Python 3.12+ a 20,000-deep array (a 200 KB POST) overran the 1 MB
+    stack of a request thread (core/httpd.py) and segfaulted the whole server."""
+    if not text or len(text) > MAX_DELTA:
+        return None
+    depth = 0
+    for match in _TOKEN_RE.finditer(text):
+        token = match.group()
+        if token in "[{":
+            depth += 1
+            if depth > MAX_DEPTH:
+                return None
+        elif token in "]}":
+            depth -= 1
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
 def _state(con, account):
     retval = dict((_, {}) for _ in KINDS)
     for kind, key, value in con.execute("SELECT kind, key, value FROM state WHERE account = ?", (account,)):
@@ -45,10 +71,13 @@ def _state(con, account):
             retval[kind][key] = json.loads(value)
     return retval
 
-def sync(account, delta=None):
+def sync(account, delta=None, refused=None):
     """Applies `delta` ({kind: {key: value, or None to remove}}) for `account` and returns the
     account's whole state, or None when there is nowhere to keep it (no LOG_DIR) or it failed.
-    Malformed parts of a delta are skipped, never stored."""
+    Malformed parts of a delta are skipped, never stored; the keys of values that were too big or
+    over the account's budget go into `refused` ({kind: [key]}), so the client keeps them locally
+    instead of adopting a state without them."""
+    refused = {} if refused is None else refused
     try:
         with _lock:
             con = _connect()
@@ -56,24 +85,26 @@ def sync(account, delta=None):
                 return None
             try:
                 with con:
-                    count = con.execute("SELECT COUNT(*) FROM state WHERE account = ?", (account,)).fetchone()[0]
+                    count, size = con.execute("SELECT COUNT(*), IFNULL(SUM(LENGTH(value)), 0) FROM state WHERE account = ?", (account,)).fetchone()
                     for kind, items in (delta or {}).items():
                         if kind not in KINDS or not isinstance(items, dict):
                             continue
                         for key, value in items.items():
                             if len(key) > MAX_KEY:
                                 continue
+                            old = con.execute("SELECT LENGTH(value) FROM state WHERE account = ? AND kind = ? AND key = ?", (account, kind, key)).fetchone()
                             if value is None:
-                                count -= con.execute("DELETE FROM state WHERE account = ? AND kind = ? AND key = ?", (account, kind, key)).rowcount
+                                if old:
+                                    con.execute("DELETE FROM state WHERE account = ? AND kind = ? AND key = ?", (account, kind, key))
+                                    count, size = count - 1, size - old[0]
                                 continue
-                            value = json.dumps(value)
-                            if len(value) > MAX_VALUE:
+                            # characters, not ASCII escapes: a 1000-character Cyrillic note was 6000
+                            value = json.dumps(value, ensure_ascii=False)
+                            grows = len(value) - (old[0] if old else 0)
+                            if len(value) > MAX_VALUE or (not old and count >= MAX_ITEMS) or (grows > 0 and size + grows > MAX_BYTES):
+                                refused.setdefault(kind, []).append(key)
                                 continue
-                            exists = con.execute("SELECT 1 FROM state WHERE account = ? AND kind = ? AND key = ?", (account, kind, key)).fetchone()
-                            if not exists:
-                                if count >= MAX_ITEMS:
-                                    continue
-                                count += 1
+                            count, size = count + (0 if old else 1), size + grows
                             con.execute("INSERT OR REPLACE INTO state VALUES (?, ?, ?, ?, ?)", (account, kind, key, value, int(time.time())))
                 return _state(con, account)
             finally:
@@ -89,4 +120,7 @@ if __name__ == "__main__":
     assert sync("a", {"triage": {"u2": "resolved"}})["triage"] == {"u1": "fp", "u2": "resolved"}   # merged, not replaced
     assert sync("a", {"triage": {"u1": None}, "bogus": {"k": 1}, "hidden": []})["triage"] == {"u2": "resolved"}
     assert sync("b")["triage"] == {}                                                                 # per account
+    refused = {}
+    assert "u3" not in sync("a", {"notes": {"u3": "x" * (MAX_VALUE + 1), "u4": u"ж" * 2000}}, refused)["notes"] and refused == {"notes": ["u3"]}
+    assert parse("[" * 10000 + "]" * 10000) is None and parse('{"notes": {"u": "[[[[[[[[[[[["}}') == {"notes": {"u": "[[[[[[[[[[[["}}
     print("ok")
