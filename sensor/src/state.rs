@@ -314,8 +314,6 @@ pub struct WorkerState {
     pub dedup: crate::protocols::stream::Dedup,
     /// (flow, trail) pairs the per-segment pass fired on flows with a slot; a short ring.
     pub stream_fired: Vec<u64>,
-    /// The segment pass held events for the server's answer (`process.rs:hold_answer`).
-    pub stream_held: bool,
 
     /// `LOG_DIR/meta.sqlite` — the condensed observable store (`core/meta.py`). Per worker and
     /// unsynchronised; drained on the worker's
@@ -374,7 +372,6 @@ impl WorkerState {
             streams: Default::default(),
             dedup: crate::protocols::stream::Dedup::Off,
             stream_fired: Vec::new(),
-            stream_held: false,
             meta,
         }
     }

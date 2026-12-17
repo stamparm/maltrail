@@ -65,8 +65,8 @@ fn emit(
         (event.trail_type, &event.trail).hash(&mut h);
         let fired = h.finish();
         match st.dedup {
-            Dedup::Record => st.stream_fired.push(fired),
-            Dedup::Filter if st.stream_fired.contains(&fired) => return,
+            Dedup::Record | Dedup::RecordHeld => st.stream_fired.push(fired),
+            Dedup::Filter | Dedup::FilterMerge if st.stream_fired.contains(&fired) => return,
             _ => {}
         }
     }
@@ -139,8 +139,10 @@ fn hold_answer(
     if !events.is_empty() {
         // A split request's whole-message events join what its segments already hold: queued
         // apart, they took the NEXT response's status ("(HTTP 200)" for a request answered 404).
-        let merge = st.dedup == Dedup::Filter && st.stream_held;
-        st.stream_held |= st.dedup == Dedup::Record;
+        let merge = st.dedup == Dedup::FilterMerge;
+        if st.dedup == Dedup::Record {
+            st.dedup = Dedup::RecordHeld;
+        }
         for event in st.shared.held.hold(conn, sec + wait, awaits, events, merge).unwrap_or_default() {
             st.sink.write_admitted(&event);
         }
@@ -1126,24 +1128,40 @@ fn tcp(st: &mut WorkerState, packet_bytes: &[u8], ip_data: &[u8], header: &packe
     let payload = tcph.payload(ip_data, header.header_len);
     // From port 53 it is an answer, unless it is an HTTP request: sent from source port 53 (which
     // firewalls let through for DNS), a request was never examined at all.
-    let dns = ep.dst_port == 53 || (ep.src_port == 53 && !stream::is_http_request(payload));
+    let dns = ep.dst_port == 53 || (ep.src_port == 53 && answer_from_53(payload));
     // A message split across segments is examined again once whole (protocols/stream.rs). The
     // segment itself goes through the same path as always; while it does, `emit` notes what it
     // fired, so the whole-message pass adds only what the split hid.
     let stream = stream_flow(st, ep, payload, dns, sec);
     if stream.is_some() {
         st.stream_fired.clear();
-        st.stream_held = false;
         st.dedup = Dedup::Record;
     }
     tcp_payload(st, packet_bytes, payload, ep, dns, sec, usec);
     if let Some((key, opens)) = stream {
+        let held = st.dedup == Dedup::RecordHeld;
         st.dedup = Dedup::Off;
         let kind = if dns { Kind::Dns } else { Kind::Http };
-        reassemble(st, key, kind, opens, packet::tcp_seq(ip_data, header.header_len), payload, ep, sec, usec);
+        reassemble(st, key, kind, opens, held, packet::tcp_seq(ip_data, header.header_len), payload, ep, sec, usec);
     }
-    // The flow is over: its slot (either direction) is free now, not at the sweep.
-    if tcph.flags & 0x05 != 0 && !st.streams.idle(sec) {
+    if tcph.flags & 0x05 != 0 {
+        flow_ended(st, ep, sec);
+    }
+}
+
+/// Out of line, like `flow_ended`: inlined, these two rare branches cost bulk TLS ~6 ns a packet
+/// through the layout of `tcp()` alone (hotpath bench, 46 -> 52 ns).
+#[cold]
+#[inline(never)]
+fn answer_from_53(payload: &[u8]) -> bool {
+    !stream::is_http_request(payload)
+}
+
+/// FIN or RST: the flow's reassembly slot (either direction) is free now, not at the sweep.
+#[cold]
+#[inline(never)]
+fn flow_ended(st: &mut WorkerState, ep: Endpoints, sec: u64) {
+    if !st.streams.idle(sec) {
         st.streams.close(stream::flow_key(ep.src, ep.src_port, ep.dst, ep.dst_port));
         st.streams.close(stream::flow_key(ep.dst, ep.dst_port, ep.src, ep.src_port));
     }
@@ -1165,12 +1183,16 @@ fn stream_flow(st: &mut WorkerState, ep: Endpoints, payload: &[u8], dns: bool, s
     (opens || st.streams.has(key, sec)).then_some((key, opens))
 }
 
+// Out of line: it runs only while a flow is being reassembled, and inlined into the packet path
+// it grew `process_layer` by ~900 bytes, which bulk TLS paid for in layout.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn reassemble(
     st: &mut WorkerState,
     key: u64,
     kind: Kind,
     opens: bool,
+    held: bool,
     seq: u32,
     payload: &[u8],
     ep: Endpoints,
@@ -1185,10 +1207,10 @@ fn reassemble(
     }
     // What this segment fired joins what the flow's earlier ones did; the whole message is
     // filtered against all of it.
-    st.streams.remember(key, &st.stream_fired, st.stream_held);
-    st.stream_held = st.streams.recall(key, &mut st.stream_fired);
+    st.streams.remember(key, &st.stream_fired, held);
+    let merge = st.streams.recall(key, &mut st.stream_fired);
     while let Some((kind, message)) = st.streams.take(key, sec) {
-        st.dedup = Dedup::Filter;
+        st.dedup = if merge { Dedup::FilterMerge } else { Dedup::Filter };
         match kind {
             Kind::Dns => dns_packet(st, &message, ep, PROTO::TCP, sec, usec),
             Kind::Http => http_payload(st, &message, &message, ep, sec, usec),

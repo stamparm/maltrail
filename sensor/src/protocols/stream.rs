@@ -27,8 +27,12 @@ pub enum Dedup {
     Off,
     /// The per-segment pass over a flow with a slot: remember each trail it fires.
     Record,
+    /// `Record`, and the segment is holding events for the server's answer (process.rs:hold_answer).
+    RecordHeld,
     /// The whole-message pass: drop a trail the segments already fired.
     Filter,
+    /// `Filter`, and what it adds joins the events a segment of the request is holding.
+    FilterMerge,
 }
 
 /// Trails a slot remembers its segments firing; past this a duplicate may slip through, and the
@@ -152,7 +156,10 @@ impl Streams {
     /// every TCP segment after it paid the flow hash and a slot scan, ~32% on bulk TLS, for good.
     #[inline]
     pub fn idle(&mut self, sec: u64) -> bool {
-        if self.live != 0 && sec >= self.next_sweep {
+        if self.live == 0 {
+            return true;
+        }
+        if sec >= self.next_sweep {
             self.sweep(sec);
         }
         self.live == 0
