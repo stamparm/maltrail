@@ -206,7 +206,8 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
     Fragment, AH, Destination Options, Mobility, HIP, Shim6; up to 8; ESP ends the walk).
     Otherwise eight bytes would hide a packet's ports, DNS name, HTTP host and SNI.
 16. **Tunnels are decapsulated** - VXLAN (4789 and 8472), GENEVE, GRE (including MPLS over GRE),
-    ERSPAN I/II/III (type III with its optional platform sub-header) and IP-in-IP, up to 3 deep.
+    ERSPAN I/II/III (type III with its optional platform sub-header), IP-in-IP and GTP-U (2152, the
+    user plane of a mobile core, extension headers such as 5G's PDU Session Container walked), up to 3 deep.
     The outer header is still matched, and the inner packet is processed in its own right: on an
     overlay SPAN feed every host worth watching is inside the tunnel.
     `maltrail_packets_decapsulated_total` counts what was unwrapped. The shipped `CAPTURE_FILTER`

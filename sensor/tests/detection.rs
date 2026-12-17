@@ -502,6 +502,12 @@ fn tunnelled_traffic_is_not_invisible() {
     let mut h = trails(&[("evil.com", MALWARE.0, MALWARE.1)]);
     h.feed_ip(&erspan("192.0.2.1", "192.0.2.2", false, &frame), 1);
     assert_eq!(h.trails(), vec!["evil.com"], "ERSPAN II hid the mirrored frame inside it");
+
+    // a mobile core tap: a subscriber's query inside GTP-U, with 5G's PDU Session Container (#19677)
+    let mut h = trails(&[("evil.com", MALWARE.0, MALWARE.1)]);
+    h.feed_ip(&gtpu("192.0.2.1", "192.0.2.2", 0x04, &[(0x85, &[0x00, 0x09])], &inner_dns), 1);
+    assert_eq!(h.trails(), vec!["evil.com"], "GTP-U hid the subscriber's query inside it");
+    assert_eq!(h.events()[0].src_ip, "10.1.1.5", "the subscriber, not the base station, is the source");
 }
 
 #[test]

@@ -119,6 +119,13 @@ fn valid_seeds() -> Vec<Vec<u8>> {
     let inner = eth(&seeds[0].clone(), 0x0800, None);
     seeds.push(vxlan("192.0.2.1", "192.0.2.2", 42, &inner));
     seeds.push(geneve("192.0.2.1", "192.0.2.2", 0x6558, 8, &inner));
+    seeds.push(gtpu(
+        "192.0.2.1",
+        "192.0.2.2",
+        0x06,
+        &[(0x85, &[0x00, 0x09]), (0xc0, &[0x12, 0x34])],
+        &seeds[0].clone(),
+    ));
     seeds.push(gre("192.0.2.1", "192.0.2.2", 0x0800, true, true, true, &seeds[0].clone()));
     seeds.push(erspan("192.0.2.1", "192.0.2.2", true, &inner));
     // ERSPAN I (no GRE sequence, no header), ERSPAN III with its O-flag sub-header, MPLS in GRE and

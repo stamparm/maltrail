@@ -15,7 +15,7 @@ pub struct WorkerMetrics {
     pub packets_malformed: u64,
     pub packets_truncated: u64,
     pub packets_fragment: u64,
-    /// Packets that carried another packet and were unwrapped (VXLAN/GENEVE/GRE/ERSPAN/IP-in-IP).
+    /// Packets that carried another packet and were unwrapped (VXLAN/GENEVE/GRE/ERSPAN/IP-in-IP/GTP-U).
     pub packets_decapsulated: u64,
     /// ClientHellos put back together from more than one TCP segment or QUIC Initial.
     pub handshakes_reassembled: u64,

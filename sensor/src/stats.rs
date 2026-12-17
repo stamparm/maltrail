@@ -128,7 +128,7 @@ pub fn render(registry: &Registry, uptime_seconds: f64) -> String {
     metric!(
         "maltrail_packets_decapsulated_total",
         "counter",
-        "Encapsulated packets unwrapped (VXLAN/GENEVE/GRE/ERSPAN/IP-in-IP). Zero on an overlay SPAN feed means the sensor is only seeing tunnel endpoints.",
+        "Encapsulated packets unwrapped (VXLAN/GENEVE/GRE/ERSPAN/IP-in-IP/GTP-U). Zero on an overlay SPAN feed means the sensor is only seeing tunnel endpoints.",
         t.packets_decapsulated
     );
     metric!(

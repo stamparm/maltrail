@@ -582,6 +582,31 @@ pub fn geneve(src: &str, dst: &str, proto_type: u16, opt_bytes: usize, inner: &[
     ipv4(17, src, dst, &udp(45001, 6081, &p))
 }
 
+/// GTPv1-U (3GPP TS 29.281): UDP to 2152, a G-PDU. `flags` adds E/S/PN to version 1 + PT 1 (E is
+/// set for you when `ext` is not empty); any of them brings the 4-byte optional block. Each
+/// extension is (type, content), laid out as length-in-words, content, padding, next type.
+pub fn gtpu(src: &str, dst: &str, flags: u8, ext: &[(u8, &[u8])], inner: &[u8]) -> Vec<u8> {
+    let flags = 0x30 | flags | if ext.is_empty() { 0 } else { 0x04 };
+    let mut tail = Vec::new();
+    if flags & 0x07 != 0 {
+        tail.extend_from_slice(&[0, 0, 0, ext.first().map_or(0, |e| e.0)]);
+        for (i, (_, content)) in ext.iter().enumerate() {
+            let words = (content.len() + 2).div_ceil(4);
+            let mut h = vec![words as u8];
+            h.extend_from_slice(content);
+            h.resize(words * 4 - 1, 0);
+            h.push(ext.get(i + 1).map_or(0, |e| e.0));
+            tail.extend_from_slice(&h);
+        }
+    }
+    tail.extend_from_slice(inner);
+    let mut p = vec![flags, 0xff];
+    p.extend_from_slice(&(tail.len() as u16).to_be_bytes());
+    p.extend_from_slice(&0x0000_1234u32.to_be_bytes()); // TEID
+    p.extend_from_slice(&tail);
+    ipv4(17, src, dst, &udp(2152, 2152, &p))
+}
+
 /// GRE (RFC 2784/2890). The optional checksum/key/sequence words are what make the header a
 /// variable length, and getting that length wrong is the whole difficulty of parsing it.
 pub fn gre(src: &str, dst: &str, proto_type: u16, checksum: bool, key: bool, seq: bool, inner: &[u8]) -> Vec<u8> {

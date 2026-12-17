@@ -32,6 +32,8 @@
     resolved to. The drawer and the hunt show it. Older stores are upgraded in place.
 [+] Sensor: an HTTP request or a DNS-over-TCP message split across TCP segments is examined again
     once whole. Every segment is still examined on its own, and a trail is never logged twice.
+[+] Sensor: GTP-U (the user plane of a mobile core, 5G included) is decapsulated, so a tap on
+    S1-U, N3 or Gn sees the subscribers' traffic instead of base stations and gateways (#19677).
 [!] Sensor: a DNS question name written with a compression pointer was never checked.
 [!] Sensor: an HTTP request sent from source port 53 was never examined (taken for a DNS answer).
 [!] Sensor: the daily prune of network memory held its write lock for ~45 s on a USB stick, so a

@@ -25,6 +25,11 @@ const VXLAN_PORT: u16 = 4789;
 const VXLAN_LINUX_PORT: u16 = 8472;
 /// GENEVE (RFC 8926).
 const GENEVE_PORT: u16 = 6081;
+/// GTPv1-U (3GPP TS 29.281): the user plane of a mobile core (S1-U, S5/S8, N3, Gn/Gp).
+const GTPU_PORT: u16 = 2152;
+/// G-PDU, the only GTP-U message that carries a user packet (echo, error indication and end
+/// marker do not).
+const GTPU_GPDU: u8 = 0xff;
 
 const IPPROTO_IPIP: u8 = 4;
 const IPPROTO_IPV6: u8 = 41;
@@ -71,6 +76,7 @@ pub fn inner_ip_offset(packet: &[u8], ip_offset: usize, header: &IpHeader) -> Op
                     at_ethernet(packet, body.checked_add(8)?)
                 }
                 GENEVE_PORT => geneve_inner(packet, body),
+                GTPU_PORT => gtpu_inner(packet, body),
                 _ => None,
             }
         }
@@ -156,11 +162,45 @@ fn geneve_inner(packet: &[u8], off: usize) -> Option<usize> {
     }
 }
 
+/// GTPv1-U, as Wireshark's packet-gtp.c reads it. An 8-byte header (flags, message type, length,
+/// TEID), then a 4-byte block (sequence, N-PDU, next extension type) when any of E/S/PN is set,
+/// then the extension headers when E is: each is `length` 4-byte words with the next type in its
+/// last byte. 5G's N3 puts a PDU Session Container (0x85) on nearly every packet, so the chain is
+/// the common case, not an edge one. Every header advances at least 4 bytes and is bounds-checked,
+/// so a hostile chain ends at the end of the packet.
+///
+/// On a mobile core tap the outer addresses are base stations and gateways; the subscribers, and
+/// any C2 tunnelled through a PDP context (LightBasin, GTPDoor's GTP-U variant), are inside.
+fn gtpu_inner(packet: &[u8], off: usize) -> Option<usize> {
+    let flags = *packet.get(off)?;
+    // version 1 with PT 1 (GTP, not GTP'), and a G-PDU
+    if flags & 0xf0 != 0x30 || *packet.get(off + 1)? != GTPU_GPDU {
+        return None;
+    }
+    let mut body = off.checked_add(8)?;
+    if flags & 0x07 != 0 {
+        // the next-type byte is present whenever the block is, but only means something with E
+        let mut next = if flags & 0x04 != 0 { *packet.get(body.checked_add(3)?)? } else { 0 };
+        body = body.checked_add(4)?;
+        while next != 0 {
+            let len = usize::from(*packet.get(body)?) * 4;
+            if len == 0 {
+                return None; // Wireshark gives up here too: a zero length cannot advance
+            }
+            next = *packet.get(body.checked_add(len - 1)?)?;
+            body = body.checked_add(len)?;
+        }
+    }
+    // A T-PDU is IP, or for a 5G Ethernet PDU session an Ethernet frame with nothing in the
+    // header saying which. Only IP is claimed: guessing would read arbitrary bytes as addresses.
+    at_ip_header(packet, body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::packet::parse_ip;
-    use crate::testkit::{erspan, eth, geneve, gre, ipv4, mpls, tcp, udp, vxlan};
+    use crate::testkit::{erspan, eth, geneve, gre, gtpu, ipv4, ipv6, mpls, tcp, udp, vxlan};
 
     /// Parse the outer header the way `process_packet` does, then ask where the inner one starts.
     fn inner(packet: &[u8]) -> Option<usize> {
@@ -208,6 +248,64 @@ mod tests {
         // and the bare-IP variant, which has no Ethernet header at all
         let p = geneve("192.0.2.1", "192.0.2.2", ETH_P_IPV4, 8, &payload());
         assert_eq!(inner_src(&p).as_deref(), Some("10.1.1.5"));
+    }
+
+    /// GTP-U: the optional block and the extension chain are what move the payload.
+    #[test]
+    fn gtpu_g_pdus_are_unwrapped_whatever_the_optional_fields() {
+        let pdu_session: &[u8] = &[0x00, 0x09]; // 5G PDU Session Container: UL PDU, QFI 9
+        for (flags, ext) in [
+            (0x00, vec![]),                                               // the bare 8-byte header
+            (0x02, vec![]),                                               // S: the 4-byte block, no chain
+            (0x01, vec![]),                                               // PN alone also brings the block
+            (0x04, vec![(0x85, pdu_session)]),                            // N3's usual shape
+            (0x06, vec![(0x85, pdu_session), (0xc0, &[0x12, 0x34][..])]), // a chain of two (PDCP SN)
+            (0x04, vec![(0x85, &[0u8; 9][..])]),                          // a longer one: 12 bytes
+        ] {
+            let p = gtpu("192.0.2.1", "192.0.2.2", flags, &ext, &payload());
+            assert_eq!(inner_src(&p).as_deref(), Some("10.1.1.5"), "flags {flags:#04x} ext {ext:?} mis-measured");
+        }
+        let v6 = ipv6(6, "2001:db8::5", "2001:db8::1", &tcp(1234, 80, 0x02, b""));
+        assert_eq!(
+            inner_src(&gtpu("192.0.2.1", "192.0.2.2", 0x04, &[(0x85, pdu_session)], &v6)).as_deref(),
+            Some("2001:db8::5")
+        );
+    }
+
+    #[test]
+    fn gtpu_messages_that_carry_no_user_packet_are_left_alone() {
+        let p = gtpu("192.0.2.1", "192.0.2.2", 0x02, &[], &payload());
+        let gtp = 28; // IPv4 20 + UDP 8
+        for (at, value, what) in [
+            (gtp + 1, 0x01u8, "echo request"),
+            (gtp + 1, 0x1a, "error indication"),
+            (gtp + 1, 0xfe, "end marker"),
+            (gtp, 0x22, "PT 0 is GTP', the charging protocol"),
+            (gtp, 0x52, "version 2 is GTP-C v2"),
+        ] {
+            let mut q = p.clone();
+            q[at] = value;
+            assert_eq!(inner(&q), None, "{what} was taken for a G-PDU");
+        }
+    }
+
+    #[test]
+    fn a_hostile_gtpu_extension_chain_ends_in_none() {
+        let pdu_session: &[u8] = &[0x00, 0x09];
+        let p = gtpu("192.0.2.1", "192.0.2.2", 0x04, &[(0x85, pdu_session)], &payload());
+        let ext = 28 + 12; // IPv4 + UDP + GTP header + optional block
+        let mut zero = p.clone();
+        zero[ext] = 0; // a zero length would never advance
+        assert_eq!(inner(&zero), None);
+        let mut long = p.clone();
+        long[ext] = 0xff; // 1020 bytes, past the end of the packet
+        assert_eq!(inner(&long), None);
+        // cut anywhere: no panic, and nothing claimed before the inner header (at 44) is there.
+        // A short INNER header is the caller's parse to refuse, as for every tunnel here.
+        for cut in 28..p.len() {
+            let found = inner(&p[..cut]);
+            assert!(cut > 44 || found.is_none(), "truncated at {cut}: {found:?}");
+        }
     }
 
     /// The variable-length GRE header is the whole difficulty of GRE.

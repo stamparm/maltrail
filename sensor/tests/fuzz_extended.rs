@@ -110,6 +110,7 @@ fn seeds() -> Vec<Vec<u8>> {
     let inner = eth(&s[0].clone(), 0x0800, None);
     s.push(vxlan("192.0.2.1", "192.0.2.2", 42, &inner));
     s.push(geneve("192.0.2.1", "192.0.2.2", 0x6558, 8, &inner));
+    s.push(gtpu("192.0.2.1", "192.0.2.2", 0x04, &[(0x85, &[0x00, 0x09])], &s[0].clone()));
     s.push(gre("192.0.2.1", "192.0.2.2", 0x0800, true, true, true, &s[0].clone()));
     s.push(erspan("192.0.2.1", "192.0.2.2", true, &inner));
     s.push(eth(&s[0].clone(), 0x0800, Some(100)));
