@@ -189,5 +189,78 @@ class TestSchema2(MetaTestCase):
         self.assertEqual(M.registered_domain("foo.duckdns.org"), "duckdns.org")
 
 
+
+class TestConcurrency(MetaTestCase):
+    """What a reader sees while the sensor writes: never "not seen" for "could not look"."""
+
+    def setUp(self):
+        MetaTestCase.setUp(self)
+        self.saved_timeout = M._TIMEOUT
+        M._TIMEOUT = 0.2
+        write_store_v2(self.db, [("main.com", M.FLAG_DNS, 1, 2, 1, None, 1)], [("delta.com", M.FLAG_DNS, 5, 6, 1, None)],
+                       pairs=[("main.com", "198.51.100.1", 1, 2, 1)])
+
+    def tearDown(self):
+        M._TIMEOUT = self.saved_timeout
+        MetaTestCase.tearDown(self)
+
+    def test_a_locked_store_is_busy_not_never_seen(self):
+        holder = sqlite3.connect(self.db, isolation_level=None)
+        holder.execute("BEGIN EXCLUSIVE")    # what a fold chunk holds at commit
+        try:
+            for call in (lambda: M.lookup("main.com"), lambda: M.lookup_many(["main.com"]),
+                         lambda: M.related("main.com"), lambda: M.new_domains(0, 10)):
+                self.assertRaises(M.Busy, call)
+        finally:
+            holder.execute("ROLLBACK")
+            holder.close()
+        self.assertEqual(M.lookup("main.com")["count"], 1)
+
+    def test_a_fold_between_the_main_and_the_delta_read_is_not_seen(self):
+        # The fold moves delta.com into the main table and commits between _read's two SELECTs. In one
+        # snapshot the reader still holds its shared lock, so the fold waits (here: gives up) and the
+        # reader sees the delta row; in autocommit the key read as never seen.
+        columns, folded = M._columns, []
+
+        def fold_in_between(con, table):
+            if table == "observables_delta" and not folded:
+                folded.append(True)
+                other = sqlite3.connect(self.db, timeout=0.1)
+                try:
+                    other.execute("INSERT INTO observables SELECT observable, flags, first_seen, last_seen, count, peer, 1 FROM observables_delta")
+                    other.execute("DELETE FROM observables_delta")
+                    other.commit()
+                except sqlite3.OperationalError:
+                    pass
+                finally:
+                    other.close()
+            return columns(con, table)
+
+        M._columns = fold_in_between
+        try:
+            got = M.lookup("delta.com")
+        finally:
+            M._columns = columns
+        self.assertTrue(folded)
+        self.assertIsNotNone(got, "a key mid-fold read as never seen")
+        self.assertEqual(got["count"], 1, "and not counted twice")
+
+    def test_a_hot_journal_is_rolled_back_not_read_as_empty(self):
+        # A writer killed inside a transaction (as a sensor stopped mid-write) leaves a hot journal; a
+        # mode=ro connection cannot roll it back and every read fails.
+        import subprocess
+        script = ("import os, sqlite3; con = sqlite3.connect(%r, isolation_level=None); con.execute('PRAGMA cache_size=1'); "
+                  "con.execute('BEGIN IMMEDIATE'); con.execute('DELETE FROM observables'); "
+                  "con.executemany('INSERT INTO observables_delta VALUES (?, 1, 1, 1, 1, NULL)', (('n%%d.example' %% i,) for i in range(3000))); "
+                  "os._exit(0)") % self.db
+        subprocess.check_call([sys.executable, "-c", script])
+        self.assertTrue(os.path.exists(self.db + "-journal"), "the harness left no journal")
+        ro = sqlite3.connect(M._ro_uri(self.db), uri=True)
+        self.assertRaises(sqlite3.OperationalError, ro.execute, "SELECT COUNT(*) FROM observables")    # positive control
+        ro.close()
+        self.assertEqual(M.lookup("main.com")["count"], 1, "rolled back: the store reads as before the killed write")
+        self.assertIsNone(M.lookup("n5.example"))
+
+
 if __name__ == "__main__":
     unittest.main()

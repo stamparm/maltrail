@@ -3062,7 +3062,7 @@
                      body: "observables=" + encodeURIComponent(wanted.join("\n")) })
       .then(function (r) { if (r.status === 403) throw 403; return r.ok ? r.json() : null; })
       .then(function (d) {
-        if (!d) { err.textContent = "lookup failed."; res.innerHTML = ""; return; }
+        if (!d || d.error) { err.textContent = (d && d.error) || "lookup failed."; res.innerHTML = ""; return; }
         var hits = (d.results || []).filter(function (r) { return r.row; }).sort(function (a, b) { return b.row.last_seen - a.row.last_seen; });
         var misses = (d.results || []).filter(function (r) { return !r.row; });
         var now = Date.now() / 1000, h = "";
@@ -3092,6 +3092,7 @@
     fetch("/meta?new=" + encodeURIComponent(date), { credentials: "same-origin" })
       .then(function (r) { if (r.status === 403) throw 403; return r.ok ? r.json() : null; })
       .then(function (d) {
+        if (d && d.error) { err.textContent = d.error; res.innerHTML = ""; return; }
         if (!d || !d.available) { err.textContent = "this server has no network memory (meta.sqlite) to read."; res.innerHTML = ""; return; }
         var h = '<div class="hunt-sum"><b>' + fmtN(d.total || 0) + '</b> domain(s) first seen on this network on ' + esc(date) +
                 (d.subdomains ? ' &middot; plus ' + fmtN(d.subdomains) + ' new name(s) under known domains' : '') + '</div>';

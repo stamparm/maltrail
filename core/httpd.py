@@ -2249,6 +2249,9 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 if callback and re.match(r"\A[\w.$]{1,64}\Z", callback):   # same JSONP-XSS guard as _check_ip
                     return "%s(%s)" % (callback, payload)
                 return payload
+            except meta.Busy:
+                # Not {} and not all-misses: that would read as "never seen on this network".
+                return json.dumps({"error": "network memory is busy right now (the sensor is writing it), try again shortly"})
             except Exception:
                 if config.SHOW_DEBUG:
                     traceback.print_exc()

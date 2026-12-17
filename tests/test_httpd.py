@@ -965,6 +965,16 @@ class TestHttpd(unittest.TestCase):
         # no JSONP for a batch: a cross-origin <script> could read a thousand answers
         _, _, body = _http(self.port, "POST", "/meta", body="observables=evil.com&callback=leak", cookie=ck)
         self.assertTrue(body.startswith(b"{"), body[:40])
+        # a store the sensor is folding (write-locked) answers busy, not "never seen" (5 s: the server's wait)
+        import sqlite3 as _sqlite3
+        holder = _sqlite3.connect(os.path.join(self.logdir, "meta.sqlite"), isolation_level=None)
+        holder.execute("BEGIN EXCLUSIVE")
+        try:
+            obj = _json.loads(_http(self.port, "POST", "/meta", body="observables=evil.com", cookie=ck)[2].decode("utf-8"))
+        finally:
+            holder.execute("ROLLBACK")
+            holder.close()
+        self.assertIn("busy", obj.get("error", ""), obj)
 
     def test_triage_state_merges_per_item(self):
         st, _, _ = _http(self.port, "GET", "/triage")

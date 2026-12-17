@@ -1386,7 +1386,10 @@ def update_trails(force=False, offline=False):
 
             if success:
                 print("[i] trails stored to '%s'" % config.TRAILS_FILE)
-                listing.after_update()
+                # A first build without the static set (offline, or its URL down) is a few percent of
+                # the trails: as the listing baseline, the next full set would all count as new.
+                if not static_missing:
+                    listing.after_update()
 
     return trails
 

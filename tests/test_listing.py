@@ -74,6 +74,19 @@ class TestRecord(ListingTestCase):
         self.write_trails([("a.com", "x (malware)", "f"), ("flap.com", "x (malware)", "f")])
         self.assertEqual(L.record(now=4 * DAY + L.GRACE)["new"], [("flap.com", "x (malware)", "f")])
 
+    def test_a_huge_difference_is_a_new_baseline(self):
+        self.write_trails([("a.com", "x (malware)", "f")])
+        L.record(now=1000)
+        self.write_trails([("a.com", "x (malware)", "f"), ("b.com", "x (malware)", "f"), ("c.com", "x (malware)", "f")])
+        saved, L.MAX_NEW = L.MAX_NEW, 1
+        try:
+            got = L.record(now=2000)
+        finally:
+            L.MAX_NEW = saved
+        self.assertEqual((got["baseline"], got["new"]), (True, []))
+        self.write_trails([("a.com", "x (malware)", "f"), ("b.com", "x (malware)", "f"), ("c.com", "x (malware)", "f"), ("d.com", "x (malware)", "f")])
+        self.assertEqual(L.record(now=3000)["new"], [("d.com", "x (malware)", "f")], "and the set was remembered")
+
     def test_a_missing_or_empty_trail_file_keeps_the_memory(self):
         self.assertIsNone(L.record(now=1))
         self.write_trails([])
@@ -108,9 +121,17 @@ class TestHunt(ListingTestCase):
         self.assertEqual((hits[0]["count"], hits[0]["peer"], hits[0]["days"]), (6, "192.168.0.8", 4))
         self.assertNotIn("evil.com.example.org", [_["observable"] for _ in hits], "a suffix match, not a substring one")
 
+    def test_an_address_resolved_only_in_the_unfolded_delta_counts(self):
+        remote = M.SCOPE_REMOTE << 1
+        os.remove(self.db)
+        write_store_v2(self.db, [("192.0.2.9", remote, 11 * DAY, 11 * DAY, 2, "192.168.0.9", 1)], [],
+                       pairs_delta=[("fresh-c2.example", "192.0.2.9", 11 * DAY, 11 * DAY, 1)])
+        hits = L.hunt([("192.0.2.9", "c2 z (malware)", "feed")], 20 * DAY, self.db)
+        self.assertEqual([_["observable"] for _ in hits], ["192.0.2.9"])
+
     def test_hits_are_written_as_events_a_reader_parses(self):
         hits = L.hunt([("evil.com", "apt x (malware)", "(static)"), ("203.0.113.5", "c2 y (malware)", "feed")], 20 * DAY, self.db)
-        self.assertEqual(L.emit(hits, now=20 * DAY + 3600, db_path=self.db), 2)
+        self.assertEqual(L.emit(hits, now=20 * DAY + 3600), 2)
         events = self.events()
         self.assertEqual(len(events), 2)
         sensor, src, dst, kind, trail, info, reference = [events[0][_] for _ in (1, 2, 4, 7, 8, 9, 10)]
@@ -125,6 +146,23 @@ class TestHunt(ListingTestCase):
         self.assertEqual(L.after_update(), 1)
         self.assertEqual([_[8] for _ in self.events()], ["(www).evil.com"])
         self.assertEqual(L.after_update(), 0, "reported once")
+
+    def test_a_busy_store_puts_the_check_off_to_the_next_update(self):
+        import sqlite3
+        self.write_trails([("old.com", "a (malware)", "f")])
+        L.after_update()
+        self.write_trails([("old.com", "a (malware)", "f"), ("evil.com", "apt x (malware)", "(static)")])
+        holder = sqlite3.connect(self.db, isolation_level=None)
+        holder.execute("BEGIN EXCLUSIVE")       # a fold chunk of the sensor's, committing
+        saved, M._TIMEOUT = M._TIMEOUT, 0.2
+        try:
+            self.assertEqual(L.after_update(), 0)
+        finally:
+            M._TIMEOUT = saved
+            holder.execute("ROLLBACK")
+            holder.close()
+        self.assertEqual(L.after_update(), 1, "the trail is still new at the next update, and found then")
+        self.assertEqual([_[8] for _ in self.events()], ["(www).evil.com"])
 
     def test_no_store_no_events(self):
         os.remove(self.db)

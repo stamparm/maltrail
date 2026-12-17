@@ -33,6 +33,9 @@ _V4_RE = re.compile(r"\A\d{1,3}(?:\.\d{1,3}){3}\Z")
 # module state (set by configure())
 _db_path = None
 
+# seconds a read waits for the sensor's write lock before answering Busy
+_TIMEOUT = 5
+
 
 def configure(db_path, enabled=False):
     """Point lookup() at the store. `enabled` is accepted for compatibility and ignored: there is
@@ -102,20 +105,57 @@ def _ro_uri(path):
     return "file:" + os.path.abspath(path).replace("?", "%3F").replace("#", "%23") + "?mode=ro"
 
 
+class Busy(Exception):
+    """The store is there but cannot be read right now (a fold holds it, or a hot journal is waiting
+    for the sensor to roll it back). Not the same answer as "never seen"."""
+
+
 def _connect(db_path=None):
+    """A connection in one read snapshot (BEGIN; close() ends it), None when there is no store; Busy
+    when there is one that cannot be read."""
     db_path = db_path or _db_path
     if db_path is None or not os.path.exists(db_path):
         return None
     # The sensor writes this as root; the server usually reads it as a NON-root user. A truly read-only
     # open (URI mode=ro) needs no write access to the DB or any journal sidecar -> works across that uid
-    # split. Fall back to a plain open (same-user / world-writable case).
-    for opener in (lambda: sqlite3.connect(_ro_uri(db_path), uri=True, timeout=5),
-                   lambda: sqlite3.connect(db_path, timeout=5)):
+    # split. But a mode=ro connection cannot roll back a hot journal (a writer killed mid-transaction),
+    # so every read fails with "attempt to write a readonly database" until the sensor opens it again:
+    # a plain open does the rollback when it may (same user / writable).
+    error = None
+    for opener in (lambda: sqlite3.connect(_ro_uri(db_path), uri=True, timeout=_TIMEOUT, isolation_level=None),
+                   lambda: sqlite3.connect(db_path, timeout=_TIMEOUT, isolation_level=None)):
+        con = None
         try:
-            return opener()
-        except Exception:
-            continue
-    return None
+            con = opener()
+            # One snapshot for everything read through this connection: the main and the delta table
+            # are read by separate statements, and a fold committing in between would make a key that
+            # was only in the delta read as never seen.
+            con.execute("BEGIN")
+            con.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+            return con
+        except Exception as ex:
+            error = ex
+            if con is not None:
+                con.close()
+            if "readonly" not in str(ex):   # locked: the plain open would only wait as long again
+                break
+    raise Busy(str(error))
+
+
+def _query(db_path, default, function):
+    """function(con) in one snapshot; `default` when there is no store, Busy when it cannot be read."""
+    con = _connect(db_path)
+    if con is None:
+        return default
+    try:
+        return function(con)
+    except sqlite3.OperationalError as ex:   # locked, busy, a hot journal: the store, not the question
+        raise Busy(str(ex))
+    except Exception:
+        traceback.print_exc()
+        return default
+    finally:
+        con.close()
 
 
 def _columns(con, table):
@@ -137,8 +177,9 @@ def _render_address(value):
 
 def _read(con, key):
     """The main row and the unfolded delta rows of one key, combined the way the sensor's fold
-    combines them (sensor/src/meta.rs:FOLD_SQL). Plain SELECTs and Python arithmetic: the floor is
-    the SQLite of CentOS 7 (3.7.17) and RHEL 8, so no upsert, no row values, no bare HAVING."""
+    combines them (sensor/src/meta.rs:FOLD_CHUNK_SQL). Plain SELECTs and Python arithmetic: opening the
+    store at all needs SQLite 3.8.2 (WITHOUT ROWID), and the system SQLite a server links may be older than
+    upsert (3.24) or row values (3.15), so neither is used here."""
     main_cols = _columns(con, "observables")
     if not main_cols:
         return None
@@ -175,19 +216,7 @@ def lookup(observable):
     observable = normalize(observable)
     if not observable:
         return None
-    con = _connect()
-    if con is None:
-        return None
-    try:
-        return _lookup_with(con, observable)
-    except Exception:
-        traceback.print_exc()
-        return None
-    finally:
-        try:
-            con.close()
-        except Exception:
-            pass
+    return _query(None, None, lambda con: _lookup_with(con, observable))
 
 
 def available():
@@ -196,29 +225,20 @@ def available():
 
 
 def lookup_many(observables, limit=1000):
-    """Batch lookup over one connection: [{"observable": as given, "key": normalized or None, "row": dict or None}]."""
-    results, seen = [], set()
-    con = _connect()
-    try:
-        for raw in observables:
-            if len(results) >= limit:
-                break
-            raw = (raw or "").strip()
-            if not raw or raw in seen:
-                continue
+    """Batch lookup in one snapshot: [{"observable": as given, "key": normalized or None, "row": dict or None}]."""
+    wanted, seen = [], set()
+    for raw in observables:
+        if len(wanted) >= limit:
+            break
+        raw = (raw or "").strip()
+        if raw and raw not in seen:
             seen.add(raw)
-            key = normalize(raw)
-            row = None
-            if key and con is not None:
-                try:
-                    row = _lookup_with(con, key)
-                except Exception:
-                    row = None
-            results.append({"observable": raw, "key": key, "row": row})
-    finally:
-        if con is not None:
-            con.close()
-    return results
+            wanted.append((raw, normalize(raw)))
+
+    def _all(con):
+        return [{"observable": raw, "key": key, "row": _lookup_with(con, key) if key else None} for raw, key in wanted]
+
+    return _query(None, None, _all) or [{"observable": raw, "key": key, "row": None} for raw, key in wanted]
 
 
 def _lookup_with(con, observable):
@@ -254,33 +274,26 @@ def new_domains(start, end, limit=500, db_path=None):
     """Registered domains this network had never seen a name under before `start`, whose first name
     appeared in [start, end). Oldest first, each with its names. A new subdomain of a known domain
     (another cdn node of a vendor already in use) is only counted, in "subdomains"."""
-    con = _connect(db_path)
-    if con is None:
-        return None
-    try:
-        union = " UNION ALL ".join("SELECT observable, first_seen FROM %s WHERE typeof(observable) = 'text'" % table
-                                   for table in ("observables", "observables_delta") if _columns(con, table))
-        known, fresh = set(), {}
-        for name, first_seen in con.execute("SELECT observable, MIN(first_seen) FROM (%s) GROUP BY observable HAVING MIN(first_seen) < ?" % union, (end,)):
-            if not name or name.rpartition(".")[2].isdigit():   # no TLD is numeric: r94.75.215.179, 1.2.3.4
-                continue
-            domain = registered_domain(name)
-            if first_seen < start:
-                known.add(domain)
-            else:
-                fresh.setdefault(domain, []).append((first_seen, name))
-        subdomains = sum(len(_) for domain, _ in fresh.items() if domain in known)
-        domains = sorted(((min(_)[0], domain, sorted(name for _, name in _)) for domain, _ in fresh.items() if domain not in known))
-        return {"domains": [{"domain": domain, "first_seen": first_seen, "names": names} for first_seen, domain, names in domains[:limit]],
-                "total": len(domains), "subdomains": subdomains}
-    except Exception:
-        traceback.print_exc()
-        return None
-    finally:
-        try:
-            con.close()
-        except Exception:
-            pass
+    return _query(db_path, None, lambda con: _new_domains_with(con, start, end, limit))
+
+def _new_domains_with(con, start, end, limit):
+    union = " UNION ALL ".join("SELECT observable, first_seen FROM %s WHERE typeof(observable) = 'text'" % table
+                               for table in ("observables", "observables_delta") if _columns(con, table))
+    rows = con.execute("SELECT observable, MIN(first_seen) FROM (%s) GROUP BY observable HAVING MIN(first_seen) < ?" % union, (end,)).fetchall()
+    con.execute("COMMIT")   # the store is free again before the grouping below (a sensor commit waits on this read)
+    known, fresh = set(), {}
+    for name, first_seen in rows:
+        if not name or name.rpartition(".")[2].isdigit():   # no TLD is numeric: r94.75.215.179, 1.2.3.4
+            continue
+        domain = registered_domain(name)
+        if first_seen < start:
+            known.add(domain)
+        else:
+            fresh.setdefault(domain, []).append((first_seen, name))
+    subdomains = sum(len(_) for domain, _ in fresh.items() if domain in known)
+    domains = sorted(((min(_)[0], domain, sorted(name for _, name in _)) for domain, _ in fresh.items() if domain not in known))
+    return {"domains": [{"domain": domain, "first_seen": first_seen, "names": names} for first_seen, domain, names in domains[:limit]],
+            "total": len(domains), "subdomains": subdomains}
 
 def related(observable, limit=16, db_path=None):
     """Local passive DNS (schema 2): for a name, the addresses it resolved to; for an address, the
@@ -288,31 +301,22 @@ def related(observable, limit=16, db_path=None):
     or the store predates the table."""
     if not observable:
         return []
-    con = _connect(db_path)
-    if con is None:
-        return []
-    try:
-        key, kind = _pack_lookup(observable)
-        if kind == "dns":
-            key = key.lower()
-        column, other = ("name", "address") if kind == "dns" else ("address", "name")
-        merged = {}
-        for table in ("dns_pairs", "dns_pairs_delta"):
-            if not _columns(con, table):
+    return _query(db_path, [], lambda con: _related_with(con, observable, limit))
+
+def _related_with(con, observable, limit=16):
+    key, kind = _pack_lookup(observable)
+    if kind == "dns":
+        key = key.lower()
+    column, other = ("name", "address") if kind == "dns" else ("address", "name")
+    merged = {}
+    for table in ("dns_pairs", "dns_pairs_delta"):
+        if not _columns(con, table):
+            continue
+        for value, first_seen, last_seen, count in con.execute("SELECT %s, first_seen, last_seen, count FROM %s WHERE %s = ?" % (other, table, column), (key,)):
+            value = _render_address(value) if other == "address" else value
+            if not value:
                 continue
-            for value, first_seen, last_seen, count in con.execute("SELECT %s, first_seen, last_seen, count FROM %s WHERE %s = ?" % (other, table, column), (key,)):
-                value = _render_address(value) if other == "address" else value
-                if not value:
-                    continue
-                prev = merged.get(value)
-                merged[value] = (min(prev[0], first_seen), max(prev[1], last_seen), prev[2] + count) if prev else (first_seen, last_seen, count)
-        rows = sorted(merged.items(), key=lambda _: -_[1][1])[:limit]
-        return [{"observable": value, "first_seen": fs, "last_seen": ls, "count": cnt} for value, (fs, ls, cnt) in rows]
-    except Exception:
-        traceback.print_exc()
-        return []
-    finally:
-        try:
-            con.close()
-        except Exception:
-            pass
+            prev = merged.get(value)
+            merged[value] = (min(prev[0], first_seen), max(prev[1], last_seen), prev[2] + count) if prev else (first_seen, last_seen, count)
+    rows = sorted(merged.items(), key=lambda _: -_[1][1])[:limit]
+    return [{"observable": value, "first_seen": fs, "last_seen": ls, "count": cnt} for value, (fs, ls, cnt) in rows]
