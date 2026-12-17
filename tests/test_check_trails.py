@@ -505,36 +505,28 @@ class CanaryTest(unittest.TestCase):
         self._write(u"^[a-z]{2}\\-[a-z]{2,3}\\.(top|club)$")
         self.assertEqual(C.popular_matches(self.tmp, ["wikipedia.org", "one.one.one.one"]), [])
 
-    def test_a_whitelisted_canary_is_excluded(self):
-        # the sensor refuses a whitelisted QUERY before any lookup (process.rs:147), so a trail
-        # matching one cannot fire and reporting it would be a false false-positive
-        self._write(u"^[a-z]+\\.org$")
-        self.assertEqual(C.popular_matches(self.tmp, ["wikipedia.org"], {"wikipedia.org"}), [])
+    def test_a_whitelisted_canary_is_still_caught(self):
+        # #19678: wordpress.org (#89, and in data/whitelist.txt) passed the gate's popularity step as
+        # "covered by the whitelist". Through the CLI, which is what loads the real whitelist.
+        import subprocess
+        self._write(u"wordpress.org")
+        canaries = os.path.join(self.tmp, "canaries.txt")
+        with io.open(canaries, "w", encoding="utf8") as f:
+            f.write(u"wordpress.org\n")
+        script = os.path.join(os.path.dirname(C.__file__), "check_trails.py")
+        code = subprocess.call([sys.executable, script, "--path", self.tmp, "--canaries", canaries, "--quiet"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.assertEqual(code, 1)
 
-    def test_a_canary_under_a_whitelisted_parent_is_still_exercised(self):
-        # since 3.2 a whitelisted ANCESTOR does not protect its children - an exact trail on the more
-        # specific name fires - so skipping this canary would hide a real false positive
-        self._write(u"en.wikipedia.org")
-        hits = C.popular_matches(self.tmp, ["en.wikipedia.org"], {"wikipedia.org"})
-        self.assertEqual([_[3] for _ in hits], ["en.wikipedia.org"])
-
-    def test_the_canary_file_parses_and_is_not_all_whitelisted(self):
-        names = list(C.canaries(os.path.join(ROOT, "tests", "canaries.txt")))
-        self.assertGreater(len(names), 20)
-        whitelist = C.whitelisted_parents()
-        # exact entries only: a whitelisted ANCESTOR no longer protects its children, so a canary under
-        # one is still exercised. On the top-100k list that is 197 names the old rule skipped.
-        exercised = [_ for _ in names if _ not in whitelist]
-        # A canary list made of google.com/1.1.1.1/github.com would be reassuring and worthless:
-        # those are in data/whitelist.txt, so no trail matching them can fire either way.
-        self.assertGreater(len(exercised), 20, "the canary list is mostly whitelist-covered, so it proves little")
+    def test_the_canary_file_parses(self):
+        self.assertGreater(len(list(C.canaries(os.path.join(ROOT, "tests", "canaries.txt")))), 20)
 
     def test_the_real_static_pile_matches_no_canary(self):
         static = trails_root()
         if not static:
             self.skipTest(NO_CHECKOUT)
         names = list(C.canaries(os.path.join(ROOT, "tests", "canaries.txt")))
-        hits = C.popular_matches(static, names, C.whitelisted_parents())
+        hits = C.popular_matches(static, names)
         self.assertEqual(hits, [], "trail(s) match a canary: %s" % hits[:3])
 
 
@@ -611,19 +603,15 @@ class PopularityListTest(unittest.TestCase):
         self.assertEqual(sorted(_[4] for _ in both), ["literal", "regex"])
         # --kinds regex is what the popularity-list pass uses: a top-1M list legitimately contains
         # live malware domains, so LITERAL hits there are mostly correct detections
-        only = C.popular_matches(self.tmp, list(C.canaries(path)), None, None, "regex")
+        only = C.popular_matches(self.tmp, list(C.canaries(path)), None, "regex")
         self.assertEqual([_[4] for _ in only], ["regex"])
         self.assertEqual([_[3] for _ in only], ["ai-pay.club"])
 
-    def test_stats_count_what_was_and_was_not_exercised(self):
+    def test_stats_count_names_and_patterns(self):
         path = self._zip(["1,ai-pay.club", "2,cloudfront.net", "3,safe.cloudfront.net", "4,nothing.biz"])
         stats = {}
-        C.popular_matches(self.tmp, C.canaries(path), {"cloudfront.net"}, stats, "regex")
+        C.popular_matches(self.tmp, C.canaries(path), stats, "regex")
         self.assertEqual(stats["total"], 4)
-        # only the EXACT entry is covered. safe.cloudfront.net merely has a whitelisted parent, which
-        # stopped protecting it in 3.2, so it is exercised like any other name.
-        self.assertEqual(stats["covered"], 1)
-        self.assertEqual(stats["covered_examples"], ["cloudfront.net"])
         self.assertEqual(stats["patterns"], 1)
 
     def test_the_scan_is_one_alternation_not_one_pass_per_pattern(self):
@@ -634,7 +622,7 @@ class PopularityListTest(unittest.TestCase):
             for i in range(40):
                 f.write(u"^pat%d[0-9]{2}\\.biz$\n" % i)
         names = ["pat%d42.biz" % i for i in range(40)] + ["unrelated.biz"]
-        hits = C.popular_matches(self.tmp, names, None, None, "regex")
+        hits = C.popular_matches(self.tmp, names, None, "regex")
         self.assertEqual(len(hits), 40)
         self.assertEqual(len(set(_[2] for _ in hits)), 40, "each pattern must be attributed to itself")
 

@@ -933,7 +933,7 @@ def trail_index(root):
     return literals, patterns
 
 
-def popular_matches(root, names, whitelist=None, stats=None, kinds="both"):
+def popular_matches(root, names, stats=None, kinds="both"):
     """[(path, line, key, name, kind)] for every trail that matches one of `names`.
 
     NOT a false-positive report. Whether a hit is wrong is a judgement this cannot make: a name being
@@ -951,9 +951,10 @@ def popular_matches(root, names, whitelist=None, stats=None, kinds="both"):
     a pattern. Measured on the three cached top-1M zips: 11.5s for 2,457,622 names against 27
     patterns, where 27 separate scans would be ~27s.
 
-    Whitelisted names are skipped: the sensor refuses a whitelisted QUERY before any lookup
-    (sensor/src/process.rs:147), so a trail matching one cannot fire and reporting it would be a
-    false positive that is itself false.
+    Whitelisted names are NOT skipped, as misc/alexa1m.py never skipped them. They were until #19678:
+    wordpress.org (#89 on the list, and whitelisted) went into malware/fakeapp.txt and this step said
+    "423 already covered by the whitelist" and passed. A popular name in a malware file is wrong whatever
+    the whitelist says, so the two checks stand on their own.
     """
 
     literals, patterns = trail_index(root)
@@ -965,27 +966,11 @@ def popular_matches(root, names, whitelist=None, stats=None, kinds="both"):
 
     if stats is not None:
         stats.setdefault("total", 0)
-        stats.setdefault("covered", 0)
-        stats.setdefault("covered_examples", [])
         stats["patterns"] = len(patterns)
 
     for name in names:
         if stats is not None:
             stats["total"] += 1
-        if whitelist and name in whitelist:
-            # EXACT entries only. A whitelisted ancestor does not protect its children since 3.2, so
-            # skipping `www.example.com` because `example.com` is whitelisted would hide a real false
-            # positive - an exact trail on that host fires. Measured on the top 100k: 197 canaries
-            # were being skipped for that reason, none of which we currently list. A latent hole
-            # rather than a missed finding, but the gate is meant to be the thing that notices.
-            #
-            # Counted, not silently dropped: a canary the whitelist already protects cannot fail this
-            # gate, and a list made only of such names would pass no matter how broken the trails are.
-            if stats is not None:
-                stats["covered"] += 1
-                if len(stats["covered_examples"]) < 8:
-                    stats["covered_examples"].append(name)
-            continue
         if kinds in ("both", "literal") and name in literals:
             path, number = literals[name]
             found.append((path, number, name, name, "literal"))
@@ -997,7 +982,7 @@ def popular_matches(root, names, whitelist=None, stats=None, kinds="both"):
     return found
 
 
-def canary_report(options, whitelist):
+def canary_report(options):
     """`--canaries`: no trail may match a name that must never be flagged."""
 
     sources = [canary_source(_) for _ in options.canaries]
@@ -1008,27 +993,20 @@ def canary_report(options, whitelist):
                 yield name
 
     stats = {}
-    hits = popular_matches(options.path, names(), whitelist, stats, options.kinds)
+    hits = popular_matches(options.path, names(), stats, options.kinds)
     pairs, trails = set(options.allow), set(options.allow_trail)
     for path in options.allow_file:
         trails.update(allow_file(path))
     unexpected = [_ for _ in hits if _[2] not in trails and ("%s:%s" % (_[2], _[3])) not in pairs]
 
     if not options.quiet:
-        print("[i] %s: %d name(s), %d checked against %d pattern(s), %d already covered by the whitelist"
+        print("[i] %s: %d name(s) checked against %d pattern(s)"
               % (", ".join("%s%s" % (os.path.relpath(_[0], ROOT), ":%d" % _[1] if _[1] else "") for _ in sources), stats["total"],
-                 stats["total"] - stats["covered"], stats["patterns"], stats["covered"]))
-        # A canary the whitelist protects cannot fail this gate, so it is not silently counted as a
-        # pass: google.com, 1.1.1.1 and github.com are all in data/whitelist.txt, and a canary list
-        # made only of those would be reassuring and worthless.
+                 stats["patterns"]))
         for path, _ in sources:
             note = staleness(path)
             if note:
                 print(note)
-        if stats["covered"]:
-            print("[!] not exercised (whitelist covers them): %s%s"
-                  % (", ".join(stats["covered_examples"]), " ..." if stats["covered"] > 8 else ""))
-
         # Grouped by TRAIL, not one line per hit: one loose pattern against a 1M list produces
         # hundreds of names, and the unit of triage is the pattern - keep it, fix it, or allow it.
         grouped = {}
@@ -1182,7 +1160,7 @@ def main():
         return path_canary_report(options)
     if options.canaries is not None:
         options.canaries = options.canaries or [os.path.join(ROOT, "tests", "canaries.txt")]
-        return canary_report(options, whitelist)
+        return canary_report(options)
     found = problems(options.path, whitelist)
     inert = [_ for _ in found if _[3] == "inert"]
     shadowed = [_ for _ in found if _[3] == "shadowed"]
