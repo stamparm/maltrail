@@ -52,11 +52,11 @@ def parse(text):
     depth = 0
     for match in _TOKEN_RE.finditer(text):
         token = match.group()
-        if token in "[{":
+        if token in "[{":  # nosec B105
             depth += 1
             if depth > MAX_DEPTH:
                 return None
-        elif token in "]}":
+        elif token in "]}":  # nosec B105
             depth -= 1
     try:
         value = json.loads(text)

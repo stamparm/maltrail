@@ -54,7 +54,10 @@ def history_path(trails_file=None):
     return "%s.listed" % (trails_file or config.TRAILS_FILE)
 
 
-def _hash(trail, _md5=hashlib.md5, _unpack=struct.Struct("<q").unpack_from):
+_UNPACK_Q = struct.Struct("<q").unpack_from
+
+
+def _hash(trail, _md5=hashlib.md5, _unpack=_UNPACK_Q):
     """trailsbin.stable_hash() as a signed 64-bit SQLite INTEGER. Spelled out: it runs 2M times an update."""
     return _unpack(_md5(trail.encode("utf-8", "replace")).digest())[0]
 
@@ -179,13 +182,13 @@ def hunt(new, listed_at, db_path=None):
                 if meta._columns(con, table):
                     for trail in ips:
                         key = meta._pack_lookup(trail)[0]
-                        if trail not in resolved_ips and con.execute("SELECT 1 FROM %s WHERE address = ? LIMIT 1" % table, (key,)).fetchone():
+                        if trail not in resolved_ips and con.execute("SELECT 1 FROM %s WHERE address = ? LIMIT 1" % table, (key,)).fetchone():  # nosec B608 (table from a literal tuple)
                             resolved_ips.add(trail)
         names = []
         if domains:
             for table in ("observables", "observables_delta"):
                 if meta._columns(con, table):
-                    names.extend(_[0] for _ in con.execute("SELECT observable FROM %s WHERE flags & 1" % table).fetchall())
+                    names.extend(_[0] for _ in con.execute("SELECT observable FROM %s WHERE flags & 1" % table).fetchall())  # nosec B608
     finally:
         con.close()
 

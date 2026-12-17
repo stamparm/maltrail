@@ -184,11 +184,11 @@ def _read(con, key):
     if not main_cols:
         return None
     v2 = "days" in main_cols
-    row = con.execute("SELECT flags, first_seen, last_seen, count%s FROM observables WHERE observable = ?" % (", peer, days" if v2 else ""), (key,)).fetchone()
+    row = con.execute("SELECT flags, first_seen, last_seen, count%s FROM observables WHERE observable = ?" % (", peer, days" if v2 else ""), (key,)).fetchone()  # nosec B608 (literal column list)
     delta_cols = _columns(con, "observables_delta")
     delta = []
     if delta_cols:
-        delta = con.execute("SELECT flags, first_seen, last_seen, count%s FROM observables_delta WHERE observable = ?" % (", peer" if "peer" in delta_cols else ""), (key,)).fetchall()
+        delta = con.execute("SELECT flags, first_seen, last_seen, count%s FROM observables_delta WHERE observable = ?" % (", peer" if "peer" in delta_cols else ""), (key,)).fetchall()  # nosec B608
     if row is None and not delta:
         return None
     flags, first_seen, last_seen, count = row[:4] if row else (delta[0][0], delta[0][1], delta[0][2], 0)
@@ -277,9 +277,9 @@ def new_domains(start, end, limit=500, db_path=None):
     return _query(db_path, None, lambda con: _new_domains_with(con, start, end, limit))
 
 def _new_domains_with(con, start, end, limit):
-    union = " UNION ALL ".join("SELECT observable, first_seen FROM %s WHERE typeof(observable) = 'text'" % table
+    union = " UNION ALL ".join("SELECT observable, first_seen FROM %s WHERE typeof(observable) = 'text'" % table  # nosec B608 (table from a literal tuple)
                                for table in ("observables", "observables_delta") if _columns(con, table))
-    rows = con.execute("SELECT observable, MIN(first_seen) FROM (%s) GROUP BY observable HAVING MIN(first_seen) < ?" % union, (end,)).fetchall()
+    rows = con.execute("SELECT observable, MIN(first_seen) FROM (%s) GROUP BY observable HAVING MIN(first_seen) < ?" % union, (end,)).fetchall()  # nosec B608
     con.execute("COMMIT")   # the store is free again before the grouping below (a sensor commit waits on this read)
     known, fresh = set(), {}
     for name, first_seen in rows:
@@ -312,7 +312,7 @@ def _related_with(con, observable, limit=16):
     for table in ("dns_pairs", "dns_pairs_delta"):
         if not _columns(con, table):
             continue
-        for value, first_seen, last_seen, count in con.execute("SELECT %s, first_seen, last_seen, count FROM %s WHERE %s = ?" % (other, table, column), (key,)):
+        for value, first_seen, last_seen, count in con.execute("SELECT %s, first_seen, last_seen, count FROM %s WHERE %s = ?" % (other, table, column), (key,)):  # nosec B608 (names from a literal tuple)
             value = _render_address(value) if other == "address" else value
             if not value:
                 continue

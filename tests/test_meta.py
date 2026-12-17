@@ -132,7 +132,7 @@ def write_store_v2(path, main, delta, pairs=(), pairs_delta=()):
         con.execute("INSERT INTO observables_delta VALUES (?, ?, ?, ?, ?, ?)", (key(o, f), f, fs, ls, c, pack(peer)))
     for table, rows in (("dns_pairs", pairs), ("dns_pairs_delta", pairs_delta)):
         for name, address, fs, ls, c in rows:
-            con.execute("INSERT INTO %s VALUES (?, ?, ?, ?, ?)" % table, (name, pack(address), fs, ls, c))
+            con.execute("INSERT INTO %s VALUES (?, ?, ?, ?, ?)" % table, (name, pack(address), fs, ls, c))  # nosec B608
     con.commit()
     con.close()
 
@@ -249,7 +249,7 @@ class TestConcurrency(MetaTestCase):
         # A writer killed inside a transaction (as a sensor stopped mid-write) leaves a hot journal; a
         # mode=ro connection cannot roll it back and every read fails.
         import subprocess
-        script = ("import os, sqlite3; con = sqlite3.connect(%r, isolation_level=None); con.execute('PRAGMA cache_size=1'); "
+        script = ("import os, sqlite3; con = sqlite3.connect(%r, isolation_level=None); con.execute('PRAGMA cache_size=1'); "  # nosec B608
                   "con.execute('BEGIN IMMEDIATE'); con.execute('DELETE FROM observables'); "
                   "con.executemany('INSERT INTO observables_delta VALUES (?, 1, 1, 1, 1, NULL)', (('n%%d.example' %% i,) for i in range(3000))); "
                   "os._exit(0)") % self.db
