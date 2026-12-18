@@ -3117,6 +3117,11 @@ Mozilla/5\.0.*\bresearch$
 
 nemesiis-go
 
+# Reference: https://safedep.io/blog/raster-svg-npm-svg-dropper
+
+CryTunnel/1.0
+CryTunnel
+
 # Misc
 
 information_schema
