@@ -3122,6 +3122,11 @@ nemesiis-go
 CryTunnel/1.0
 CryTunnel
 
+# Reference: https://www.cert.europa.eu/blog/taking-execute-logging-a-bit-too-literally-cve-2026-88771
+# Note: "...hammering requests with base64 bash encoded commands in the User Agent" (c)
+
+\bINDEX:[A-Za-z0-9+\/]{16,}={0,2}
+
 # Misc
 
 information_schema
