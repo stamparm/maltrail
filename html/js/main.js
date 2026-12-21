@@ -1287,7 +1287,8 @@
         '<div class="dwr-source" id="dwr_source"></div>' +
         '<div class="dwr-status">' + ['investigating', 'resolved', 'fp'].map(function (k) { return '<button data-st="' + k + '" class="trbtn tr-' + k + (trg === k ? ' on' : '') + '">' + TRIAGE_LABEL[k] + '</button>'; }).join('') + '</div>' +
         '<div class="dwr-actions">' + (DEMO ? '' : '<button data-a="hunt" title="every day this trail appears in the logs, plus when the network first saw it">\u27F2 retro-hunt</button>') + '<button data-a="wls">whitelist src</button><button data-a="wlt">whitelist trail</button><button data-a="hide">' + (state.hidden[t.uidc] ? "unhide" : "hide") + '</button><button data-a="vt" class="ext">\u2197 VT</button><button data-a="abuse" class="ext">\u2197 AbuseIPDB</button><button data-a="shodan" class="ext">\u2197 Shodan</button><button data-a="copy">copy</button><button data-a="ioc">copy IOCs</button></div>' +
-        '<div class="dwr-local" role="note">⚠ status, whitelist, hide, tags &amp; notes are saved in <b>this browser only</b> — not shared with the sensor or other users</div>' +
+        // only when it is true: with server sync on (core/triage.py) they follow the account
+        (_sync.on ? '' : '<div class="dwr-local" role="note">⚠ status, whitelist, hide, tags &amp; notes are saved in <b>this browser only</b> — not shared with the sensor or other users</div>') +
         '<div class="dwr-sec"><h4>' + hdrIcon("tags") + '<span id="dwr_tags_h">tags</span></h4><div class="dchips" id="dwr_tags"></div>' +
           '<input class="taginput dwr-taginput" id="dwr_tagadd" maxlength="24" aria-label="add a tag to this threat" placeholder="add a tag\u2026"></div>' +
         '<div class="dwr-sec"><h4>' + hdrIcon("note") + 'note</h4><textarea class="dwr-note" id="dwr_note" aria-label="case note for this threat" placeholder="add a case note\u2026">' + esc(getNote(t.uidc)) + '</textarea></div>' +
@@ -3191,6 +3192,8 @@
           body = '<a href="' + esc(ref) + '" target="_blank" rel="noopener noreferrer" title="' + esc(tip) + '">' + esc(host || ref) + " ↗</a>";
         } else if (ref) {                                      // non-URL note (dork/fingerprint/etc.) -> short text, full in tooltip
           body = '<span title="' + esc(tip) + '">' + esc(ref.length > 52 ? ref.slice(0, 51) + "…" : ref) + "</span>";
+        } else if (/^\(/.test(m.source || "")) {              // the server's note on why there is nothing to cite: a setup hint, not a list name
+          body = '<span class="tt-dim" title="' + esc(m.source.replace(/^\(|\)$/g, "")) + '">not recorded</span>';
         } else {                                               // no reference header -> just name the list
           body = '<span class="tt-dim" title="' + esc(m.source) + '">' + esc(list) + "</span>";
         }
