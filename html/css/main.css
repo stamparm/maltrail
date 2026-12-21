@@ -260,7 +260,7 @@
     tbody td[data-l="destination"]::before{content:"\2192";flex:none;color:var(--faint);font-size:12px;letter-spacing:0;text-transform:none;font-weight:400}
     tbody td[data-l="tags"]{display:none}
     .trail{display:inline;white-space:normal;overflow-wrap:anywhere}
-    .trail .tr-h,.trail .tr-p{white-space:normal;overflow:visible}
+    .trail>span{white-space:normal;overflow:visible}
     .cellflex{flex-wrap:wrap;row-gap:3px}
     .clip{max-width:none;white-space:normal}
   }
@@ -316,14 +316,21 @@ td[data-l="info"]{width:40%;max-width:0;overflow:hidden}
 .cellflex>.trail,.cellflex>.clip{flex:0 1 auto;min-width:0;max-width:none}
 .cellflex>:not(.trail):not(.clip){flex:none}
 .trail{display:inline-flex}
-.trail .tr-h{flex:0 1000 auto;min-width:1.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}   /* the host gives way first... */
-.trail .tr-p{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}   /* ...the path only once the host is down to 1.5em */
+.trail>span{overflow:hidden;text-overflow:ellipsis;white-space:pre;min-width:0}
+/* the ratios are huge on purpose: at 10000:100 a path still lost 0.1px to the host's shrinking, and that
+   is enough for an ellipsis ("/.env" showed as "/.e…"); at these it rounds to nothing */
+.trail .tr-g1{flex:0 100000000 auto}   /* a host before a path gives way first, */
+.trail .tr-g2{flex:0 10000 auto}       /* the rest of the context next, */
+.trail .tr-g3{flex:0 1 auto}           /* the matched part last */
+.trail .tr-min{min-width:1.6em}    /* each down to a "…" that says there was some */
 @media (max-width:1365px) and (min-width:1000px){ th.sparkcol,td.sparkcol{display:none} }
 @media (max-width:999px){ td[data-l="trail"],td[data-l="info"]{max-width:none;width:auto} }
 /* a small laptop (1000-1279): the table needs its width for trail and info, the header for its controls.
    The provider tag, the "via" and the /tcp go (the tooltip and the drawer still have them), aliases stay. */
 @media (min-width:1000px) and (max-width:1279px){
   td .ipcat.auto,td .via,.proto-suf{display:none}
+  #rows .httpcode:not(.outcome)::before{content:none}   /* "302" in a URL row needs no "HTTP " */
+  td[data-l="trail"]{width:68%} td[data-l="info"]{width:32%}   /* the trail is what tells rows apart */
   #fz_dec,#fz_inc{display:none}
   .period-nav,#login_link{white-space:nowrap}
 }
@@ -351,6 +358,7 @@ thead th:hover{color:var(--text)}
 thead th.sort-asc::after{content:" ▲";color:var(--accent);font-size:8px;vertical-align:1px}
 thead th.sort-desc::after{content:" ▼";color:var(--accent);font-size:8px;vertical-align:1px}
 .uid,.type,.sev-tag,.count{cursor:default}
+#rows td :not(input){cursor:inherit}   /* a row is one target: no spot inside it may look like it does something else */
 
 /* --- chart panel --- */
 .chart-panel{background:var(--surface);border:1px solid var(--line-solid);border-radius:var(--r);padding:12px 16px;margin-bottom:18px}
@@ -642,6 +650,8 @@ body.light .ipcat{color:#334155;background:#EEF2F7;border-color:#CCD5E1}
 body.light .card,body.light .grid-wrap{box-shadow:0 8px 26px -20px #1f2d4533}
 body.light .ell i{color:var(--muted)}
 body.light .trail{color:#33496a}
+.trail .tr-x,.dwr-trail .tr-x{color:var(--muted)}   /* the part of the value that did not match: context, not the indicator */
+body.light .trail .tr-x,body.light .dwr-trail .tr-x{color:#7a879c}
 body.light .lan{color:#51607A}
 body.light .search{color:var(--muted)}
 body.light .tag{color:#0a3a55;background:rgba(2,132,199,.10);border-color:rgba(2,132,199,.35)}   /* was light-on-light -> invisible */
@@ -861,6 +871,8 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
 .origin{margin-right:6px}
 .origin svg{vertical-align:-2px}
 .origin-feed{color:#4bb3b3}
+.origin-static{color:#6b8fb5}
+.origin-heuristic{color:#d9a441}
 .origin-custom{color:#8f7bd0}
 .dwr-actions{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}
 .dwr-actions button{background:var(--ground);border:1px solid var(--line-solid);color:var(--muted);border-radius:7px;padding:5px 9px;cursor:pointer;font-family:var(--mono);font-size:11px}

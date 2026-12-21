@@ -2235,6 +2235,48 @@ console.log(JSON.stringify(out));
 
 
 
+class TestTrailCell(unittest.TestCase):
+    """The TRAIL cell shows the whole value with the part that matched in full colour.
+
+    The sensor writes the matched part bare and brackets the rest (process.rs:bracket_around). Shown
+    flat, "(api).ipify.org" read as if api.ipify.org were listed; behind a "…", twelve scans of one
+    host differed only in the part that was hidden. Shapes below are from a week of tripice logs.
+    """
+
+    CASES = [
+        ("goaimb.com", "goaimb.com"),
+        ("(api).ipify.org", ".ipify.org"),
+        ("(org.repo.release.build.10gen).cc (repo.mongodb.org)", ".cc"),
+        ("(misc.sekuripy.hr/admin.php)/ass.php", "/ass.php"),
+        ("www.sekuripy.hr(/labs/sekumart/?id=123+and+1%3d1)", "www.sekuripy.hr"),
+        ("(192.168.0.200)/boaform/admin/formlogin?username=(admin&psd=admin)", "/boaform/admin/formlogin?username="),
+        ("sekuripy.hr(*)", "sekuripy.hr"),
+        ("82.192.89.2:443 (secure.leaseweb.com)", "82.192.89.2:443"),
+        ("r00ts3c(-owned-you)", "r00ts3c"),
+        (r"virus (Mozilla/5.0 \(X11; Linux x86_64\) AppleWebKit/537.36)", "virus"),
+        (r"188.129.22.164(/server-status \(GET GET%20/.env\))", "188.129.22.164"),
+        ("/site.zip, /, /.env", "/site.zip, /, /.env"),
+    ]
+
+    def test_the_matched_part_is_the_bright_part_and_nothing_is_lost(self):
+        import subprocess
+        node = next((c for c in ("node", "nodejs") if any(
+            os.access(os.path.join(d, c), os.X_OK) for d in os.environ.get("PATH", "").split(os.pathsep) if d)), None)
+        if not node:
+            self.skipTest("needs node")
+        js = _read(MAIN_JS)
+        fns = [re.search(r"\n  function %s\(.*?\n  \}\n" % n, js, re.S) for n in ("readableTrail", "trailSegs")]
+        self.assertTrue(all(fns), "main.js no longer defines readableTrail() / trailSegs()")
+        script = "".join(f.group(0) for f in fns) + """
+console.log(JSON.stringify(%s.map(function (t) { var g = trailSegs(t);
+  return [g.filter(function (x) { return !x[1]; }).map(function (x) { return x[0]; }).join("").trim(),
+          g.map(function (x) { return x[0]; }).join("") === readableTrail(t)]; })));""" % json.dumps([c[0] for c in self.CASES])
+        got = json.loads(subprocess.check_output([node, "-e", script]).decode("utf8"))
+        for (trail, core), (shown_core, whole) in zip(self.CASES, got):
+            self.assertEqual(core, shown_core, "matched part of %r" % trail)
+            self.assertTrue(whole, "the pieces of %r do not add up to the readable trail" % trail)
+
+
 class TestRetro(unittest.TestCase):
     """Retro detection is the selling point, so it must be findable: a labelled button in the bar, not
     a glyph inside the search box, and a RETRO chip on the row. The chip parses the info string

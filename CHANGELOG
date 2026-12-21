@@ -26,9 +26,13 @@
     to the second, instead of 'first seen 2 days ago'. The retro info carries the time of day.
 [=] Dashboard: the threat table fits 1280px. The threat id and the protocol columns are gone (the id
     is in the drawer, the protocol rides on the port as '/tcp'), sensor and tags show only when there
-    is more than one sensor or any tag. A long trail gives up its host before its path. The summary
-    is one strip with the worst severity first. Static and heuristic rows carry no origin icon, and
+    is more than one sensor or any tag. The summary is one strip with the worst severity first, and
     'suspicious' is a warning triangle. On a phone a threat is a card of four or five lines.
+[=] Dashboard: a trail is shown whole, the part that matched in full colour and the part the sensor
+    bracketed (seen around it) dimmed: 'api' dim in api.ipify.org, the path dim behind a matched
+    host. In a narrow column a host gives way first, the matched part last. A click anywhere on a row
+    opens the drawer; the chips in it no longer filter or copy on a click of their own (filters are
+    on the right-click menu, which gains type and severity).
 [=] Dashboard: a request through a CDN is the client's threat, not the edge's: one scanner through
     a dozen Cloudflare edges is one row, marked 'via proxy'. The alert threat id follows.
 [=] Dashboard: the network's own DNS resolver (a Pi-hole) is labelled as such, since the device that
