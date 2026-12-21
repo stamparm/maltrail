@@ -3213,11 +3213,13 @@
         var isNew = ageD === 0;
         if (res.querySelector(".hunt-meta")) return;   // already appended for this render
         var div = document.createElement("div");
-        div.className = "hunt-meta" + (isNew ? " is-new" : "");
-        div.innerHTML = '<span class="hm-tag">' + (isNew ? "new to network" : "traffic memory") + '</span>' +
-          "first seen <b>" + _agoTxt(ageD) + "</b> · last seen " + _agoTxt(lastD) +
-          " · " + fmtN(m.count) + " obs" + _memoryTxt(m) + (m.scope ? " · " + esc(m.scope) : "") + _metaEnrich(m);
-        res.appendChild(div);
+        // the answer to "since when, and who": first, above the per-day hits, as a key/value grid
+        div.className = "hunt-meta hm-top" + (isNew ? " is-new" : "");
+        div.innerHTML = '<span class="hm-tag">' + (isNew ? "new to network" : "network memory") + '</span>' +
+          '<div class="hm-grid"><span>first seen</span><span><b>' + srvDateTime(m.first_seen) + '</b> <i>' + _agoTxt(ageD) + '</i></span>' +
+          '<span>last seen</span><span><b>' + srvDateTime(m.last_seen) + '</b> <i>' + _agoTxt(lastD) + '</i></span>' +
+          '<span>seen</span><span>' + fmtN(m.count) + " obs" + _memoryTxt(m) + (m.scope ? " · " + esc(m.scope) : "") + _metaEnrich(m) + '</span></div>';
+        res.insertBefore(div, res.firstChild);
       }).catch(function () {});
   }
   function paintHunt(o, q, d) {
@@ -3246,12 +3248,13 @@
     }).join("") + '</div>';
     if (d.samples && d.samples.length) {
       html += '<div class="hunt-samples">' + d.samples.map(function (s) {
-        return '<div class="hunt-samp"><span class="hs-date">' + esc(s.date) + '</span><span class="hs-line" title="' + esc(s.line) + '">' + esc(s.line) + '</span></div>';
+        var dated = ("" + s.line).slice(0, 12).indexOf(s.date) >= 0;   // a plain log line opens with its own date: do not say it twice
+        return '<div class="hunt-samp">' + (dated ? '' : '<span class="hs-date">' + esc(s.date) + '</span>') + '<span class="hs-line" title="' + esc(s.line) + '">' + esc(s.line) + '</span></div>';
       }).join("") + (d.capped_samples ? '<div class="hunt-empty">…sample list capped at the server limit</div>' : "") + '</div>';
     }
     res.innerHTML = html;
     res.querySelectorAll(".hunt-day").forEach(function (b) { b.onclick = function () { huntGoto(o, b.getAttribute("data-d"), q); }; });
-    _huntFirstSeen(o, q);   // auxiliary meta row, appended below the detection results
+    _huntFirstSeen(o, q);   // network memory (since when, by whom), put above the detection results
   }
   function huntGoto(o, date, q) {
     o.remove();

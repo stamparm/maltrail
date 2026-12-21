@@ -328,7 +328,7 @@ body.light .modal-overlay{background:rgba(120,140,170,.45)}
 .modal-err{color:var(--sev-high);font-size:12px;min-height:16px;margin-top:14px;font-family:var(--mono)}
 .modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:14px}
 /* retro-hunt modal: IOC input + per-day timeline + sample matches */
-.hunt-modal{width:600px}
+.hunt-modal{width:1040px}   /* raw log lines: at 600px every one wrapped onto a second line */
 .hunt-modal .modal-h small{color:var(--muted);font-weight:400;font-size:11px;margin-left:8px;font-family:var(--sans)}
 .hunt-in{display:flex;gap:8px}
 .hunt-in input,.hunt-in textarea{flex:1;background:var(--input-bg);border:1px solid var(--line-solid);border-radius:8px;padding:9px 11px;color:var(--text);font-family:var(--mono);font-size:13px;outline:none}
@@ -352,6 +352,12 @@ body.light .modal-overlay{background:rgba(120,140,170,.45)}
 .hunt-meta .hm-tag{text-transform:uppercase;font-size:9px;letter-spacing:.04em;color:var(--muted);margin-right:8px}
 .hunt-meta.is-new .hm-tag{color:var(--accent);font-weight:700}
 .hunt-meta b{color:var(--muted);font-weight:600}
+.hunt-meta.hm-top{margin:0 0 12px;padding:0 0 9px;border-top:0;border-bottom:1px solid var(--line);font-size:11px}
+.hm-grid{display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;margin-top:6px}
+.hm-grid>span:nth-child(odd){color:var(--faint)}
+.hm-grid>span:nth-child(even){color:var(--muted)}
+.hm-grid b{color:var(--text)}
+.hm-grid i{font-style:normal;color:var(--faint);margin-left:4px}
 .hunt-empty{color:var(--faint);font-size:12px;padding:10px 2px}
 /* sensor liveness modal: one row per sensor, stale ones flagged */
 .sens-rows{display:flex;flex-direction:column;gap:2px}
@@ -374,10 +380,11 @@ body.light .modal-overlay{background:rgba(120,140,170,.45)}
 .hunt-samples{border-top:1px solid var(--line);padding-top:8px}
 .hunt-samp{display:flex;gap:8px;padding:2px 0;font-family:var(--mono);font-size:10.5px}
 .hunt-samp .hs-date{color:var(--faint);flex:0 0 auto}
-.hunt-samp .hs-line{color:var(--muted);min-width:0;white-space:pre-wrap;word-break:break-all}
+.hunt-samp .hs-line{color:var(--muted);min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}   /* break at spaces; only a token too long for the line is split */
 .btn-ghost{background:transparent;border:1px solid var(--line-solid);color:var(--muted);padding:8px 14px;border-radius:8px;cursor:pointer;font-size:12px}
 .btn-ghost:hover{color:var(--text)}
-.btn-primary{background:linear-gradient(135deg,var(--accent),#6366F1);border:none;color:#0b1220;font-weight:700;padding:8px 16px;border-radius:8px;cursor:pointer;font-size:12px}
+.btn-primary{background:var(--accent-dim);border:1px solid var(--accent);color:var(--accent);font-weight:700;padding:8px 16px;border-radius:8px;cursor:pointer;font-size:12px}   /* the app's accent language (live, Retro-hunt), in both themes: it was a cyan-to-indigo gradient with near-black text */
+.btn-primary:hover:not(:disabled),.hunt-btn:hover{box-shadow:inset 0 0 0 1px var(--accent);background:var(--accent-dim)}
 .btn-primary:disabled{opacity:.6;cursor:default}
 /* footer shortcuts affordance + keyboard-shortcuts overlay */
 .foot-link{color:var(--muted);text-decoration:none;cursor:pointer}
@@ -872,7 +879,6 @@ body.light .newpill::before{background:#059669}
 .hovertip .tt-dim{color:var(--faint)}
 .hovertip .tt-vals{margin-top:4px;font-family:var(--mono);font-size:11px;color:var(--muted);max-height:220px;overflow:auto;line-height:1.5}
 .hunt-btn{display:inline-flex;align-items:center;gap:6px;flex:none;padding:7px 12px;border:1px solid var(--accent);border-radius:8px;background:none;color:var(--accent);font-family:var(--mono);font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
-.hunt-btn:hover{background:var(--accent);color:#fff}
 @media (max-width:860px){ .hunt-btn{order:6} }
 .retro-chip{margin-right:6px;padding:0 5px;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font-family:var(--mono);font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap}
 .dwr-retro{margin:0 0 10px;padding:8px 10px;border-left:3px solid var(--accent);background:var(--ground);font-size:12px;line-height:1.5}
