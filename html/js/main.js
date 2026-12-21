@@ -45,7 +45,7 @@
   var CLASS_ICON = {
     malware: _lucideTag + '<circle cx="12" cy="11.9" r="2"/><path d="M6.7 3.4c-.9 2.5 0 5.2 2.2 6.7C6.5 9 3.7 9.6 2 11.6"/><path d="m8.9 10.1 1.4.8"/><path d="M17.3 3.4c.9 2.5 0 5.2-2.2 6.7 2.4-1.2 5.2-.6 6.9 1.5"/><path d="m15.1 10.1-1.4.8"/><path d="M16.7 20.8c-2.6-.4-4.6-2.6-4.7-5.3-.2 2.6-2.1 4.8-4.7 5.2"/><path d="M12 13.9v1.6"/><path d="M13.5 5.4c-1-.2-2-.2-3 0"/><path d="M17 16.4c.7-.7 1.2-1.6 1.5-2.5"/><path d="M5.5 13.9c.3.9.8 1.8 1.5 2.5"/></svg>',
     malicious: _lucideTag + '<path d="m12.5 17-.5-1-.5 1h1z"/><path d="M15 22a1 1 0 0 0 1-1v-1a2 2 0 0 0 1.56-3.25 8 8 0 1 0-11.12 0A2 2 0 0 0 8 20v1a1 1 0 0 0 1 1z"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="12" r="1"/></svg>',
-    suspicious: _lucideTag + '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>',
+    suspicious: _lucideTag + '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',   // Lucide triangle-alert
     custom: _lucideTag + '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>'   // Lucide user-round: the operator's own trail (#19623)
   };
   // Feed infos that carry no trailing class marker, mapped to the class they belong to. Static
@@ -134,7 +134,8 @@
     return r ? "feed" : null;   // any other reference value == a feed's own citation
   }
   function originGlyph(ref) {
-    var c = originClass(ref); if (!c) return "";
+    // static and heuristic are most rows: a mark on every row marks nothing (the info tooltip and the drawer say which)
+    var c = originClass(ref); if (!c || c === "static" || c === "heuristic") return "";
     return '<span class="origin origin-' + c + '" title="source: ' + ORIGIN[c].t + '">' + _lu(ORIGIN[c].p, 12) + "</span>";
   }
   var sevColor = function (s) { return s === 3 ? "#F43F5E" : s === 2 ? "#F59E0B" : "#64748B"; };
@@ -297,9 +298,10 @@
   }
   function renderStats(d) {
     // no threats -> "none": the >= ladder alone named an empty day (or a filter matching nothing) "high"
-    var domSev = !(d.sevCount[3] + d.sevCount[2] + d.sevCount[1]) ? "none"
-               : d.sevCount[3] >= d.sevCount[2] && d.sevCount[3] >= d.sevCount[1] ? "high"
-               : d.sevCount[2] >= d.sevCount[1] ? "medium" : "low";
+    // the WORST present, not the most common: a day with one high and twenty lows said "low" in 30px
+    var worst = d.sevCount[3] ? 3 : d.sevCount[2] ? 2 : d.sevCount[1] ? 1 : 0;
+    var worstTxt = worst ? fmtN(d.sevCount[worst]) + "\u00a0" + ["", "low", "med", "high"][worst] : "none";
+    var restTxt = [3, 2, 1].filter(function (k) { return k !== worst; }).map(function (k) { return d.sevCount[k] + "\u00a0" + ["", "lo", "md", "hi"][k]; }).join(" · ");
     // each mini previews the chart its card opens: Threats/Sources/Trails => top-N magnitude bars
     // (the same data the big donut/bars chart draws), Events => 24h volume, Severity => hi/md/lo split.
     var vals = function (obj, n) { return topN(obj, n, d.events).items.map(function (x) { return x[1]; }); };
@@ -316,7 +318,7 @@
       { lbl: "Threats", num: fmtN(d.threats.length), sub: "distinct threats", donut: threatSlices.length ? threatSlices : null, color: "#38BDF8", data: vals(d.srcCounts, 18) },
       { lbl: "Events", num: fmtN(d.events), sub: "across 24h", lines: eseries.length ? eseries : null, color: "#6366F1", data: d.hours },
       // hi/md/lo, not high/med/low: spelled out, this line wraps on a 1024px window (measured 2026-11-20)
-      { lbl: "Severity", num: domSev, sub: d.sevCount[3] + "\u00a0hi · " + d.sevCount[2] + "\u00a0md · " + d.sevCount[1] + "\u00a0lo",   // nbsp: a wrap (phone) never strands a label away from its number
+      { lbl: "Severity", num: worstTxt, numCls: worst ? sevClass(worst) : "", sub: restTxt,   // nbsp: a wrap (phone) never strands a label away from its number
         sev: [d.sevCount[3], d.sevCount[2], d.sevCount[1]] },
       { lbl: "Sources", num: fmtN(d.sources), sub: "distinct src IPs", multi: true, color: "#34D399", data: vals(d.srcCounts, 18) },
       { lbl: "Trails", num: fmtN(d.trailsN), sub: "distinct indicators", donut: trailSlices.length ? trailSlices : null, color: "#A78BFA", data: vals(d.trailCounts, 18) }
@@ -328,8 +330,8 @@
     cards.forEach(function (s) {
       var el = document.createElement("div"); el.className = "card"; el.dataset.chart = s.lbl;
       el.onclick = function () { showChart(s.lbl); };
-      el.innerHTML = '<span class="tick"></span><div class="lbl">' + s.lbl + '</div><div class="num">' + s.num +
-        '</div><div class="sub">' + s.sub + '</div>' +
+      el.innerHTML = '<span class="tick"></span><div class="cardtxt"><div class="lbl">' + s.lbl + '</div><div class="num' + (s.numCls ? ' ' + s.numCls : '') + '">' + s.num +
+        '</div><div class="sub">' + s.sub + '</div></div>' +
         (s.sev ? sevPillrow(s.sev) : '<canvas></canvas>');
       sc.appendChild(el);
       var cv = el.querySelector("canvas"); if (cv) { if (s.donut) miniDonut(cv, s.donut); else if (s.lines) sparkLines(cv, s.lines); else if (s.multi) sparkMulti(cv, s.data); else spark(cv, s.data, s.color); }
@@ -850,7 +852,7 @@
     var m = /^(\d{1,3}(?:\.\d{1,3}){3})(?:[:/]|$)/.exec(normTrail(t.trail) || "");
     if (m && isPubIP(m[1])) return m[1];
     var i, d = t.dstS ? setList(t.dstS) : [], s = t.srcS ? setList(t.srcS) : [];
-    for (i = 0; i < d.length; i++) if (isPubIP(d[i])) return d[i];
+    if (t.type !== "DNS") for (i = 0; i < d.length; i++) if (isPubIP(d[i])) return d[i];   // a DNS threat's destination is the RESOLVER (9.9.9.9 is not the IOC)
     for (i = 0; i < s.length; i++) if (isPubIP(s[i])) return s[i];
     return null;
   }
@@ -1284,24 +1286,31 @@
         '<canvas class="dwr-spark"></canvas>' +
         '<div class="dwr-time">first ' + hms(t.first) + ' \u2192 last ' + hms(t.last) + ' \u00b7 span ' + durationStr(t.first, t.last) + '</div>' +
         '<div class="dwr-netfirst" id="dwr_netfirst"></div>' +
+        '<div class="dwr-netfirst" id="dwr_attacker"></div>' +
         '<div class="dwr-source" id="dwr_source"></div>' +
-        '<div class="dwr-status">' + ['investigating', 'resolved', 'fp'].map(function (k) { return '<button data-st="' + k + '" class="trbtn tr-' + k + (trg === k ? ' on' : '') + '">' + TRIAGE_LABEL[k] + '</button>'; }).join('') + '</div>' +
-        '<div class="dwr-actions">' + (DEMO ? '' : '<button data-a="hunt" title="every day this trail appears in the logs, plus when the network first saw it">\u27F2 retro-hunt</button>') + '<button data-a="wls">whitelist src</button><button data-a="wlt">whitelist trail</button><button data-a="hide">' + (state.hidden[t.uidc] ? "unhide" : "hide") + '</button><button data-a="vt" class="ext">\u2197 VT</button><button data-a="abuse" class="ext">\u2197 AbuseIPDB</button><button data-a="shodan" class="ext">\u2197 Shodan</button><button data-a="copy">copy</button><button data-a="ioc">copy IOCs</button></div>' +
-        // only when it is true: with server sync on (core/triage.py) they follow the account
-        (_sync.on ? '' : '<div class="dwr-local" role="note">⚠ status, whitelist, hide, tags &amp; notes are saved in <b>this browser only</b> — not shared with the sensor or other users</div>') +
-        '<div class="dwr-sec"><h4>' + hdrIcon("tags") + '<span id="dwr_tags_h">tags</span></h4><div class="dchips" id="dwr_tags"></div>' +
-          '<input class="taginput dwr-taginput" id="dwr_tagadd" maxlength="24" aria-label="add a tag to this threat" placeholder="add a tag\u2026"></div>' +
-        '<div class="dwr-sec"><h4>' + hdrIcon("note") + 'note</h4><textarea class="dwr-note" id="dwr_note" aria-label="case note for this threat" placeholder="add a case note\u2026">' + esc(getNote(t.uidc)) + '</textarea></div>' +
-        '<div class="dwr-sec dwr-related"><h4>' + hdrIcon("related") + 'related</h4>' + '<button class="relbtn" data-rel="src"><b>' + relSrc + '</b> other threats from this source</button>' + '<button class="relbtn" data-rel="trail"><b>' + relTrail + '</b> other threats on this trail</button></div>' +
+        // what happened first (the events, then who was involved), the bookkeeping after it and folded away
+        '<div class="dwr-sec"><h4>' + hdrIcon("events") + 'raw events \u00b7 ' + ev.length + (ev.length >= 500 ? "+" : "") + (evShown < ev.length ? " (showing " + evShown + ")" : "") + '</h4><div class="dwr-events"><table><thead><tr><th>time</th><th>sensor</th><th>source</th><th>dest</th><th>proto</th><th>trail</th></tr></thead><tbody>' + evRows + '</tbody></table></div></div>' +
         '<div class="dwr-sec"><h4>' + hdrIcon("sources") + 'sources \u00b7 ' + srcs.length + '</h4><div class="dchips">' + ipChips(srcs) + '</div></div>' +
         '<div class="dwr-sec"><h4>' + hdrIcon("destinations") + 'destinations \u00b7 ' + dsts.length + '</h4><div class="dchips">' + ipChips(dsts) + '</div></div>' +
         '<div class="dwr-sec"><h4>' + hdrIcon("ports") + 'destination ports \u00b7 ' + ports.length + '</h4><div class="dchips">' + portChips(ports) + '</div></div>' +
         '<div class="dwr-sec"><h4>' + hdrIcon("ports") + 'source ports \u00b7 ' + sports.length + '</h4><div class="dchips">' + portChips(sports) + '</div></div>' +
         '<div class="dwr-sec"><h4>' + hdrIcon("protocols") + 'protocols \u00b7 ' + protos.length + '</h4><div class="dchips">' + protoChips(protos) + '</div></div>' +
-        '<div class="dwr-sec"><h4>' + hdrIcon("events") + 'raw events \u00b7 ' + ev.length + (ev.length >= 500 ? "+" : "") + (evShown < ev.length ? " (showing " + evShown + ")" : "") + '</h4><div class="dwr-events"><table><thead><tr><th>time</th><th>sensor</th><th>source</th><th>dest</th><th>proto</th><th>trail</th></tr></thead><tbody>' + evRows + '</tbody></table></div></div>' +
+        '<div class="dwr-sec dwr-related"><h4>' + hdrIcon("related") + 'related</h4>' + '<button class="relbtn" data-rel="src"><b>' + relSrc + '</b> other threats from this source</button>' + '<button class="relbtn" data-rel="trail"><b>' + relTrail + '</b> other threats on this trail</button></div>' +
+        '<details class="dwr-fold"' + (getNote(t.uidc) || (state.tags[t.uidc] || []).length ? ' open' : '') + '><summary>tags &amp; note</summary>' +
+          '<div class="dwr-sec"><h4>' + hdrIcon("tags") + '<span id="dwr_tags_h">tags</span></h4><div class="dchips" id="dwr_tags"></div>' +
+            '<input class="taginput dwr-taginput" id="dwr_tagadd" maxlength="24" aria-label="add a tag to this threat" placeholder="add a tag\u2026"></div>' +
+          '<div class="dwr-sec"><h4>' + hdrIcon("note") + 'note</h4><textarea class="dwr-note" id="dwr_note" aria-label="case note for this threat" placeholder="add a case note\u2026">' + esc(getNote(t.uidc)) + '</textarea></div>' +
+        '</details>' +
+        (_sync.on ? '' : '<div class="dwr-local" role="note">⚠ status, whitelist, hide, tags &amp; notes are saved in <b>this browser only</b> — not shared with the sensor or other users</div>') +
+      '</div>' +
+      '<div class="dwr-foot">' +
+          '<div class="dwr-status">' + ['investigating', 'resolved', 'fp'].map(function (k) { return '<button data-st="' + k + '" class="trbtn tr-' + k + (trg === k ? ' on' : '') + '">' + TRIAGE_LABEL[k] + '</button>'; }).join('') + '</div>' +
+          '<div class="dwr-actions">' + (DEMO ? '' : '<button data-a="hunt" title="every day this trail appears in the logs, plus when the network first saw it">\u27F2 retro-hunt</button>') + '<button data-a="wls">whitelist src</button><button data-a="wlt">whitelist trail</button><button data-a="hide">' + (state.hidden[t.uidc] ? "unhide" : "hide") + '</button><button data-a="vt" class="ext">\u2197 VT</button><button data-a="abuse" class="ext">\u2197 AbuseIPDB</button><button data-a="shodan" class="ext">\u2197 Shodan</button><button data-a="copy">copy</button><button data-a="ioc">copy IOCs</button></div>' +
       '</div>';
     d.querySelector("#dwr_close").onclick = closeDrawer;
     _drawerFirstSeen(d, _nt);   // "network memory" line from meta.sqlite (first-seen / observation count)
+    // inbound (a public source hitting local hosts): the trail is a path on YOUR server, the attacker is what to know about
+    if (isPubIP(t.src) && dsts.length && dsts.every(isPrivIP)) _drawerFirstSeen(d, t.src, "dwr_attacker", "attacker " + t.src);
     _drawerSource(d, _nt);      // on-demand source citation (the trail's static-pile '# Reference:')
     // clickable header chips: filter the table by this severity / threat-id / type, then close the drawer
     d.querySelectorAll(".dwr-f").forEach(function (el) {
@@ -1314,12 +1323,14 @@
     d.querySelector('[data-a="hide"]').onclick = function () { toggleHide(t.uidc); closeDrawer(); };
     var _ext = threatExtIP(t);   // reputation lookups target the external malicious IP, not the LAN source
     var _vtb = d.querySelector('[data-a="vt"]'), _abb = d.querySelector('[data-a="abuse"]'), _shb = d.querySelector('[data-a="shodan"]');
+    var _dom = /^[a-z0-9._-]+\.[a-z]{2,}$/i.test(_nt) ? _nt : null;   // a domain trail: VT on the domain itself
+    if (_dom) { _vtb.onclick = function () { openLookup("vt-dom", _dom); }; _vtb.title = "VirusTotal · " + _dom; }
     if (_ext) {
-      _vtb.onclick = function () { openLookup("vt-ip", _ext); }; _vtb.title = "VirusTotal · " + _ext;
+      if (!_dom) { _vtb.onclick = function () { openLookup("vt-ip", _ext); }; _vtb.title = "VirusTotal · " + _ext; }
       _abb.onclick = function () { openLookup("abuse", _ext); }; _abb.title = "AbuseIPDB · " + _ext;
       _shb.onclick = function () { openLookup("shodan", _ext); }; _shb.title = "Shodan · " + _ext;
     } else {   // internal-only threat: no public IP worth checking (a LAN address on VT is meaningless)
-      _vtb.style.display = _abb.style.display = _shb.style.display = "none";
+      _abb.style.display = _shb.style.display = "none"; if (!_dom) _vtb.style.display = "none";
     }
     d.querySelector('[data-a="copy"]').onclick = function () { copyText([t.uidc, t.src, setList(t.dstS).join("|"), t.type, t.trail, t.info].join("  "), null); };
     d.querySelector('[data-a="ioc"]').onclick = function () { var b = charTrim(charTrim(("" + t.trail).replace(/\([^)]*\)/g, "").replace(/\\\(/g, "").replace(/\\\)/g, ""), " "), "."); var arr = []; if (b) arr.push(b); setList(t.dstS).forEach(function (ip) { if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) arr.push(ip); }); copyText(arr.map(defang).join("\n"), null); };
@@ -1867,6 +1878,16 @@
     if (!g._hint) { g._hint = 1; g.addEventListener("scroll", scrollHint, { passive: true }); window.addEventListener("resize", scrollHint); }
     f.classList.toggle("more-r", g.scrollLeft + g.clientWidth < g.scrollWidth - 2);
   }
+  // a column that says the same thing on every row of the day is not shown: SENSOR with one sensor,
+  // TAGS with no tag anywhere (add one from the drawer, and the column comes back)
+  function sensorsN() {
+    var all = state.all || [], seen = null;
+    for (var i = 0; i < all.length; i++) {
+      var l = setList(all[i].sensorS);
+      for (var j = 0; j < l.length; j++) { if (seen === null) seen = l[j]; else if (l[j] !== seen) return 2; }
+    }
+    return seen === null ? 0 : 1;
+  }
   function renderRows(list) {
     var tb = document.getElementById("rows"); tb.innerHTML = "";
     var n = list.length, frag = document.createDocumentFragment();
@@ -1880,7 +1901,7 @@
       if (state.newOnly && state._oldN) why.push(state._oldN + " seen before (novel)");
       if (state._hidN) why.push(state._hidN + " hidden");
       if (state._wlN) why.push(state._wlN + " whitelisted");
-      tb.innerHTML = '<tr><td colspan="13" class="emptystate">' +
+      tb.innerHTML = '<tr><td colspan="11" class="emptystate">' +
         (active ? 'No threats match the current filter. <a href="#" data-clear="1">clear filters</a>'
                 : why.length ? 'All of this day\'s threats are hidden: ' + why.join(", ") + ' - see the count line above.'
                 : 'No threats recorded for this day.' + (DEMO ? '' : ' <a href="#" data-prev="1">previous day</a>')) + '</td></tr>';
@@ -1890,6 +1911,10 @@
       if (pv) pv.onclick = function (e) { e.preventDefault(); shiftDay(-1); };
       return;
     }
+    var grid = document.getElementById("grid");
+    grid.classList.toggle("one-sensor", sensorsN() <= 1);
+    grid.classList.toggle("no-tags", !Object.keys(state.tags).some(function (k) { return state.tags[k]; }));
+    state._resolver = dnsResolver();
     for (var i = 0; i < n; i++) {
       var t = list[i], tc = TYPE_COLORS[t.type] || "#8A97AD", isH = !!state.hidden[t.uidc];
       var cls = sevClass(t.sev) + (isH ? " ishidden" : "") + (state.newUids[t.uidc] ? " isnew" : "");
@@ -1905,7 +1930,9 @@
       if (allTags.length > 2) tagHtml += '<span class="tagmore" title="' + esc(allTags.join(", ")) + '\u2003open the detail panel to edit all of them">+' + (allTags.length - 2) + '</span>';
       var tr = document.createElement("tr"); tr.className = cls; tr.dataset.ri = i;
       tr.innerHTML =
-        '<td data-l="threat"><div class="threatline"><span class="uid ' + ltClass(hslText(hue, 0.60, 0.48)) + '" data-f="uid:' + t.uidc + '" title="filter: this threat id" style="background:hsl(' + hue + ',60%,48%);color:' + hslText(hue, 0.60, 0.48) + '">' + t.uidc + '</span>' +
+        // severity leads: the threat id (a hash nobody reads) lives in the drawer; status, note and
+        // hide ride along here instead of holding a column of their own
+        '<td class="sev" data-l="severity"><div class="threatline"><span class="sev-bar"></span><span class="sev-tag" data-f="sev:' + sevName(t.sev) + '" title="filter: ' + sevName(t.sev) + ' severity">' + sevName(t.sev) + '</span>' +
           (trg ? '<span class="trbadge tr-' + trg + '">' + TRIAGE_LABEL[trg] + '</span>' : '') +
           (getNote(t.uidc) ? '<span class="noteind" title="has a note">' + icon("note", 12) + '</span>' : '') +
           '<button class="rowhide" data-hide="' + t.uidc + '" title="' + (isH ? "restore threat" : "hide threat") +
@@ -1913,20 +1940,19 @@
           '</div></td>' +
         '<td class="mono muted" data-l="sensor">' + sensorCellSet(t.sensorS) + '</td>' +
         '<td data-l="events"><span class="count">' + t.count + '×</span></td>' +
-        '<td class="sev" data-l="severity"><span class="sev-bar"></span><span class="sev-tag" data-f="sev:' + sevName(t.sev) + '" title="filter: ' + sevName(t.sev) + ' severity">' + sevName(t.sev) + '</span></td>' +
         '<td class="sparkcol" data-l="sparkline">' + rowSpark(t.hours) + '</td>' +
         (function () { var rp = portDir(t) === "out";   // see svcPortHtml: the service port sits on the server's address
           // .ipport keeps an address and its port one unit: the phone layout spaces a cell's children apart
-          return '<td data-l="source"><span class="ipport">' + ipCellSet(t.srcS) + (rp ? svcPortHtml(t, true) : '') + '</span></td>' +
-                 '<td data-l="destination"><span class="ipport">' + ipCellSet(t.dstS) + (rp ? '' : svcPortHtml(t, false)) + '</span></td>'; })() +
-        '<td class="mono muted" data-l="proto">' + protoCellSet(t.protoS) + '</td>' +
+          var via = viaChip(t);
+          return '<td data-l="source"' + (via ? ' class="has-via"' : '') + '><span class="ipport">' + ipCellSet(t.srcS) + (rp ? svcPortHtml(t, true) : '') + '</span>' + via + resolverChip(t) + '</td>' +
+                 '<td data-l="destination"><span class="ipport">' + ipCellSet(t.dstS) + (rp ? '' : svcPortHtml(t, false)) + protoSuffix(t.protoS) + '</span></td>'; })() +
         '<td data-l="type"><span class="type lt-w" data-f="type:' + esc(t.type) + '" title="filter: type ' + esc(t.type) + '" style="background:' + tc + ';color:#fff">' + esc(t.type) + '</span></td>' +
-        '<td data-l="trail">' + originGlyph(t.ref) + '<span class="trail" data-tip="' + esc(ftrail) + '">' + trailCellHtml(ftrailPH, ftrail) + '</span>' + httpChip(t) + outcomeChip(t) + '</td>' +
-        '<td class="mono muted" data-l="info">' +
+        '<td data-l="trail"><div class="cellflex">' + originGlyph(t.ref) + trailShown(t, ftrail) + httpChip(t) + outcomeChip(t) + '</div></td>' +
+        '<td class="mono muted" data-l="info"><div class="cellflex">' +
           (function () { var ic = classOf(t.info, t.ref), desc = ("" + t.info).replace(RETRO_RX, "").replace(/\s*\((?:malware|malicious|suspicious)\)\s*$/i, ""), rm = RETRO_RX.exec(t.info);
             return (rm ? '<span class="retro-chip" data-hunt="' + esc(normTrail(t.trail)) + '" title="RETRO: seen on this network on ' + esc(rm[1]) + ', BEFORE this trail was listed. Found when the trail arrived. Click to hunt all history.">RETRO</span>' : '') +
                    (ic ? '<span class="cls cls-' + ic + '" data-tip="' + ic + '" aria-label="' + ic + '">' + CLASS_ICON[ic] + '</span>' : '') +
-                   '<span class="clip" data-tip="' + esc(t.info) + '">' + esc(desc) + '</span>'; })() + '</td>' +
+                   '<span class="clip" data-tip="' + esc(t.info + (originClass(t.ref) ? "\n" + ORIGIN[originClass(t.ref)].t : "")) + '">' + esc(desc) + '</span>'; })() + '</div></td>' +
         '<td class="mono muted" data-l="first seen" data-tip="first ' + hms(t.first) + ' → last ' + hms(t.last) +
           '  ·  span ' + durationStr(t.first, t.last) + '  ·  ' + t.count + ' events"><span class="reltime" data-ts="' + esc(t.first) + '">' + esc(relAge(t.first) || hms(t.first)) + '</span></td>' +
         '<td class="tagcol" data-l="tags"><div class="tagcell">' + tagHtml +
@@ -1955,6 +1981,9 @@
       btn.onclick = function (e) { e.stopPropagation(); openTagInput(btn); };
     });
     // ellipsis (collapsed multi-value) -> click copies the full list
+    tb.querySelectorAll(".trail[data-copy]").forEach(function (el) {
+      el.onclick = function (e) { e.stopPropagation(); copyText(el.getAttribute("data-copy"), el); };
+    });
     tb.querySelectorAll(".ell[data-copy]").forEach(function (el) {
       el.onclick = function (e) { e.stopPropagation(); copyText(el.getAttribute("data-copy"), el); };
       el.onkeydown = function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); copyText(el.getAttribute("data-copy"), el); } };
@@ -2107,8 +2136,6 @@
     "3389": "RDP — remote access", "4444": "Metasploit / Meterpreter default", "5900": "VNC — remote access",
     "6666": "IRC botnet", "6667": "IRC C2", "9001": "Tor", "12345": "NetBus backdoor", "31337": "\"elite\" backdoor" };
   function riskyPort(p) { return RISKY_PORTS[p] || ""; }
-  // render a trail: literal text stays, each REAL grouping paren collapses to the SAME ".ell" copy token
-  // used by the port/source/dest multi-value cells — one consistent "collapsed, click to copy" affordance.
   // A trail as the thing it names, for reading in the threat drawer: brackets GLUED to a trail mark which part
   // of one string matched - "1.2.3.4(/foo.bar)" is the URL 1.2.3.4/foo.bar, "(api).ipify.org" the name
   // api.ipify.org - and go; brackets after a SPACE at the end are annotations ("(HTTP 404)", a beacon's
@@ -2120,24 +2147,73 @@
     var lit = function (x) { return x.replace(/\uE000/g, "(").replace(/\uE001/g, ")"); };
     return lit(s.replace(/[()]/g, "")) + lit(notes);
   }
-  function trailCellHtml(withPH, full) {
-    function lit(str) { return esc(str.replace(/\uE000/g, "(").replace(/\uE001/g, ")")); }
-    var re = /\([^)]*\)/g, out = "", last = 0, m;
-    while ((m = re.exec(withPH))) {
-      out += lit(withPH.slice(last, m.index));
-      out += '<span class="ell" role="button" tabindex="0" aria-label="copy full trail" data-tip="' + esc(full) + '" data-copy="' + esc(full) + '">\u2026</span>';
-      last = re.lastIndex;
+  // The trail as it reads (readableTrail: api.ipify.org, www.example.com/.env) - the part a "…" used to
+  // hide was the part that mattered (twelve rows of "www.example.com …" differed only in /.env,
+  // /.git/head, /.aws/credentials). Too long, it is cut in the MIDDLE so both the host and the end of
+  // the path stay; the whole trail is on hover and one click copies it. A threat that groups several
+  // trails (one scanner, one host, many paths) says how many more.
+  var TRAIL_SHOWN_MAX = 40;
+  var OUTCOME_TRAIL_RE = / \((?:connected|refused|no answer|NXDOMAIN|SERVFAIL|REFUSED|sinkholed|resolved)\b[^()]*\)$/;   // engine.js:OUTCOME_RE
+  function midEll(str, max) {
+    if (str.length <= max) return str;
+    var head = Math.ceil((max - 1) * 0.4), tail = max - 1 - head;
+    return str.slice(0, head) + "\u2026" + str.slice(str.length - tail);
+  }
+  function trailShown(t, ftrail) {
+    var bare = function (x) { return readableTrail(("" + x).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, "")); };
+    var shown = bare(ftrail), seen = {}, n = 0, more = [];
+    for (var i = 0; i < t.events.length; i++) {
+      var r = bare(t.events[i][8]);
+      if (!seen[r]) { seen[r] = 1; n++; if (r !== shown && more.length < 20) more.push(r); }
     }
-    out += lit(withPH.slice(last));
-    return out || esc(full);
+    // host and path apart: when the column is narrow the HOST gives way ("www.exa…/.env"), never the path
+    var cut = midEll(shown, TRAIL_SHOWN_MAX), sl = cut.indexOf("/"), head = sl > 0 ? cut.slice(0, sl) : cut, tail = sl > 0 ? cut.slice(sl) : "";
+    return '<span class="trail" data-tip="' + esc(ftrail) + '" data-copy="' + esc(shown) + '"><span class="tr-h">' + esc(head) + '</span>' +
+      (tail ? '<span class="tr-p">' + esc(tail) + '</span>' : '') + '</span>' +
+      (n > 1 ? '<span class="morechip" data-tip="' + esc((n - 1) + " more:\n" + more.join("\n") + (n - 1 > more.length ? "\n…" : "")) + '">+' + (n - 1) + '</span>' : '');
+  }
+  // behind a CDN or reverse proxy: the source shown is the client (engine.js:fwdClient), the edge it came through is said here
+  function viaChip(t) {
+    var edges = {}, n = 0;
+    for (var i = 0; i < t.events.length; i++) {
+      var s0 = "" + t.events[i][2], c = s0.indexOf(",");
+      if (c > 0 && !edges[s0.slice(0, c)]) { edges[s0.slice(0, c)] = 1; n++; }
+    }
+    if (!n) return "";
+    var l = Object.keys(edges);
+    return '<span class="via" data-tip="' + esc("came through a CDN or proxy (" + n + (n === 1 ? " edge" : " edges") + "): " + l.slice(0, 8).join(", ") + (n > 8 ? ", …" : "") +
+           "\nthe source shown is the client its forwarded-for header named") + '">via proxy</span>';
+  }
+  function protoSuffix(s) {
+    var l = setList(s).filter(function (p) { return p && p !== "-"; }); if (!l.length) return "";
+    if (l.length > 1) return "";   // several protocols: the drawer lists them
+    return '<span class="proto-suf" data-f="proto:' + esc(l[0]) + '" title="filter: proto ' + esc(l[0]) + '">/' + esc(l[0].toLowerCase()) + '</span>';
+  }
+  // The network's own DNS resolver (a Pi-hole, the router): every DNS threat then names IT as the source, and the
+  // host that asked is only in the resolver's query log. Recognised as the one private source that sends most of
+  // the day's DNS threats to port 53 upstream. ponytail: a share heuristic; an alias or setting if it misfires.
+  function dnsResolver() {
+    var all = state.all || [], n = 0, by = {};
+    for (var i = 0; i < all.length; i++) {
+      var t = all[i]; if (t.type !== "DNS" || !isPrivIP(t.src) || setList(t.dportS).indexOf("53") < 0) continue;
+      n++; by[t.src] = (by[t.src] || 0) + 1;
+    }
+    for (var k in by) if (by[k] >= 2 && by[k] * 3 >= n * 2) return { ip: k, n: by[k], all: n };
+    return null;
+  }
+  function resolverChip(t) {
+    var r = state._resolver; if (!r || t.src !== r.ip) return "";
+    return '<span class="via" data-tip="' + esc("looks like your network's DNS resolver (" + r.n + " of " + r.all + " DNS threats come from it)\n" +
+           "the device that asked is in the resolver's query log (e.g. Pi-hole: Query Log, search the domain)") + '">DNS resolver</span>';
   }
   function ellSpan(list, titleList) {
     var copy = list.join(", "), n = list.length;
     var title = n + (n === 1 ? " value:\n" : " values:\n") + (titleList || list).join(", ");   // count lives in the tooltip
-    return '<span class="ell" role="button" tabindex="0" aria-label="copy ' + n + (n === 1 ? ' value' : ' values') + '" data-tip="' + esc(title) + '" data-copy="' + esc(copy) + '">…</span>';
+    return '<span class="ell" role="button" tabindex="0" aria-label="copy ' + n + (n === 1 ? ' value' : ' values') + '" data-tip="' + esc(title) + '" data-copy="' + esc(copy) + '">' + (n > 1 ? '+' + (n - 1) : '…') + '</span>';   // shown after the first value: how many MORE
   }
-  function ipCellSet(s) { var l = setList(s); return !l.length ? "" : l.length === 1 ? ipSpan(l[0]) : ellSpan(l); }
-  function sensorCellSet(s) { var l = setList(s); return !l.length ? "" : l.length === 1 ? '<span class="mono sensor" data-f="sensor:' + esc(l[0]) + '" title="filter: sensor ' + esc(l[0]) + '">' + esc(l[0]) + '</span>' : ellSpan(l); }
+  // several values: the first one, then how many in all (hover lists them, a click copies them)
+  function ipCellSet(s) { var l = setList(s); return !l.length ? "" : l.length === 1 ? ipSpan(l[0]) : ipSpan(l[0]) + ellSpan(l); }
+  function sensorCellSet(s) { var l = setList(s); return !l.length ? "" : l.length === 1 ? '<span class="mono sensor" data-f="sensor:' + esc(l[0]) + '" title="filter: sensor ' + esc(l[0]) + '">' + esc(l[0]) + '</span>' : '<span class="mono sensor">' + esc(l[0]) + '</span>' + ellSpan(l); }
   // Which port to SHOW/FILTER for a threat + the direction the FLAGGED traffic flowed relative to it. The chosen
   // port is the SERVICE (triggering) side; the arrow is then FACTUAL — it just reports whether that port is the
   // dst of the logged packet (traffic went INTO it: a request/attack, "in", glyph ←) or the src (traffic came
@@ -2268,11 +2344,6 @@
     return '<span class="httpcode" data-f="http:' + esc(l[0]) + '" title="the server answered HTTP ' + esc(l.join(", ")) +
            ' - what it said, not whether the attack worked (many servers answer 200 to anything) - click to filter">' + esc(l.join("\u00b7")) + '</span>';
   }
-  function protoCellSet(s) {
-    var l = setList(s); if (!l.length) return "";
-    if (l.length === 1) return '<span class="mono proto" data-f="proto:' + esc(l[0]) + '" title="filter: proto ' + esc(l[0]) + '">' + esc(l[0]) + '</span>';
-    return ellSpan(l);
-  }
   function isPubIP(ip) {
     if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return false;          // IPv4 only (dst domains live in the trail col)
     if (/^(10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|22[4-9]\.|23\d\.|255\.)/.test(ip)) return false;
@@ -2283,7 +2354,7 @@
     var sel = document.querySelectorAll('#rows .ip[data-ip="' + cssEsc(ip) + '"]');
     for (var i = 0; i < sel.length; i++) {
       var c = sel[i]; if (c._enriched) continue; c._enriched = true;
-      if (info.cat && !c.querySelector(".ipcat")) { var s = document.createElement("span"); s.className = "ipcat"; s.textContent = info.cat; c.insertBefore(s, c.firstChild); }
+      if (info.cat && !c.querySelector(".ipcat")) { var s = document.createElement("span"); s.className = "ipcat auto"; s.textContent = info.cat; c.insertBefore(s, c.firstChild); }
       if (info.worst) { var w = document.createElement("span"); w.className = "worstasn"; w.title = "malicious ASN"; c.appendChild(w); }
       // A second, independent verdict: Spamhaus lists the NETBLOCK, worst_asns the ASN. Two dots
       // rather than one merged badge, so an address in both shows both (#19598).
@@ -3144,11 +3215,11 @@
     if (m.reputation === "bad") s += ' <span class="nf-bad">⚠ bad ASN</span>';
     return s;
   }
-  function _drawerFirstSeen(d, obs) {
+  function _drawerFirstSeen(d, obs, id, label) {
     // "network memory" for the threat's trail: when it was first seen anywhere on the wire + how often (meta.sqlite)
     if (DEMO) return;
     var key = _huntObservable(obs); if (!key) return;
-    var el = d.querySelector("#dwr_netfirst"); if (!el) return;
+    var el = d.querySelector("#" + (id || "dwr_netfirst")); if (!el) return;
     fetch("/meta?observable=" + encodeURIComponent(key), { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (m) {
@@ -3157,7 +3228,7 @@
         var isNew = ageD === 0;
         el.className = "dwr-netfirst" + (isNew ? " is-new" : "");
         var lastD = Math.max(0, Math.floor((now - (m.last_seen || m.first_seen)) / 86400));
-        el.innerHTML = "network memory: first seen <b>" + srvDateTime(m.first_seen) + "</b> (" + _agoTxt(ageD) + ")" +
+        el.innerHTML = (label || "network memory") + ": first seen <b>" + srvDateTime(m.first_seen) + "</b> (" + _agoTxt(ageD) + ")" +
           (m.last_seen && m.last_seen !== m.first_seen ? " · last <b>" + srvDateTime(m.last_seen) + "</b> (" + _agoTxt(lastD) + ")" : "") +
           " · " + fmtN(m.count) + " observation(s)" + _memoryTxt(m) + _metaEnrich(m) + (isNew ? ' <span class="nf-new">NEW</span>' : "");
       }).catch(function () {});
@@ -3549,7 +3620,7 @@
   }
   function setStatus(msg) {
     var tb = document.getElementById("rows");
-    if (tb) tb.innerHTML = '<tr><td colspan="12" style="padding:48px;text-align:center;color:var(--muted);font-family:var(--mono)">' + esc(msg) + '</td></tr>';
+    if (tb) tb.innerHTML = '<tr><td colspan="11" style="padding:48px;text-align:center;color:var(--muted);font-family:var(--mono)">' + esc(msg) + '</td></tr>';
   }
   // Connectivity → enables/disables Live + the day calendar. A DEMO build (demo.js present → opened via file://
   // or hosted statically) has NO backend at all, so Live can never stream and the day calendar can never load
@@ -4039,7 +4110,7 @@
       var all = state.all || [], nt = normTrail(row[8]), i, t, alt = null;
       for (i = 0; i < all.length; i++) {
         t = all[i]; if (normTrail(t.trail) !== nt) continue;
-        if (t.src === row[2]) { openDrawer(t); return true; }
+        if (t.src === E.fwdClient("" + row[2])) { openDrawer(t); return true; }   // a CDN row's threat is its client's
         if (!alt && t.kind) alt = t;
       }
       if (alt) { openDrawer(alt); return true; }

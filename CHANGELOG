@@ -24,6 +24,19 @@
     right-click menu (trail or source) and an action in the threat drawer. A retro event carries a
     RETRO chip, and its drawer says when it really happened: network memory's first and last time,
     to the second, instead of 'first seen 2 days ago'. The retro info carries the time of day.
+[=] Dashboard: the threat table fits 1280px. The threat id and the protocol columns are gone (the id
+    is in the drawer, the protocol rides on the port as '/tcp'), sensor and tags show only when there
+    is more than one sensor or any tag. A long trail gives up its host before its path. The summary
+    is one strip with the worst severity first. Static and heuristic rows carry no origin icon, and
+    'suspicious' is a warning triangle. On a phone a threat is a card of four or five lines.
+[=] Dashboard: a request through a CDN is the client's threat, not the edge's: one scanner through
+    a dozen Cloudflare edges is one row, marked 'via proxy'. The alert threat id follows.
+[=] Dashboard: the network's own DNS resolver (a Pi-hole) is labelled as such, since the device that
+    asked is only in its query log. The drawer shows the events first and keeps its actions in a
+    footer. For an inbound threat it shows what network memory knows about the attacker.
+[!] Dashboard: VirusTotal/AbuseIPDB/Shodan on a DNS threat looked up the resolver (9.9.9.9).
+    VirusTotal now opens the domain, and the IP lookups are left out.
+[!] Sensor: behind a CDN, an IPv6 client was logged as its first hex digit ('172.71.1.1,2').
 [+] Hunt: paste a list of indicators (defanged, URLs, mixed case) and it is checked against network
     memory in one request.
 [+] Hunt: 'new domains on <day>' lists the registered domains this network had never seen a name

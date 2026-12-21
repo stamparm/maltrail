@@ -67,6 +67,16 @@
     }
   }
   function setList(s) { return Array.from(s.vals); }
+  // "edge,client": behind a CDN or proxy the sensor names the client a forwarded-for header gave
+  // (sensor process.rs:http_source_field). The CLIENT is the threat's source: keyed on the edge, one
+  // scan through Cloudflare was a dozen threats with no attacker in sight. The edge stays in the raw
+  // rows (the table's "via" tag). A tail that is not an address - sensors before the IPv6 fix cut
+  // 2a02:... to "2" - is dropped. Mirrored by core/alert.py:_fwd_client (threat ids must agree).
+  function fwdClient(src) {
+    var i = src.indexOf(","); if (i < 0) return src;
+    var c = src.slice(i + 1);
+    return /^\d{1,3}(\.\d{1,3}){3}$/.test(c) || (c.indexOf(":") > -1 && /^[0-9a-f:.]+$/i.test(c)) ? c : src.slice(0, i);
+  }
   // The facts the sensor appended to a trail once it saw the answer (process.rs:write_annotated): a flagged
   // request's HTTP status, '... (HTTP 404)' -> "404", and what came of an outbound hit, '... (NXDOMAIN)',
   // '... (connected 1.2.3.4:443)' -> "nxdomain", "connected". Collected per threat over EVERY event (t.facts,
@@ -245,7 +255,7 @@
     for (r = 0; r < rows.length; r++) {
       row = rows[r];
       if (!row || row.length < 11 || !/^[A-Z0-9]+$/.test(row[7])) continue;
-      nt = floodKey(row[8], row[9], row[10]); var ts0 = trailSrcs.get(nt); if (!ts0) trailSrcs.set(nt, ts0 = new Set()); ts0.add(row[2]);
+      nt = floodKey(row[8], row[9], row[10]); var ts0 = trailSrcs.get(nt); if (!ts0) trailSrcs.set(nt, ts0 = new Set()); ts0.add(fwdClient(row[2]));
     }
     var flood = new Set(); trailSrcs.forEach(function (ts, fk) { if (ts.size > FLOOD_THRESH) flood.add(fk); });
     // pass 2: group into threats by legacy-exact threat_text
@@ -257,7 +267,7 @@
     for (r = 0; r < rows.length; r++) {
       row = rows[r];
       if (!row || row.length < 11) continue;
-      var time = row[0], sensor = row[1], src = row[2], sport = row[3], dst = row[4],
+      var time = row[0], sensor = row[1], src = fwdClient(row[2]), sport = row[3], dst = row[4],
           dport = row[5], proto = row[6], trail = row[8], info = row[9], ref = row[10];
       type = row[7];
       if (!/^[A-Z0-9]+$/.test(type)) continue;
@@ -325,7 +335,7 @@
       var row = rows[r];
       if (!row || row.length < 11) continue;
       var type = row[7]; if (!/^[A-Z0-9]+$/.test(type)) continue;
-      var time = row[0], sensor = row[1], src = row[2], sport = row[3], dst = row[4],
+      var time = row[0], sensor = row[1], src = fwdClient(row[2]), sport = row[3], dst = row[4],
           dport = row[5], proto = row[6], trail = row[8], info = row[9], ref = row[10];
       var w = rowWeight(row);
       agg.events += w;
@@ -376,7 +386,7 @@
 
   root.MT_ENGINE = {
     murmur3: murmur3, padz: padz, threatUID: threatUID, hourOf: hourOf,
-    newSet: newSet, accum: accum, setList: setList, charTrim: charTrim, normTrail: normTrail, infoKey: infoKey, isNoise: isNoise, rowWeight: rowWeight, floodKey: floodKey,
+    newSet: newSet, accum: accum, setList: setList, fwdClient: fwdClient, charTrim: charTrim, normTrail: normTrail, infoKey: infoKey, isNoise: isNoise, rowWeight: rowWeight, floodKey: floodKey,
     SEVERITY_FALLBACK: SEVERITY_FALLBACK, setSeverity: setSeverity, severityOf: severityOf,
     EVENT_FIELDS: EVENT_FIELDS, jsonEventRow: jsonEventRow, parseEvents: parseEvents, aggregate: aggregate, aggregateRows: aggregateRows, mergeRows: mergeRows,
     DGA_INFIX: DGA_INFIX, DNS_EXH_INFIX: DNS_EXH_INFIX, HEUR_INFIX: HEUR_INFIX, FLOOD_PREFIX: FLOOD_PREFIX, FLOOD_THRESH: FLOOD_THRESH,

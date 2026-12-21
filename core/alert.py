@@ -98,6 +98,23 @@ _PATH_LIST_RE = re.compile(r"\A/\S*(?:, /\S*){2,}\Z")
 _MORE_RE = re.compile(r" \(\+\d+ more\)\Z")
 
 
+_FWD_CLIENT_RE = re.compile(r"\A(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F.]*:[0-9a-fA-F:.]*)\Z")
+
+
+def _fwd_client(src):
+    """engine.js:fwdClient - "edge,client" (a request through a CDN) is the client's threat; a tail that
+    is not an address ("2", an IPv6 client a sensor before the fix cut short) leaves the edge.
+
+    >>> _fwd_client("172.71.247.142,2a02:8388:1:2::9"), _fwd_client("172.71.247.142,2"), _fwd_client("10.0.0.5")
+    ('2a02:8388:1:2::9', '172.71.247.142', '10.0.0.5')
+    """
+
+    edge, sep, client = src.partition(",")
+    if not sep:
+        return src
+    return client if _FWD_CLIENT_RE.match(client) else edge
+
+
 def threat_key(event):
     """The dashboard's threat_text for one event (engine.js: normTrail, infoKey, the ttext ladder).
 
@@ -107,7 +124,7 @@ def threat_key(event):
     '10.0.0.5~>comlong domain (suspicious)'
     """
 
-    src, info, ref = event.get("src_ip", ""), event.get("info", ""), event.get("reference", "")
+    src, info, ref = _fwd_client(event.get("src_ip", "")), event.get("info", ""), event.get("reference", "")
     trail = event.get("trail", "")
     trail = "*" if _PATH_LIST_RE.match(trail) else re.sub(r"\([^)]+\)", "", re.sub(r"\\([\\()])", lambda m: m.group(0) if m.group(1) == "\\" else "", trail)).strip(" ").strip(".")
     ikey = _MORE_RE.sub("", info)

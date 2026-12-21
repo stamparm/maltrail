@@ -53,9 +53,9 @@
     border-radius:8px;background:var(--surface);color:var(--text);font-family:var(--mono);font-size:12px;cursor:pointer}
   .period .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent)}
   header .spacer{flex:1}
-  @media (min-width:861px){ header .spacer{flex:0} }   /* the search shares this row and takes its free width; below 861px it has its own row and the spacer pushes the controls right */
+  @media (min-width:1000px){ header .spacer{flex:0} }   /* the search shares this row and takes its free width; below 861px it has its own row and the spacer pushes the controls right */
   .search{display:flex;align-items:center;gap:8px;padding:7px 12px;border:1px solid var(--line-solid);
-    border-radius:8px;background:#0b111c;min-width:240px;color:var(--muted);
+    border-radius:8px;background:#0b111c;min-width:180px;color:var(--muted);
     flex:1 1 auto}   /* fills the bar up to the view controls, like Kibana's KQL filter bar (full width); it was capped at 560px, which left a wide empty gap on large screens */
   .search input{background:none;border:none;outline:none;color:var(--text);font-family:var(--mono);font-size:12px;width:100%}
   .search input{text-overflow:ellipsis}   /* a hint that does not fit ends in an ellipsis, not mid-token */
@@ -93,6 +93,18 @@
     font-variant-numeric:tabular-nums}
   .card .sub{font-size:11px;color:var(--faint);font-family:var(--mono)}
   .card canvas{position:absolute;right:10px;bottom:10px;opacity:.9}
+  /* a strip, not five posters: 140px of cards held five numbers, and on a phone they pushed the first
+     threat below the fold. Label and number on one line, the mini chart beside them. */
+  .stats{gap:10px;margin-bottom:14px}
+  .card{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;min-height:0}
+  .card .cardtxt{min-width:0;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+  .card .lbl{font-size:10px;letter-spacing:1.2px}
+  .card .num{font-size:19px;margin:0;letter-spacing:-.5px;white-space:nowrap}
+  .card .num.h{color:var(--sev-high)} .card .num.m{color:var(--sev-med)}
+  .card .sub{display:none}
+  .card canvas{position:static;flex:none}
+  .card .sev-pillrow{display:none}
+  .card[data-chart="Severity"] .sub{display:inline;font-size:10.5px}
   .card.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent-dim),0 8px 24px -12px var(--accent)}
   .card .tick{position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent);opacity:0;transition:opacity .15s}
   .card.active .tick,.card:hover .tick{opacity:1}
@@ -126,9 +138,9 @@
   /* NOT sticky: a position:sticky thead inside the x-scroll .grid-wrap re-scopes to that container and overlaps rows */
   thead th{background:var(--surface-2);text-align:left;
     font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:600;
-    padding:6px 12px;border-bottom:1px solid var(--line-solid);white-space:nowrap}
+    padding:6px 9px;border-bottom:1px solid var(--line-solid);white-space:nowrap}
   thead th:first-child{border-top-left-radius:var(--r)} thead th:last-child{border-top-right-radius:var(--r)}
-  tbody td{padding:4px 12px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+  tbody td{padding:4px 9px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
   tbody tr{transition:background .1s}
   tbody tr:hover{background:#1a2334}
   .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
@@ -169,7 +181,7 @@
   .h .sev-bar{background:var(--sev-high)} .h .sev-tag{color:var(--sev-high)}
   .m .sev-bar{background:var(--sev-med)}  .m .sev-tag{color:var(--sev-med)}
   .l .sev-bar{background:var(--sev-low)}  .l .sev-tag{color:var(--sev-low)}
-  .trail{font-family:var(--mono);color:#cdd9ea;display:inline-block;max-width:28ch;overflow:hidden;
+  .trail{font-family:var(--mono);color:#cdd9ea;display:inline-block;max-width:min(40ch,24vw);overflow:hidden;cursor:copy;
     text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
   .flag{margin-right:5px;font-size:12px;line-height:1;vertical-align:-1px;cursor:default}
   /* LAN/private-IP marker (Lucide network icon) */
@@ -197,27 +209,23 @@
   .dchip.ip{cursor:default}
   .dchip .flag{margin-right:4px}
   /* ---------- responsive: cards on mobile ---------- */
-  @media (max-width:860px){
-    .stats{grid-template-columns:repeat(2,1fr)}
-    .stats .card:last-child:nth-child(odd){grid-column:1/-1}   /* five cards in two columns: the fifth spans the row instead of sitting alone beside an empty cell */
+  @media (max-width:999px){
     /* keep search usable on tablet/mobile: wrap it to its own full-width row instead of hiding it */
     /* height:auto - the desktop bar is a fixed 56px, and a wrapped header kept that box while its
        second and third rows spilled out of it over the first cards (THREATS and EVENTS were under
        the date and search controls at 390px) */
-    header{flex-wrap:wrap;gap:10px;height:auto;padding:8px 16px}
+    header{flex-wrap:wrap;gap:8px;height:auto;padding:8px 16px;position:static}   /* two or three rows pinned to the top is a third of a phone screen: let it scroll away */
     .search{order:5;flex-basis:100%;max-width:none}   /* full-width own row on tablet/mobile — drop the desktop cap */
     /* mini sparkline drops into flow on narrow cards so it never overlaps the subtitle */
-    .card canvas{position:static;display:block;margin-top:9px}
+    .card canvas{position:static;display:block}
   }
-  @media (max-width:680px){
-    /* three rows of header is a third of a phone screen: let it scroll away, and drop the text-size
-       buttons (the phone pinches) */
-    header{flex-wrap:wrap;gap:8px;position:static}
+  @media (max-width:999px){
+    /* the phone pinches: no text-size buttons */
     #fz_dec,#fz_inc{display:none}
     .period-nav{order:3;flex-basis:100%;justify-content:center}
     thead{display:none}
     /* a threat card was 14 labelled rows (416px); the sparkline, sensor and protocol earn no row on a phone */
-    tbody td[data-l="sparkline"],tbody td[data-l="sensor"],tbody td[data-l="proto"]{display:none}
+    tbody td[data-l="sparkline"],tbody td[data-l="sensor"]{display:none}
     table,tbody,tr,td{display:block;width:100%}
     tbody tr{border:1px solid var(--line-solid);border-radius:10px;margin-bottom:10px;padding:6px 4px;background:var(--surface)}
     tbody td{border:none;padding:5px 12px;white-space:normal;display:flex;justify-content:space-between;gap:12px}
@@ -228,7 +236,33 @@
        beside the label while the rest went to the far edge, and severity's tag hung above its label. */
     tbody td[data-l]{width:auto;justify-content:flex-start;align-items:center}
     tbody td::before{flex:0 0 92px}
-    .stats{grid-template-columns:repeat(2,1fr)}
+    .stats{display:flex;flex-wrap:wrap;gap:6px}
+    .card{flex:1 1 28%;padding:6px 9px}
+    .card[data-chart="Severity"]{flex-basis:60%;order:-1}   /* the worst first, and two short rows instead of three */
+    .period-nav{flex-basis:auto}
+    .hunt-btn{order:3}
+    .card canvas{display:none}
+    .card .cardtxt{flex-direction:column;gap:0}
+    /* A threat is four lines, not nine labelled rows (~320px each, 2.5 to a screen):
+       severity · events · type ........ age
+       trail
+       info
+       source
+       → destination   (one line overflowed at 390px once a provider tag was on it) */
+    tbody tr{display:grid;grid-template-columns:auto auto 1fr auto;column-gap:10px;row-gap:3px;padding:8px 10px;
+      grid-template-areas:"sev ev type seen" "trail trail trail trail" "info info info info" "src src src src" "dst dst dst dst"}
+    tbody td{padding:0;min-width:0}
+    tbody td::before{content:none}
+    tbody td[data-l="severity"]{grid-area:sev} tbody td[data-l="events"]{grid-area:ev}
+    tbody td[data-l="type"]{grid-area:type} tbody td[data-l="first seen"]{grid-area:seen;justify-content:flex-end}
+    tbody td[data-l="trail"]{grid-area:trail} tbody td[data-l="info"]{grid-area:info}
+    tbody td[data-l="source"]{grid-area:src} tbody td[data-l="destination"]{grid-area:dst}
+    tbody td[data-l="destination"]::before{content:"\2192";flex:none;color:var(--faint);font-size:12px;letter-spacing:0;text-transform:none;font-weight:400}
+    tbody td[data-l="tags"]{display:none}
+    .trail{display:inline;white-space:normal;overflow-wrap:anywhere}
+    .trail .tr-h,.trail .tr-p{white-space:normal;overflow:visible}
+    .cellflex{flex-wrap:wrap;row-gap:3px}
+    .clip{max-width:none;white-space:normal}
   }
   footer{text-align:center;color:var(--faint);padding:24px;font-size:11px}
   footer b{color:var(--muted)}
@@ -247,7 +281,7 @@ tbody tr:hover .rowhide{opacity:1}
 tbody tr.ishidden{opacity:.42}
 tbody tr.ishidden .rowhide{opacity:1;color:var(--accent)}
 tbody tr.ishidden .rowhide:hover{color:var(--accent);background:rgba(56,189,248,.12)}
-@media (max-width:680px){ .rowhide{opacity:1} }
+@media (max-width:999px){ .rowhide{opacity:1} }
 /* per-threat tags */
 .threatline{display:flex;align-items:center;gap:4px;flex-wrap:nowrap}   /* never wrap to a 2nd line -> tagged rows stay single-height + the uid stays vertically aligned with the rest of the row */
 .threatline .rowhide{margin-left:0}
@@ -265,21 +299,46 @@ tbody tr:hover .tagadd{opacity:.85}
 .tagadd:hover{color:var(--accent);border-color:var(--accent);opacity:1}
 .taginput{font-family:var(--mono);font-size:10px;background:var(--surface);border:1px solid var(--accent);
   color:var(--text);border-radius:4px;padding:1px 5px;width:84px;outline:none}
-@media (max-width:680px){ .tagadd{opacity:.85} }
+@media (max-width:999px){ .tagadd{opacity:.85} }
 /* dedicated tags column at the end (old-maltrail style): tags + the "+tag" adder live here, not crammed after the threat id */
 .tagcol{width:1%}
+#grid.one-sensor th[data-key="sensor"],#grid.one-sensor td[data-l="sensor"],#grid.no-tags th.tagcol,#grid.no-tags td[data-l="tags"]{display:none}
+.via{margin-left:6px;padding:0 4px;border:1px dashed var(--line-solid);border-radius:4px;color:var(--muted);font-family:var(--mono);font-size:10px;white-space:nowrap;cursor:help}
+.morechip{margin-left:6px;padding:0 5px;border:1px solid var(--line-solid);border-radius:4px;color:var(--accent);font-family:var(--mono);font-size:10.5px;white-space:nowrap;cursor:help}
+.proto-suf{color:var(--faint);font-family:var(--mono);font-size:11px;margin-left:1px}
+.ipport .ell{margin-left:5px}
+/* TRAIL and INFO take what the other columns leave (max-width:0 + a share), so the table never runs
+   off the screen: at 1440px it was 1639px wide and INFO, FIRST SEEN and TAGS were out of sight. Their
+   text shrinks; the chips after it (+N, HTTP 302, nxdomain) do not. */
+td[data-l="trail"]{width:60%;max-width:0;overflow:hidden}
+td[data-l="info"]{width:40%;max-width:0;overflow:hidden}
+.cellflex{display:flex;align-items:center;min-width:0}
+.cellflex>.trail,.cellflex>.clip{flex:0 1 auto;min-width:0;max-width:none}
+.cellflex>:not(.trail):not(.clip){flex:none}
+.trail{display:inline-flex}
+.trail .tr-h{flex:0 1000 auto;min-width:1.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}   /* the host gives way first... */
+.trail .tr-p{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}   /* ...the path only once the host is down to 1.5em */
+@media (max-width:1365px) and (min-width:1000px){ th.sparkcol,td.sparkcol{display:none} }
+@media (max-width:999px){ td[data-l="trail"],td[data-l="info"]{max-width:none;width:auto} }
+/* a small laptop (1000-1279): the table needs its width for trail and info, the header for its controls.
+   The provider tag, the "via" and the /tcp go (the tooltip and the drawer still have them), aliases stay. */
+@media (min-width:1000px) and (max-width:1279px){
+  td .ipcat.auto,td .via,.proto-suf{display:none}
+  #fz_dec,#fz_inc{display:none}
+  .period-nav,#login_link{white-space:nowrap}
+}
+td.has-via .ipcat.auto{display:none}   /* "via proxy" already says it: the edge's provider tag was 80px of the same news */
+th.sparkcol{font-size:0}          /* the column is its own label; the word was wider than the sparklines */
 /* tags stay on ONE line and the cell grows to fit them; many tags widen the table, which surfaces the grid's own
    visible bottom scrollbar (.grid-wrap overflow-x) — no wrapping into fat double rows, no hidden per-cell scrollbar */
 .tagcell{display:flex;gap:4px;align-items:center;flex-wrap:nowrap;min-width:46px}   /* always leave room for the +tag adder to appear on hover (even with zero tags) */
 /* shrink every fixed-width column to its content (cells are already nowrap); only trail + info stay auto and absorb
    the table's leftover width, so the threat id / sensor / counts don't get padded with dead whitespace */
-th[data-key="uid"],td[data-l="threat"],
 th[data-key="sensor"],td[data-l="sensor"],
 th[data-key="count"],td[data-l="events"],
 th[data-key="sev"],td[data-l="severity"],
 th[data-key="src"],td[data-l="source"],
 th[data-key="dst"],td[data-l="destination"],
-th[data-key="proto"],td[data-l="proto"],
 th[data-key="type"],td[data-l="type"],
 th[data-key="first"],td[data-l="first seen"]{width:1%;white-space:nowrap}
 thead th{user-select:none}
@@ -605,6 +664,7 @@ body.light .trbadge.tr-resolved{border-color:rgba(15,122,82,.4);background:rgba(
 
 /* severity triage pills (one-click filter) */
 .sevfilter{display:inline-flex;gap:6px;align-items:center}
+@media (max-width:999px){ .sevfilter{flex-wrap:wrap;row-gap:6px} }   /* all/high/med/low + denoise + novel ran 8px past a 390px screen */
 .sevpill{border:1px solid var(--line-solid);background:var(--surface);color:var(--muted);border-radius:20px;
   padding:3px 11px;font-family:var(--mono);font-size:11px;cursor:pointer;transition:border-color .12s,color .12s}
 .sevpill b{font-weight:700;font-variant-numeric:tabular-nums}
@@ -698,9 +758,9 @@ body::after{content:"";position:fixed;left:0;right:0;top:0;height:46vh;pointer-e
 
 /* keyboard-selected row (↑/↓ navigate, Enter drills into source) */
 tbody tr.selrow{background:var(--accent-dim) !important;box-shadow:inset 3px 0 0 var(--accent)}
-tbody tr.selrow .uid{outline:1px solid var(--accent);outline-offset:1px}
-.clip{display:inline-block;max-width:26ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
-@media (max-width:680px){ .clip,.trail{max-width:60vw} }
+tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
+.clip{display:inline-block;max-width:min(30ch,16vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+@media (max-width:999px){ .clip,.trail{max-width:60vw} }
 
 /* brand radar icon */
 .brand .mark svg{width:15px;height:15px;display:block;overflow:visible}
@@ -800,8 +860,6 @@ tbody tr.selrow .uid{outline:1px solid var(--accent);outline-offset:1px}
 /* trail origin marker: distinct muted hue per source class (static / heuristic / feed / custom) */
 .origin{margin-right:6px}
 .origin svg{vertical-align:-2px}
-.origin-static{color:#6b8fb5}
-.origin-heuristic{color:#d9a441}
 .origin-feed{color:#4bb3b3}
 .origin-custom{color:#8f7bd0}
 .dwr-actions{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}
@@ -835,9 +893,9 @@ tbody tr.selrow .uid{outline:1px solid var(--accent);outline-offset:1px}
 @media (prefers-reduced-motion:reduce){ .drawer,.drawer-scrim{transition:none} }
 
 /* keep the drawer's raw-events as a real (h-scroll) table on mobile, not stacked cards */
-@media (max-width:680px){
+@media (max-width:999px){
   .dwr-events table{display:table;width:100%} .dwr-events thead{display:table-header-group}
-  .dwr-events tr{display:table-row} .dwr-events th,.dwr-events td{display:table-cell;width:auto}
+  .dwr-events tr{display:table-row;padding:0;border:0;background:none} .dwr-events th,.dwr-events td{display:table-cell;width:auto;padding:3px 8px}
   .dwr-events td::before{content:none}
 }
 .toolbar .ghost-btn.xport{padding:6px 11px;font-size:11.5px;font-family:var(--mono)}
@@ -863,7 +921,7 @@ body.light .newpill{color:#0a7a52;border-color:rgba(5,150,105,.5)}
 body.light .newpill::before{background:#059669}
 @keyframes flashnew{0%{background:rgba(52,211,153,.30)}100%{background:transparent}}
 #rows tr.isnew{animation:flashnew 1.8s ease-out}
-#rows tr.isnew .uid{box-shadow:0 0 0 1px #34D399}
+#rows tr.isnew .sev-bar{box-shadow:0 0 0 2px #34D399}
 @media (prefers-reduced-motion:reduce){ #rows tr.isnew{animation:none;box-shadow:inset 3px 0 0 #34D399} }
 /* query-syntax help */
 /* IP hover tooltip (RIPE geo/ASN + category) */
@@ -879,7 +937,7 @@ body.light .newpill::before{background:#059669}
 .hovertip .tt-dim{color:var(--faint)}
 .hovertip .tt-vals{margin-top:4px;font-family:var(--mono);font-size:11px;color:var(--muted);max-height:220px;overflow:auto;line-height:1.5}
 .hunt-btn{display:inline-flex;align-items:center;gap:6px;flex:none;padding:7px 12px;border:1px solid var(--accent);border-radius:8px;background:none;color:var(--accent);font-family:var(--mono);font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
-@media (max-width:860px){ .hunt-btn{order:6} }
+
 .retro-chip{margin-right:6px;padding:0 5px;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font-family:var(--mono);font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap}
 .dwr-retro{margin:0 0 10px;padding:8px 10px;border-left:3px solid var(--accent);background:var(--ground);font-size:12px;line-height:1.5}
 .qhelp-btn{background:none;border:none;color:var(--faint);cursor:pointer;font-family:var(--mono);font-size:13px;font-weight:700;padding:0 4px;line-height:1}
@@ -898,6 +956,14 @@ body.light .newpill::before{background:#059669}
 .trbadge.tr-fp{color:var(--faint);border-color:var(--line-solid);background:var(--surface-2)}
 .ctxitem.tr-investigating{color:var(--sev-med)} .ctxitem.tr-resolved{color:#34D399} .ctxitem.tr-fp{color:var(--muted)}
 .dwr-status{display:flex;gap:6px;margin-bottom:13px}
+/* the drawer's actions stay put at the bottom while the evidence scrolls above them */
+.dwr-foot{padding:10px 16px 2px;border-top:1px solid var(--line-solid);background:var(--surface-2)}
+.dwr-foot .dwr-status{margin-bottom:8px}
+.dwr-foot .dwr-actions{margin-bottom:8px}
+.dwr-foot .dwr-actions::before{display:none}   /* one block of buttons, the lookups last: a row less of footer */
+.dwr-fold{margin-bottom:15px}
+.dwr-fold>summary{cursor:pointer;font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:600;margin-bottom:8px}
+.dwr-fold>summary:hover{color:var(--text)}
 .trbtn{flex:1;background:var(--ground);border:1px solid var(--line-solid);color:var(--muted);border-radius:7px;padding:6px;cursor:pointer;font-family:var(--mono);font-size:11px}
 .trbtn:hover{color:var(--text);border-color:var(--accent)}
 .trbtn.tr-investigating.on{color:var(--sev-med);border-color:var(--sev-med);background:rgba(245,158,11,.12)}

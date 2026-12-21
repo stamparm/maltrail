@@ -1499,7 +1499,7 @@ class TestThreatGrouping(unittest.TestCase):
     """
 
     NAMES = ("charTrim", "unescParen", "normTrail", "infoKey", "rowWeight", "floodKey", "padz", "murmur3", "threatUID", "hourOf",
-             "newSet", "accum", "factOf", "addFact", "aggregateRows")
+             "newSet", "accum", "fwdClient", "factOf", "addFact", "aggregateRows")
 
     def setUp(self):
         self.js = _read(ENGINE_JS)
@@ -1782,6 +1782,17 @@ console.log(JSON.stringify(out));
         row[3] = "32788,32814,53170,53176,53190"
         self.assertEqual(self._threats([row]), [[None, 5, 1]])
 
+    def test_a_client_behind_a_cdn_is_one_threat(self):
+        # one scanner through a dozen Cloudflare edges was a dozen threats keyed on the edge
+        rows = [self._row("172.71.1.1,203.0.113.9", "example.com/.env", "config file access (suspicious)", kind="URL"),
+                self._row("172.70.2.2,203.0.113.9", "example.com/.env", "config file access (suspicious)", kind="URL")]
+        self.assertEqual(self._threats(rows), [[None, 2, 1]])
+        # positive control: two clients are two threats, and a client an old sensor cut to "2" stays per edge
+        rows[1][2] = "172.70.2.2,203.0.113.10"
+        self.assertEqual(len(self._threats(rows)), 2)
+        rows[0][2], rows[1][2] = "172.71.1.1,2", "172.70.2.2,2"
+        self.assertEqual(len(self._threats(rows)), 2)
+
     def test_a_plain_line_is_one_event(self):
         # the positive control: nothing in a single event's fields can make it count twice
         self.assertEqual(self._threats([self._row("10.5.0.1", "evil.example", "malware (test)", "(static)")]), [[None, 1, 1]])
@@ -1932,17 +1943,17 @@ class TestNarrowScreens(unittest.TestCase):
 
     def _block(self, width):
         css = _read(os.path.join(REPO, "html", "css", "main.css"))
-        m = re.search(r"@media \(max-width:%dpx\)\{(.*?)\n  \}" % width, css, re.S)
+        m = re.findall(r"@media \(max-width:%dpx\)\{(.*?)\n  \}" % width, css, re.S)
         self.assertTrue(m, "no %dpx breakpoint in main.css" % width)
-        return m.group(1)
+        return "\n".join(m)
 
     def test_a_wrapped_header_grows_instead_of_overflowing(self):
-        rule = re.search(r"\n\s*header\{([^}]*)\}", self._block(860))
+        rule = re.search(r"\n\s*header\{([^}]*)\}", self._block(999))
         self.assertTrue(rule and "flex-wrap:wrap" in rule.group(1))
         self.assertIn("height:auto", rule.group(1), "a wrapping header with a fixed height spills over the content below it")
 
     def test_a_phone_header_does_not_stay_pinned(self):
-        rule = re.search(r"\n\s*header\{([^}]*)\}", self._block(680))
+        rule = re.search(r"\n\s*header\{([^}]*)\}", self._block(999))
         self.assertTrue(rule and "position:static" in rule.group(1), "three header rows pinned to the top is a third of a phone screen")
 
 

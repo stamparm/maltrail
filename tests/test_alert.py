@@ -153,6 +153,15 @@ class ThrottleTest(unittest.TestCase):
         self.assertEqual(alert.threat_key(dict(traversal, trail="198.51.100.7(/x?|dir%20..\\\\..\\\\)")),
                          alert.threat_key(dict(traversal, trail="198.51.100.7(/../etc/passwd)")))
 
+    def test_a_client_behind_a_cdn_is_one_threat_whatever_edge_it_came_through(self):
+        # engine.js:fwdClient - the dashboard keys "edge,client" on the client; a different key here
+        # gives the alert a threat id that matches no row
+        scan = {"src_ip": "172.71.1.1,2a02:8388:1:2::9", "trail": "example.com/.env", "info": "config file access (suspicious)", "reference": "(heuristic)"}
+        self.assertEqual(alert.threat_key(scan), alert.threat_key(dict(scan, src_ip="172.70.2.2,2a02:8388:1:2::9")))
+        self.assertEqual(alert.threat_key(scan), alert.threat_key(dict(scan, src_ip="2a02:8388:1:2::9")))
+        # a client cut short by an old sensor ("2") names nobody: those stay apart, one per edge
+        self.assertNotEqual(alert.threat_key(dict(scan, src_ip="172.71.1.1,2")), alert.threat_key(dict(scan, src_ip="172.70.2.2,2")))
+
     def test_a_new_day_is_a_new_threat(self):
         config.ALERT_THROTTLE = 86400
         event = {"time": "2026-11-05 23:59:00", "src_ip": "10.0.0.5", "trail": "evil.biz", "info": "x (malware)", "reference": "(static)"}
