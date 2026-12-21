@@ -28,9 +28,10 @@
     is in the drawer, the protocol rides on the port as '/tcp'), sensor and tags show only when there
     is more than one sensor or any tag. The summary is one strip with the worst severity first, and
     'suspicious' is a warning triangle. On a phone a threat is a card of four or five lines.
-[=] Dashboard: a trail is shown whole, the part that matched in full colour and the part the sensor
-    bracketed (seen around it) dimmed: 'api' dim in api.ipify.org, the path dim behind a matched
-    host. In a narrow column a host gives way first, the matched part last. A click anywhere on a row
+[=] Dashboard: a trail is shown whole, the finding in full colour and the rest dimmed. For a list
+    hit the finding is the listed entry ('.ipify.org' in api.ipify.org), for a heuristic what it
+    flagged ('/.env' on 188.129.18.159), for a user agent its matched word. In a narrow column a
+    host gives way first, the finding last, and HTTP/outcome chips before the trail. A click anywhere on a row
     opens the drawer; the chips in it no longer filter or copy on a click of their own (filters are
     on the right-click menu, which gains type and severity).
 [=] Dashboard: a request through a CDN is the client's threat, not the edge's: one scanner through
@@ -38,6 +39,10 @@
 [=] Dashboard: the network's own DNS resolver (a Pi-hole) is labelled as such, since the device that
     asked is only in its query log. The drawer shows the events first and keeps its actions in a
     footer. For an inbound threat it shows what network memory knows about the attacker.
+[!] Dashboard: a lookup by the network's own resolver said 'no connection', because the sensor waits
+    for the resolver to connect and it never does. When a local host then connected under the same
+    name within 10 s, the lookup now says 'connected' and names that host (Dec 19: encode.su, looked
+    up by the Pi-hole for 192.168.0.105, which opened TLS 0.14 s later). Otherwise it says 'resolved'.
 [!] Dashboard: VirusTotal/AbuseIPDB/Shodan on a DNS threat looked up the resolver (9.9.9.9).
     VirusTotal now opens the domain, and the IP lookups are left out.
 [!] Sensor: behind a CDN, an IPv6 client was logged as its first hex digit ('172.71.1.1,2').

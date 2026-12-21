@@ -1277,8 +1277,10 @@
         '<span class="type dwr-f lt-w" data-f="type:' + esc(t.type) + '" style="background:' + tcol + ';color:#fff" title="filter: type ' + esc(t.type) + '">' + esc(t.type) + '</span>' +
         '<div class="spacer"></div><button class="dwr-close" id="dwr_close" aria-label="close detail">' + icon("close", 14) + '</button></div>' +
       '<div class="dwr-body">' +
-        '<div class="dwr-trail" title="' + esc(t.trail) + '">' + segsHtml(trailSegs(t.trail)) + '</div>' +
+        '<div class="dwr-trail" title="' + esc(t.trail) + '">' + segsHtml(trailSegs(viaResolver(t, t.trail), t.ref, t.type)) + '</div>' +
         (RETRO_RX.test(t.info) ? '<div class="dwr-retro"><b>RETRO detection.</b> This was seen on your network on <b>' + esc(RETRO_RX.exec(t.info)[1]) + '</b>, before the trail was listed. The event time is when the trail update found it. The source is the host that did it.</div>' : '') +
+        (isResolver(t) ? '<div class="dwr-retro">' + ((state._askedBy || {})[t.uidc] ? '<b>Looked up for ' + esc(state._askedBy[t.uidc].src) + '</b> by your DNS resolver: that host connected to ' + esc(state._askedBy[t.uidc].dst + (state._askedBy[t.uidc].dport ? ":" + state._askedBy[t.uidc].dport : "")) + ' ' + state._askedBy[t.uidc].dt.toFixed(2) + ' s later, under the same name.'
+          : '<b>Looked up by your DNS resolver</b> for a client on your network. Which one is in the resolver\'s query log (Pi-hole: Query Log, search the name).') + '</div>' : '') +
         '<div class="dwr-info">' + esc(("" + t.info).replace(RETRO_RX, "")) + (t.ref ? '  <span class="dwr-ref">' + esc(t.ref) + '</span>' : '') + '</div>' +
         attackChipsHTML(t.info) +
         '<div class="dwr-stats"><div><b>' + t.count + '</b><span>events</span></div><div><b>' + srcs.length + '</b><span>sources</span></div><div><b>' + dsts.length + '</b><span>destinations</span></div><div><b>' + ports.length + '</b><span>ports</span></div></div>' +
@@ -1636,7 +1638,7 @@
     if (ci > 0) {
       var f = tok.slice(0, ci), v = tok.slice(ci + 1); if (!v) return true;
       if (f === "sev") return v.split(",").some(function (p) { var m = { high: 3, hi: 3, "3": 3, med: 2, medium: 2, "2": 2, low: 1, lo: 1, "1": 1 }; return m[p] === t.sev; });
-      if (f === "outcome") { var oc = outcomes(t); return v.split(",").some(function (c) { return oc.indexOf(c) > -1; }); }   // outcome:connected
+      if (f === "outcome") { var oc = shownOutcomes(t); return v.split(",").some(function (c) { return oc.indexOf(c) > -1; }); }   // outcome:connected
       if (f === "http") { var hc = httpCodes(t); return v.split(",").some(function (c) { return hc.indexOf(c) > -1 || (/^\dxx$/.test(c) && hc.some(function (x) { return x.charAt(0) === c.charAt(0); })); }); }   // server answered (http:404, http:2xx)
       if (f === "dir") { var d = portDir(t); if (!d) return false; return v.split(",").some(function (p) { var m = { out: "out", outbound: "out", egress: "out", resp: "out", response: "out", reply: "out", "in": "in", inbound: "in", ingress: "in", req: "in", request: "in" }; return m[p] === d; }); }   // flagged-traffic direction of the port cell (→ out / ← in)
       if (f === "status") return v.split(",").some(function (p) { var st = state.triage[t.uidc] || "new"; if (p === "false-positive" || p === "false-pos") p = "fp"; if (p === "untriaged" || p === "open") p = "new"; return st === p; });
@@ -1915,7 +1917,7 @@
     var grid = document.getElementById("grid");
     grid.classList.toggle("one-sensor", sensorsN() <= 1);
     grid.classList.toggle("no-tags", !Object.keys(state.tags).some(function (k) { return state.tags[k]; }));
-    state._resolver = dnsResolver();
+    state._resolver = dnsResolver(); state._askedBy = askedBy();
     for (var i = 0; i < n; i++) {
       var t = list[i], tc = TYPE_COLORS[t.type] || "#8A97AD", isH = !!state.hidden[t.uidc];
       var cls = sevClass(t.sev) + (isH ? " ishidden" : "") + (state.newUids[t.uidc] ? " isnew" : "");
@@ -2138,20 +2140,26 @@
     var lit = function (x) { return x.replace(/\uE000/g, "(").replace(/\uE001/g, ")"); };
     return lit(s.replace(/[()]/g, "")) + lit(notes);
   }
-  // What the TRAIL column means. The sensor writes the part that MATCHED bare and brackets the rest
-  // (process.rs:bracket_around): "(api).ipify.org" is the list entry ipify.org seen as api.ipify.org,
-  // "(misc.example.com/admin.php)/ass.php" the web shell /ass.php. The old cell hid the brackets behind
-  // a "…", which hid the only part that differed between twelve scans of one host. Here the whole value
-  // is shown, the matched part in full colour and the rest dimmed; annotations after a space at the
-  // end ("(repo.mongodb.org)", a user agent's detail) count as the rest. Joined, the pieces are
-  // readableTrail(trail): [[text, isContext], ...]
-  function trailSegs(trail) {
+  // What the TRAIL column means. The sensor brackets the part of a value that VARIES and leaves bare the
+  // common denominator a threat is grouped on (engine.js:normTrail drops the brackets to make the key).
+  // Which of the two is the finding depends on who wrote it:
+  //   a list hit (static, feed, custom): bare = the listed entry. "(api).ipify.org" is ipify.org seen as
+  //     api.ipify.org, "(misc.example.com/admin.php)/ass.php" the web shell /ass.php (process.rs:bracket_around)
+  //   a heuristic: bare = the host it happened on, bracketed = what was flagged. "188.129.18.159(/.env)" is
+  //     a request for /.env, "(a8f3kq).com" a generated label; except a user agent, whose matched word is
+  //     bare: "r00ts3c(-owned-you)", "virus (Mozilla/5.0 ...)" (process.rs:ua_trail)
+  // The finding is shown in full colour, the rest dimmed. Annotations after a space at the end ("(HTTP 404)",
+  // "(repo.mongodb.org)", a user agent's detail) are always the rest. Joined, the pieces are
+  // readableTrail(trail): [[text, isRest], ...]
+  function trailSegs(trail, ref, type) {
+    var flip = /heuristic/i.test(ref || "") && type !== "UA" ? 1 : 0;   // a heuristic's finding is the bracketed part
     var s = ("" + trail).replace(/\\\(/g, "\uE000").replace(/\\\)/g, "\uE001"), notes = "", m, out = [], last = 0, re = /\(([^()]*)\)/g;
     var lit = function (x) { return x.replace(/\uE000/g, "(").replace(/\uE001/g, ")"); };
     while ((m = / \([^()]*\)$/.exec(s))) { notes = m[0] + notes; s = s.slice(0, m.index); }
-    var core = function (x) { x = x.replace(/[()]/g, ""); if (x) out.push([lit(x), 0]); };
-    while ((m = re.exec(s))) { core(s.slice(last, m.index)); if (m[1]) out.push([lit(m[1]), 1]); last = re.lastIndex; }
-    core(s.slice(last));
+    if (!/\([^()]*\)/.test(s)) flip = 0;   // nothing bracketed: the whole value is the finding
+    var bare = function (x) { x = x.replace(/[()]/g, ""); if (x) out.push([lit(x), flip]); };
+    while ((m = re.exec(s))) { bare(s.slice(last, m.index)); if (m[1]) out.push([lit(m[1]), 1 - flip]); last = re.lastIndex; }
+    bare(s.slice(last));
     if (notes) out.push([lit(notes), 1]);
     return out;
   }
@@ -2162,7 +2170,7 @@
   function trailShown(t, ftrail) {
     // parsed from t.trail, never ftrail: ftrail has the literal \( turned into a real bracket
     var strip = function (x) { return ("" + x).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, ""); };   // both are chips of their own
-    var segs = trailSegs(strip(t.trail)), shown = readableTrail(strip(t.trail)), seen = {}, n = 0, more = [];
+    var segs = trailSegs(strip(t.trail), t.ref, t.type), shown = readableTrail(strip(t.trail)), seen = {}, n = 0, more = [];
     for (var i = 0; i < t.events.length; i++) {
       var r = readableTrail(strip(t.events[i][8]));
       if (!seen[r]) { seen[r] = 1; n++; if (r !== shown && more.length < 20) more.push(r); }
@@ -2341,17 +2349,67 @@
                       "no-connection": "the name resolved, but the host did not contact the address within 10 s",
                       "sinkholed": "the name resolves to a sinkhole: the infrastructure was taken down",
                       "refused": "the listed address answered with a reset", "no-answer": "the listed address never answered",
-                      "nxdomain": "the name does not exist", "servfail": "the resolver failed to answer" };
+                      "nxdomain": "the name does not exist", "servfail": "the resolver failed to answer",
+                      "via-resolver": "your DNS resolver looked the name up for a client. The client connects, not the resolver, so whether it did is not known here: the resolver's query log names the client" };
   function outcomes(t) { var f = facts(t); return OUTCOMES.filter(function (o) { return f.indexOf(o) > -1; }); }
+  function shownOutcomes(t) {
+    var l = outcomes(t);
+    // the network's resolver asked on a client's behalf: the client connects, never the resolver, so its
+    // "no connection" is no evidence either way (it read "DNS resolver · no connection" on every lookup)
+    if (!isResolver(t)) return l;
+    var hit = (state._askedBy || {})[t.uidc];
+    return l.map(function (o) { return o !== "no-connection" ? o : hit ? "connected" : "via-resolver"; })
+            .filter(function (o, i, a) { return a.indexOf(o) === i; });
+  }
+  // Who the resolver asked for. A lookup through the network's resolver is followed, when the client goes
+  // ahead, by that client's own flagged event for the same name (its TLS SNI or HTTP Host) to the address
+  // it was given: on Dec 19 the Pi-hole looked up encode.su and 192.168.0.105 opened TLS to the answer
+  // 0.14 s later, while the lookup's trail said "no connection" (the sensor waits for the RESOLVER to
+  // connect, which it never does). Same name, another local host, within the sensor's 10 s wait.
+  var ASK_WAIT_SECS = 10;   // state.rs:CONNECT_WAIT_SECS
+  function evSec(ts) {
+    var m = /(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d(?:\.\d+)?)/.exec(ts);
+    return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5]) / 1000 + parseFloat(m[6]) : NaN;
+  }
+  function askedBy() {
+    var r = state._resolver, all = state.all || [], out = {}; if (!r) return out;
+    var name = function (x) { return readableTrail(("" + x).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, "")).toLowerCase(); };
+    all.forEach(function (t) {
+      if (t.src !== r.ip || t.type !== "DNS") return;
+      var nt = normTrail(t.trail), looks = [];
+      t.events.forEach(function (e) { if (/, no connection\)$/.test(e[8])) looks.push([evSec(e[0]), name(e[8])]); });
+      if (!looks.length) return;
+      all.forEach(function (u) {
+        if (u === t || u.src === r.ip || !isPrivIP(u.src) || normTrail(u.trail) !== nt) return;
+        u.events.forEach(function (e) {
+          var at = evSec(e[0]), n = name(e[8]);
+          looks.forEach(function (l) {
+            var dt = at - l[0];
+            if (dt >= 0 && dt <= ASK_WAIT_SECS && n === l[1] && !(out[t.uidc] && out[t.uidc].dt <= dt))
+              out[t.uidc] = { src: e[2], dst: e[4], dport: e[5], dt: dt, name: n };
+          });
+        });
+      });
+    });
+    return out;
+  }
+  function isResolver(t) { var r = state._resolver; return !!(r && t.src === r.ip); }
+  function askedTxt(h) {
+    return "your DNS resolver looked " + h.name + " up for " + h.src + ", which connected to " + h.dst + (h.dport ? ":" + h.dport : "") +
+           " " + (h.dt < 1 ? h.dt.toFixed(2) : h.dt.toFixed(1)) + " s later (its own event for the same name)";
+  }
+  function viaResolver(t, trail) { return isResolver(t) ? ("" + trail).replace(/, no connection\)$/, ")") : trail; }
   function outcomeChip(t) {
-    var l = outcomes(t); if (!l.length) return "";
-    return '<span class="httpcode outcome" data-f="outcome:' + esc(l[0]) + '" title="' + esc(l.map(function (o) { return o.replace("-", " ") + ": " + OUTCOME_TIP[o]; }).join("\n")) +
-           ' - click to filter">' + esc(l[0].replace("-", " ")) + (l.length > 1 ? " +" + (l.length - 1) : "") + '</span>';
+    var l = shownOutcomes(t); if (!l.length) return "";
+    var hit = isResolver(t) && (state._askedBy || {})[t.uidc];
+    return '<span class="httpcode outcome" data-f="outcome:' + esc(l[0]) + '" title="' + esc(l.map(function (o) {
+             return o.replace("-", " ") + ": " + (o === "connected" && hit ? askedTxt(hit) : OUTCOME_TIP[o]); }).join("\n")) +
+           '">' + esc(l[0] === "via-resolver" ? "resolved" : l[0].replace("-", " ")) + (l.length > 1 ? " +" + (l.length - 1) : "") + '</span>';
   }
   function httpChip(t) {
     var l = httpCodes(t); if (!l.length) return "";
     return '<span class="httpcode" data-f="http:' + esc(l[0]) + '" title="the server answered HTTP ' + esc(l.join(", ")) +
-           ' - what it said, not whether the attack worked (many servers answer 200 to anything) - click to filter">' + esc(l.join("\u00b7")) + '</span>';
+           ' - what it said, not whether the attack worked (many servers answer 200 to anything)">' + esc(l.join("\u00b7")) + '</span>';
   }
   function isPubIP(ip) {
     if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return false;          // IPv4 only (dst domains live in the trail col)

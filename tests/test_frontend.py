@@ -2236,29 +2236,32 @@ console.log(JSON.stringify(out));
 
 
 class TestTrailCell(unittest.TestCase):
-    """The TRAIL cell shows the whole value with the part that matched in full colour.
+    """The TRAIL cell shows the whole value, the finding in full colour and the rest dimmed.
 
-    The sensor writes the matched part bare and brackets the rest (process.rs:bracket_around). Shown
-    flat, "(api).ipify.org" read as if api.ipify.org were listed; behind a "…", twelve scans of one
-    host differed only in the part that was hidden. Shapes below are from a week of tripice logs.
+    The sensor brackets the part that varies and leaves the common denominator bare. For a list hit
+    the bare part is the listed entry; for a heuristic it is the host, and the finding is in the
+    brackets ("188.129.18.159(/.env)" is a request for /.env), except a user agent's matched word.
+    Coloured by brackets alone, the IP was bright and /.env grey. Shapes from a week of tripice logs.
     """
 
-    CASES = [
-        ("goaimb.com", "goaimb.com"),
-        ("(api).ipify.org", ".ipify.org"),
-        ("(org.repo.release.build.10gen).cc (repo.mongodb.org)", ".cc"),
-        ("(misc.sekuripy.hr/admin.php)/ass.php", "/ass.php"),
-        ("www.sekuripy.hr(/labs/sekumart/?id=123+and+1%3d1)", "www.sekuripy.hr"),
-        ("(192.168.0.200)/boaform/admin/formlogin?username=(admin&psd=admin)", "/boaform/admin/formlogin?username="),
-        ("sekuripy.hr(*)", "sekuripy.hr"),
-        ("82.192.89.2:443 (secure.leaseweb.com)", "82.192.89.2:443"),
-        ("r00ts3c(-owned-you)", "r00ts3c"),
-        (r"virus (Mozilla/5.0 \(X11; Linux x86_64\) AppleWebKit/537.36)", "virus"),
-        (r"188.129.22.164(/server-status \(GET GET%20/.env\))", "188.129.22.164"),
-        ("/site.zip, /, /.env", "/site.zip, /, /.env"),
+    S, H = "(static)", "(heuristic)"
+    CASES = [   # trail, reference, type, the finding (what is shown bright)
+        ("goaimb.com", S, "DNS", "goaimb.com"),
+        ("(api).ipify.org", S, "DNS", ".ipify.org"),
+        ("(org.repo.release.build.10gen).cc (repo.mongodb.org)", S, "DNS", ".cc"),
+        ("(misc.sekuripy.hr/admin.php)/ass.php", S, "URL", "/ass.php"),
+        ("(192.168.0.200)/boaform/admin/formlogin?username=(admin&psd=admin)", S, "URL", "/boaform/admin/formlogin?username="),
+        ("82.192.89.2:443 (secure.leaseweb.com)", S, "IPORT", "82.192.89.2:443"),
+        ("188.129.18.159(/.env)", H, "URL", "/.env"),
+        ("www.sekuripy.hr(/labs/sekumart/?id=123+and+1%3d1)", H, "URL", "/labs/sekumart/?id=123+and+1%3d1"),
+        (r"188.129.22.164(/server-status \(GET GET%20/.env\))", H, "HTTP", "/server-status (GET GET%20/.env)"),
+        ("(a8f3kq).com", H, "DNS", "a8f3kq"),
+        ("r00ts3c(-owned-you)", H, "UA", "r00ts3c"),
+        (r"virus (Mozilla/5.0 \(X11; Linux x86_64\) AppleWebKit/537.36)", H, "UA", "virus"),
+        ("/site.zip, /, /.env", H, "PATH", "/site.zip, /, /.env"),
     ]
 
-    def test_the_matched_part_is_the_bright_part_and_nothing_is_lost(self):
+    def test_the_finding_is_the_bright_part_and_nothing_is_lost(self):
         import subprocess
         node = next((c for c in ("node", "nodejs") if any(
             os.access(os.path.join(d, c), os.X_OK) for d in os.environ.get("PATH", "").split(os.pathsep) if d)), None)
@@ -2268,13 +2271,57 @@ class TestTrailCell(unittest.TestCase):
         fns = [re.search(r"\n  function %s\(.*?\n  \}\n" % n, js, re.S) for n in ("readableTrail", "trailSegs")]
         self.assertTrue(all(fns), "main.js no longer defines readableTrail() / trailSegs()")
         script = "".join(f.group(0) for f in fns) + """
-console.log(JSON.stringify(%s.map(function (t) { var g = trailSegs(t);
+console.log(JSON.stringify(%s.map(function (c) { var g = trailSegs(c[0], c[1], c[2]);
   return [g.filter(function (x) { return !x[1]; }).map(function (x) { return x[0]; }).join("").trim(),
-          g.map(function (x) { return x[0]; }).join("") === readableTrail(t)]; })));""" % json.dumps([c[0] for c in self.CASES])
+          g.map(function (x) { return x[0]; }).join("") === readableTrail(c[0])]; })));""" % json.dumps([c[:3] for c in self.CASES])
         got = json.loads(subprocess.check_output([node, "-e", script]).decode("utf8"))
-        for (trail, core), (shown_core, whole) in zip(self.CASES, got):
-            self.assertEqual(core, shown_core, "matched part of %r" % trail)
+        for (trail, ref, kind, finding), (bright, whole) in zip(self.CASES, got):
+            self.assertEqual(finding, bright, "the bright part of %r %s %s" % (trail, ref, kind))
             self.assertTrue(whole, "the pieces of %r do not add up to the readable trail" % trail)
+
+
+class TestAskedThroughTheResolver(unittest.TestCase):
+    """A lookup by the network's resolver names the client that then connected under the same name.
+
+    Dec 19 on tripice: the Pi-hole (.100) looked up encode.su, the trail said "no connection" (the
+    sensor waits for the RESOLVER to connect), and 192.168.0.105 opened TLS to the answer 0.14 s later.
+    """
+
+    LOOKUP = ["2026-12-19 10:44:43.772102", "tripice", "192.168.0.100", "44958", "9.9.9.10", "53", "UDP", "DNS",
+              "(encode).su (resolved 104.21.46.107 +1, no connection)", "domain (suspicious)", "(static)"]
+    CLIENT = ["2026-12-19 10:44:43.911172", "tripice", "192.168.0.105", "45172", "104.21.46.107", "443", "TCP", "DNS",
+              "(encode).su", "domain (suspicious)", "(static)"]
+
+    def _asked(self, client):
+        import subprocess
+        node = next((c for c in ("node", "nodejs") if any(
+            os.access(os.path.join(d, c), os.X_OK) for d in os.environ.get("PATH", "").split(os.pathsep) if d)), None)
+        if not node:
+            self.skipTest("needs node")
+        js, eng = _read(MAIN_JS), _read(ENGINE_JS)
+        fns = [re.search(r"\n  function %s\(.*?\n  \}\n" % n, js, re.S) for n in ("readableTrail", "evSec", "askedBy")]
+        fns.append(re.search(r"\n  function isPrivIP\(.*?\n", js))
+        fns.append(re.search(r"\n  function isPubIP\(.*?\n  \}\n", js, re.S))
+        self.assertTrue(all(fns), "main.js no longer defines what askedBy() needs")
+        consts = [re.search(r"\n  var %s = .*?\n" % n, js).group(0) for n in ("ASK_WAIT_SECS", "HTTP_CODE_RE", "OUTCOME_TRAIL_RE")]
+        nt = re.search(r"\n  function normTrail\(.*?\n", eng).group(0)
+        helpers = "".join(re.search(r"\n  (?:var|function) %s\b.*?\n" % n, eng).group(0) for n in ("PATH_LIST_RE", "charTrim", "unescParen"))
+        script = ("var _ntCache = Object.create(null), _ntCacheN = 0;" + helpers + nt + "".join(consts) + "".join(f.group(0) for f in fns) +
+                  "var state = {_resolver: {ip: '192.168.0.100'}, all: [" +
+                  "{uidc: 'a', src: '192.168.0.100', type: 'DNS', trail: %s, events: [%s]}," % (json.dumps(self.LOOKUP[8]), json.dumps(self.LOOKUP)) +
+                  "{uidc: 'b', src: %s, type: 'DNS', trail: %s, events: [%s]}]};" % (json.dumps(client[2]), json.dumps(client[8]), json.dumps(client)) +
+                  "console.log(JSON.stringify(askedBy()));")
+        return json.loads(subprocess.check_output([node, "-e", script]).decode("utf8"))
+
+    def test_the_client_that_connected_is_named(self):
+        hit = self._asked(self.CLIENT)["a"]
+        self.assertEqual(("192.168.0.105", "104.21.46.107", "443"), (hit["src"], hit["dst"], hit["dport"]))
+        self.assertLess(hit["dt"], 0.2)
+
+    def test_not_another_name_nor_a_later_connection(self):
+        # positive controls: a different name, or the same name 11 s later, names nobody
+        self.assertEqual({}, self._asked(self.CLIENT[:8] + ["(other).su"] + self.CLIENT[9:]))
+        self.assertEqual({}, self._asked(["2026-12-19 10:44:54.900000"] + self.CLIENT[1:]))
 
 
 class TestRetro(unittest.TestCase):
