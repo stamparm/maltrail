@@ -2499,6 +2499,14 @@ class TestFail2banReadsTheFieldsCorrectly(unittest.TestCase):
         got = self._serve(line("172.71.141.125,45.66.77.88") + line("104.23.251.201") + line("198.51.100.9,45.66.77.99"))
         self.assertEqual(sorted(got.split("\n")), ["198.51.100.9", "45.66.77.88"])
 
+    def test_a_truncated_forwarded_client_is_not_published(self):
+        # sensors before the IPv6 fix logged CF-Connecting-IP: 2a02:... as the client "2" - not an address to
+        # ban; a whole IPv6 client is (positive control)
+        def line(src):
+            return self._text_line("box").replace(self.ATTACKER, src)
+        got = self._serve(line("172.71.247.142,2") + line("172.71.141.125,2a02:8388:1:2::9"))
+        self.assertEqual(got.split("\n"), ["2a02:8388:1:2::9"])
+
     def test_it_reads_a_json_line(self):
         import json as _json
         day = time.strftime("%Y-%m-%d")

@@ -1191,7 +1191,15 @@ def _ban_target(src):
 
     peer, _, forwarded = src.partition(",")
     if cdn_ip(peer):
-        return forwarded.strip() or None
+        forwarded = forwarded.strip()
+        # an address or nothing: sensors before the IPv6 fix logged a v6 client cut short as "2"
+        for family in (socket.AF_INET, socket.AF_INET6):
+            try:
+                socket.inet_pton(family, forwarded)
+                return forwarded
+            except (socket.error, ValueError):
+                pass
+        return None
     return peer
 
 

@@ -349,7 +349,9 @@ impl Statics {
             // header the ASCII pre-filter does not, so the two would disagree. ASCII on both
             // sides keeps them exact.
             forwarded_for: regex::bytes::RegexBuilder::new(
-                r"\b(CF-Connecting-IP|True-Client-IP|X-Forwarded-For):\s*([0-9.]+)",
+                // hex and colons too: `[0-9.]+` cut an IPv6 client (2a02:...) to "2"; the
+                // capture is parsed as an address before it is used (process.rs)
+                r"\b(CF-Connecting-IP|True-Client-IP|X-Forwarded-For):\s*([0-9A-Fa-f.:]+)",
             )
             .case_insensitive(true)
             .unicode(false)

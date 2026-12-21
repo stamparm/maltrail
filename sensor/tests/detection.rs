@@ -874,6 +874,26 @@ fn http_forwarded_for_is_appended_to_the_source() {
 }
 
 #[test]
+fn an_ipv6_forwarded_client_is_named_whole() {
+    // `[0-9.]+` stopped at the first hex letter: Cloudflare's CF-Connecting-IP: 2a02:... was logged
+    // as the client "2" (17 of 244 events on tripice, 2026-12-21). Anything that is not an address
+    // names no client at all.
+    for (value, want) in [
+        ("2a02:8388:1:2::9", "10.0.0.5,2a02:8388:1:2::9"),
+        ("198.51.100.9", "10.0.0.5,198.51.100.9"),
+        ("cafe", "10.0.0.5"),
+        ("2", "10.0.0.5"),
+    ] {
+        let request = format!("GET /wso.php HTTP/1.1\r\nHost: shop.example\r\nCF-Connecting-IP: {value}\r\n\r\n");
+        let mut h = trails(&[("shop.example/wso.php", MALWARE.0, MALWARE.1)]);
+        h.feed_ip(&http_packet(request.as_bytes(), "203.0.113.17", 50000), 1);
+        let events = h.events();
+        assert_eq!(events.len(), 1, "{value}: {events:?}");
+        assert_eq!(events[0].src_ip, want, "{value}");
+    }
+}
+
+#[test]
 fn a_static_url_hit_names_the_forwarded_client_too() {
     // Behind a CDN the packet's source is the edge, shared by every visitor; a listed URL's event named the
     // edge alone while the heuristics' named the client, and the server handed the edge to fail2ban.

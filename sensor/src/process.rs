@@ -1504,9 +1504,13 @@ fn http_source_field(st: &WorkerState, ep: Endpoints, packet_bytes: &[u8]) -> St
     let mut field = ep.src.render().as_str().to_string();
     if crate::settings::has_forwarded_for_header(packet_bytes) {
         if let Some(caps) = st.statics.forwarded_for.captures(packet_bytes) {
-            if let Some(m) = caps.get(2) {
-                let forwarded = String::from_utf8_lossy(m.as_bytes()).to_string();
-                field = format!("{field},{forwarded}");
+            // only an address: "2" (an IPv6 client cut short) or "cafe" is not a client to name or ban
+            let ip = caps
+                .get(2)
+                .and_then(|m| std::str::from_utf8(m.as_bytes()).ok())
+                .and_then(|v| v.parse::<std::net::IpAddr>().ok());
+            if let Some(ip) = ip {
+                field = format!("{field},{ip}");
             }
         }
     }
