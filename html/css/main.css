@@ -315,6 +315,7 @@ td[data-l="info"]{width:40%;max-width:0;overflow:hidden}
 .cellflex{display:flex;align-items:center;min-width:0}
 .cellflex>.trail,.cellflex>.clip{flex:0 1 auto;min-width:0;max-width:none}
 .cellflex>:not(.trail):not(.clip){flex:none}
+.cellflex>.httpcode:not(.trail):not(.clip){flex:0 100000000 auto;min-width:3.6em;overflow:hidden;text-overflow:ellipsis}   /* an HTTP/outcome chip gives way before the trail: 'no connection' left api.ipify.org 25px at 1024 */
 .trail{display:inline-flex}
 .trail>span{overflow:hidden;text-overflow:ellipsis;white-space:pre;min-width:0}
 /* the ratios are huge on purpose: at 10000:100 a path still lost 0.1px to the host's shrinking, and that
@@ -327,9 +328,9 @@ td[data-l="info"]{width:40%;max-width:0;overflow:hidden}
 @media (max-width:999px){ td[data-l="trail"],td[data-l="info"]{max-width:none;width:auto} }
 /* a small laptop (1000-1279): the table needs its width for trail and info, the header for its controls.
    The provider tag, the "via" and the /tcp go (the tooltip and the drawer still have them), aliases stay. */
+@media (min-width:1000px) and (max-width:1439px){ #rows .httpcode:not(.outcome)::before{content:none} }   /* "302" in a URL row needs no "HTTP ": the chip cut to "HT…" said nothing */
 @media (min-width:1000px) and (max-width:1279px){
   td .ipcat.auto,td .via,.proto-suf{display:none}
-  #rows .httpcode:not(.outcome)::before{content:none}   /* "302" in a URL row needs no "HTTP " */
   td[data-l="trail"]{width:68%} td[data-l="info"]{width:32%}   /* the trail is what tells rows apart */
   #fz_dec,#fz_inc{display:none}
   .period-nav,#login_link{white-space:nowrap}
