@@ -2223,5 +2223,37 @@ console.log(JSON.stringify(out));
         self.assertFalse(any(t[9] == "7.7.7.7" for t in threats), "a lowercase type is rejected")
 
 
+
+class TestRetro(unittest.TestCase):
+    """Retro detection is the selling point, so it must be findable: a labelled button in the bar, not
+    a glyph inside the search box, and a RETRO chip on the row. The chip parses the info string
+    core/listing.py writes, so the two are checked together: change one and this fails."""
+
+    def test_hunt_is_a_labelled_button_beside_the_search(self):
+        html = _read(INDEX)
+        search = html[html.index('<div class="search"'):]
+        search = search[:search.index("</div>")]
+        self.assertNotIn('id="hunt_btn"', search, "the retro-hunt button must not hide inside the search box")
+        btn = html[html.index('id="hunt_btn"'):]
+        self.assertIn("Retro-hunt</span>", btn[:btn.index("</button>") + 9], "the button carries a visible label")
+
+    def test_retro_chip_parses_what_the_server_writes(self):
+        import re
+        sys.path.insert(0, REPO)
+        from core import listing
+        js = _read(MAIN_JS)
+        m = re.search(r"var RETRO_RX = /(.+?)/;", js)
+        self.assertTrue(m, "main.js declares RETRO_RX")
+        rx = re.compile(m.group(1))
+        hit = {"observable": "evil.com", "trail": "evil.com", "kind": "dns", "info": "x (malware)",
+               "first_seen": 1797637304, "reference": "(static)", "peer": "10.0.0.7"}
+        info = listing._event(hit, 1797700000)[9]
+        found = rx.search(info)
+        self.assertTrue(found, "RETRO_RX must match %r" % info)
+        self.assertRegex(found.group(1), r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$", "the date carries the time of day")
+        self.assertIsNone(rx.search("x (malware)"), "positive control: a live detection is not retro")
+        self.assertIn("RETRO_RX.exec(t.info)", js, "the row and drawer use it")
+
+
 if __name__ == "__main__":
     unittest.main()

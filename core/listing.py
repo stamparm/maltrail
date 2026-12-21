@@ -238,7 +238,7 @@ def _event(hit, sec):
         dst = hit.get("resolved") or "-"
         shown = observable if observable == trail.lower() else "(%s).%s" % (observable[:-len(trail) - 1], trail)
         trail_type = "DNS"
-    info = "%s (retro, seen since %s)" % (hit["info"], time.strftime("%Y-%m-%d", time.localtime(hit["first_seen"])))
+    info = "%s (retro, seen since %s)" % (hit["info"], time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(hit["first_seen"])))
     return (sec, 0, hit.get("peer") or "-", "-", dst, "-", "-", trail_type, shown, info, hit["reference"])
 
 

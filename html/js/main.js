@@ -1277,7 +1277,8 @@
         '<div class="spacer"></div><button class="dwr-close" id="dwr_close" aria-label="close detail">' + icon("close", 14) + '</button></div>' +
       '<div class="dwr-body">' +
         '<div class="dwr-trail" title="' + esc(t.trail) + '">' + esc(readableTrail(t.trail)) + '</div>' +
-        '<div class="dwr-info">' + esc(t.info) + (t.ref ? '  <span class="dwr-ref">' + esc(t.ref) + '</span>' : '') + '</div>' +
+        (RETRO_RX.test(t.info) ? '<div class="dwr-retro"><b>RETRO detection.</b> This was seen on your network on <b>' + esc(RETRO_RX.exec(t.info)[1]) + '</b>, before the trail was listed. The event time is when the trail update found it. The source is the host that did it.</div>' : '') +
+        '<div class="dwr-info">' + esc(("" + t.info).replace(RETRO_RX, "")) + (t.ref ? '  <span class="dwr-ref">' + esc(t.ref) + '</span>' : '') + '</div>' +
         attackChipsHTML(t.info) +
         '<div class="dwr-stats"><div><b>' + t.count + '</b><span>events</span></div><div><b>' + srcs.length + '</b><span>sources</span></div><div><b>' + dsts.length + '</b><span>destinations</span></div><div><b>' + ports.length + '</b><span>ports</span></div></div>' +
         '<canvas class="dwr-spark"></canvas>' +
@@ -1285,7 +1286,7 @@
         '<div class="dwr-netfirst" id="dwr_netfirst"></div>' +
         '<div class="dwr-source" id="dwr_source"></div>' +
         '<div class="dwr-status">' + ['investigating', 'resolved', 'fp'].map(function (k) { return '<button data-st="' + k + '" class="trbtn tr-' + k + (trg === k ? ' on' : '') + '">' + TRIAGE_LABEL[k] + '</button>'; }).join('') + '</div>' +
-        '<div class="dwr-actions"><button data-a="wls">whitelist src</button><button data-a="wlt">whitelist trail</button><button data-a="hide">' + (state.hidden[t.uidc] ? "unhide" : "hide") + '</button><button data-a="vt" class="ext">\u2197 VT</button><button data-a="abuse" class="ext">\u2197 AbuseIPDB</button><button data-a="shodan" class="ext">\u2197 Shodan</button><button data-a="copy">copy</button><button data-a="ioc">copy IOCs</button></div>' +
+        '<div class="dwr-actions">' + (DEMO ? '' : '<button data-a="hunt" title="every day this trail appears in the logs, plus when the network first saw it">\u27F2 retro-hunt</button>') + '<button data-a="wls">whitelist src</button><button data-a="wlt">whitelist trail</button><button data-a="hide">' + (state.hidden[t.uidc] ? "unhide" : "hide") + '</button><button data-a="vt" class="ext">\u2197 VT</button><button data-a="abuse" class="ext">\u2197 AbuseIPDB</button><button data-a="shodan" class="ext">\u2197 Shodan</button><button data-a="copy">copy</button><button data-a="ioc">copy IOCs</button></div>' +
         '<div class="dwr-local" role="note">⚠ status, whitelist, hide, tags &amp; notes are saved in <b>this browser only</b> — not shared with the sensor or other users</div>' +
         '<div class="dwr-sec"><h4>' + hdrIcon("tags") + '<span id="dwr_tags_h">tags</span></h4><div class="dchips" id="dwr_tags"></div>' +
           '<input class="taginput dwr-taginput" id="dwr_tagadd" maxlength="24" aria-label="add a tag to this threat" placeholder="add a tag\u2026"></div>' +
@@ -1306,6 +1307,7 @@
       el.style.cursor = "pointer";
       el.onclick = function () { var tok = el.getAttribute("data-f"); closeDrawer(); addFilter(tok); };
     });
+    var _hu = d.querySelector('[data-a="hunt"]'); if (_hu) _hu.onclick = function () { closeDrawer(); openHunt(_huntObservable(_nt) || _nt); };
     d.querySelector('[data-a="wls"]').onclick = function () { whitelistSrc(t.src); closeDrawer(); };
     d.querySelector('[data-a="wlt"]').onclick = function () { whitelistTrail(t.trail); closeDrawer(); };
     d.querySelector('[data-a="hide"]').onclick = function () { toggleHide(t.uidc); closeDrawer(); };
@@ -1373,7 +1375,12 @@
     var domish = (/^[a-z0-9._-]+\.[a-z]{2,}$/i.test(bare)) ? bare : null;   // looks like a hostname
     var ntShort = nt.length > 26 ? nt.slice(0, 25) + "…" : nt;
     var fam = familyOf(t.info), famShort = fam.length > 26 ? fam.slice(0, 25) + "…" : fam;
-    var items = [
+    // retro-hunt first: "was this ever here before, and who?" is the question a detection raises
+    var items = (DEMO ? [] : [
+      ["Retro-hunt trail  " + ntShort, function () { openHunt(_huntObservable(nt) || nt); }, "", "clock"],
+      ["Retro-hunt source  " + src, function () { openHunt(src); }, "", "clock"],
+      "sep"
+    ]).concat([
       ["Hide this threat", function () { toggleHide(t.uidc); }, ""],
       "sep",
       ["Investigating", function () { setTriage(t.uidc, "investigating"); }, "tr-investigating", "clock"],
@@ -1387,7 +1394,7 @@
       ["Filter → only this source", function () { addFilter("src:" + src); }, ""],
       ["Filter → exclude this source", function () { addFilter("-src:" + src); }, ""],
       ["Filter → only this trail", function () { addFilter("trail:" + nt); }, ""]
-    ];
+    ]);
     // the whole campaign, shards included - "interlock-2" alone hides two thirds of the incident
     if (fam) items.push(["Filter → this campaign \u201c" + famShort + "\u201d", function () { addFilter("family:" + fam); }, ""]);   // quoted: unquoted, "this campaign generic" read as a broken sentence
     items = items.concat([
@@ -1915,8 +1922,9 @@
         '<td data-l="type"><span class="type lt-w" data-f="type:' + esc(t.type) + '" title="filter: type ' + esc(t.type) + '" style="background:' + tc + ';color:#fff">' + esc(t.type) + '</span></td>' +
         '<td data-l="trail">' + originGlyph(t.ref) + '<span class="trail" data-tip="' + esc(ftrail) + '">' + trailCellHtml(ftrailPH, ftrail) + '</span>' + httpChip(t) + outcomeChip(t) + '</td>' +
         '<td class="mono muted" data-l="info">' +
-          (function () { var ic = classOf(t.info, t.ref), desc = ("" + t.info).replace(/\s*\((?:malware|malicious|suspicious)\)\s*$/i, "");
-            return (ic ? '<span class="cls cls-' + ic + '" data-tip="' + ic + '" aria-label="' + ic + '">' + CLASS_ICON[ic] + '</span>' : '') +
+          (function () { var ic = classOf(t.info, t.ref), desc = ("" + t.info).replace(RETRO_RX, "").replace(/\s*\((?:malware|malicious|suspicious)\)\s*$/i, ""), rm = RETRO_RX.exec(t.info);
+            return (rm ? '<span class="retro-chip" data-hunt="' + esc(normTrail(t.trail)) + '" title="RETRO: seen on this network on ' + esc(rm[1]) + ', BEFORE this trail was listed. Found when the trail arrived. Click to hunt all history.">RETRO</span>' : '') +
+                   (ic ? '<span class="cls cls-' + ic + '" data-tip="' + ic + '" aria-label="' + ic + '">' + CLASS_ICON[ic] + '</span>' : '') +
                    '<span class="clip" data-tip="' + esc(t.info) + '">' + esc(desc) + '</span>'; })() + '</td>' +
         '<td class="mono muted" data-l="first seen" data-tip="first ' + hms(t.first) + ' → last ' + hms(t.last) +
           '  ·  span ' + durationStr(t.first, t.last) + '  ·  ' + t.count + ' events"><span class="reltime" data-ts="' + esc(t.first) + '">' + esc(relAge(t.first) || hms(t.first)) + '</span></td>' +
@@ -1929,6 +1937,9 @@
     tb.querySelectorAll("[data-f]").forEach(function (el) {
       el.style.cursor = "pointer";
       el.onclick = function () { addFilter(el.getAttribute("data-f")); };
+    });
+    tb.querySelectorAll("[data-hunt]").forEach(function (el) {
+      el.onclick = function (e) { e.stopPropagation(); openHunt(_huntObservable(el.getAttribute("data-hunt")) || el.getAttribute("data-hunt")); };
     });
     // per-row hide / restore
     tb.querySelectorAll("[data-hide]").forEach(function (el) {
@@ -2846,6 +2857,8 @@
         var r = (state._pageRows || [])[state.selIdx]; if (r) { e.preventDefault(); openDrawer(r, true); }   // match mouse-click affordance
       } else if (e.key === "/") {
         var fi = document.getElementById("filter"); if (fi) { e.preventDefault(); fi.focus(); }
+      } else if (e.key === "h" && !DEMO) {
+        e.preventDefault(); openHunt("");
       } else if (e.key === "?") {   // Shift+/ -> keyboard shortcuts overlay
         e.preventDefault(); openShortcuts();
       }
@@ -2861,6 +2874,7 @@
       ["↑  ↓", "select a row"],
       ["Enter", "open selected threat"],
       ["/", "focus search (grep in the raw view)"],
+      ["h", "retro-hunt: search all history for an IOC"],
       ["`", "raw view on / off"],
       ["?", "this shortcut list"],
       ["Esc", "close panel / clear search"]
@@ -2987,9 +3001,9 @@
   }
 
   // ---- retro-hunt: sweep ALL historical daily logs for an IOC (server /hunt, bounded + scope-filtered) ----
-  function openHunt() {
+  function openHunt(q) {
     if (document.getElementById("hunt_overlay")) return;
-    var pre = ((document.getElementById("filter") || {}).value || "").trim();
+    var pre = (q || (document.getElementById("filter") || {}).value || "").trim();
     var o = document.createElement("div"); o.id = "hunt_overlay"; o.className = "modal-overlay";
     o.innerHTML = '<div class="modal hunt-modal" role="dialog" aria-label="retro-hunt" aria-modal="true">' +
       '<div class="modal-h">Retro-hunt <small>search the entire log history for an IOC</small><button class="modal-x" id="hunt_x" type="button" aria-label="close" title="close (Esc)">' + icon("close", 13) + '</button></div>' +
@@ -3141,7 +3155,10 @@
         var now = Date.now() / 1000, ageD = Math.max(0, Math.floor((now - m.first_seen) / 86400));
         var isNew = ageD === 0;
         el.className = "dwr-netfirst" + (isNew ? " is-new" : "");
-        el.innerHTML = "network memory: first seen <b>" + _agoTxt(ageD) + "</b> · " + fmtN(m.count) + " observation(s)" + _memoryTxt(m) + _metaEnrich(m) + (isNew ? ' <span class="nf-new">NEW</span>' : "");
+        var lastD = Math.max(0, Math.floor((now - (m.last_seen || m.first_seen)) / 86400));
+        el.innerHTML = "network memory: first seen <b>" + srvDateTime(m.first_seen) + "</b> (" + _agoTxt(ageD) + ")" +
+          (m.last_seen && m.last_seen !== m.first_seen ? " · last <b>" + srvDateTime(m.last_seen) + "</b> (" + _agoTxt(lastD) + ")" : "") +
+          " · " + fmtN(m.count) + " observation(s)" + _memoryTxt(m) + _metaEnrich(m) + (isNew ? ' <span class="nf-new">NEW</span>' : "");
       }).catch(function () {});
   }
   function _drawerSource(d, trail) {
@@ -3279,7 +3296,13 @@
   // DEMO when demo.js is present (file://, the github.io demo, the published artifact). The real server strips the
   // demo.js <script>, so getDemoCSV is undefined there -> live /events path.
   var DEMO = (typeof window.getDemoCSV === "function");
+  var RETRO_RX = /\s*\(retro, seen since ([^)]+)\)/;   // core/listing.py:_event() writes it
   function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function srvDateTime(sec) {
+    var tz = srvTz(), d = new Date(sec * 1000 + (tz == null ? 0 : tz * 60000)), u = tz != null;
+    return (u ? d.getUTCFullYear() : d.getFullYear()) + "-" + pad2((u ? d.getUTCMonth() : d.getMonth()) + 1) + "-" + pad2(u ? d.getUTCDate() : d.getDate()) + " " +
+           pad2(u ? d.getUTCHours() : d.getHours()) + ":" + pad2(u ? d.getUTCMinutes() : d.getMinutes()) + ":" + pad2(u ? d.getUTCSeconds() : d.getSeconds());
+  }
   // "Today" is the SENSOR's day (log files are named by it), not the viewer's: a viewer a day ahead
   // used to open on a day the server had no events for yet (#67).
   function todayStr() {
