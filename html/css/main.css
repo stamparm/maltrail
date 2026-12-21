@@ -328,7 +328,7 @@ td[data-l="info"]{width:40%;max-width:0;overflow:hidden}
 @media (max-width:999px){ td[data-l="trail"],td[data-l="info"]{max-width:none;width:auto} }
 /* a small laptop (1000-1279): the table needs its width for trail and info, the header for its controls.
    The provider tag, the "via" and the /tcp go (the tooltip and the drawer still have them), aliases stay. */
-@media (min-width:1000px) and (max-width:1439px){ #rows .httpcode:not(.outcome)::before{content:none} }   /* "302" in a URL row needs no "HTTP ": the chip cut to "HT…" said nothing */
+#rows .httpcode:not(.outcome)::before{content:none}   /* "302" beside a URL needs no "HTTP " (the tooltip says it): squeezed, the chip read "HTT…" */
 @media (min-width:1000px) and (max-width:1279px){
   td .ipcat.auto,td .via,.proto-suf{display:none}
   td[data-l="trail"]{width:68%} td[data-l="info"]{width:32%}   /* the trail is what tells rows apart */
