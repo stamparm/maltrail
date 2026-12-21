@@ -1981,9 +1981,6 @@
       btn.onclick = function (e) { e.stopPropagation(); openTagInput(btn); };
     });
     // ellipsis (collapsed multi-value) -> click copies the full list
-    tb.querySelectorAll(".trail[data-copy]").forEach(function (el) {
-      el.onclick = function (e) { e.stopPropagation(); copyText(el.getAttribute("data-copy"), el); };
-    });
     tb.querySelectorAll(".ell[data-copy]").forEach(function (el) {
       el.onclick = function (e) { e.stopPropagation(); copyText(el.getAttribute("data-copy"), el); };
       el.onkeydown = function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); copyText(el.getAttribute("data-copy"), el); } };

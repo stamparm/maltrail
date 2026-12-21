@@ -181,7 +181,7 @@
   .h .sev-bar{background:var(--sev-high)} .h .sev-tag{color:var(--sev-high)}
   .m .sev-bar{background:var(--sev-med)}  .m .sev-tag{color:var(--sev-med)}
   .l .sev-bar{background:var(--sev-low)}  .l .sev-tag{color:var(--sev-low)}
-  .trail{font-family:var(--mono);color:#cdd9ea;display:inline-block;max-width:min(40ch,24vw);overflow:hidden;cursor:copy;
+  .trail{font-family:var(--mono);color:#cdd9ea;display:inline-block;max-width:min(40ch,24vw);overflow:hidden;
     text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
   .flag{margin-right:5px;font-size:12px;line-height:1;vertical-align:-1px;cursor:default}
   /* LAN/private-IP marker (Lucide network icon) */
@@ -303,8 +303,8 @@ tbody tr:hover .tagadd{opacity:.85}
 /* dedicated tags column at the end (old-maltrail style): tags + the "+tag" adder live here, not crammed after the threat id */
 .tagcol{width:1%}
 #grid.one-sensor th[data-key="sensor"],#grid.one-sensor td[data-l="sensor"],#grid.no-tags th.tagcol,#grid.no-tags td[data-l="tags"]{display:none}
-.via{margin-left:6px;padding:0 4px;border:1px dashed var(--line-solid);border-radius:4px;color:var(--muted);font-family:var(--mono);font-size:10px;white-space:nowrap;cursor:help}
-.morechip{margin-left:6px;padding:0 5px;border:1px solid var(--line-solid);border-radius:4px;color:var(--accent);font-family:var(--mono);font-size:10.5px;white-space:nowrap;cursor:help}
+.via{margin-left:6px;padding:0 4px;border:1px dashed var(--line-solid);border-radius:4px;color:var(--muted);font-family:var(--mono);font-size:10px;white-space:nowrap}
+.morechip{margin-left:6px;padding:0 5px;border:1px solid var(--line-solid);border-radius:4px;color:var(--accent);font-family:var(--mono);font-size:10.5px;white-space:nowrap}
 .proto-suf{color:var(--faint);font-family:var(--mono);font-size:11px;margin-left:1px}
 .ipport .ell{margin-left:5px}
 /* TRAIL and INFO take what the other columns leave (max-width:0 + a share), so the table never runs
