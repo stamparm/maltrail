@@ -58,7 +58,7 @@ def _entry(name, field, admin, networks=""):
 
 def name_problem(name):
     if not re.match(r"\A[\w.@-]{1,64}\Z", name or ""):
-        return "a name has 1 to 64 letters, digits or . _ @ -"
+        return "the username can have 1 to 64 letters, digits and . _ @ -"
 
 
 def networks_problem(networks):
@@ -84,14 +84,14 @@ def field_problem(field):
     if not parsed or not re.match(r"\Apbkdf2-sha256\$[0-9]{1,8}\$[0-9a-f]{32,128}\$[0-9a-f]{64}\Z", field) or not password.ITERATIONS <= int(field.split("$")[1]) <= 100 * password.ITERATIONS:
         return "not a password this version can store"
     if password.is_published(field):
-        return "that password is public, everybody knows it"
+        return "this is a well-known default password, choose another one"
 
 
 def password_problem(text):
     if len(text) < 8:
-        return "a password needs at least 8 characters"
+        return "the password must have at least 8 characters"
     if text == "changeme!":
-        return "that password is public, everybody knows it"
+        return "this is a well-known default password, choose another one"
 
 
 def _change(function, who, text, first=False):
@@ -100,10 +100,10 @@ def _change(function, who, text, first=False):
     def changes(before):
         entries = [_ for _ in before.get("USERS") or []]
         if first and any(_.admin for _ in everyone(entries)):
-            raise ValueError("there is an admin already")
+            raise ValueError("an admin account already exists")
         after = function([(entry, parse(entry)) for entry in entries])
         if any(_.admin for _ in everyone(entries)) and not any(_.admin for _ in everyone(after)):
-            raise ValueError("this is the last admin, somebody has to be able to change the settings")
+            raise ValueError("this is the last admin, and at least one is needed to change the settings")
         return {"USERS": after or None}
 
     store.change(changes, who, text)
@@ -111,7 +111,7 @@ def _change(function, who, text, first=False):
 
 def _must_exist(name):
     if name not in [_.name for _ in stored()]:
-        raise ValueError("there is no user '%s'" % name)
+        raise ValueError("the user '%s' does not exist" % name)
 
 
 def add(name, field, admin, networks, who, first=False):
@@ -122,7 +122,7 @@ def add(name, field, admin, networks, who, first=False):
 
     def function(entries):
         if name in [user.name for _, user in entries if user]:
-            raise ValueError("there is already a user '%s'" % name)
+            raise ValueError("the user '%s' already exists" % name)
         return [entry for entry, _ in entries] + [_entry(name, field, admin, networks)]
 
     _change(function, who, "added user %s (%s)" % (name, "admin" if admin else "viewer"), first)
@@ -133,7 +133,7 @@ def remove(name, who):
     if name in [_.name for _ in stored()]:
         _change(lambda entries: [entry for entry, user in entries if not user or user.name != name], who, "removed user %s" % name)
     elif not pending:
-        raise ValueError("there is no user '%s'" % name)
+        raise ValueError("the user '%s' does not exist" % name)
     _drop_codes(lambda code: code.get("name") == name)
 
 
@@ -252,7 +252,7 @@ def setup_code():
     """For the first admin. Only while there is none."""
 
     if any(_.admin for _ in stored()):
-        raise ValueError("there is an admin already")
+        raise ValueError("an admin account already exists")
     return _new_code("setup")
 
 
@@ -261,7 +261,7 @@ def invite(name, admin, networks, who):
     if problem:
         raise ValueError(problem)
     if name in [_.name for _ in stored()]:
-        raise ValueError("there is already a user '%s'" % name)
+        raise ValueError("the user '%s' already exists" % name)
     code = _new_code("invite", name, bool(admin), "" if admin else networks or "")
     store.note(who, "invited %s (%s)" % (name, "admin" if admin else "viewer"))
     return code
@@ -292,7 +292,7 @@ def accept(code, name, field):
 
     record = check_code(code)
     if record is None:
-        raise ValueError("this link was used already or is too old, ask for a new one")
+        raise ValueError("this link has expired or was already used, ask an admin for a new one")
     problem = field_problem(field)
     if problem:
         raise ValueError(problem)
@@ -302,7 +302,7 @@ def accept(code, name, field):
 
     # taken first: two requests with the same code must not both get a user
     if not _change_codes(lambda codes: codes.pop(_digest(code), None)):
-        raise ValueError("this link was used already")
+        raise ValueError("this link was already used")
     try:
         if record["kind"] == "reset":
             modify(name, name, field=field)

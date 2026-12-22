@@ -32,8 +32,8 @@
 [+] Users: invite somebody with a link where they choose a password, limit them to networks, log them out at
     once. The first admin is created with a one-time link that the installer and the server print.
 [+] Alerts: email, Slack, Teams, Telegram, Discord and webhooks, each with its own severity and a test button.
-    Also what is new and got through, a sensor that is silent or drops packets, a daily summary, and "don't
-    tell me again". ALERT_WEBHOOK_URL is taken over as a channel, and its certificate is checked now.
+    Also what is new and got through, a sensor that is silent or drops packets, a daily summary, and
+    muting from the message. ALERT_WEBHOOK_URL is taken over as a channel, and its certificate is checked now.
 [!] Dashboard: 'landed' knows a connection made by a server with a public address, and one after a threat's
     first 500 events. Another host's DNS lookup is no longer taken for the client's connection, and a DNS
     server that refuses to answer (outcome:dns-refused) not for a reset.

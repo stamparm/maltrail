@@ -20,8 +20,10 @@ maltrail reset HTTP_PORT           back to the default
 Some settings hold a list. Give one value for each line:
 
 ```
-maltrail set IP_ALIASES 192.168.0.10:nas 192.168.0.11:printer
+maltrail set IP_ALIASES 192.168.0.10:nas '[2001:db8::5]:printer'
 ```
+
+This one names devices. An IPv6 address goes in brackets.
 
 A wrong value is refused with the reason, and nothing is saved. [All settings](settings.md) has the full list.
 

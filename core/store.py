@@ -387,10 +387,10 @@ def from_backup(content):
     """(settings, lists) out of backup(), or out of a plain settings.json."""
 
     if not isinstance(content, dict):
-        raise ValueError("this is not a saved setup")
+        raise ValueError("this is not a Maltrail backup")
     stored, saved = (content.get("settings"), content.get("lists") or {}) if isinstance(content.get("settings"), dict) else (content, {})
     if not isinstance(saved, dict) or any(not isinstance(_, dict) or not all(isinstance(entries, list) for entries in _.values()) for _ in saved.values()):
-        raise ValueError("this is not a saved setup")
+        raise ValueError("this is not a Maltrail backup")
     from core import lists
     from core import channels
     lists.check_saved(saved)

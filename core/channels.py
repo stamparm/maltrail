@@ -48,7 +48,7 @@ def check_saved(lines):
     """Before a backup is put in place: a line that is no channel would be left out, and nobody would be told."""
 
     if not isinstance(lines, list) or len(lines) > MAX_CHANNELS:
-        raise ValueError("this is not a saved setup")
+        raise ValueError("this is not a Maltrail backup")
     for line in lines:
         found = parse([line])
         problems = notify.check(found[0]["kind"], found[0]["settings"]) if found else [("", "It is not an alert channel.")]
@@ -109,18 +109,18 @@ def complete(given):
         if field["secret"] and (value is None or value is True):
             value = (before or {}).get("settings", {}).get(key) or ""
             if value and any(str(given["settings"].get(_["key"]) or "") != str(before["settings"].get(_["key"]) or "") for _ in fields if _["key"] in ("server", "port", "security")):
-                problems.append((key, "Enter it again, the mail server is another one now."))
+                problems.append((key, "Enter the password again, because the mail server was changed."))
         values[key] = str(value if value is not None else field["default"]).strip()
     # the token in a header belongs to the address it was typed for, too
     if kind == "webhook" and values["header_value"] and given["settings"].get("header_value") in (None, True) and values["url"] != before["settings"].get("url"):
-        problems.append(("header_value", "Enter it again, the address is another one now."))
+        problems.append(("header_value", "Enter the value again, because the URL was changed."))
     problems += [_ for _ in notify.check(kind, values) if _[0] not in dict(problems)]
 
     severity, summary, name = given.get("severity") or "high", given.get("summary") or "", re.sub(r"\s+", " ", str(given.get("name") or kind)).strip()[:40]
     if severity not in SEVERITIES:
-        problems.append(("severity", "This has to be one of: %s." % ", ".join(SEVERITIES)))
+        problems.append(("severity", "Must be one of: %s." % ", ".join(SEVERITIES)))
     if summary and not re.match(r"\A([01][0-9]|2[0-3]):[0-5][0-9]\Z", summary):
-        problems.append(("summary", "The time has to look like 08:00."))
+        problems.append(("summary", "Enter a time such as 08:00."))
     if problems:
         raise Wrong(problems)
     return {"id": before["id"] if before else binascii.hexlify(os.urandom(4)).decode(), "kind": kind, "name": name, "on": given.get("on", True) is True, "severity": severity,
@@ -149,7 +149,7 @@ def save(given, who):
         if channel["id"] in ids:
             return [channel if _["id"] == channel["id"] else _ for _ in present]
         if len(present) >= MAX_CHANNELS:
-            raise ValueError("there are %d channels already" % MAX_CHANNELS)
+            raise ValueError("there can be at most %d channels" % MAX_CHANNELS)
         return present + [channel]
 
     _change(function, who, "alert channel %s '%s' saved" % (channel["kind"], channel["name"]))
@@ -159,11 +159,11 @@ def save(given, who):
 def remove(ident, who):
     found = [_ for _ in stored() if _["id"] == ident]
     if not found:
-        raise ValueError("there is no such channel")
+        raise ValueError("this channel no longer exists")
     _change(lambda present: [_ for _ in present if _["id"] != ident], who, "alert channel %s '%s' removed" % (found[0]["kind"], found[0]["name"]))
 
 
-# ---- "don't tell me again" ----
+# ---- muting ----
 
 def _fits(pattern, value):
     """

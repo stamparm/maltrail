@@ -201,7 +201,7 @@ def message(event, threat=None):
         title = "%s %s %s: %s" % (src, _ACTS.get(event["type"], "contacted"), _shorter(what), info)
     return {
         "kind": "threat", "title": title, "severity": event["severity"], "link": link(event),
-        "text": "%s\nDon't tell me again: %s/settings#mute=%s" % (verdict.sentence(threat) + "\n" if threat else "", _dashboard(), urllib.parse.quote("%s;%s" % (threat.src, threat.norm) if threat else "%s;%s" % (src, trail), safe="")),
+        "text": "%s\nMute this alert: %s/settings#mute=%s" % (verdict.sentence(threat) + "\n" if threat else "", _dashboard(), urllib.parse.quote("%s;%s" % (threat.src, threat.norm) if threat else "%s;%s" % (src, trail), safe="")),
         "fields": [("Trail", trail), ("Found by", "%s %s" % (info, event["reference"])), ("From", "%s:%s" % (src, event["src_port"]) if event["src_port"] not in ("-", "") else src),
                    ("To", "%s:%s" % (event["dst_ip"], event["dst_port"]) if event["dst_port"] not in ("-", "") else event["dst_ip"]),
                    ("Seen", "%s by %s" % (event["time"].split(".")[0], event["sensor"])), ("Threat", threat_uid(event))],

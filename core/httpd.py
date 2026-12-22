@@ -35,6 +35,7 @@ from core.addr import resolve_address
 from core.attribdict import AttribDict
 from core import alert as _alert
 from core import log as _log
+from core import options
 from core import password
 from core import store
 from core import trailsbin
@@ -1744,8 +1745,8 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                     # replacement keeps re.sub from re-interpreting backslashes in the (now JSON-escaped) value.
                     _aliases = {}
                     for _ in config.IP_ALIASES:
-                        _parts = _.split(':', 1)
-                        _aliases[_parts[0].strip()] = _parts[-1].strip()
+                        _address, _name = options.alias(_)
+                        _aliases[_address] = _name
                     _replacement = "var IP_ALIASES = %s;" % json.dumps(_aliases)
                     content = re.sub(r"\bvar IP_ALIASES =.+", lambda _m: _replacement, content)
 

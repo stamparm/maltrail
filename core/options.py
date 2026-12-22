@@ -9,6 +9,9 @@ A value is kept as the text one would type (see core/store.py), so `default` is 
     unset     what that absence means, in words
     sensor    the sensor reads it (it restarts itself when such a value changes)
     live      the server takes it over as it runs, anything else restarts it
+    example   a value one could type, shown grey in the empty field
+    words     the choices, in the same order, in words
+    columns   each line has two parts, and the page shows a table with these headings
 
 Stdlib only and import-free of the rest of core/, so that `maltrail` can repair an installation whose
 settings no longer load.
@@ -19,15 +22,15 @@ import os
 import re
 
 GROUPS = (
-    ("server", "Server"),
+    ("server", "Dashboard"),
     ("alerts", "Alerts"),
     ("trails", "Trails"),
     ("detection", "Detection"),
     ("sensor", "Sensor"),
     ("capture", "Packet capture"),
     ("events", "Event log"),
-    ("forwarding", "Forwarding"),
-    ("blocking", "Blocklists"),
+    ("forwarding", "Log forwarding"),
+    ("blocking", "Firewall blocklists"),
     ("limits", "Limits"),
 )
 
@@ -51,289 +54,290 @@ HEURISTICS = ("port_scanning", "udp_scanning", "infection", "web_scanning", "dns
 
 
 class Option(object):
-    def __init__(self, name, group, kind, label, help, default=None, unset="", low=None, high=None, choices=(), unit="", secret=False, sensor=False, live=False, advanced=False):
+    def __init__(self, name, group, kind, label, help, default=None, unset="", low=None, high=None, choices=(), unit="", secret=False, sensor=False, live=False, advanced=False, example="", words=(), columns=()):
         self.name, self.group, self.kind, self.label, self.help = name, group, kind, label, help
         self.default, self.unset, self.low, self.high, self.choices = default, unset, low, high, choices
         self.unit, self.secret, self.sensor, self.live, self.advanced = unit, secret, sensor, live, advanced
+        self.example, self.words, self.columns = example, words, columns
 
 
 _ = Option
 OPTIONS = (
     _("HTTP_ADDRESS", "server", "address", "Listen address",
-      "Where the dashboard listens. 0.0.0.0 is every IPv4 address of this machine, 127.0.0.1 only the machine itself, :: is IPv6.",
-      default="0.0.0.0"),
+      "The IP address the dashboard answers on. 0.0.0.0 means every network interface, 127.0.0.1 means only this computer, :: means IPv6.",
+      default="0.0.0.0", example="192.168.1.10"),
     _("HTTP_PORT", "server", "int", "Port",
-      "The dashboard's port.",
+      "The TCP port of the dashboard.",
       default="8338", low=1, high=65535),
-    _("USE_SSL", "server", "bool", "HTTPS",
-      "Serve the dashboard over HTTPS. Needs a certificate.",
+    _("USE_SSL", "server", "bool", "Use HTTPS",
+      "Encrypts the connection to the dashboard. Needs a certificate.",
       default="false"),
     _("SSL_PEM", "server", "file", "Certificate file",
-      "A PEM file with the private key and the certificate.",
-      unset="none"),
-    _("USE_LOGIN", "server", "bool", "Viewing needs a login",
-      "Off means that everybody who can reach the dashboard sees it. Changing settings always needs an admin.",
+      "A PEM file with the certificate and its private key.",
+      unset="none", example="/etc/ssl/private/maltrail.pem"),
+    _("USE_LOGIN", "server", "bool", "Require a login to view the dashboard",
+      "When this is off, anyone who can open the dashboard sees all events. Changing settings always needs an admin login.",
       default="true", live=True),
-    _("SESSION_EXPIRATION_HOURS", "server", "float", "Stay logged in",
-      "How long a login lasts. Raise it at home, keep it short on a shared screen.",
+    _("SESSION_EXPIRATION_HOURS", "server", "float", "Session timeout",
+      "Users have to log in again after this time.",
       unset="24", low=0.001, unit="hours", live=True),
-    _("ENABLE_MASK_CUSTOM", "server", "bool", "Hide own trail names from viewers",
-      "Users who are not admins see '(custom)' without the name of the trail.",
+    _("ENABLE_MASK_CUSTOM", "server", "bool", "Hide custom trail names from viewers",
+      "When one of your own trails matches, viewers see '(custom)' instead of its name. Admins always see the name.",
       default="true", live=True),
-    _("IP_ALIASES", "server", "lines", "Names for addresses",
-      "Shown next to an address in the dashboard. One per line, address:name. A range works too.",
-      unset="none", live=True),
-    _("HEADER_LOGO", "server", "text", "Logo",
-      "Text or HTML shown top left instead of the Maltrail logo.",
-      unset="the Maltrail logo", live=True),
-    _("HOME_LAT", "server", "float", "Home latitude",
-      "Where your network is, in degrees. The map then draws its lines from the sources to that point.",
-      unset="not shown", low=-90, high=90, live=True),
-    _("HOME_LON", "server", "float", "Home longitude",
-      "See the latitude, both are needed.",
-      unset="not shown", low=-180, high=180, live=True),
-    _("DISABLE_RIPE_LOOKUPS", "server", "bool", "No address lookups",
-      "Do not ask RIPEstat for the country and network of an address. For a server that must not make outside requests.",
+    _("IP_ALIASES", "server", "lines", "Device names",
+      "Give IP addresses a name you recognize. The dashboard then shows the name next to the address. A range such as 192.168.1.0/28 or 192.168.1.10-192.168.1.20 gives every address in it the same name.",
+      unset="none", live=True, example="192.168.1.20:Office printer", columns=("IP address or range", "Name")),
+    _("HEADER_LOGO", "server", "text", "Custom logo",
+      "Shown in the top left corner of the dashboard instead of the Maltrail logo. Enter the name of your company or team, or HTML such as <img src=\"https://example.com/logo.png\" height=\"24\"> for an image.",
+      unset="the Maltrail logo", live=True, example="Example Corp"),
+    _("HOME_LAT", "server", "float", "Your location, latitude",
+      "Marks your network on the attack map and draws a line to it from each attacker. The map needs both latitude and longitude, in decimal degrees.",
+      unset="not set", low=-90, high=90, live=True, example="51.5074"),
+    _("HOME_LON", "server", "float", "Your location, longitude",
+      "East is positive, west is negative.",
+      unset="not set", low=-180, high=180, live=True, example="-0.1278"),
+    _("DISABLE_RIPE_LOOKUPS", "server", "bool", "Do not look up IP addresses online",
+      "Normally the dashboard asks the public service RIPEstat for the country and owner of an IP address. Turn this on if the server must not contact outside services.",
       unset="false", live=True),
-    _("PROXY_ADDRESS", "server", "url", "Proxy",
-      "HTTP proxy for everything Maltrail downloads, e.g. http://192.168.5.101:8118.",
-      unset="none"),
+    _("PROXY_ADDRESS", "server", "url", "HTTP proxy",
+      "Used to download trails and send alerts when this server has no direct internet access. Email alerts do not use it.",
+      unset="none", example="http://proxy.example.com:3128"),
     _("SHOW_DEBUG", "server", "bool", "Debug messages",
-      "Print more detail to the console.",
+      "Prints more detail to the console. Useful when you report a problem.",
       default="false", sensor=True, advanced=True),
-    _("DISABLE_CHECK_SUDO", "server", "bool", "Skip the privilege check",
-      "Start without checking for the rights to capture, when they are given in a way the check cannot see.",
+    _("DISABLE_CHECK_SUDO", "server", "bool", "Skip the permission check at startup",
+      "Starts even if Maltrail cannot confirm that it may capture traffic. Use it when permission is given in a way the check does not recognize.",
       unset="false", sensor=True, advanced=True),
-    _("ALERT_CHANNELS", "alerts", "lines", "Channels",
-      "Email, Slack, Teams, Telegram, Discord and webhooks. Set them up under Alerts, or with 'maltrail alert'.",
+    _("ALERT_CHANNELS", "alerts", "lines", "Alert channels",
+      "Where alerts are sent: email, Slack, Teams, Telegram, Discord or a webhook. Add them on the Alerts page or with 'maltrail alert'.",
       unset="none", secret=True, live=True),
-    _("ALERT_THROTTLE", "alerts", "int", "Repeat after",
-      "How long the same threat stays quiet after an alert. 86400 is once a day, 0 sends every event.",
+    _("ALERT_THROTTLE", "alerts", "int", "Repeat the same alert after",
+      "How long to wait before alerting again about the same threat. 0 sends an alert for every event.",
       default="86400", low=0, unit="seconds", live=True),
-    _("ALERT_MUTED", "alerts", "lines", "Never alert on",
-      "One per line, source;trail, where * stands for anything. The dashboard still shows them.",
-      unset="nothing", live=True),
-    _("DASHBOARD_URL", "alerts", "url", "Address for links",
-      "How people reach this dashboard, e.g. https://maltrail.example.com. Alerts and invitations link to it.",
-      unset="made from the listen address", live=True),
-    _("ALERT_WEBHOOK_URL", "alerts", "url", "Webhook address",
-      "One webhook set by a single value, for a container's environment. A channel does the same and more.",
-      unset="off", secret=True, live=True, advanced=True),
-    _("ALERT_SEVERITY", "alerts", "choice", "Webhook, from severity",
-      "For ALERT_WEBHOOK_URL. 'high' is a host that contacted known malware. 'medium' adds exploit kits and C2 frameworks. 'low' adds scanners from outside, which never stop.",
-      default="high", choices=("low", "medium", "high"), live=True, advanced=True),
-    _("ALERT_FORMAT", "alerts", "text", "Webhook, message",
-      "For ALERT_WEBHOOK_URL. The body that is sent, a Python format string. Fields: timestamp, sensor, severity, src_ip, src_port, dst_ip, dst_port, proto, type, trail, info, reference, threat and json, each written as %(name)s.",
+    _("ALERT_MUTED", "alerts", "lines", "Muted alerts",
+      "You get no alerts about these. The dashboard still shows them. Use * for any device or any trail.",
+      unset="none", live=True, example="192.168.1.20;example.com", columns=("Device (source IP)", "Trail")),
+    _("DASHBOARD_URL", "alerts", "url", "Dashboard URL",
+      "The address people type to open this dashboard. Links in alerts and invitations start with it.",
+      unset="derived from the listen address", live=True, example="https://maltrail.example.com"),
+    _("ALERT_WEBHOOK_URL", "alerts", "url", "Quick webhook: URL",
+      "One webhook that can be set with a single environment variable, for containers. In other cases add a webhook on the Alerts page.",
+      unset="not set", secret=True, live=True, advanced=True, example="https://example.com/hook"),
+    _("ALERT_SEVERITY", "alerts", "choice", "Quick webhook: lowest severity",
+      "Only for ALERT_WEBHOOK_URL. High means that a device contacted known malware. Medium adds exploit kits and command servers. Low adds scanners from the internet, which means many messages.",
+      default="high", choices=("low", "medium", "high"), live=True, advanced=True, words=("Low and higher", "Medium and higher", "High only")),
+    _("ALERT_FORMAT", "alerts", "text", "Quick webhook: message body",
+      "Only for ALERT_WEBHOOK_URL. A Python format string. Available fields: timestamp, sensor, severity, src_ip, src_port, dst_ip, dst_port, proto, type, trail, info, reference, threat and json, each written as %(name)s.",
       default="{\"text\": \"%(severity)s: %(src_ip)s -> %(trail)s (%(info)s) [%(type)s] threat %(threat)s\"}", live=True, advanced=True),
-    _("USE_FEED_UPDATES", "trails", "bool", "Public feeds",
-      "Add the public blocklists to the trails.",
+    _("USE_FEED_UPDATES", "trails", "bool", "Use public threat feeds",
+      "Adds the public blocklists to Maltrail's own trails.",
       default="true"),
-    _("DISABLED_FEEDS", "trails", "list", "Feeds turned off",
-      "Names of feeds that are not used.",
+    _("DISABLED_FEEDS", "trails", "list", "Disabled feeds",
+      "Names of the public feeds that are not used.",
       default="turris, ciarmy, policeman, myip, alienvault"),
-    _("IP_MINIMUM_FEEDS", "trails", "int", "Feeds that must agree",
-      "An address from the feeds is used when at least this many of them list it. Maltrail's own addresses are always used.",
+    _("IP_MINIMUM_FEEDS", "trails", "int", "Feeds that must list an IP address",
+      "An IP address from the public feeds is used only if at least this many of them list it. A higher number means fewer false alarms. Maltrail's own trails are always used.",
       default="3", low=1, unit="feeds"),
-    _("DISABLED_TRAILS_INFO_REGEX", "trails", "regex", "Trails turned off",
-      "Trails whose description matches this regular expression are not used, e.g. tor exit node.",
-      unset="none"),
-    _("ABUSE_CH_AUTH_KEY", "trails", "text", "abuse.ch key",
-      "Free key for the abuse.ch feeds (URLhaus), from https://auth.abuse.ch/. Without it those feeds are skipped.",
+    _("DISABLED_TRAILS_INFO_REGEX", "trails", "regex", "Skip trails by description",
+      "Trails whose description matches this regular expression are not used.",
+      unset="none", example="tor exit node|crawler"),
+    _("ABUSE_CH_AUTH_KEY", "trails", "text", "abuse.ch Auth-Key",
+      "Needed for the abuse.ch feeds, such as URLhaus. The key is free: https://auth.abuse.ch/.",
       unset="none", secret=True),
-    _("CUSTOM_TRAILS_DIR", "trails", "dir", "Own trails, folder",
-      "Folder with your own trails (*.txt).",
-      unset="none"),
-    _("CUSTOM_TRAILS_URL", "trails", "url", "Own trails, address",
-      "A list of your own trails to download with every update.",
-      unset="none"),
-    _("USER_WHITELIST", "trails", "file", "Own whitelist, file",
-      "File with addresses and domains that are never reported, one per line.",
-      unset="none", sensor=True),
-    _("UPDATE_PERIOD", "trails", "int", "Update every",
-      "How often the trails are refreshed.",
+    _("CUSTOM_TRAILS_DIR", "trails", "dir", "Custom trails folder",
+      "A folder with your own trails in *.txt files.",
+      unset="none", example="/etc/maltrail/trails"),
+    _("CUSTOM_TRAILS_URL", "trails", "url", "Custom trails URL",
+      "A list with your own trails that is downloaded at every update.",
+      unset="none", example="https://example.com/trails.txt"),
+    _("USER_WHITELIST", "trails", "file", "Whitelist file",
+      "A text file with IP addresses and domains that are never reported, one per line.",
+      unset="none", sensor=True, example="/etc/maltrail/whitelist.txt"),
+    _("UPDATE_PERIOD", "trails", "int", "Update trails every",
+      "How often new trails are downloaded.",
       default="86400", low=1, unit="seconds", sensor=True),
-    _("USE_SERVER_UPDATE_TRAILS", "trails", "bool", "Server updates the trails",
-      "The server builds the trails itself, and sensors can take them from it. Not needed when a sensor runs on the same machine.",
+    _("USE_SERVER_UPDATE_TRAILS", "trails", "bool", "Provide trails to other sensors",
+      "The server downloads the trails itself, so that sensors on other computers can get them from here. Not needed when a sensor runs on this computer.",
       default="false"),
-    _("UPDATE_SERVER", "trails", "url", "Take trails from a server",
-      "Address of a Maltrail server that builds the trails, e.g. http://192.168.2.107:8338/trails.",
-      unset="none, build them here", sensor=True),
-    _("DISABLE_TRAIL_UPDATES", "trails", "bool", "Never update the trails",
-      "For machines where the trails file is delivered by something else. Nothing else will refresh it.",
+    _("UPDATE_SERVER", "trails", "url", "Get trails from another Maltrail server",
+      "The trails URL of that server. Leave it empty to download the trails directly.",
+      unset="not set", sensor=True, example="http://192.168.1.10:8338/trails"),
+    _("DISABLE_TRAIL_UPDATES", "trails", "bool", "Turn off trail updates",
+      "Trails are never downloaded. Use this only if something else delivers the trails file.",
       unset="false", sensor=True),
-    _("STATIC_TRAILS_URL", "trails", "url", "Maltrail trails, address",
-      "Where Maltrail's own trails are downloaded from.",
+    _("STATIC_TRAILS_URL", "trails", "url", "Download address of Maltrail's trails",
+      "Change it only if you host your own copy.",
       default="https://github.com/stamparm/trails/releases/latest/download/trails.csv.gz", advanced=True),
-    _("STATIC_TRAILS_PROVENANCE", "trails", "bool", "Download the sources",
-      "Show where a trail comes from. About 18 MB when the trails change.",
+    _("STATIC_TRAILS_PROVENANCE", "trails", "bool", "Show where trails come from",
+      "Downloads the sources of Maltrail's trails, about 18 MB whenever they change.",
       unset="true", advanced=True),
-    _("STATIC_TRAILS_DIR", "trails", "dir", "Copy of the trails repository",
-      "Only used to show where a trail comes from.",
-      unset="none", advanced=True),
+    _("STATIC_TRAILS_DIR", "trails", "dir", "Local copy of the trails repository",
+      "A folder with a clone of the Maltrail trails repository. Used only to show where a trail comes from.",
+      unset="none", advanced=True, example="/opt/trails"),
     _("TRAILS_FILE", "trails", "path", "Trails file",
-      "Where the finished trails are kept.",
-      unset="trails.csv in the state folder", sensor=True, advanced=True),
+      "Where the finished list of trails is stored.",
+      unset="trails.csv in the state folder", sensor=True, advanced=True, example="/var/lib/maltrail/trails.csv"),
     _("TRAIL_RELOAD_MIN_RATIO", "trails", "float", "Smallest accepted update",
-      "An update with fewer trails than this share of the current ones is refused, so half a download cannot replace a good set. 0 turns the check off.",
+      "Protects against broken downloads. With 0.5, an update that has less than half as many trails as now is rejected. 0 turns this off.",
       unset="0.5", low=0, high=1, sensor=True, advanced=True),
-    _("REPAIR_TRUNCATED_TRAILS", "trails", "bool", "Repair cut patterns",
-      "Use wildcard trails that arrived cut off instead of dropping them.",
+    _("REPAIR_TRUNCATED_TRAILS", "trails", "bool", "Repair incomplete wildcard trails",
+      "Uses wildcard trails that arrived cut off instead of skipping them.",
       unset="true", sensor=True, advanced=True),
-    _("TRAIL_STORE_CACHE", "trails", "bool", "Keep a prepared copy",
-      "Keeps the trails ready to load, so a start takes a fraction of the time.",
+    _("TRAIL_STORE_CACHE", "trails", "bool", "Cache trails for a faster start",
+      "Keeps a prepared copy of the trails on disk.",
       unset="true", sensor=True, advanced=True),
-    _("ALLOW_EMPTY_TRAILS", "trails", "bool", "Run without trails",
-      "Start even when there are no trails. Such a sensor detects almost nothing.",
+    _("ALLOW_EMPTY_TRAILS", "trails", "bool", "Start without trails",
+      "Starts the sensor even if there are no trails yet. It detects almost nothing until there are.",
       unset="false", sensor=True, advanced=True),
-    _("USE_HEURISTICS", "detection", "bool", "Heuristics",
-      "Report suspicious behaviour that is on no list: scans, tunnels, beaconing.",
+    _("USE_HEURISTICS", "detection", "bool", "Detect suspicious behaviour",
+      "Also reports activity that is on no list, such as port scans, tunnels and regular contact with an unknown server.",
       default="true", sensor=True),
-    _("DISABLED_HEURISTICS", "detection", "list", "Heuristics turned off",
-      "Leave out the ones that are too noisy here.",
-      unset="none", choices=HEURISTICS, sensor=True),
-    _("SCAN_WINDOW", "detection", "int", "Scan memory",
-      "How long probes from one source are counted together. Longer finds slower scans.",
+    _("DISABLED_HEURISTICS", "detection", "list", "Disabled behaviour checks",
+      "Turn off the checks that cause too many false alarms in your network.",
+      unset="none", choices=HEURISTICS, sensor=True, words=("Port scans", "UDP scans", "Infected devices that scan others", "Web scans", "DNS floods", "Beaconing", "DNS tunnels", "ICMP tunnels", "Lookalike domains")),
+    _("SCAN_WINDOW", "detection", "int", "Time window for scan detection",
+      "Connection attempts from one source are counted together during this time. A longer window finds slower scans.",
       unset="30", low=1, high=3600, unit="seconds", sensor=True),
-    _("CHECK_HOST_DOMAINS", "detection", "bool", "Check HTTP host names",
-      "Compare the Host header of web requests with the trails.",
+    _("CHECK_HOST_DOMAINS", "detection", "bool", "Check domains in web requests",
+      "Compares the Host header of unencrypted HTTP requests with the trails.",
       default="true", sensor=True),
-    _("CHECK_TLS_SNI", "detection", "bool", "Check TLS server names",
-      "Compare the server name of TLS and QUIC connections with the trails. The only place a domain shows when DNS is encrypted.",
+    _("CHECK_TLS_SNI", "detection", "bool", "Check domains in encrypted connections",
+      "Compares the server name in TLS and QUIC connections with the trails. When DNS is encrypted, this is the only place where a domain is visible.",
       unset="true", sensor=True),
-    _("CHECK_TLS_FINGERPRINTS", "detection", "bool", "Check TLS fingerprints",
-      "Compare certificates and JA3/JA4 fingerprints with the trails.",
+    _("CHECK_TLS_FINGERPRINTS", "detection", "bool", "Check TLS certificates and fingerprints",
+      "Compares certificates and JA3/JA4 fingerprints with those of known malware.",
       unset="true", sensor=True),
-    _("CHECK_MISSING_HOST", "detection", "bool", "Requests without a host",
-      "Report web requests that have no Host header. Can report harmless ones.",
+    _("CHECK_MISSING_HOST", "detection", "bool", "Report web requests without a Host header",
+      "Some malware sends such requests, but so do some harmless programs.",
       default="false", sensor=True),
-    _("USER_IGNORELIST", "detection", "file", "Ignore rules, file",
-      "File with rules for events to leave out: src_ip;src_port;dst_ip;dst_port, one per line, * for any.",
-      unset="none", sensor=True),
-    _("IGNORE_EVENTS_REGEX", "detection", "regex", "Ignore events matching",
-      "Events whose log line matches this regular expression are left out.",
-      unset="none", sensor=True),
+    _("USER_IGNORELIST", "detection", "file", "Ignore rules file",
+      "A text file with traffic that is not reported, one rule per line: source IP;source port;destination IP;destination port. Use * for any.",
+      unset="none", sensor=True, example="/etc/maltrail/ignore.txt"),
+    _("IGNORE_EVENTS_REGEX", "detection", "regex", "Ignore events by pattern",
+      "Events whose log line matches this regular expression are not reported.",
+      unset="none", sensor=True, example="long domain|10\\.0\\.0\\.5"),
     _("SENSOR_NAME", "sensor", "text", "Sensor name",
-      "Shown with every event. $HOSTNAME is the name of the machine.",
-      default="$HOSTNAME", sensor=True),
+      "Shown with every event, so that you can tell sensors apart. $HOSTNAME stands for the name of the computer.",
+      default="$HOSTNAME", sensor=True, example="office-sensor"),
     _("MONITOR_INTERFACE", "sensor", "text", "Network interface",
-      "Where to listen, e.g. eth0. Several can be given with commas. 'any' is all of them, on Linux.",
-      default="any", sensor=True),
-    _("LOG_SERVER", "sensor", "hostport", "Send events to",
-      "Address of the Maltrail server that collects the events, host:port.",
-      unset="kept on this machine", sensor=True),
+      "The interface whose traffic is monitored. Separate several with commas. On Linux, 'any' means all of them.",
+      default="any", sensor=True, example="eth0"),
+    _("LOG_SERVER", "sensor", "hostport", "Send events to another Maltrail server",
+      "The address and port of that server. Leave it empty if this computer is the server.",
+      unset="not set", sensor=True, example="192.168.1.10:8337"),
     _("LOG_SERVER_SECRET", "sensor", "text", "Shared secret",
-      "The same long random text on the server and every sensor. The server then refuses events that are not signed with it.",
-      unset="none, events are not signed", secret=True, sensor=True),
+      "Enter the same long random text on the server and on every sensor. The server then rejects events that are not signed with it.",
+      unset="not set", secret=True, sensor=True),
     _("LOG_SERVER_SKEW", "sensor", "int", "Allowed clock difference",
-      "Signed events with a time further off than this are refused. 0 accepts any time.",
+      "Signed events are rejected if the clocks of the sensor and the server differ by more than this. 0 accepts any difference.",
       unset="900", low=0, unit="seconds", advanced=True),
-    _("UDP_ADDRESS", "sensor", "address", "Collect events on",
-      "Address where this server receives events from other sensors, e.g. 0.0.0.0.",
-      unset="off"),
-    _("UDP_PORT", "sensor", "int", "Collect events on port",
-      "The port for events from other sensors. Only used with an address to collect on.",
+    _("UDP_ADDRESS", "sensor", "address", "Receive events from other sensors",
+      "The IP address this server receives events on. Enter 0.0.0.0 to accept them on every network interface. Leave it empty if there are no other sensors.",
+      unset="not set", example="0.0.0.0"),
+    _("UDP_PORT", "sensor", "int", "Port for events from other sensors",
+      "The UDP port. Used only if this server receives events from other sensors.",
       unset="8337", low=1, high=65535),
-    _("HEARTBEAT_PERIOD", "sensor", "int", "Sign of life every",
-      "How often a sensor tells the server it is alive. 0 turns it off.",
+    _("HEARTBEAT_PERIOD", "sensor", "int", "Report sensor status every",
+      "How often a sensor tells the server that it is running. 0 turns this off.",
       unset="300", low=0, unit="seconds", sensor=True),
     _("STATS_ADDRESS", "sensor", "hostport", "Prometheus metrics",
-      "Address for the sensor's metrics, e.g. 127.0.0.1:9114.",
-      unset="off", sensor=True),
-    _("METRICS_INTERVAL", "sensor", "int", "Statistics line every",
-      "How often the sensor prints how it is doing.",
+      "The address and port where Prometheus can read the sensor's metrics. Leave it empty to turn them off.",
+      unset="not set", sensor=True, example="127.0.0.1:9114"),
+    _("METRICS_INTERVAL", "sensor", "int", "Print statistics every",
+      "How often the sensor prints a line about its performance. 0 turns this off.",
       unset="3600", low=0, unit="seconds", sensor=True, advanced=True),
     _("CAPTURE_FILTER", "capture", "text", "Capture filter",
-      "What reaches the sensor, in tcpdump's language. The default passes what detections need and leaves bulk traffic out.",
+      "Which packets are inspected, in tcpdump (BPF) syntax. The default keeps everything that detection needs and skips bulk traffic.",
       default="(ip and tcp and (tcp[13] & 0x06 != 0 or tcp[13] & 0x3f == 0 or tcp[13] & 0x3f == 1 or tcp[13] & 0x3f == 0x29)) or (ip6 and ip6[6] == 6 and (ip6[53] & 0x06 != 0 or ip6[53] & 0x3f == 0 or ip6[53] & 0x3f == 1 or ip6[53] & 0x3f == 0x29)) or (ip6 and ip6[6] == 58 and ip6[40] == 128) or (udp and not ((ip and udp port 443 and udp[8] & 0xc0 == 0x40) or (ip6 and ip6[6] == 17 and udp port 443 and ip6[48] & 0xc0 == 0x40))) or icmp or (tcp and (port 53 or port 80 or port 1080 or port 3128 or port 8000 or port 8080 or port 8118)) or (ip and tcp and (tcp[tcpflags] & 0x3f == tcp-syn or tcp[((tcp[12]&0xf0)>>2):2] = 0x1603 or (dst port 443 and ip[2:2] < 1400 and ip[2:2] > ((ip[0]&0xf)<<2) + ((tcp[12]&0xf0)>>2) and tcp[((tcp[12]&0xf0)>>2):2] & 0xfcff != 0x1403) or tcp[((tcp[12]&0xf0)>>2):4] = 0x47455420 or tcp[((tcp[12]&0xf0)>>2):4] = 0x504f5354 or tcp[((tcp[12]&0xf0)>>2):4] = 0x48454144 or tcp[((tcp[12]&0xf0)>>2):4] = 0x50555420 or tcp[((tcp[12]&0xf0)>>2):4] = 0x44454c45 or tcp[((tcp[12]&0xf0)>>2):4] = 0x4f505449 or tcp[((tcp[12]&0xf0)>>2):4] = 0x50415443 or tcp[((tcp[12]&0xf0)>>2):4] = 0x434f4e4e)) or (ip6 and ip6[6] == 6 and (ip6[53] & 0x3f == 0x02 or ip6[40 + ((ip6[52]&0xf0)>>2):2] = 0x1603 or (dst port 443 and ip6[4:2] < 1360 and ip6[4:2] > ((ip6[52]&0xf0)>>2) and ip6[40 + ((ip6[52]&0xf0)>>2):2] & 0xfcff != 0x1403) or ip6[40 + ((ip6[52]&0xf0)>>2):4] = 0x47455420 or ip6[40 + ((ip6[52]&0xf0)>>2):4] = 0x504f5354 or ip6[40 + ((ip6[52]&0xf0)>>2):4] = 0x48454144 or ip6[40 + ((ip6[52]&0xf0)>>2):4] = 0x50555420 or ip6[40 + ((ip6[52]&0xf0)>>2):4] = 0x44454c45 or ip6[40 + ((ip6[52]&0xf0)>>2):4] = 0x4f505449 or ip6[40 + ((ip6[52]&0xf0)>>2):4] = 0x50415443 or ip6[40 + ((ip6[52]&0xf0)>>2):4] = 0x434f4e4e)) or proto 4 or proto 41 or proto 47 or (ip6 and (ip6[6] == 0 or ip6[6] == 43 or ip6[6] == 60)) or link[12:2] == 0x8100 or link[12:2] == 0x88a8 or link[12:2] == 0x9100 or link[12:2] == 0x8864 or link[14:2] == 0x8100 or link[14:2] == 0x88a8 or link[14:2] == 0x9100 or link[14:2] == 0x8864 or link[12:2] == 0x8847 or link[12:2] == 0x8848 or link[14:2] == 0x8847 or link[14:2] == 0x8848", sensor=True, advanced=True),
-    _("CAPTURE_WORKERS", "capture", "text", "Workers",
-      "How many capture in parallel. One is enough for about 1.1 million packets per second, 'auto' is one per CPU core.",
-      unset="1", sensor=True),
-    _("CAPTURE_BUFFER_SIZE", "capture", "size", "Buffer per worker",
-      "How much traffic can burst in before packets are lost, e.g. 128MB.",
-      unset="10% of memory, 64MB to 256MB", sensor=True),
-    _("CAPTURE_SNAPLEN", "capture", "int", "Bytes per packet",
+    _("CAPTURE_WORKERS", "capture", "text", "Capture threads",
+      "One thread handles about 1.1 million packets per second. Enter 'auto' for one per CPU core.",
+      unset="1", sensor=True, example="auto"),
+    _("CAPTURE_BUFFER_SIZE", "capture", "size", "Capture buffer",
+      "Memory per thread for short peaks in traffic. Raise it if the sensor reports dropped packets.",
+      unset="10% of memory, 64MB to 256MB", sensor=True, example="128MB"),
+    _("CAPTURE_SNAPLEN", "capture", "int", "Captured bytes per packet",
       "How much of each packet is read.",
       unset="2000", low=68, high=262144, unit="bytes", sensor=True, advanced=True),
-    _("CAPTURE_TIMEOUT", "capture", "int", "Batch wait",
-      "How long packets are collected before they are handed over.",
+    _("CAPTURE_TIMEOUT", "capture", "int", "Capture delay",
+      "How long packets are collected before they are processed together.",
       unset="100", low=1, high=60000, unit="ms", sensor=True, advanced=True),
-    _("CAPTURE_IMMEDIATE", "capture", "bool", "No batches",
-      "Hand over every packet at once. Faster to react, more CPU.",
+    _("CAPTURE_IMMEDIATE", "capture", "bool", "Process packets without delay",
+      "Reacts faster, but uses more CPU.",
       unset="false", sensor=True, advanced=True),
-    _("CAPTURE_FANOUT_MODE", "capture", "choice", "Split between workers",
-      "How packets are divided when there is more than one worker. 'source' keeps a scanner on one worker.",
-      unset="source", choices=("source", "hash", "lb", "cpu", "rollover", "random", "qm"), sensor=True, advanced=True),
-    _("CAPTURE_FANOUT_DEFRAG", "capture", "bool", "Join fragments",
-      "The kernel puts fragmented packets together first. Without it such packets are not inspected.",
+    _("CAPTURE_FANOUT_MODE", "capture", "choice", "Divide traffic between threads by",
+      "Used with more than one capture thread. By source address is best for detecting scans.",
+      unset="source", choices=("source", "hash", "lb", "cpu", "rollover", "random", "qm"), sensor=True, advanced=True, words=("Source address (recommended)", "Connection", "Taking turns", "CPU core", "Filling one, then the next", "Chance", "Network card queue")),
+    _("CAPTURE_FANOUT_DEFRAG", "capture", "bool", "Reassemble fragmented packets",
+      "Fragmented packets are not inspected when this is off.",
       unset="true", sensor=True, advanced=True),
-    _("CAPTURE_FANOUT_GROUP", "capture", "int", "Fanout group",
-      "A fixed number, for several sensors on one interface.",
+    _("CAPTURE_FANOUT_GROUP", "capture", "int", "Fanout group number",
+      "Set it only if several sensors monitor the same interface.",
       unset="automatic", low=0, high=65535, sensor=True, advanced=True),
-    _("OFFLINE_TIMESTAMPS", "capture", "choice", "Time of replayed packets",
-      "For recorded traffic: the time in the recording, or now.",
-      unset="pcap", choices=("pcap", "wallclock"), sensor=True, advanced=True),
+    _("OFFLINE_TIMESTAMPS", "capture", "choice", "Time of events from a recording",
+      "Which time events get when the sensor reads a pcap file.",
+      unset="pcap", choices=("pcap", "wallclock"), sensor=True, advanced=True, words=("Time in the recording", "Current time")),
     _("LOG_DIR", "events", "dir", "Log folder",
-      "Where events are written, one file per day.",
-      default="$SYSTEM_LOG_DIR/maltrail", sensor=True),
-    _("LOCAL_LOG_FORMAT", "events", "choice", "Format",
-      "'json' suits a SIEM. The dashboard reads both, fail2ban and Wazuh expect text.",
-      unset="text", choices=("text", "json"), sensor=True),
-    _("DISABLE_LOCAL_LOG_STORAGE", "events", "bool", "Keep nothing here",
-      "Only for a sensor that sends its events to a server.",
+      "Where events are stored, one file per day.",
+      default="$SYSTEM_LOG_DIR/maltrail", sensor=True, example="/var/log/maltrail"),
+    _("LOCAL_LOG_FORMAT", "events", "choice", "Log format",
+      "The dashboard reads both. Choose text for fail2ban and Wazuh, or JSON for other log tools.",
+      unset="text", choices=("text", "json"), sensor=True, words=("Text", "JSON")),
+    _("DISABLE_LOCAL_LOG_STORAGE", "events", "bool", "Do not store events on this computer",
+      "Use it only on a sensor that sends its events to another Maltrail server.",
       default="false", sensor=True),
-    _("USE_CONDENSED_STORAGE", "events", "bool", "Remember everything seen",
-      "Keeps one line per domain and address ever seen. The novelty and retro-hunt views need it.",
+    _("USE_CONDENSED_STORAGE", "events", "bool", "Remember every domain and address seen",
+      "Needed to mark threats as novel and to search the past with retro-hunt.",
       unset="true", sensor=True),
     _("EVENT_THROTTLE_MODE", "events", "choice", "Repeated events",
-      "'summarize' writes the first few and then one line with the count, 'off' writes every one.",
-      unset="summarize", choices=("summarize", "legacy", "off"), sensor=True),
-    _("EVENT_THROTTLE_WINDOW", "events", "int", "Repeats counted for",
-      "How long repeated events are counted together.",
+      "Summarizing writes the first few events in full and then one line with the number of repeats.",
+      unset="summarize", choices=("summarize", "legacy", "off"), sensor=True, words=("Summarize (recommended)", "Legacy", "Write every event")),
+    _("EVENT_THROTTLE_WINDOW", "events", "int", "Summarize repeats within",
+      "Repeated events during this time are written as one line.",
       unset="60", low=1, high=86400, unit="seconds", sensor=True, advanced=True),
-    _("EVENT_THROTTLE_BURST", "events", "int", "Repeats written in full",
-      "How many are written before the counting starts.",
+    _("EVENT_THROTTLE_BURST", "events", "int", "Events written before summarizing",
+      "How many repeated events are written in full first.",
       unset="3", low=1, high=1000000, unit="events", sensor=True, advanced=True),
-    _("EVENT_THROTTLE_MAX_KEYS", "events", "int", "Repeats tracked at once",
-      "How many different repeats are tracked.",
+    _("EVENT_THROTTLE_MAX_KEYS", "events", "int", "Repeats tracked at the same time",
+      "How many different events the sensor watches for repeats. More needs more memory.",
       unset="50000", low=1, high=10000000, sensor=True, advanced=True),
-    _("SYSLOG_SERVER", "forwarding", "hostports", "Syslog",
-      "Send events and dashboard logins as CEF, host:port. Several can be given with commas.",
-      unset="off", sensor=True),
-    _("LOGSTASH_SERVER", "forwarding", "hostports", "JSON (Logstash)",
-      "Send events as JSON, host:port. Several can be given with commas.",
-      unset="off", sensor=True),
+    _("SYSLOG_SERVER", "forwarding", "hostports", "Syslog server",
+      "Sends every event and dashboard login in CEF format over UDP. Separate several servers with commas.",
+      unset="not set", sensor=True, example="siem.example.com:514"),
+    _("LOGSTASH_SERVER", "forwarding", "hostports", "Logstash server",
+      "Sends every event as JSON over UDP. Separate several servers with commas.",
+      unset="not set", sensor=True, example="logstash.example.com:5000"),
     _("REMOTE_SEVERITY_REGEX", "forwarding", "regex", "Severity rules",
-      "Which events are high, medium and low in what is sent out, a regular expression with those three groups.",
+      "A regular expression with the groups 'high', 'medium' and 'low' that decides the severity of an event.",
       default="(?P<high>(remote )?custom\\)|malwaredomainlist|malware(?! (distribution|site))|adversary|ransomware)|(?P<medium>potential malware site|malware distribution|c2 cert|iot-malware|potential infection)|(?P<low>mass scanner|reputation|attacker|spammer|compromised|crawler|scanning|\\(suspicious\\) \\(heuristic\\))", sensor=True, advanced=True),
-    _("FAIL2BAN_ALLOWLIST", "blocking", "networks", "Who may read /fail2ban",
-      "Addresses and networks that may fetch the attackers' addresses. Empty means nobody.",
-      default="127.0.0.1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16", live=True),
-    _("FAIL2BAN_REGEX", "blocking", "regex", "What /fail2ban lists",
-      "Sources of events matching this regular expression are listed.",
+    _("FAIL2BAN_ALLOWLIST", "blocking", "networks", "Who can read /fail2ban",
+      "IP addresses and networks that can download this list. If it is empty, nobody can.",
+      default="127.0.0.1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16", live=True, example="127.0.0.1, 192.168.0.0/16"),
+    _("FAIL2BAN_REGEX", "blocking", "regex", "Which events fill /fail2ban",
+      "The source addresses of events that match this regular expression are on the list.",
       default="known attacker|bad reputation|potential[^\"]*(web scan|directory traversal|injection|remote code)|(?<![\\w./-])spammer(?![\\w./-])|mass scanner", live=True, advanced=True),
-    _("BLACKLIST_ALLOWLIST", "blocking", "networks", "Who may read /blacklist",
-      "Addresses and networks that may fetch the blocklists.",
-      unset="the same as /fail2ban", live=True),
-    _("BLACKLIST", "blocking", "lines", "What /blacklist lists",
-      "One rule per line, e.g. src_ip !~ ^192\\.168\\. and dst_port ~ ^22$. More lists: BLACKLIST_NAME is served at /blacklist/name.",
-      unset="nothing", live=True),
-    _("MAX_REQUEST_THREADS", "limits", "int", "Requests at once",
-      "More than this get a 'busy' answer. Each takes about 1 MB of memory.",
+    _("BLACKLIST_ALLOWLIST", "blocking", "networks", "Who can read /blacklist",
+      "IP addresses and networks that can download these lists. Leave it empty to use the same as for /fail2ban.",
+      unset="same as /fail2ban", live=True, example="127.0.0.1, 192.168.0.0/16"),
+    _("BLACKLIST", "blocking", "lines", "Which events fill /blacklist",
+      "The source addresses of matching events are on the list. One rule per line, as FIELD ~ REGEX or FIELD !~ REGEX, joined with 'and'. The fields are src_ip, src_port, dst_ip, dst_port, protocol, type, trail and filter. More lists can be added under All settings, or as BLACKLIST_NAME, which is served at /blacklist/name.",
+      unset="not set", live=True, example="src_ip !~ ^192\\.168\\. and dst_port ~ ^22$"),
+    _("MAX_REQUEST_THREADS", "limits", "int", "Requests handled at the same time",
+      "Further requests are told that the server is busy. Each request needs about 1 MB of memory.",
       unset="100", low=1, advanced=True),
-    _("MAX_LIVE_STREAMS", "limits", "int", "Live views at once",
-      "How many dashboards can have Live turned on.",
+    _("MAX_LIVE_STREAMS", "limits", "int", "Dashboards in Live mode",
+      "How many dashboards can update live at the same time.",
       unset="30", low=1, advanced=True),
-    _("MAX_CONNECTIONS_PER_IP", "limits", "int", "Requests per address",
-      "How many one address may have open. An open dashboard takes about eight.",
+    _("MAX_CONNECTIONS_PER_IP", "limits", "int", "Connections per IP address",
+      "How many connections one IP address can have open. A dashboard needs about eight.",
       unset="32", low=1, advanced=True),
-    _("HUNT_TIME_BUDGET", "limits", "float", "Retro-hunt time",
-      "How long one search may take. Raise it when the logs are on a slow disk.",
+    _("HUNT_TIME_BUDGET", "limits", "float", "Retro-hunt time limit",
+      "How long one search can take. Raise it if the logs are on a slow disk.",
       unset="10", low=0.001, unit="seconds", live=True, advanced=True),
-    _("DOMAIN_CACHE_ENTRIES", "limits", "int", "Domains cached",
-      "Per worker. Changes the speed, never a verdict.",
+    _("DOMAIN_CACHE_ENTRIES", "limits", "int", "Cached domains per thread",
+      "Affects only the speed, not what is detected.",
       unset="1000", low=64, high=10000000, sensor=True, advanced=True),
-    _("PROCESS_COUNT", "limits", "int", "Old throttle size",
-      "Only used by the 'legacy' way of handling repeated events.",
+    _("PROCESS_COUNT", "limits", "int", "Legacy throttle size",
+      "Used only when repeated events are handled in the legacy way.",
       unset="the number of CPU cores", low=1, sensor=True, advanced=True),
 )
 del _
@@ -379,7 +383,7 @@ def get(name):
     """The description of an option, a named blacklist's included; None for one nobody offers."""
 
     if name not in BY_NAME and is_array(name) and name != "USERS":
-        return Option(name, "blocking", "lines", "What /blacklist/%s lists" % name[len("BLACKLIST_"):].lower(), BY_NAME["BLACKLIST"].help, unset="nothing", live=True)
+        return Option(name, "blocking", "lines", "Which events fill /blacklist/%s" % name[len("BLACKLIST_"):].lower(), BY_NAME["BLACKLIST"].help, unset="not set", live=True, example=BY_NAME["BLACKLIST"].example)
     return BY_NAME.get(name)
 
 
@@ -454,11 +458,11 @@ def _check_network(text):
 def _check_regex(name, text):
     try:
         if name == "DISABLED_TRAILS_INFO_REGEX" and re.search(text, ""):
-            return "it matches every trail, so nothing would be detected"
+            return "matches every trail, so nothing would be detected"
         if name == "IGNORE_EVENTS_REGEX" and re.search(text, ""):
-            return "it matches every event, so nothing would be reported"
+            return "matches every event, so nothing would be reported"
     except re.error as ex:
-        return "not a valid regular expression (%s)" % ex
+        return "is not a valid regular expression (%s)" % ex
 
 
 _TRY = r"""
@@ -496,29 +500,42 @@ def too_slow(changes):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.communicate()
-                retval.append((name, "can take for ever on some texts: '%s'. A repetition inside of a repetition, as in (a+)+, usually does that" % pattern[:80]))
+                retval.append((name, "is a regular expression that can take forever to match: '%s'. The usual reason is a repetition inside another one, such as (a+)+" % pattern[:80]))
                 break
     return retval
 
 
 def _check_number(option, text):
     if not re.match(r"\A[0-9]+\Z" if option.kind == "int" else r"\A-?[0-9]+(\.[0-9]+)?\Z", text):
-        return "expects a %snumber" % ("whole " if option.kind == "int" else "")
+        return "must be a %snumber" % ("whole " if option.kind == "int" else "")
     if (option.low is not None and float(text) < option.low) or (option.high is not None and float(text) > option.high):
-        return "expects a number from %s to %s" % (option.low, option.high) if option.high is not None and option.low is not None else "expects at least %s" % option.low
+        return "must be a number from %s to %s" % (option.low, option.high) if option.high is not None and option.low is not None else "must be at least %s" % option.low
 
 
 def _check_text(name, text):
     if name == "ALERT_FORMAT":
         if re.search(r"%\(\w+\)[^a-zA-Z%]*([0-9]{4}|\*)", text):
-            return "asks for too many characters"
+            return "uses a field width that is too large"
         fields = ("timestamp", "sensor", "severity", "src_ip", "src_port", "dst_ip", "dst_port", "proto", "type", "trail", "info", "reference", "threat", "json")
         try:
             text % dict((_field, "") for _field in fields)
         except (KeyError, TypeError, ValueError) as ex:
-            return "not a usable message (%s). A plain %% is written %%%%" % ex
+            return "is not a valid format (%s). Write a percent sign as %%%%" % ex
     if name == "CAPTURE_WORKERS" and text.lower() != "auto" and not re.match(r"\A[1-9][0-9]{0,3}\Z", text):
-        return "expects a number from 1 or 'auto'"
+        return "must be a number or 'auto'"
+
+
+def alias(line):
+    """
+    The address (or range) and the name of a line of IP_ALIASES. An IPv6 address is in brackets, as in a URL.
+
+    >>> alias("10.0.0.1:nas"), alias("[2001:db8::5]:the nas: old"), alias("10.0.0.1")
+    (('10.0.0.1', 'nas'), ('2001:db8::5', 'the nas: old'), ('10.0.0.1', ''))
+    """
+
+    match = re.match(r"\A\[([^\]]*)\]:?(.*)\Z", line, re.S)
+    address, name = match.groups() if match else line.partition(":")[::2]
+    return address.strip(), name.strip()
 
 
 MAX_ALIASES = 65536                 # each is kept in memory and sent with the page
@@ -529,12 +546,15 @@ def _check_lines(name, lines):
         from core.addr import expand_range
         total = 0
         for line in lines:
-            total += len(expand_range(line.split(":")[0]) if re.search(r"[/-]", line.split(":")[0]) else (line,))
+            address = alias(line)[0]
+            total += len(expand_range(address) if re.search(r"[/-]", address) else (line,))
             if total > MAX_ALIASES:
-                return "names more than %d addresses" % MAX_ALIASES
+                return "has more than %d addresses" % MAX_ALIASES
     for line in lines:
-        if name == "IP_ALIASES" and not re.match(r"\A[^\s:].*:.*\S\Z", line):
-            return "'%s' is not address:name" % line
+        if name == "IP_ALIASES" and not all(alias(line)):
+            return "needs both an IP address and a name for '%s'" % line
+        if name == "ALERT_MUTED" and not all(_.strip() for _ in line.partition(";")):
+            return "needs both a device and a trail for '%s'" % line
         if name.startswith("BLACKLIST"):
             for condition in re.split(r"\s+and\s+", line):
                 match = re.match(r"\A(src_ip|src_port|dst_ip|dst_port|protocol|type|trail|filter)\s+!?~\s+(.+)\Z", condition.strip())
@@ -550,9 +570,9 @@ def check(name, value):
     What is wrong with a value, in words, or None. An empty one is always fine: it is the option absent.
 
     >>> check("HTTP_PORT", "8339"), check("HTTP_PORT", "99999"), check("USE_SSL", "maybe")
-    (None, 'expects a number from 1 to 65535', "expects 'true' or 'false'")
+    (None, 'must be a number from 1 to 65535', "must be 'true' or 'false'")
     >>> check("DISABLED_TRAILS_INFO_REGEX", "a|")
-    'it matches every trail, so nothing would be detected'
+    'matches every trail, so nothing would be detected'
     """
 
     option = get(name)
@@ -564,20 +584,20 @@ def check(name, value):
     if option.kind == "lines":
         return _check_lines(name, value)
     if re.search(r"[\r\n\x00]", value):
-        return "has to be one line"
+        return "must be a single line"
     if option.kind == "bool":
-        return None if truth(value) is not None else "expects 'true' or 'false'"
+        return None if truth(value) is not None else "must be 'true' or 'false'"
     if option.kind in ("int", "float"):
         return _check_number(option, value)
     if option.kind == "choice":
-        return None if value.lower() in option.choices else "expects one of: %s" % ", ".join(option.choices)
+        return None if value.lower() in option.choices else "must be one of: %s" % ", ".join(option.choices)
     if option.kind == "list":
         wrong = [_item for _item in re.split(r"[,\s]+", value) if _item and option.choices and _item.lower() not in option.choices]
-        return "unknown: %s. Known are: %s" % (", ".join(wrong), ", ".join(option.choices)) if wrong else None
+        return "contains unknown names: %s. Possible names: %s" % (", ".join(wrong), ", ".join(option.choices)) if wrong else None
     if option.kind == "regex":
         return _check_regex(name, value)
     if option.kind == "url":
-        return None if re.match(r"\Ahttps?://[^\s/]+", value) else "expects an address that starts with http:// or https://"
+        return None if re.match(r"\Ahttps?://[^\s/]+", value) else "must start with http:// or https://"
     if option.kind in ("hostport", "hostports"):
         for item in ([value] if option.kind == "hostport" else [_item.strip() for _item in value.split(",") if _item.strip()]):
             problem = _check_hostport(item)
@@ -591,9 +611,9 @@ def check(name, value):
                 return problem
         return None
     if option.kind == "address":
-        return _check_network(value.split("%")[0]) and "'%s' is not an address of this machine, e.g. 0.0.0.0" % value
+        return _check_network(value.split("%")[0]) and "'%s' is not a valid IP address. Use for example 0.0.0.0" % value
     if option.kind == "size":
-        return None if re.match(r"\A\d+\s*([kmg]b?|%)?\Z", value, re.I) else "expects a size, e.g. 128MB or 10%"
+        return None if re.match(r"\A\d+\s*([kmg]b?|%)?\Z", value, re.I) else "must be a size such as 128MB or 10%"
     if option.kind == "file":
         return None if "$" in value or os.path.isfile(os.path.expanduser(value)) else "there is no file '%s'" % value
     return _check_text(name, value)
@@ -604,7 +624,7 @@ def check_together(raw):
 
     problems = [(name, "cannot be empty") for name in REQUIRED if not raw.get(name)]
     if truth(raw.get("USE_SSL") or "") and not raw.get("SSL_PEM"):
-        problems.append(("SSL_PEM", "is needed for HTTPS"))
+        problems.append(("SSL_PEM", "is required for HTTPS"))
     return problems
 
 
@@ -623,8 +643,10 @@ def markdown():
                     default = "`maltrail get %s`" % option.name
                 text = "**%s.** %s" % (option.label, option.help)
                 if option.choices:
-                    text += " One of: %s." % ", ".join(option.choices)
-                lines.append("| `%s` | %s | %s%s |" % (option.name, text.replace("|", "\\|"), default.replace("|", "\\|"), " %s" % option.unit if option.unit else ""))
+                    text += " Values: %s." % ", ".join("`%s` (%s)" % _ if _[0].replace("_", " ") != _[1].lower() else "`%s`" % _[0] for _ in zip(option.choices, option.words))
+                if option.example:
+                    text += " Example: `%s`" % option.example
+                lines.append("| `%s` | %s | %s%s |" % (option.name, text.replace("|", "\\|").replace("<", "&lt;"), default.replace("|", "\\|"), " %s" % option.unit if option.unit else ""))
     return "\n".join(lines) + "\n"
 
 

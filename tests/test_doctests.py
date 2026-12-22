@@ -14,11 +14,12 @@ import core.addr
 import core.common
 import core.datatype
 import core.log
+import core.options
 import core.trailsbin
 import core.trailsdict
 import core.verdict
 
-_MODULES = (core.addr, core.common, core.datatype, core.log, core.trailsbin, core.trailsdict, core.verdict)
+_MODULES = (core.addr, core.common, core.datatype, core.log, core.options, core.trailsbin, core.trailsdict, core.verdict)
 
 
 def load_tests(loader, tests, ignore):

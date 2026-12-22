@@ -58,39 +58,39 @@ class Failed(Exception):
         self.text, self.permanent, self.retry_after, self.settings = text, permanent, retry_after, settings
 
 
-def _(key, label, help, required=False, secret=False, kind="text", choices=None, default=""):
-    return {"key": key, "label": label, "help": help, "required": required, "secret": secret, "kind": kind, "choices": choices, "default": default}
+def _(key, label, help, required=False, secret=False, kind="text", choices=None, default="", example=""):
+    return {"key": key, "label": label, "help": help, "required": required, "secret": secret, "kind": kind, "choices": choices, "default": default, "example": example}
 
 
 # The settings form is made from this table.
 KINDS = (
-    {"key": "email", "label": "Email", "help": "Use the outgoing (SMTP) server of your mail provider, with the login of the account that sends.", "fields": (
-        _("server", "Mail server", "For example smtp.example.com.", required=True),
-        _("port", "Port", "587 for STARTTLS, 465 for TLS, 25 inside many networks.", kind="int", default=587),
-        _("security", "Encryption", "With 'none' the message and the password can be read on the way.", kind="choice", choices=("starttls", "tls", "none"), default="starttls"),
-        _("username", "Username", "Often the whole email address. Leave empty when the server needs no login."),
-        _("password", "Password", "Some providers want an app password here, not the one you log in with.", secret=True),
-        _("from", "From", "The address the alerts come from. It usually has to belong to the account above.", required=True),
-        _("to", "To", "Who gets the alerts. Several addresses with commas.", required=True),
+    {"key": "email", "label": "Email", "help": "Sends alerts through the SMTP server of your mail provider.", "fields": (
+        _("server", "Mail server", "The SMTP server of your mail provider.", required=True, example="smtp.example.com"),
+        _("port", "Port", "Usually 587 for STARTTLS and 465 for TLS.", kind="int", default=587),
+        _("security", "Encryption", "Without encryption, others on the network can read the password and the messages.", kind="choice", choices=("starttls", "tls", "none"), default="starttls"),
+        _("username", "Username", "Often your full email address. Leave it empty if the server needs no login.", example="maltrail@example.com"),
+        _("password", "Password", "Some providers, such as Gmail, need an app password instead of your normal one.", secret=True),
+        _("from", "From", "The sender of the alerts. Most providers accept only an address of the account above.", required=True, example="maltrail@example.com"),
+        _("to", "To", "Who receives the alerts. Separate several addresses with commas.", required=True, example="admin@example.com"),
     )},
-    {"key": "slack", "label": "Slack", "help": "At api.slack.com/apps create an app, turn on Incoming Webhooks and add a webhook for the channel.", "fields": (
-        _("url", "Webhook address", "Starts with https://hooks.slack.com/services/.", required=True, secret=True),
+    {"key": "slack", "label": "Slack", "help": "Create an app at api.slack.com/apps, turn on Incoming Webhooks and add a webhook for your channel.", "fields": (
+        _("url", "Webhook URL", "Copy it from the Incoming Webhooks page of your Slack app.", example="https://hooks.slack.com/services/...", required=True, secret=True),
     )},
-    {"key": "teams", "label": "Microsoft Teams", "help": "In the channel's menu choose Workflows, then the template 'Send webhook alerts to a channel', and copy the address it shows.", "fields": (
-        _("url", "Workflow address", "The address the workflow shows after it is saved. Old connector addresses (webhook.office.com) no longer work.", required=True, secret=True),
+    {"key": "teams", "label": "Microsoft Teams", "help": "In the channel's menu choose Workflows, then the template 'Send webhook alerts to a channel', and copy the URL it shows.", "fields": (
+        _("url", "Workflow URL", "Shown after you save the workflow. The old connector URLs (webhook.office.com) no longer work.", required=True, secret=True),
     )},
-    {"key": "telegram", "label": "Telegram", "help": "Send /newbot to @BotFather to get a bot, then write to the bot or add it to a group.", "fields": (
-        _("token", "Bot token", "From @BotFather, looks like 123456:ABC-DEF.", required=True, secret=True),
-        _("chat", "Chat ID", "A number (groups start with a minus), or @name of a public channel.", required=True),
+    {"key": "telegram", "label": "Telegram", "help": "Send /newbot to @BotFather to create a bot. Then send the bot a message or add it to a group.", "fields": (
+        _("token", "Bot token", "You get it from @BotFather.", required=True, example="123456:ABC-DEF", secret=True),
+        _("chat", "Chat ID", "The number of the chat (negative for groups), or the @name of a public channel.", required=True, example="-1001234567890"),
     )},
-    {"key": "discord", "label": "Discord", "help": "In the channel's settings open Integrations, then Webhooks, create one and copy its address.", "fields": (
-        _("url", "Webhook address", "Starts with https://discord.com/api/webhooks/.", required=True, secret=True),
+    {"key": "discord", "label": "Discord", "help": "In the channel's settings open Integrations, then Webhooks, create a webhook and copy its URL.", "fields": (
+        _("url", "Webhook URL", "Copy it from Integrations in the settings of the channel.", example="https://discord.com/api/webhooks/...", required=True, secret=True),
     )},
-    {"key": "webhook", "label": "Webhook", "help": "An HTTP POST to any address, for example your own script.", "fields": (
-        _("url", "Address", "Starts with https:// or http://.", required=True, secret=True),
-        _("format", "Body", "Empty sends everything as JSON. Or a Python format string with names such as %(title)s, %(text)s, %(severity)s, %(link)s, %(src_ip)s, %(trail)s and %(json)s."),
-        _("header_name", "Header name", "Only when the other side wants a token in a header, for example Authorization."),
-        _("header_value", "Header value", "For example Bearer and the token.", secret=True),
+    {"key": "webhook", "label": "Webhook", "help": "Sends alerts as an HTTP POST request, for example to your own script.", "fields": (
+        _("url", "URL", "Where the request is sent.", example="https://example.com/hook", required=True, secret=True),
+        _("format", "Message body", "Leave it empty to send all fields as JSON. For your own format, use a Python format string with fields such as %(title)s, %(text)s, %(severity)s, %(link)s, %(src_ip)s, %(trail)s and %(json)s."),
+        _("header_name", "Header name", "Only if the receiver needs a token in a request header.", example="Authorization"),
+        _("header_value", "Header value", "The value of that header.", secret=True, example="Bearer abc123"),
     )},
 )
 
@@ -156,61 +156,61 @@ def check(kind, settings):
     for field in _kind(kind)["fields"]:
         value = values[field["key"]]
         if field["required"] and not value:
-            bad(field["key"], "%s is missing." % field["label"])
+            bad(field["key"], "This field is required.")
         elif field["kind"] == "choice" and value not in field["choices"]:
-            bad(field["key"], "%s has to be one of: %s." % (field["label"], ", ".join(field["choices"])))
+            bad(field["key"], "Must be one of: %s." % ", ".join(field["choices"]))
         elif field["key"] == "port" and not (re.match(r"\A[0-9]{1,5}\Z", value) and 0 < int(value) < 65536):
-            bad("port", "The port has to be a number from 1 to 65535.")
+            bad("port", "Must be a number from 1 to 65535.")
 
     if "url" in values and values["url"]:
         url = values["url"]
         parts = _address(url)
         if parts is None:
-            bad("url", "This is not a web address. It has to start with https://, without spaces and without a name and password.")
+            bad("url", "Enter a full URL that starts with https://.")
         elif kind != "webhook" and parts.scheme.lower() != "https":
-            bad("url", "The address has to start with https://.")
+            bad("url", "The URL must start with https://.")
         elif kind == "slack" and not _SLACK_RE.match(url):
-            bad("url", "This is not a Slack incoming webhook, those start with https://hooks.slack.com/services/.")
+            bad("url", "This is not a Slack webhook URL. It must start with https://hooks.slack.com/services/.")
         elif kind == "discord" and not _DISCORD_RE.match(url):
-            bad("url", "This is not a Discord webhook, those look like https://discord.com/api/webhooks/number/token.")
+            bad("url", "This is not a Discord webhook URL. It must look like https://discord.com/api/webhooks/number/token.")
         elif kind == "teams" and re.search(r"(\A|\.)(webhook|outlook)\.office(365)?\.com\Z", parts.hostname):
-            bad("url", "This is an old connector address, Microsoft turned those off in May 2026. Make a workflow and use its address.")
+            bad("url", "This is an old connector URL. Microsoft turned those off in May 2026. Create a workflow and use its URL.")
 
     if kind == "email":
         if values["server"] and not re.match(r"\A([A-Za-z0-9._-]+|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)\Z", values["server"]):
-            bad("server", "Only the name of the mail server goes here, without a port or anything before it.")
+            bad("server", "Enter only the name of the mail server, without a port or a prefix such as smtp://.")
         if values["password"] and not values["username"]:
-            bad("username", "There is a password but no username.")
+            bad("username", "Enter the username for this password.")
         if values["username"] and not values["password"]:
-            bad("password", "There is a username but no password.")
+            bad("password", "Enter the password for this username.")
         for field in ("username", "password"):
             # smtplib can only send these
             if not re.match(r"\A[ -~]*\Z", values[field]):
-                bad(field, "Only plain letters, digits and signs can be used here, no accents.")
+                bad(field, "Use only plain letters, digits and symbols, without accents.")
         if values["from"] and not (_MAIL_RE.match(values["from"]) and _ADDRESS_RE.match(values["from"])):
-            bad("from", "This has to be one plain email address.")
+            bad("from", "Enter one email address.")
         for address in _recipients(values["to"]):
             if not (_MAIL_RE.match(address) and _ADDRESS_RE.match(address)):
                 bad("to", "'%s' is not an email address." % _cut(_clean(address), 100))
         if not _recipients(values["to"]):
-            bad("to", "To is missing.")
+            bad("to", "This field is required.")
 
     elif kind == "telegram":
         if not re.match(r"\A[0-9]+:[A-Za-z0-9_-]+\Z", values["token"]):
-            bad("token", "This is not a bot token, those look like 123456:ABC-DEF.")
+            bad("token", "This is not a bot token. It must look like 123456:ABC-DEF.")
         if not re.match(r"\A(-?[0-9]+|@[A-Za-z0-9_]+)\Z", values["chat"]):
-            bad("chat", "This has to be a number, or @name of a public channel.")
+            bad("chat", "Enter a number, or the @name of a public channel.")
 
     elif kind == "webhook":
         name, value = values["header_name"], values["header_value"]
         if value and not name:
-            bad("header_name", "There is a header value but no name.")
+            bad("header_name", "Enter the name of the header.")
         if name and not value:
-            bad("header_value", "There is a header name but no value.")
+            bad("header_value", "Enter the value of the header.")
         if name and (not re.match(r"\A[A-Za-z0-9!#$%&'*+.^_`|~-]+\Z", name) or name.lower() in ("host", "content-length", "transfer-encoding", "connection")):
-            bad("header_name", "This cannot be used as a header name.")
+            bad("header_name", "This is not a valid header name.")
         if not re.match(r"\A[ -~]*\Z", value):
-            bad("header_value", "Only plain letters, digits and signs can be used here.")
+            bad("header_value", "Use only plain letters, digits and symbols.")
         if values["format"]:
             sample = dict.fromkeys(MESSAGE_NAMES + EVENT_NAMES, "x")
             sample.update(json='{"title": "x"}', timestamp=0)
@@ -221,9 +221,9 @@ def check(kind, settings):
                 if _is_json(values["format"]):
                     json.loads(body)
             except KeyError as ex:
-                bad("format", "There is no name %%(%s)s." % _cut(_clean(ex.args[0]), 50))
+                bad("format", "There is no field %%(%s)s." % _cut(_clean(ex.args[0]), 50))
             except (TypeError, ValueError):
-                bad("format", "This is not valid. Write names as %(title)s, a percent sign as %%, and in JSON put the names in double quotes.")
+                bad("format", "This format is not valid. Write fields as %(title)s, a percent sign as %%, and put fields in JSON in double quotes.")
 
     return problems
 

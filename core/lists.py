@@ -25,9 +25,9 @@ MAX_ENTRIES = 200000
 # option, where it is kept, what one entry is
 Kind = collections.namedtuple("Kind", ("option", "place", "title", "hint"))
 KINDS = collections.OrderedDict((
-    ("whitelist", Kind("USER_WHITELIST", "whitelist.txt", "Own whitelist", "an address, a network or a domain (with everything under it)")),
-    ("ignore", Kind("USER_IGNORELIST", "ignore.txt", "Ignore rules", "source;port;destination;port, where * is any, e.g. 192.168.1.0/24;*;*;22")),
-    ("trails", Kind("CUSTOM_TRAILS_DIR", "trails", "Own trails", "a domain, an address, a network or a URL")),
+    ("whitelist", Kind("USER_WHITELIST", "whitelist.txt", "Whitelist", "192.168.1.0/24, 8.8.8.8 or example.com")),
+    ("ignore", Kind("USER_IGNORELIST", "ignore.txt", "Ignore rules", "192.168.1.0/24;*;*;22")),
+    ("trails", Kind("CUSTOM_TRAILS_DIR", "trails", "Custom trails", "evil.example, 203.0.113.9, 203.0.113.0/24 or evil.example/login.php")),
 ))
 DEFAULT_NAME = "own"
 
@@ -56,7 +56,7 @@ def entry_problem(kind, entry):
     if kind == "ignore":
         parts = re.sub(r"\s+", "", entry).split(";")
         if len(parts) != 4:
-            return "needs four parts, like 192.168.1.0/24;*;*;22"
+            return "must have four parts, such as 192.168.1.0/24;*;*;22"
         for host in (parts[0], parts[2]):
             low, _, high = host.partition("-")
             if not (host == "*" or _is_network(host) or (high and _is_network(low) and "/" not in host and (_is_network(high) or re.match(r"\A[0-9]{1,3}\Z", high)))):
@@ -126,7 +126,7 @@ def read(kind):
 
 def _check_name(kind, name):
     if kind == "trails" and not re.match(r"\A\w[\w-]{0,39}\Z", name or ""):
-        raise ValueError("a list's name has 1 to 40 letters, digits, _ or -")
+        raise ValueError("the name of a list can have 1 to 40 letters, digits, _ and -")
 
 
 def checked(kind, entries):
@@ -135,7 +135,7 @@ def checked(kind, entries):
     seen = collections.OrderedDict((re.sub(r"\s+", " ", _).strip(), None) for _ in entries)
     entries = [_ for _ in seen if _ and not _.startswith("#")]
     if len(entries) > MAX_ENTRIES:
-        raise ValueError("more than %d entries" % MAX_ENTRIES)
+        raise ValueError("a list can have at most %d entries" % MAX_ENTRIES)
     wrong = [(entry, entry_problem(kind, entry)) for entry in entries]
     wrong = ["'%s' %s" % _ for _ in wrong if _[1]]
     if wrong:
@@ -153,7 +153,7 @@ def save(kind, name, entries, who):
         raise ValueError("there is no list '%s'" % kind)
     _check_name(kind, name)
     if KINDS[kind].option in store.locked():
-        raise ValueError("the list is set by the environment (MALTRAIL_%s)" % KINDS[kind].option)
+        raise ValueError("this list is set by the environment variable MALTRAIL_%s" % KINDS[kind].option)
 
     entries = checked(kind, entries)
     present = read(kind)

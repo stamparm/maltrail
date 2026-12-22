@@ -363,12 +363,13 @@ def coerce_option(name, value, environment=False):
             return list(value)
         retval = []
         for line in value:
-            if any(_ in line.split(':')[0] for _ in ('/', '-')):
-                addresses = expand_range(line.split(':')[0])
+            address, alias = options.alias(line)
+            if any(_ in address for _ in ('/', '-')):
+                addresses = expand_range(address)
                 if len(retval) + len(addresses) > options.MAX_ALIASES:
                     print("[!] 'IP_ALIASES' names more than %d addresses, '%s' is left out" % (options.MAX_ALIASES, line))
                     continue
-                retval.extend("%s:%s" % (addr, line.split(':', 1)[-1]) for addr in addresses)
+                retval.extend("%s:%s" % (addr, alias) for addr in addresses)
             else:
                 retval.append(line)
         return retval

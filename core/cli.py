@@ -151,6 +151,10 @@ def get(arguments):
         option = options.get(name)
         if option:
             print(textwrap.fill("%s. %s" % (option.label, option.help), 100))
+            if option.choices:
+                print("values: %s" % ", ".join("%s (%s)" % _ for _ in zip(option.choices, option.words)))
+            if option.example:
+                print("example: %s" % option.example)
             print("default: %s\n" % (option.default if option.default is not None else option.unset))
     print("\n".join(value) if isinstance(value, list) else value or "")
 
@@ -222,7 +226,7 @@ def restore(arguments, content):
     try:
         stored, saved = store.from_backup(json.loads(content.decode("utf8")))
     except ValueError as ex:
-        raise Problem("'%s' is not a saved setup (%s)" % (arguments[0], ex))
+        raise Problem("'%s' is not a Maltrail backup (%s)" % (arguments[0], ex))
     store.replace_keeping_users(stored, _who(), "restored from a file")
     lists.put_back(saved, _who())
     print("restored %d setting(s)%s" % (len(stored), " and %d list(s)" % sum(len(_) for _ in saved.values()) if saved else ""))
@@ -308,12 +312,12 @@ def user(arguments):
         _link(users.reset(name, _who()), 1)
     elif command == "add":
         if name in [_.name for _ in users.stored()]:
-            raise Problem("there is already a user '%s'" % name)
+            raise Problem("the user '%s' already exists" % name)
         users.add(name, _password(), admin, networks, _who())
         print("%s can log in, as %s" % (name, "an admin" if admin else "a viewer"))
     elif command == "password":
         if name not in [_.name for _ in users.stored()]:
-            raise Problem("there is no user '%s'" % name)
+            raise Problem("the user '%s' does not exist" % name)
         users.modify(name, _who(), field=_password())
         print("%s has a new password" % name)
     elif command == "role":

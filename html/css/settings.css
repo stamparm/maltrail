@@ -39,7 +39,7 @@ body.light .menu a.on{background:var(--surface);box-shadow:inset 0 0 0 1px var(-
 .row .t{font-weight:600;color:var(--text)}
 .row .t label{cursor:pointer}
 .row .d{color:var(--muted);font-size:12.5px;line-height:1.45;margin-top:2px;overflow-wrap:break-word}
-.row .meta{color:var(--faint);font-size:11.5px;margin-top:5px;font-family:var(--mono);overflow-wrap:anywhere}
+.row .meta{color:var(--faint);font-size:11.5px;margin-top:5px;overflow-wrap:anywhere}
 .row .meta button{font:inherit}
 .row .wrong{color:var(--sev-high);font-size:12.5px;margin-top:6px}
 .row .ctl{min-width:0}
@@ -58,6 +58,16 @@ body.light .linkbtn{color:#0a6aa0}
 .settings :disabled{opacity:.6;cursor:not-allowed}
 .unit{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px;white-space:nowrap}
 .unit input{flex:1;min-width:0}
+.duration{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:8px}
+.pairs{display:grid;gap:8px;margin-bottom:8px}
+.pair,.pairhead{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 36px;gap:8px}
+.pair button{padding:0;font-size:18px;line-height:1}
+.pairhead{color:var(--muted);font-size:12.5px}
+.ticks{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px 16px}
+.ticks label{display:flex;gap:8px;align-items:center;cursor:pointer}
+.ticks input{width:16px;height:16px;margin:0;accent-color:var(--accent);flex:none}
+.row .meta:empty{display:none}
+.row .meta .name{font-family:var(--mono);margin-right:12px}
 /* a switch is a checkbox that looks like one, so the keyboard and screen readers get a checkbox */
 .switch{appearance:none;-webkit-appearance:none;width:38px;height:22px;border-radius:11px;background:var(--line-solid);position:relative;cursor:pointer;margin:0;flex:none;transition:background .12s}
 .switch::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .12s}
@@ -74,8 +84,9 @@ table.list{width:100%;border-collapse:collapse;font-size:13px}
 table.list th{font-size:11.5px;text-align:left;color:var(--muted);font-weight:600;padding:9px 16px;border-bottom:1px solid var(--line-solid);background:none;position:static;text-transform:none;letter-spacing:0;cursor:default}
 table.list td{padding:10px 16px;border-top:1px solid var(--line);vertical-align:middle}
 table.list tr:first-child td{border-top:0}
+table.list td:first-child{min-width:150px}
 table.list td.act{text-align:right}
-table.list td.act .btns{justify-content:flex-end}
+table.list td.act .btns{justify-content:flex-end;flex-wrap:nowrap}
 table.list .sub{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .scroll{overflow-x:auto}
 .badge{display:inline-block;border:1px solid var(--line-solid);border-radius:6px;padding:1px 7px;font-size:11.5px;color:var(--muted);white-space:nowrap}
@@ -112,5 +123,6 @@ pre.out{white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--mono);font
   .crumb{display:none}
   table.list th{display:none}
   table.list th,table.list td{padding:9px 12px}
+  table.list td.act .btns{flex-wrap:wrap}
 }
 .modal .switch{width:38px;padding:0}

@@ -355,7 +355,7 @@ sh install.sh --uninstall        # Remove the managed installation; keep logs an
 It ends with a link. Open it, choose a name and a password, and you are the admin. The link works
 once, for 7 days, and `sudo maltrail setup` prints another one. The dashboard answers on every
 interface (`HTTP_ADDRESS 0.0.0.0`), and nothing in it can be read or changed before an admin exists.
-Switch HTTPS on under Settings, Server before the host is on an untrusted network.
+Turn on HTTPS under Settings, General before the host is on an untrusted network.
 
 Coming from 3.7? Run the same command. [Upgrading to 4.0](docs/upgrading.md) says what happens.
 
@@ -487,7 +487,7 @@ docker compose -f docker/docker-compose.yml up -d
 
 ## Configuration
 
-Everything is set in the dashboard, behind the gear: users, alerts, sensors, trails, the server, backup.
+Everything is set in the dashboard, behind the gear: users, alerts, sensors, trails, integrations, backup.
 A change is checked before it is saved, and the server and the sensor on that machine take it over by
 themselves. When the dashboard gets a new address, the old one comes back unless you confirm it from there.
 

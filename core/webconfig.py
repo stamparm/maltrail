@@ -124,7 +124,7 @@ def code(request, body):
     def function():
         record = users.check_code(body.get("code"))
         if record is None:
-            raise ValueError("This link was used already or is too old. Ask for a new one")
+            raise ValueError("This link has expired or was already used. Ask an admin for a new one")
         return {"kind": record["kind"], "name": record["name"], "admin": record["admin"]}
 
     return _limited(request, function)
@@ -145,7 +145,7 @@ def own_password(request, body):
         raise Wrong(429, "Too many wrong attempts. Wait a few seconds and try again")
     if not request.proof(user, body.get("nonce"), body.get("proof")):
         request.failed()
-        raise Wrong(403, "The present password is wrong")
+        raise Wrong(403, "The current password is wrong")
     problem = users.field_problem(body.get("field") or "")
     if problem:
         raise ValueError(problem)
@@ -183,6 +183,7 @@ def everything(request, _):
         item = {"name": name, "group": option.group if option else "blocking" if options.is_array(name) else "old", "kind": option.kind if option else "text",
                 "label": option.label if option else name, "help": option.help if option else "", "default": option.default if option else None, "unset": option.unset if option else "",
                 "low": option.low if option else None, "high": option.high if option else None, "choices": option.choices if option else None, "unit": option.unit if option else "",
+                "example": option.example if option else "", "words": option.words if option else (), "columns": option.columns if option else (),
                 "advanced": bool(option and option.advanced), "secret": secret, "changed": name in stored, "environment": name in fixed,
                 "value": bool(value) if secret else value, "restarts": options.needs(name) != ("live",)}
         listed.append(item)
@@ -259,7 +260,7 @@ def file_problem(name, value, before):
     # no $NAME: what it stands for is not known to realpath(), and '$HOME/..' went up two levels
     if "$" not in value and path.startswith(folder + os.sep) and (name != "TRAILS_FILE" or path.endswith(".csv")):
         return None
-    return "can only be inside of '%s' when it is set here%s. Anywhere else: sudo maltrail set %s '%s'" % (folder, ", and end with .csv" if name == "TRAILS_FILE" else "", name, value)
+    return "must be inside '%s' when set here%s. To use another folder, run: sudo maltrail set %s '%s'" % (folder, ", and end with .csv" if name == "TRAILS_FILE" else "", name, value)
 
 
 def certificate_problem(path):
@@ -268,9 +269,9 @@ def certificate_problem(path):
     try:
         ssl.create_default_context(ssl.Purpose.CLIENT_AUTH).load_cert_chain(path)
     except (IOError, OSError, ValueError) as ex:
-        return "holds no usable certificate and key (%s)" % ex
+        return "does not contain a valid certificate and private key (%s)" % ex
     if uses_published_key(path):
-        return "is the key that was once published with Maltrail, everybody has it"
+        return "is the example key that was published with Maltrail, so it protects nothing"
 
 
 def save_changes(changes, who, function=None):
@@ -552,7 +553,7 @@ def store_certificate(pem, who):
         except OSError:
             raise ValueError("'openssl' is not installed on this machine. Paste a certificate and its key instead")
         if result.returncode:
-            raise ValueError("no certificate made: %s" % result.stderr.decode("utf8", "replace").strip()[-300:])
+            raise ValueError("the certificate could not be created: %s" % result.stderr.decode("utf8", "replace").strip()[-300:])
         pem = result.stdout.decode("ascii")
     store.write_private(trial, pem.encode("utf8"))
     problem = certificate_problem(trial)
@@ -602,13 +603,13 @@ def answer(request):
         if action is None:
             raise Wrong(404, "There is no such request")
         if request.method != action.method:
-            raise Wrong(405, "This request has to be a %s" % action.method)
+            raise Wrong(405, "This request must use %s" % action.method)
         if action.who != ANYONE:
             user = _user(request.session)
             if user is None:
-                raise Wrong(401, "Log in first")
+                raise Wrong(401, "Please log in")
             if action.who == ADMIN and not user.admin:
-                raise Wrong(403, "Only an admin can do this")
+                raise Wrong(403, "Only admins can do this")
         body = {}
         if action.method == "POST":
             # A form on another page cannot send this type, and a script there is stopped by its browser
@@ -623,13 +624,13 @@ def answer(request):
             if not isinstance(body, dict):
                 raise Wrong(400, "The request is not valid JSON")
         if not managed() and request.action != "me":
-            raise Wrong(409, "This server runs with a configuration file of its own ('%s'), so the settings are changed there" % config.SETTINGS_FILE)
+            raise Wrong(409, "This server uses the configuration file '%s'. Change the settings there" % config.SETTINGS_FILE)
         retval = action.function(request, body)
         return (200,) + (retval if isinstance(retval, tuple) else (retval, None))
     except Wrong as ex:
         return ex.status, ex.content, None
     except channels.Wrong as ex:
-        return 422, {"error": "Something in the form is not right", "problems": ex.problems}, None
+        return 422, {"error": "Please correct the marked fields", "problems": ex.problems}, None
     except store.Refused as ex:
         return 422, {"error": "Nothing was saved", "problems": ex.problems}, None
     except (ValueError, TypeError, AttributeError, KeyError) as ex:

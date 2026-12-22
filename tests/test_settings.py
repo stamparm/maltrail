@@ -118,6 +118,20 @@ class TestTheTable(unittest.TestCase):
             else:
                 self.assertIsNone(options.check(option.name, options.clean(option.name, option.default)), option.name)
 
+    def test_what_the_page_shows_fits_the_values(self):
+        for option in options.OPTIONS:
+            if option.words:
+                self.assertEqual(len(option.words), len(option.choices), option.name)
+            if option.example and not option.example.startswith("/"):        # a file has to exist
+                self.assertIsNone(options.check(option.name, options.clean(option.name, option.example)), option.name)
+            if option.columns:
+                self.assertEqual(len(option.columns), 2, option.name)
+                self.assertTrue(options.check(option.name, options.clean(option.name, "192.168.1.20")), option.name)     # one part of two
+
+    def test_a_named_ipv6_address(self):
+        self.assertIsNone(options.check("IP_ALIASES", options.clean("IP_ALIASES", "[2001:db8::5]:v6 box")))
+        self.assertEqual(options.alias("[2001:db8::5]:v6 box"), ("2001:db8::5", "v6 box"))
+
     def test_what_it_says_about_an_absent_option_is_what_maltrail_conf_said(self):
         with open(SHIPPED) as f:
             commented = dict(re.findall(r"^#([A-Z][A-Z0-9_]+) (\S+)$", f.read(), re.M))
