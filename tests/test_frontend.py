@@ -1362,7 +1362,12 @@ class TestDemoAddressesAreNotRealPeoples(unittest.TestCase):
         which published 8.8.8.8 as Sweden and 8.8.4.4 as IRAN. A demo may invent hosts; it may not
         invent facts about hosts that exist.
         """
-        from core.geo import ip_to_country
+        from core import geo
+        # the bundled tables: a refreshed copy in ~/.maltrail follows the registries, which move
+        for name in ("GEO_IP2CC_FILE", "GEO_IP2CC6_FILE"):
+            self.addCleanup(setattr, geo, name, getattr(geo, name))
+            setattr(geo, name, os.path.join(os.path.dirname(MAIN_JS), "none"))
+        ip_to_country = geo.ip_to_country
         table = self._demo_geo()
         self.assertGreater(len(table), 50, "getDemoGeo() is missing or nearly empty")
         wrong = [(ip, cc, ip_to_country(ip)) for ip, cc in sorted(table.items())
@@ -1404,16 +1409,40 @@ class TestDemoAddressesAreNotRealPeoples(unittest.TestCase):
     def test_the_map_does_not_geolocate_only_the_source(self):
         # demoGeo() used to take the first public SOURCE, which is right only for an inbound
         # attack. With the monitored hosts correctly private it maps nothing at all, so the world
-        # map in the published demo renders blank.
-        with open(MAIN_JS, encoding="utf-8") as f:
-            js = f.read()
-        body = js[js.index("function demoGeo()"):]
-        body = body[:body.index("\n  }")]
-        self.assertIn("dstS", body,
-                      "demoGeo() no longer looks at the destination set. It must mirror "
-                      "core/geo.py:event_country and plot the EXTERNAL party, which for an "
-                      "outbound detection is the destination - geolocating only sources maps "
-                      "nothing once the monitored hosts are private.")
+        # map in the published demo renders blank. plottedIP() is what the demo map and the country:
+        # filter use, so it must pick the address core/geo.py:event_country places.
+        import shutil, subprocess
+        from core import geo
+        js = _read(MAIN_JS)
+        self.assertIn("plottedIP(", js[js.index("function demoGeo()"):][:900])
+        node = shutil.which("node") or shutil.which("nodejs")
+        if not node:
+            self.skipTest("no node")
+        def fn(name):
+            i = js.index("\n  function %s(" % name)
+            line = js[i:js.index("\n", i + 1)]
+            return line if line.rstrip().endswith("}") else js[i:js.index("\n  }\n", i) + 5]
+        events = [(kind, src, dst, trail) for kind in ("IP", "IPORT", "DNS", "URL", "UA", "PATH", "PORT", "HTTP")
+                  for src, dst in (("10.0.0.5", "8.8.8.8"), ("203.0.113.9", "10.0.0.5"), ("10.0.0.5", "10.0.0.6"), ("fd00::5", "2001:db8::9"))
+                  for trail in ("evil.example", "8.8.4.4", "8.8.4.4:443", "2001:db8::7", "8.8.4.4.evil.example", "10.0.0.5")]
+        script = ("function normTrail(t) { return t.replace(/\\([^)]*\\)/g, ''); } function setList(s) { return s; }" + "".join(fn(_) for _ in ("isPubIP", "_pub", "_firstPub", "plottedIP")) +
+                  "\nconsole.log(JSON.stringify(%s.map(function (e) { return plottedIP({type: e[0], srcS: [e[1]], dstS: [e[2]], trail: e[3]}); })));" % json.dumps(events))
+        got = json.loads(subprocess.check_output([node, "-e", script]).decode("utf8"))
+        saved = geo.ip_to_country
+        import ipaddress
+        def public(ip):     # stands for "has a country": the address itself, for a public one
+            try:
+                address = ipaddress.ip_address(ip)
+            except ValueError:
+                return None
+            return None if address in ipaddress.ip_network("10.0.0.0/8" if address.version == 4 else "fc00::/7") else ip
+        geo.ip_to_country = public
+        try:
+            want = [geo.event_country(*_) or "" for _ in events]
+        finally:
+            geo.ip_to_country = saved
+        self.assertTrue(any(want) and not all(want), "the control: some are placed, some are not")
+        self.assertEqual([(e, g, w) for e, g, w in zip(events, got, want) if g != w], [])
 
 
 class TestDemoOffersNothingItCannotDo(unittest.TestCase):
@@ -1632,6 +1661,14 @@ class TestThreatGrouping(unittest.TestCase):
                   "threatHay(t('a')).indexOf('hidden cobra') > -1, _matchText('alias', 'zinc', _fieldVals('alias', t('a')))]));")
         import subprocess
         self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [True, True, True, True, False, True, True, True])
+
+    def test_late_search_data_repaints_the_cards_too(self):
+        # aliases and countries arrive after the first pass matched nothing; the cards are cached per filter
+        main = _read(MAIN_JS)
+        self.assertRegex(main, r"function searchAgain\(\) \{[^}]*_statsSig = null;[^}]*refresh\(\);")
+        for name in ("loadAka", "loadCC"):
+            i = main.index("function %s(" % name)
+            self.assertIn("searchAgain()", main[i:main.index("\n  }\n", i)], name)
 
     def test_an_emptied_day_says_what_emptied_it(self):
         # The switches and the hidden/whitelisted lists are filters too: a day they empty is not "No threats

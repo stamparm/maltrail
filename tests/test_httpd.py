@@ -1010,7 +1010,10 @@ class TestHttpd(unittest.TestCase):
         st, _, _ = _http(self.port, "GET", "/reference?trail=x")
         self.assertEqual(st, 401, "/reference must require a session")
         self.assertEqual(_http(self.port, "GET", "/aliases")[0], 401, "/aliases must require a session")
+        self.assertEqual(_http(self.port, "POST", "/countries", body="ips=8.8.8.8")[0], 401, "/countries must require a session")
         ck = self._login()
+        st, _, body = _http(self.port, "POST", "/countries", cookie=ck, body="ips=8.8.8.8,10.0.0.5,junk")
+        self.assertEqual((st, _json.loads(body.decode("utf-8"))), (200, {"8.8.8.8": "US"}))
         st, _, body = _http(self.port, "GET", "/reference?trail=no-such-trail-xyz.invalid", cookie=ck)
         self.assertEqual(st, 200)
         obj = _json.loads(body.decode("utf-8"))
@@ -2375,6 +2378,10 @@ class TestGeoReadsEveryLineShape(unittest.TestCase):
     def test_a_plain_text_line_is_placed(self):
         got = self._geo(self._text("box"))
         self.assertEqual(got["counts"].get(self.EXPECT_CC), 5, got)   # positive control
+
+    def test_a_condensed_line_counts_its_events(self):
+        got = self._geo(self._text("box").replace(" 4421 ", " 4421,4422,4423 "))
+        self.assertEqual((got["counts"].get(self.EXPECT_CC), got["mapped"]), (15, 15), "3 events on each of 5 lines")
 
     def test_a_quoted_trail_is_placed(self):
         # an annotated trail has a space, so it is quoted: the byte split read '"1.1.1.1' and placed nothing

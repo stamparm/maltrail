@@ -836,6 +836,7 @@ def _lookup_trail_reference(trail):
         _reference_cache[trail] = result
     return result
 _statics_cache = None  # NOTE: (5-min-bucket, latest-static-trail-date); avoids re-globbing the static malware dir on every page render
+MAX_COUNTRY_IPS = 20000
 MAX_POST_SIZE = 10 * 1024 * 1024  # NOTE: cap request body (real Maltrail POSTs are tiny); rejects absurd Content-Length up-front to bound memory
 TLS_HANDSHAKE_TIMEOUT = 10  # NOTE: a client gets this long to complete the TLS handshake, in its own handler thread
 REQUEST_TIMEOUT = 60  # NOTE: per-socket-operation timeout; frees worker threads stuck on stalled/slowloris connections (active, progressing clients are unaffected)
@@ -1524,7 +1525,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             # display helpers (_version, _logo, _assetver, _tzoffset, _statics, _format, _build_netfilters, _filter_events)
             # whose signature is NOT (self, params), so e.g. "GET /version" -> self._version(params) -> uncaught TypeError
             # (request crash) reachable by any client. Endpoints are an explicit allowlist, not "any _-prefixed method".
-            if splitpath[0] in ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "triage", "reference", "aliases", "ripe", "ptr", "sensors"):
+            if splitpath[0] in ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "triage", "reference", "aliases", "countries", "ripe", "ptr", "sensors"):
                 if len(splitpath) > 1:
                     params["subpath"] = splitpath[1]
                 content = getattr(self, "_%s" % splitpath[0])(params)
@@ -2340,6 +2341,21 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
 
             return json.dumps(getattr(_provenance_open(), "aliases", None) or {})
+
+        def _countries(self, params):
+            # {ip: country} for a list of addresses, from the table the world map counts with, so that a
+            # "country:de" filter and the map agree (#19577). Nothing leaves the server, unlike /ripe.
+            if self.get_session() is None:
+                self.send_response(_http_client.UNAUTHORIZED)
+                self.send_header(HTTP_HEADER.CONNECTION, "close")
+                return None
+
+            self.send_response(_http_client.OK)
+            self.send_header(HTTP_HEADER.CONNECTION, "close")
+            self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
+
+            ips = (params.get("ips") or "").split(',')[:MAX_COUNTRY_IPS]
+            return json.dumps(dict((ip, cc) for ip, cc in ((_, ip_to_country(_)) for _ in ips) if cc))
 
         def _trails(self, params):
             """The whole trail set, as CSV. This is how a sensor pulls from UPDATE_SERVER.
@@ -3649,11 +3665,12 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                                                 continue
                                             # place the external malicious endpoint per trail type (see core.geo.event_country)
                                             cc = event_country(trail_type, src_ip, dst_ip, trail)
+                                            events = logfmt.events_in(line)     # not lines: a brute force of 138,392 was an "8"
                                             if cc:
-                                                counts[cc] = counts.get(cc, 0) + 1
-                                                mapped += 1
+                                                counts[cc] = counts.get(cc, 0) + events
+                                                mapped += events
                                             else:
-                                                unmapped += 1
+                                                unmapped += events
                             except Exception:
                                 if config.SHOW_DEBUG:
                                     traceback.print_exc()

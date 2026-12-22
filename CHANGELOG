@@ -16,6 +16,40 @@
 
 - Version 3.7 -> 3.8 (unreleased)
 
+[!] Sensor: the shipped CAPTURE_FILTER dropped SYN-ACK and RST on most ports, so on a live sensor
+    '(connected)', '(refused)' and '(no answer)' were wrong ('no connection' for a TLS session on
+    443), and stealth scans (NULL, FIN, XMAS) and IPv6 echo requests were never seen. 1 to 4% more
+    packets pass. An own maltrail.conf keeps its old filter: '-T' and the startup lines say so.
+[!] Sensor: a listed host that answered over UDP was reported once and then never again; an ip:port
+    trail (340,000 of them) was not matched over UDP; more than 1,000 random names in a zone hid a
+    listed name of the same zone for a minute; DNSSEC flags (AD, CD) in an answer hid sinkhole and
+    'no such domain' findings; an HTTP Host is in network memory whatever CHECK_HOST_DOMAINS says.
+[!] Trails: IP_MINIMUM_FEEDS dropped 98% of the Tor relays and every address of a C2 tracker, since no
+    other feed lists them. Both are kept now (200 -> 10,683 Tor addresses).
+[+] Trails: a feed that is suddenly empty, unreachable or a fraction of its size is replaced by its
+    last good list for up to 7 days, and error.log says so (TRAIL_RELOAD_MIN_RATIO).
+[=] Feeds: viriback C2s are '(malware)' and at most two years old. trickbot and scriptzteam are gone
+    (nothing since 2024).
+[!] Server: the trail citations, the country tables and Spamhaus DROP were refreshed only with
+    USE_SERVER_UPDATE_TRAILS, so a default install said 'source: not recorded' for every trail. The
+    citations (23 MB) are no longer downloaded again when they have not changed, and take 13 MB of
+    memory instead of 43.
+[+] Dashboard: threat actor and malware aliases. Searching 'hidden cobra' finds 'apt lazarus', and the
+    drawer lists the other names (field: 'alias:').
+[+] Dashboard: 'country:de' (or a part of the name) filters by where the outside party is, and a
+    country on the map is a click away from its threats.
+[!] Dashboard: the map counted log lines, not events: a brute force of 138,392 requests was an '8'.
+[!] Dashboard: a page left open did not move to the new day at midnight, and stayed dead after a server
+    restart. It does both now, and the day in view is in the URL.
+[!] Alerts: a POST or a quote in a trail made the webhook body invalid JSON, and an alert the webhook
+    refused held back every later one, also after a restart. Values are escaped, and an alert refused
+    three times (HTTP 400, 413, 422) is dropped and logged.
+[!] Alerts: the last events of a day, and those written while the server was down over midnight, were
+    never alerted. A restart no longer sends again what ALERT_THROTTLE holds back.
+[!] /fail2ban listed a host of your own that had answered or contacted a listed scanner.
+[!] FAIL2BAN_ALLOWLIST and BLACKLIST_ALLOWLIST refused every IPv4 client with HTTP_ADDRESS '::'.
+[!] An address inside a URL put somebody else's event in a restricted analyst's scope. A scope given as
+    a range (10.0.0.1-10.0.0.50) is as fast as a CIDR.
 [+] Retro events: after a trail update, a newly listed name this network had already looked up, or
     an address a local client had resolved a name to, is written as an ordinary event ('... (retro,
     seen since 2026-11-18)'), so every alert channel gets it. Low-severity listings are skipped, a

@@ -253,7 +253,39 @@
   function akaOf(info) { return _aka[E.infoKey(("" + info).replace(RETRO_RX, ""))] || []; }
   function loadAka() {
     fetch("/aliases", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) { if (!d) return; _aka = d; (state.all || []).forEach(function (t) { t._hay = null; }); if (state.input || state.filters.length) { _viewVer++; if (state.agg) refresh(); } }).catch(function () { });
+      .then(function (d) { if (!d) return; _aka = d; (state.all || []).forEach(function (t) { t._hay = null; }); if (state.agg && (state.input || state.filters.length)) searchAgain(); }).catch(function () { });
+  }
+  // what a query matches on has arrived: rows AND cards again (the cards were kept, at the 0 of the first pass)
+  function searchAgain() { _viewVer++; state._statsSig = null; refresh(); }
+  // ---- country:de (#19577) ---- the address the map plots for a threat, looked up in the map's own table, and only
+  // once a query asks: { ip: "DE" or "" }.
+  var _cc = {}, _ccBusy = 0;
+  function _pub(ip) { return isPubIP(ip) || (("" + ip).indexOf(":") > -1 && !/^(::1?$|f[cdef])/i.test(ip)); }
+  function _firstPub(list) { for (var k = 0; k < list.length; k++) if (_pub(list[k])) return list[k]; return ""; }
+  function plottedIP(t) {   // core/geo.py:event_country's decision, on a threat
+    var n = normTrail(t.trail) || "", m = /^(\d{1,3}(?:\.\d{1,3}){3})(?:[:/ ]|$)/.exec(n);
+    if (m && isPubIP(m[1])) return m[1];                      // 1. the IOC itself is the malicious endpoint
+    if (/^[0-9a-f]*:[0-9a-f:.]+$/i.test(n) && _pub(n)) return n;
+    if (t.type === "DNS") return "";                          // 2. the dst is only the resolver -> honestly unmapped
+    var s = _firstPub(setList(t.srcS)), d = _firstPub(setList(t.dstS));
+    return t.type === "PATH" || t.type === "PORT" ? s || d : d || s;   // 3. inbound, 4. outbound
+  }
+  function loadCC() {
+    var want = {}, ips;
+    (state.all || []).forEach(function (t) { var ip = plottedIP(t); if (ip && _cc[ip] == null) want[ip] = 1; });
+    ips = Object.keys(want).slice(0, 20000); if (!ips.length || +new Date() < _ccBusy) return;
+    if (DEMO) { ips.forEach(function (ip) { _cc[ip] = demoCC(ip); }); return; }
+    _ccBusy = +new Date() + 30000;   // one request at a time; a failed one is tried again after this
+    fetch("/countries", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "ips=" + ips.join(",") })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (!d) return; ips.forEach(function (ip) { _cc[ip] = d[ip] || ""; }); _ccBusy = 0; searchAgain(); }).catch(function () {});
+  }
+  var _ccNames; try { _ccNames = new Intl.DisplayNames(["en"], { type: "region" }); } catch (e) {}
+  function matchCC(t, part) {   // "de" is the code, "germ" a part of the name
+    var cc = _cc[plottedIP(t)] || "", name = ""; if (!cc || !part) return false;
+    if (part.length === 2) return cc.toLowerCase() === part;
+    try { name = _ccNames.of(cc).toLowerCase(); } catch (e) {}
+    return name.indexOf(part) > -1;
   }
   function threatHay(th) {
     return (th.uidc + " " + setList(th.srcS).join(" ") + " " + setList(th.dstS).join(" ") + " " +
@@ -1127,7 +1159,7 @@
     var m = document.getElementById("ctxmenu"); if (!m) return; m.innerHTML = "";
     var h = document.createElement("div"); h.className = "ctxnote qhelp-h"; h.textContent = "Search syntax \u00b7 space = AND \u00b7 click to try"; m.appendChild(h);
     [["sev:high", "high severity"], ["type:dns,http", "type (OR-list)"], ["port:443,8080", "port list"], ["port:1000-2000", "port range"], ["port:>1024", "port compare"],
-     ["count:>=100", "noisy threats"], ["src:10.0.0.0/8", "source subnet (CIDR)"], ["dst:8.8.8.8", "destination"], ["dir:out", "flagged reply (→ out)"], ["dir:in", "flagged request (← in)"], ["trail:*.ru", "trail wildcard"], ["sensor:r2d2", "by sensor"], ["class:malware", "threat class"], ["family:interlock", "campaign, all shards"], ["alias:lazarus", "another name of the family"], ["tag:apt", "your tag"], ["http:200", "server answered (status)"], ["outcome:connected", "outbound hit reached its target"],
+     ["count:>=100", "noisy threats"], ["src:10.0.0.0/8", "source subnet (CIDR)"], ["dst:8.8.8.8", "destination"], ["country:de", "where the outside party is, as the map counts it"], ["dir:out", "flagged reply (→ out)"], ["dir:in", "flagged request (← in)"], ["trail:*.ru", "trail wildcard"], ["sensor:r2d2", "by sensor"], ["class:malware", "threat class"], ["family:interlock", "campaign, all shards"], ["alias:lazarus", "another name of the family"], ["tag:apt", "your tag"], ["http:200", "server answered (status)"], ["outcome:connected", "outbound hit reached its target"],
      ["type:dns sev:high", "both (AND)"], ["sev:high,med OR type:http", "OR / lists"], ["NOT type:dns", "negate (or -)"], ["(sev:high OR sev:med) type:http", "group ( )"], ['info:"cobalt strike"', "quoted phrase"]].forEach(function (e) {
       var b = document.createElement("button"); b.type = "button"; b.className = "ctxitem qhelp-i";
       b.innerHTML = '<span class="qk">' + e[0] + '</span><span class="qd">' + e[1] + '</span>';
@@ -1664,6 +1696,7 @@
     if (ci > 0) {
       var f = tok.slice(0, ci), v = tok.slice(ci + 1); if (!v) return true;
       if (f === "sev") return v.split(",").some(function (p) { var m = { high: 3, hi: 3, "3": 3, med: 2, medium: 2, "2": 2, low: 1, lo: 1, "1": 1 }; return m[p] === t.sev; });
+      if (f === "country") return v.split(",").some(function (p) { return matchCC(t, p); });
       if (f === "outcome") { var oc = shownOutcomes(t); return v.split(",").some(function (c) { return oc.indexOf(c) > -1; }); }   // outcome:connected
       if (f === "http") { var hc = httpCodes(t); return v.split(",").some(function (c) { return hc.indexOf(c) > -1 || (/^\dxx$/.test(c) && hc.some(function (x) { return x.charAt(0) === c.charAt(0); })); }); }   // server answered (http:404, http:2xx)
       if (f === "dir") { var d = portDir(t); if (!d) return false; return v.split(",").some(function (p) { var m = { out: "out", outbound: "out", egress: "out", resp: "out", response: "out", reply: "out", "in": "in", inbound: "in", ingress: "in", req: "in", request: "in" }; return m[p] === d; }); }   // flagged-traffic direction of the port cell (→ out / ← in)
@@ -2056,6 +2089,7 @@
     renderChips(); renderNewPill();
     if (state.newOnly && state._seenFor !== currentDate()) loadSeen();
     var _sc = document.getElementById("search_clear"); if (_sc) _sc.style.display = state.input ? "" : "none";
+    if (/country:/i.test(state.input + " " + state.filters.join(" "))) loadCC();
     var list = viewList();
     renderSevFilter();   // after viewList(): the denoise pill shows the count it just took
     // Cards + open chart follow the FILTERED set (filters only ever remove, so list < all == filtered). Rebuild the
@@ -2757,6 +2791,7 @@
       '<div class="wm-side"><h4>Threat countries</h4><div class="wm-list"></div></div>';
     var svg = host.querySelector("#wm");
     if (svg) svg.insertAdjacentHTML("afterbegin", '<defs><filter id="wmglow" x="-70%" y="-70%" width="240%" height="240%"><feGaussianBlur stdDeviation="3.2"/></filter></defs>');
+    host.addEventListener("click", function (e) { var c = e.target.closest && e.target.closest("[data-cc]"); if (c) addFilter("country:" + c.getAttribute("data-cc")); });
     _wmBuilt = true;
   }
   function paintWm(data) {
@@ -2769,7 +2804,7 @@
       items.forEach(function (it) {
         var xy = C[it[0]], b = wmBucket(it[1]), r = 3 + b * 2, col = WM_BASE[Math.max(0, b - 1)];
         halos += '<circle cx="' + xy[0] + '" cy="' + xy[1] + '" r="' + (r * 1.8).toFixed(1) + '" fill="' + col + '"/>';
-        cores += '<circle cx="' + xy[0] + '" cy="' + xy[1] + '" r="' + r + '" fill="' + col + '" stroke="#fff" stroke-opacity=".4" stroke-width=".6"><title>' + esc(it[0]) + ': ≈ ' + fmtN(it[1]) + ' events</title></circle>';
+        cores += '<circle data-cc="' + esc(it[0]) + '" cx="' + xy[0] + '" cy="' + xy[1] + '" r="' + r + '" fill="' + col + '" stroke="#fff" stroke-opacity=".4" stroke-width=".6"><title>' + esc(it[0]) + ': ≈ ' + fmtN(it[1]) + ' events</title></circle>';
       });
       var hm = data && data.home;   // arcs + home only when HOME_LAT/LON is configured (air-gap can't auto-locate)
       if (hm && window.WORLD_LL2XY) {
@@ -2787,7 +2822,7 @@
     var top = items.slice().sort(function (a, b) { return b[1] - a[1]; }).slice(0, 100), max = top.length ? top[0][1] : 1;
     var list = host.querySelector(".wm-list");
     if (list) list.innerHTML = top.length
-      ? top.map(function (it) { return '<div class="wm-row"><span class="wm-cc">' + esc(it[0]) + '</span><span class="wm-bar" style="width:' + (10 + Math.round(86 * it[1] / max)) + '%;background:' + wmColor(it[1]) + '"></span><span class="wm-vn">' + fmtN(it[1]) + '</span></div>'; }).join("")
+      ? top.map(function (it) { return '<button type="button" class="wm-row" data-cc="' + esc(it[0]) + '" title="show the threats of ' + esc(it[0]) + '"><span class="wm-cc">' + esc(it[0]) + '</span><span class="wm-bar" style="width:' + (10 + Math.round(86 * it[1] / max)) + '%;background:' + wmColor(it[1]) + '"></span><span class="wm-vn">' + fmtN(it[1]) + '</span></button>'; }).join("")
       : '<div class="wm-empty">No geolocatable sources for this day.</div>';
     var sub = host.querySelector(".wm-sub");
     if (sub) sub.textContent = "· " + fmtN((data && data.mapped) || 0) + " mapped · " + fmtN((data && data.unmapped) || 0) + " local/unmapped";
@@ -2802,14 +2837,8 @@
     // to work merely because the demo capture was taken ISP-side, where the monitored hosts were themselves
     // public. On any normal capture every source is private and the map came out empty.
     var counts = {}, mapped = 0, unmapped = 0, d = state.agg;
-    function firstPub(list) { for (var k = 0; k < list.length; k++) { if (isPubIP(list[k])) return list[k]; } return ""; }
     if (d && d.threats) for (var i = 0; i < d.threats.length; i++) {
-      var t = d.threats[i], ip = "";
-      var m = /^(\d{1,3}(?:\.\d{1,3}){3})(?:[:/]|$)/.exec(normTrail(t.trail) || "");
-      if (m && isPubIP(m[1])) ip = m[1];                              // 1. the IOC itself is the malicious endpoint
-      else if (t.type === "DNS") ip = "";                             // 2. the dst is only the resolver -> honestly unmapped
-      else if (t.type === "PATH" || t.type === "PORT") ip = firstPub(setList(t.srcS)) || firstPub(setList(t.dstS));   // 3. inbound
-      else ip = firstPub(setList(t.dstS)) || firstPub(setList(t.srcS));                                               // 4. outbound
+      var t = d.threats[i], ip = plottedIP(t);
       var cc = ip ? demoCC(ip) : "";
       if (cc) { counts[cc] = (counts[cc] || 0) + t.count; mapped += t.count; } else { unmapped += t.count; }
     }

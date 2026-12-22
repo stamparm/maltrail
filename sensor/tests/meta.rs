@@ -70,8 +70,11 @@ fn switched_off_by_default_writes_nothing() {
 #[test]
 fn an_http_host_is_remembered_whatever_check_host_domains_says() {
     for check_host_domains in [false, true] {
-        let options =
-            HarnessOptions { check_host_domains, extra: vec!["USE_CONDENSED_STORAGE true".into()], ..HarnessOptions::quiet() };
+        let options = HarnessOptions {
+            check_host_domains,
+            extra: vec!["USE_CONDENSED_STORAGE true".into()],
+            ..HarnessOptions::quiet()
+        };
         let mut h = Harness::with_options(&[], options);
         let get = tcp(40000, 80, 0x18, &http_get("/", Some("Shop.Example.com:80"), "curl/8"));
         h.feed_ip(&ipv4(6, "192.168.0.5", "93.184.216.34", &get), 100);

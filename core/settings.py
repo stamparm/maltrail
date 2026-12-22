@@ -44,7 +44,7 @@ ROTATING_CHARS = ('\\', '|', '|', '/', '-')
 TIMEOUT = 30
 UNICODE_ENCODING = "utf8"
 FRESH_IPCAT_DELTA_DAYS = 10
-REFERENCE_DATA_DELAY = 60  # seconds from the server's start to its first refresh of citations, countries and DROP
+REFERENCE_DATA_DELAY = 300  # seconds from the server's start to its first refresh of citations, countries and DROP; longer than a test server lives, so a test run downloads nothing
 USERS_DIR = os.path.join(os.path.expanduser("~"), ".%s" % NAME.lower())
 DEFAULT_TRAILS_FILE = os.path.join(USERS_DIR, "trails.csv")
 # Spamhaus DROP: netblocks that Spamhaus's investigators found are leased or stolen by spam and
