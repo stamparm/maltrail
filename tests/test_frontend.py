@@ -1050,6 +1050,31 @@ console.log(bad.length ? bad.slice(0, 4).join(" | ") : "OK");
         self.assertEqual("OK", out.strip(), out.strip())
 
 
+class TestLanded(unittest.TestCase):
+    """The 'landed' switch and the drawer's verdict say whether a threat got through. A wrong "no" hides
+    the one row that matters, so what the sensor did not see is null, never false."""
+
+    @unittest.skipUnless(shutil.which("node") or shutil.which("nodejs"), "node not available")
+    def test_what_counts_as_through(self):
+        js = _read(MAIN_JS)
+        fns = "\n".join(re.search(r"\n  function %s\(.*?(?:\}\n(?=\n|  function|  //|  var)|\n  \}\n)" % _, js, re.S).group(0)
+                        for _ in ("isPubIP", "isPrivIP", "fromOutside", "spoke", "landed", "facts", "httpCodes", "isResolver"))
+        script = fns + """
+          var state = { _resolver: { ip: "10.0.0.53" }, _askedBy: { asked: 1 } };
+          function T(src, type, facts, proto, dport, uid) { return { src: src, type: type, facts: facts, uidc: uid || "", events: [[0, 0, src, "40000", "203.0.113.9", dport || "53", proto || "UDP"]] }; }
+          console.log(JSON.stringify([
+            T("198.51.100.7", "URL", "404,302", "TCP", "80"), T("198.51.100.7", "URL", "404,200", "TCP", "80"),
+            T("198.51.100.7", "URL", "404,500", "TCP", "80"), T("198.51.100.7", "URL", "", "TCP", "80"), T("2a06:98c0::1", "URL", "302", "TCP", "80"),
+            T("10.0.0.5", "DNS", "nxdomain"), T("10.0.0.5", "DNS", "nxdomain,connected"), T("10.0.0.5", "DNS", "no-connection"),
+            T("10.0.0.53", "DNS", "no-connection"), T("10.0.0.53", "DNS", "no-connection", "UDP", "53", "asked"),
+            T("10.0.0.5", "DNS", "", "TCP", "443"), T("10.0.0.5", "DNS", "", "TCP", "53"), T("10.0.0.5", "DNS", "", "UDP", "443"),
+            T("10.0.0.5", "IP", "", "TCP", "443"), T("10.0.0.5", "URL", "404", "TCP", "80")].map(landed)));"""
+        got = json.loads(_run_node(shutil.which("node") or shutil.which("nodejs"), script).decode("utf8"))
+        self.assertEqual(got, [False, True, None, None, False,      # at our server: 2xx through, 5xx broke something, no answer seen
+                               False, True, False, None, True,      # lookups; the resolver never connects itself, its client does
+                               True, None, None, None, True])       # TLS SNI over TCP is a connection; DNS over TCP, QUIC and a bare SYN are not
+
+
 class TestDrawerOpensPromptly(unittest.TestCase):
     """What makes the detail panel feel slow is the gap before it starts moving, not its frame rate.
 
@@ -1082,7 +1107,7 @@ class TestDrawerOpensPromptly(unittest.TestCase):
         start = body.index('classList.add("open")')
         # Only calls that actually run on open - a .focus() inside a click handler defined earlier
         # in the same function is a closure, not work done while the panel is opening.
-        for name in ("enrichDrawerIPs()", "drawDwrSpark(", "_cl.focus("):   # focus takes { focusVisible } now
+        for name in ("enrichDrawerIPs()", "drawerHistory(", "_cl.focus("):   # focus takes { focusVisible } now
             self.assertGreater(
                 body.index(name), start,
                 "%s runs before the drawer is told to slide. That work does not affect the first "

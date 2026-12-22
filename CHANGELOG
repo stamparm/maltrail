@@ -42,6 +42,16 @@
     drawer lists the other names (field: 'alias:').
 [+] Dashboard: 'country:de' (or a part of the name) filters by where the outside party is, and a
     country on the map is a click away from its threats.
+[!] Retro-hunt found nothing for a name the sensor logs in brackets: 'api.ipify.org' is written
+    '(api).ipify.org'. On one network 146 of 147 such names came back as never logged.
+[+] Dashboard: 'landed', next to denoise and novel. Only what got through: a listed address or name that
+    was reached, a server outside that answered, a request your own server answered with 2xx. Eight real
+    days came down to 0 to 9 rows each.
+[+] Dashboard: the threat panel says what it means first ("The connection was made", "Your server turned
+    it away: 404"), then who talked to whom, the day of the same source and of the same trail on one time
+    axis, and the last 30 days, a cell a day. Up and down step through the threats while it is open, 'copy
+    report' gives the case as defanged text, and values that never change are no longer listed.
+[!] Dashboard: 'today' and 'yesterday' in the panel and in retro-hunt are calendar days, not 24 hours.
 [!] Dashboard: the map counted log lines, not events: a brute force of 138,392 requests was an '8'.
 [!] Dashboard: a page left open did not move to the new day at midnight, and stayed dead after a server
     restart. It does both now, and the day in view is in the URL.

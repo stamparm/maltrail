@@ -299,6 +299,31 @@ _SCOPE_LINE_IP_REGEX = re.compile(_SCOPE_ADDR_LEFT + r"(\d+\.\d+\.\d+\.\d+)" + _
 _NON_ASCII = re.compile(rb"[\x80-\xff]")
 
 
+def _unbracket(text):
+    """The line as what it names: the sensor brackets the part of a trail that varies, "(api).ipify.org".
+
+    >>> _unbracket("DNS (api).ipify.org") == "DNS api.ipify.org"
+    True
+    """
+
+    return text.replace("(", "").replace(")", "")
+
+
+def _hunt_needle(query):
+    """The text every line that can match `query` holds, wherever the sensor put its brackets.
+
+    They open and close at a dot, a slash or a space ("(encode).su", "evil.com(/.env)"), so the longest
+    piece between those stays whole. Searching for "encode.su" itself found none of the lines logging it:
+    146 of the 147 names one network's logs had in brackets. Inside a word only a user agent is ever
+    bracketed ("r00ts3c(-owned-you)"), and that part is not a hunt.
+
+    >>> _hunt_needle("api.ipify.org") == "ipify" and _hunt_needle("evil-c2.com/a") == "evil-c2"
+    True
+    """
+
+    return max(re.split(r"[^\w-]+", _unbracket(query)), key=len)
+
+
 def _hunt_candidates(f, needle):
     """The raw lines of `f` that can contain `needle` once lower-cased, in file order."""
 
@@ -3708,6 +3733,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 return json.dumps({"error": "query too short (min %d chars)" % HUNT_MIN_QUERY, "counts": {}, "samples": [], "truncated": False, "scanned": 0})
 
             q_lower = query.lower()
+            q_plain = _unbracket(q_lower)
             q_prefix, q_mask, q_needle = _hunt_ip_query(query)   # None,None,None for a non-IP query
 
             def _bound(name):
@@ -3743,7 +3769,13 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 budget = float(config.HUNT_TIME_BUDGET)
             except (TypeError, ValueError):
                 budget = HUNT_TIME_BUDGET
-            deadline = time.time() + (budget if budget > 0 else HUNT_TIME_BUDGET)
+            budget = budget if budget > 0 else HUNT_TIME_BUDGET
+            # A caller may ask for less than that, never more: the drawer's 30-day strip is asked for on
+            # every threat opened, and wants the counts only.
+            if re.match(r"\A\d{1,3}\Z", params.get("budget") or ""):
+                budget = min(budget, int(params["budget"]))
+            max_samples = 0 if params.get("samples") == "0" else HUNT_MAX_SAMPLES
+            deadline = time.time() + budget
 
             scanned = 0        # days scanned TO COMPLETION, which is what a per-day count can be trusted for
             partial = None     # the one day the budget cut short, if any
@@ -3756,7 +3788,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 # Only lines that can contain the query reach the parser (see _hunt_candidates);
                 # for a CIDR query, the prefix that any match must contain. Wide masks have no
                 # fixed text and are read in full.
-                needle = q_lower if q_prefix is None else q_needle
+                needle = _hunt_needle(q_lower) if q_prefix is None else q_needle
 
                 try:
                     if needle:
@@ -3767,10 +3799,10 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                                     truncated = True
                                     cut_short = True
                                     break
-                                hit = (_hunt_line_has_ip(line, q_prefix, q_mask, q_needle) if q_prefix is not None else q_lower in line.lower())
+                                hit = (_hunt_line_has_ip(line, q_prefix, q_mask, q_needle) if q_prefix is not None else q_plain in _unbracket(line.lower()))
                                 if hit:
                                     hits += 1
-                                    if len(samples) < HUNT_MAX_SAMPLES:
+                                    if len(samples) < max_samples:
                                         samples.append({"date": daystr, "line": line.strip()[:500]})
                     else:
                         with open(filepath, "rb") as f:
@@ -3783,11 +3815,11 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                                 hit = False
                                 if q_prefix is not None:
                                     hit = _hunt_line_has_ip(line, q_prefix, q_mask, q_needle)
-                                elif q_lower in line.lower():
+                                elif q_plain in _unbracket(line.lower()):
                                     hit = True
                                 if hit:
                                     hits += 1
-                                    if len(samples) < HUNT_MAX_SAMPLES:
+                                    if len(samples) < max_samples:
                                         samples.append({"date": daystr, "line": line.strip()[:500]})
                 except Exception:
                     if config.SHOW_DEBUG:

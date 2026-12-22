@@ -29,6 +29,7 @@ STORED = hashlib.sha256(PW.encode()).hexdigest()   # what the config stores (sha
 from core import password as _password
 SALTED_PW = "salted secret"
 SALTED = _password.make(SALTED_PW, iterations=1000)  # the current form; few iterations, it is a test
+from core import httpd as _httpd
 from core.httpd import LOGIN_FAILURE_THRESHOLD     # the brute-force refusal threshold under test
 from core.settings import UNAUTHORIZED_SLEEP_TIME  # the width of its window
 
@@ -832,6 +833,21 @@ class TestHttpd(unittest.TestCase):
         self.assertIn("AU", obj["counts"], "IP-based URL trail must be placed on the map by its host IP")
         self.assertEqual(obj["mapped"], sum(obj["counts"].values()))
 
+    def test_hunt_finds_a_name_the_sensor_logged_in_brackets(self):
+        # "(encode).su" is encode.su: the brackets mark the part that varies. The literal search found none of them.
+        lines = ["DNS (encode).su", "URL (misc.example.com/admin.php)/ass.php", "URL shop.example.net(/.env)", "DNS xencode.us"]
+        for query, expected in (("encode.su", [0]), ("misc.example.com/admin.php/ass.php", [1]), ("(encode).su", [0]),
+                                ("shop.example.net/.env", [2]), ("decode.su", [])):
+            needle, plain = _httpd._hunt_needle(query), _httpd._unbracket(query)
+            self.assertEqual([i for i, _ in enumerate(lines) if needle in _ and plain in _httpd._unbracket(_)], expected, query)
+        # and through the endpoint, over the day's real log
+        ck = self._login()
+        day = "2024-02-03"; path = os.path.join(self.logdir, day + ".log"); self.addCleanup(os.remove, path)
+        with open(path, "w") as f:
+            f.write('"%s 23:59:59.000001" s1 10.0.0.9 40000 9.9.9.9 53 UDP DNS (hunt-me).example-tld "domain (suspicious)" (static)\n' % day)
+        obj = json.loads(_http(self.port, "GET", "/hunt?q=hunt-me.example-tld", cookie=ck)[2].decode("utf8"))
+        self.assertEqual(obj["counts"], {day: 1})
+
     def test_hunt_retro_search(self):
         # retro-hunt: historical IOC sweep across daily logs -> per-day counts + capped samples, bounded + scoped
         import json as _json
@@ -844,6 +860,11 @@ class TestHttpd(unittest.TestCase):
         self.assertIn("truncated", obj)
         self.assertIn(self.date, obj["counts"])          # 'evil.com' is in today's synthetic log
         # too-short queries are rejected (a 1-2 char substring would match ~everything -> self-DoS)
+        # the drawer's 30-day strip: the same counts, no lines, and it may only shorten the search
+        full, bare = [json.loads(_http(self.port, "GET", "/hunt?q=evil.com" + _, cookie=ck)[2].decode("utf8")) for _ in ("", "&samples=0&budget=2")]
+        self.assertTrue(full["counts"] and full["samples"])
+        self.assertEqual((bare["counts"], bare["samples"], bare["truncated"]), (full["counts"], [], False))
+        self.assertTrue(json.loads(_http(self.port, "GET", "/hunt?q=evil.com&budget=0", cookie=ck)[2].decode("utf8"))["truncated"])
         st, _, body = _http(self.port, "GET", "/hunt?q=x", cookie=ck)
         self.assertIn("error", _json.loads(body.decode("utf-8")))
         # a restricted analyst (netmask 10.0.0.0/8) must not see the external-only event

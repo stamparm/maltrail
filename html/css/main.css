@@ -826,7 +826,7 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
    it was 1200px tall in an 857px viewport, putting its own actions out of reach). A fixed element
    pinned top and bottom resolves against the viewport itself, at every zoom, and keeps the mobile
    behaviour 100dvh was there for. */
-.drawer{position:fixed;top:0;bottom:0;right:0;width:466px;max-width:92vw;background:var(--surface);
+.drawer{position:fixed;top:0;bottom:0;right:0;width:560px;max-width:92vw;background:var(--surface);
   border-left:1px solid var(--line-solid);z-index:9991;
   transform:translateX(102%);transition:transform .24s cubic-bezier(.22,.61,.36,1);display:flex;flex-direction:column;overflow:hidden}
 .drawer.open{transform:none;box-shadow:-30px 0 70px -34px #000}   /* only when open: parked 102% off-screen, the shadow still reached ~57px into the page and greyed its right edge (measured) */
@@ -842,22 +842,16 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
    remaining scroll cost, because both scrollers were then running on the same frames - the gap
    sequence went 17,33,17,33 the moment the panel reached its end. */
 .dwr-body{padding:16px;overflow:auto;overscroll-behavior:contain;flex:1;min-height:0;font-size:12.5px}   /* min-height:0 is REQUIRED: without it a flex child keeps min-height:auto (=content height), so it overflows the drawer instead of scrolling — the last rows get clipped with no scrollbar (issue #19558) */
-.dwr-trail{font-family:var(--mono);font-size:14px;color:var(--text);word-break:break-all;margin-bottom:4px}
+.dwr-trail{font-family:var(--mono);font-size:17px;line-height:1.35;color:var(--text);word-break:break-all;margin-bottom:4px}
 .dwr-info{color:var(--muted);font-family:var(--mono);font-size:12px;margin-bottom:13px}
 .dwr-ref{color:var(--faint)}
 .dwr-aka{color:var(--muted);font-size:12px;margin:-7px 0 13px}
-.dwr-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
-.dwr-stats>div{background:var(--ground);border:1px solid var(--line-solid);border-radius:8px;padding:8px 4px;text-align:center}
-.dwr-stats b{display:block;font-family:var(--mono);font-size:18px;color:var(--text);font-variant-numeric:tabular-nums}
-.dwr-stats span{font-size:9px;letter-spacing:.5px;text-transform:uppercase;color:var(--faint)}
-.dwr-spark{display:block;margin:2px 0 2px}
-.dwr-time{color:var(--faint);font-family:var(--mono);font-size:11px;margin-bottom:13px}
-.dwr-netfirst{color:var(--muted);font-family:var(--mono);font-size:11px;margin:-8px 0 13px}
+.dwr-netfirst{color:var(--muted);font-size:11.5px;line-height:1.55;margin:8px 0 0}
 .dwr-netfirst:empty{display:none}
 .dwr-netfirst.is-new{color:var(--accent)}
 .dwr-netfirst .nf-new{background:var(--accent);color:#fff;border-radius:4px;padding:0 5px;font-size:9px;font-weight:700;margin-left:4px}
-.dwr-netfirst .nf-bad,.hunt-firstseen .nf-bad{color:var(--sev-high);font-weight:700}
-.dwr-source{color:var(--muted);font-family:var(--mono);font-size:11px;margin:-6px 0 13px;word-break:break-all}
+.fl-geo .nf-bad,.hunt-firstseen .nf-bad{color:var(--sev-high);font-weight:700}
+.dwr-source{color:var(--muted)}
 .dwr-source:empty{display:none}
 .dwr-source a{color:var(--accent);text-decoration:none}
 .dwr-source a:hover{text-decoration:underline}
@@ -904,7 +898,7 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
 .dwr-events table{width:100%;border-collapse:collapse;font-size:11px}
 .dwr-events th{position:sticky;top:0;background:var(--surface-2);text-align:left;padding:6px 8px;color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.5px;border-bottom:1px solid var(--line-solid)}
 .dwr-events td{padding:5px 8px;border-bottom:1px solid var(--line);color:var(--muted);white-space:nowrap;font-family:var(--mono)}
-.dwr-evtrail{max-width:150px;overflow:hidden;text-overflow:ellipsis}
+.dwr-events td.dwr-evtrail{white-space:normal;overflow-wrap:anywhere;min-width:200px;color:var(--text)}
 @media (max-width:680px){ .drawer{width:100vw} }
 @media (prefers-reduced-motion:reduce){ .drawer,.drawer-scrim{transition:none} }
 
@@ -990,6 +984,64 @@ body.light .newpill::before{background:#059669}
 .dwr-note:focus{border-color:var(--accent)}
 .noteind{color:var(--faint);font-size:11px;cursor:default}
 .noteind:hover{color:var(--accent)}
+/* what it means, in one line, before any data */
+.dwr-verdict{--v:var(--faint);display:flex;flex-direction:column;gap:2px;padding:10px 13px;margin:0 0 14px;border-left:3px solid var(--v);border-radius:0 8px 8px 0;background:var(--ground)}
+.dwr-verdict b{font-size:14px;color:var(--text)}
+.dwr-verdict span{color:var(--muted);line-height:1.5}
+.dwr-verdict.v-bad{--v:var(--sev-high)}
+.dwr-verdict.v-bad b{color:var(--sev-high)}
+.dwr-verdict.v-ok{--v:#34D399}
+/* who talked to whom: two ends and the wire between them */
+.dwr-flow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px;align-items:start;margin-bottom:8px}
+.fl-end.r{text-align:right}
+.fl-end .dchip{font-size:12.5px;padding:4px 8px;color:var(--text);max-width:100%;display:inline-block;overflow:hidden;text-overflow:ellipsis;vertical-align:top}
+.fl-geo{color:var(--faint);font-size:11px;line-height:1.45;margin-top:4px;min-height:16px;overflow-wrap:anywhere}
+.fl-more{background:none;border:0;padding:0 4px;color:var(--accent);font-family:var(--mono);font-size:11px;cursor:pointer;line-height:26px}
+.fl-mid{display:flex;flex-direction:column;align-items:center;min-width:92px;font-family:var(--mono);font-size:11px;color:var(--muted)}
+.fl-mid b{color:var(--text);font-size:12px;line-height:14px}
+.fl-mid i{position:relative;align-self:stretch;height:1px;margin:4px 0;background:var(--faint)}
+.fl-mid i::after{content:"";position:absolute;right:0;top:-3px;width:6px;height:6px;border:solid var(--muted);border-width:1px 1px 0 0;transform:rotate(45deg)}
+.fl-mid.back i::after{right:auto;left:0;transform:rotate(225deg)}
+.fl-mid .risky{color:var(--sev-med)}
+.dwr-look{color:var(--faint);font-size:11px;margin-bottom:16px}
+.dwr-look button{background:none;border:0;padding:2px 6px;color:var(--accent);font-size:11.5px;cursor:pointer}
+.dwr-look button:hover{text-decoration:underline}
+.dwr-pos{color:var(--muted);font-family:var(--mono);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dwr-close:disabled{opacity:.35;cursor:default;border-color:var(--line-solid)}
+.dwr-sec h4 .h4r{float:right;font-family:var(--mono);font-weight:400;letter-spacing:0;text-transform:none;font-size:11px}
+/* lanes: one threat a line, all on the same 24 hours */
+.lane{display:grid;grid-template-columns:38px 192px minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;height:24px;padding:0 6px 0 0;background:none;border:0;border-radius:5px;
+  font-family:var(--mono);font-size:11px;color:var(--muted);text-align:left;cursor:pointer;--c:var(--sev-low)}
+.lane.h{--c:var(--sev-high)} .lane.m{--c:var(--sev-med)}
+.lane:not(.me):hover{background:var(--surface-2);color:var(--text)}
+.lane.me{color:var(--text);cursor:default}
+.lane-t,.lane-n{font-variant-numeric:tabular-nums;color:var(--faint)}
+.lane-svg{width:192px;height:16px;display:block;fill:var(--c);border-bottom:1px solid var(--line-solid);background:
+  linear-gradient(90deg,var(--line) 1px,transparent 1px) 0 0/25% 100%}
+.lane-l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lane-ax{display:grid;grid-template-columns:38px 192px;gap:8px;font-family:var(--mono);font-size:9px;color:var(--faint);margin-bottom:4px}
+.lane-ax span{display:flex;justify-content:space-between}
+.lane-ax i{font-style:normal}
+.lane-h{color:var(--faint);font-size:11px;margin:8px 0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dwr-lanes .relbtn{padding:4px 8px;margin-top:4px;font-size:11px;color:var(--accent);background:none;border:0}
+/* history: a day a cell */
+.hist{display:flex;align-items:center;gap:10px;height:20px;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.hist:empty{display:none}
+.hist-l{width:72px;color:var(--faint)}
+.hist-d{display:flex;flex:1;gap:2px}
+.hd{flex:1;min-width:0;height:13px;padding:0;border:0;border-radius:2px;cursor:pointer;background:var(--accent);opacity:var(--a,1)}
+.hd.z{background:var(--line-solid)}
+.hd.un{background:repeating-linear-gradient(135deg,var(--line-solid) 0 2px,transparent 2px 4px)}
+.hd.cur{box-shadow:0 2px 0 -0px var(--text)}
+.hd:hover{outline:1px solid var(--text)}
+.hist-n{font-family:var(--mono);font-size:11px}
+/* buttons that share a verb share a frame: "whitelist | source | trail" */
+.bgrp{display:inline-flex;align-items:center;border:1px solid var(--line-solid);border-radius:7px;background:var(--ground);overflow:hidden;font-family:var(--mono);font-size:11px}
+.bgrp i{font-style:normal;color:var(--faint);padding:0 2px 0 9px}
+.dwr-actions .bgrp button{border:0;border-radius:0;padding:5px 8px}
+.dwr-actions .bgrp button:hover{background:var(--surface-2)}
+.dwr-actions button.copied{color:#34D399}
+@media (max-width:680px){ .lane{grid-template-columns:38px 110px minmax(0,1fr) auto} .lane-svg{width:110px} .lane-ax{grid-template-columns:38px 110px} .fl-mid{min-width:0;width:64px;text-align:center} .dwr-flow{gap:8px} .fl-end .dchip{font-size:11px;padding:4px 5px} .fl-end .lan{display:none} }
 /* related-threats links (drawer) */
 .dwr-related{display:flex;flex-direction:column;gap:6px}
 .relbtn{text-align:left;background:var(--ground);border:1px solid var(--line-solid);color:var(--text);border-radius:8px;padding:8px 10px;cursor:pointer;font-family:var(--mono);font-size:12px}
@@ -1069,3 +1121,5 @@ body.light .console{--c-bg:#ffffff;--c-bar:#f6f8fb;--c-border:#d5dde8;--c-rule:#
   .c-sn, .c-pt, .c-pr{display:none}
   .cl > .c-ip ~ .c-ip{display:none}
 }
+/* three switches and four buttons on one line at 1280px */
+@media (min-width:1000px) and (max-width:1365px){ .toolbar{gap:6px} .toolbar .sevpill{padding-left:8px;padding-right:8px} .toolbar .ghost-btn.xport,.toolbar .ghost-btn{padding-left:8px;padding-right:8px} .hiddeninfo{margin-left:2px} }
