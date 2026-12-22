@@ -42,8 +42,7 @@ pub const CONSONANTS: &str = "bcdfghjklmnpqrstvwxyz";
 pub const VALID_DNS_NAME_REGEX: &str = r#"\A[a-zA-Z0-9._-]*\.[a-zA-Z0-9-]+\Z"#;
 pub const SUSPICIOUS_DIRECT_IP_URL_REGEX: &str = r#"\A[\w./-]*/[\w.]*\b(aarch|amd64\b|arm(\b|v?\d)|arcle-(750d|hs38)|exploit|m68k?\b|m[i1]ps\w{0,4}\b|mpsl\w?\b|pcc|powerp{1,2}c|pp-?c|riscv\w{0,3}\b|root|s390\w?\b|x86|x32|x64|i\d{1,2}\b|i386|i486|i586|i686|sparc|sh\b|wtf|yarn|zte)\Z"#;
 pub const GENERIC_SINKHOLE_REGEX: &str = r#"(?im)^(X-Sinkhole|Server): (malware-?)?sinkhole|\bSinkholed? by |^(X-Sinkholed?(-Domain)?|X-Zinkhole|X-Sinkhole):| a malware sinkhole|\bSinkhole( Project)?</title>|This is a sinkhole|bots party hard|computers connecting to this sinkhole| Sinkhole by |^Set-Cookie: snkz=|^Server: Apache [0-9.]+/SinkSoft|^Location:[^\n]+\.sinkdns\.org:80"#;
-pub const WHITELIST_UA_REGEX: &str =
-    r#"AntiVir\-NGUpd|TMSPS|AVGSETUP|SDDS|Sophos|Symantec|internal dummy connection|Microsoft\-CryptoAPI"#;
+pub const WHITELIST_UA_REGEX: &str = r#"AntiVir\-NGUpd|TMSPS|AVGSETUP|SDDS|Sophos|Symantec|internal dummy connection|Microsoft\-CryptoAPI"#;
 
 /// POTENTIAL_INFECTION_PORTS
 pub const POTENTIAL_INFECTION_PORTS: &[u16] = &[135, 139, 445, 1433, 3389, 6379, 6892, 6893, 6901];
@@ -86,17 +85,57 @@ pub const SUSPICIOUS_CONTENT_TYPES: &[&str] = &[
 ];
 
 pub const SUSPICIOUS_DIRECT_DOWNLOAD_EXTENSIONS: &[&str] = &[
-    ".apk", ".bin", ".chm", ".class", ".dll", ".egg", ".exe", ".hta", ".hwp", ".lnk", ".msi", ".pif", ".ps1", ".pyz",
-    ".scr", ".sct", ".vsto", ".wbk", ".xpi",
+    ".apk",
+    ".bin",
+    ".chm",
+    ".class",
+    ".dll",
+    ".egg",
+    ".exe",
+    ".hta",
+    ".hwp",
+    ".lnk",
+    ".msi",
+    ".pif",
+    ".ps1",
+    ".pyz",
+    ".scr",
+    ".sct",
+    ".vsto",
+    ".wbk",
+    ".xpi",
 ];
 
-pub const WHITELIST_DIRECT_DOWNLOAD_KEYWORDS: &[&str] =
-    &["cgi", "/scripts/", "/_vti_bin/", "/bin/", "/pub/softpaq/", "/bios/", "/pc-axis/"];
+pub const WHITELIST_DIRECT_DOWNLOAD_KEYWORDS: &[&str] = &[
+    "cgi",
+    "/scripts/",
+    "/_vti_bin/",
+    "/bin/",
+    "/pub/softpaq/",
+    "/bios/",
+    "/pc-axis/",
+];
 
-pub const SUSPICIOUS_HTTP_REQUEST_PRE_CONDITION: &[&str] =
-    &["?", "..", ".ht", "=", " ", "'", "/.", "config", "/proc/", "%2e", "%2E"];
+pub const SUSPICIOUS_HTTP_REQUEST_PRE_CONDITION: &[&str] = &[
+    "?",
+    "..",
+    ".ht",
+    "=",
+    " ",
+    "'",
+    "/.",
+    "config",
+    "/proc/",
+    "%2e",
+    "%2E",
+];
 
-pub const SUSPICIOUS_PROXY_PROBE_PRE_CONDITION: &[&str] = &["probe", "proxy", "echo", "check"];
+pub const SUSPICIOUS_PROXY_PROBE_PRE_CONDITION: &[&str] = &[
+    "probe",
+    "proxy",
+    "echo",
+    "check",
+];
 
 pub const WHITELIST_HTTP_REQUEST_PATHS: &[&str] = &[
     "fql",
@@ -162,15 +201,28 @@ pub const HASH_LABEL_SERVICE_ZONES: &[&str] = &[
     "acme-challenge",
 ];
 
-pub const LOCAL_SUBDOMAIN_LOOKUPS: &[&str] = &["wpad", "autodiscover", "_ldap._tcp"];
+pub const LOCAL_SUBDOMAIN_LOOKUPS: &[&str] = &[
+    "wpad",
+    "autodiscover",
+    "_ldap._tcp",
+];
 
-pub const CONDENSE_ON_INFO_KEYWORDS: &[&str] =
-    &["attacker", "reputation", "scanner", "user agent", "tor exit", "port scanning", "potential infection"];
+pub const CONDENSE_ON_INFO_KEYWORDS: &[&str] = &[
+    "attacker",
+    "reputation",
+    "scanner",
+    "user agent",
+    "tor exit",
+    "port scanning",
+    "potential infection",
+];
 
 /// Every option name any parser accepts; an unlisted name in maltrail.conf is a typo
 pub const KNOWN_CONFIG_OPTIONS: &[&str] = &[
     "ABUSE_CH_AUTH_KEY",
+    "ALERT_CHANNELS",
     "ALERT_FORMAT",
+    "ALERT_MUTED",
     "ALERT_SEVERITY",
     "ALERT_THROTTLE",
     "ALERT_WEBHOOK_URL",
@@ -195,6 +247,7 @@ pub const KNOWN_CONFIG_OPTIONS: &[&str] = &[
     "CHECK_TLS_SNI",
     "CUSTOM_TRAILS_DIR",
     "CUSTOM_TRAILS_URL",
+    "DASHBOARD_URL",
     "DISABLED_FEEDS",
     "DISABLED_HEURISTICS",
     "DISABLED_TRAILS_INFO_REGEX",
@@ -221,6 +274,7 @@ pub const KNOWN_CONFIG_OPTIONS: &[&str] = &[
     "IGNORE_EVENTS_REGEX",
     "IP_ALIASES",
     "IP_MINIMUM_FEEDS",
+    "LISTS_REVISION",
     "LOCAL_LOG_FORMAT",
     "LOGSTASH_SERVER",
     "LOG_DIR",
@@ -261,6 +315,7 @@ pub const KNOWN_CONFIG_OPTIONS: &[&str] = &[
     "USE_CONDENSED_STORAGE",
     "USE_FEED_UPDATES",
     "USE_HEURISTICS",
+    "USE_LOGIN",
     "USE_MULTIPROCESSING",
     "USE_SERVER_UPDATE_TRAILS",
     "USE_SSL",
@@ -297,6 +352,7 @@ pub const SENSOR_OPTIONS: &[&str] = &[
     "EVENT_THROTTLE_WINDOW",
     "HEARTBEAT_PERIOD",
     "IGNORE_EVENTS_REGEX",
+    "LISTS_REVISION",
     "LOCAL_LOG_FORMAT",
     "LOGSTASH_SERVER",
     "LOG_DIR",
@@ -331,10 +387,11 @@ pub const SETTING_DEFAULTS: &[(&str, &str)] = &[
     ("HTTP_ADDRESS", "0.0.0.0"),
     ("HTTP_PORT", "8338"),
     ("USE_SSL", "false"),
+    ("USE_LOGIN", "true"),
     ("ENABLE_MASK_CUSTOM", "true"),
     ("SHOW_DEBUG", "false"),
-    ("ALERT_SEVERITY", "high"),
     ("ALERT_THROTTLE", "86400"),
+    ("ALERT_SEVERITY", "high"),
     ("ALERT_FORMAT", r#"{"text": "%(severity)s: %(src_ip)s -> %(trail)s (%(info)s) [%(type)s] threat %(threat)s"}"#),
     ("USE_FEED_UPDATES", "true"),
     ("DISABLED_FEEDS", "turris, ciarmy, policeman, myip, alienvault"),
@@ -357,86 +414,38 @@ pub const SETTING_DEFAULTS: &[(&str, &str)] = &[
 
 /// (description, regex) - scanned in order; the FIRST match wins
 pub const SUSPICIOUS_HTTP_REQUEST_REGEXES: &[(&str, &str)] = &[
-    (
-        "potential sql injection",
-        r#"information_schema|sysdatabases|sysusers|floor\(rand\(|ORDER BY \d+|\bUNION\s+(ALL\s+)?SELECT\b|\b(UPDATEXML|EXTRACTVALUE)\(|\bCASE[^\w]+WHEN.*THEN\b|\bWAITFOR[^\w]+DELAY\b|\bCONVERT\(|VARCHAR\(|\bCOUNT\(\*\)|\b(pg_)?sleep\(|\bSELECT\b.*\bFROM\b.*\b(WHERE|GROUP|ORDER)\b|\bSELECT \w+ FROM \w+|\b(AND|OR|SELECT)\b.*/\*.*\*/|/\*.*\*/.*\b(AND|OR|SELECT)\b|\b(AND|OR)[^\w]+\d+['\") ]?[=><]['\"( ]?\d+|ODBC;DRIVER|\bINTO\s+(OUT|DUMP)FILE|\bDROP[^\w]+(TABLE|DATABASE)\b"#,
-    ),
+    ("potential sql injection", r#"information_schema|sysdatabases|sysusers|floor\(rand\(|ORDER BY \d+|\bUNION\s+(ALL\s+)?SELECT\b|\b(UPDATEXML|EXTRACTVALUE)\(|\bCASE[^\w]+WHEN.*THEN\b|\bWAITFOR[^\w]+DELAY\b|\bCONVERT\(|VARCHAR\(|\bCOUNT\(\*\)|\b(pg_)?sleep\(|\bSELECT\b.*\bFROM\b.*\b(WHERE|GROUP|ORDER)\b|\bSELECT \w+ FROM \w+|\b(AND|OR|SELECT)\b.*/\*.*\*/|/\*.*\*/.*\b(AND|OR|SELECT)\b|\b(AND|OR)[^\w]+\d+['\") ]?[=><]['\"( ]?\d+|ODBC;DRIVER|\bINTO\s+(OUT|DUMP)FILE|\bDROP[^\w]+(TABLE|DATABASE)\b"#),
     ("potential xml injection", r#"/text\(\)='"#),
     ("potential php injection", r#"<\?php|php://input"#),
     ("potential ldap injection", r#"\(\|\(\w+=\*"#),
-    (
-        "potential xss injection",
-        r#"<script.*?>|\balert\(|(alert|confirm|prompt)\((\d+|document\.|response\.write\(|[^\w]*XSS)|on(mouseover|error|focus|transitionend)=[^&;\n]+\("#,
-    ),
+    ("potential xss injection", r#"<script.*?>|\balert\(|(alert|confirm|prompt)\((\d+|document\.|response\.write\(|[^\w]*XSS)|on(mouseover|error|focus|transitionend)=[^&;\n]+\("#),
     ("potential xxe injection", r#"\[<!ENTITY"#),
     ("potential ssti injection", r#"\${[^&]+\}|\$\{\{[^&]+\}\}"#),
-    (
-        "potential data leakage",
-        r#"im[es]i=\d{15}|iccid=[a-zA-Z0-9]{18,22}|(mac([aA]ddress)?|sid)=([0-9a-f]{2}:){5}[0-9a-f]{2}|sim=\d{20}|([a-z0-9_.+-]+@[a-z0-9-.]+\.[a-z]+\b.{0,100}){4}|(telnum|telcompany)=[a-zA-Z0-9-]+"#,
-    ),
-    (
-        "config file access",
-        r#"\.ht(access|passwd)|\bwp-config\.php|/\.env\b|/\.git/(config|head|index)\b|\bweb\.config\b|/\.aws/(credentials|config)\b|/\.ssh/(id_\w+|authorized_keys)\b|/\.docker/config\.json"#,
-    ),
-    (
-        "potential remote code execution",
-        r#"\$_(REQUEST|GET|POST)\[|xp_cmdshell|shell_exec|exec_code|shell:::\{|oscmd\(|\bping(\.exe)? -[nc] \d+|timeout(\.exe)? /T|tftp -|wget http|curl -O|sh /tmp/|touch /tmp/|cmd\.exe|/bin/(ba)?sh\b|/sbin/launchd\b|2>&1|\b(cat|ls) /|chmod [0-7]{3,4}\b|chmod +x\b|base64 -d|nc -l -p \d+|>\s*/dev/null|-d (allow_url_include|safe_mode|auto_prepend_file)|ms-msdt:|mhtml:ftp:|jndi:(corba|dns|http|iiop|n(d|i)s|ldap[s]?|rmi):?|base64:JHtqbmRp|ipconfig|net (config|view)|nltest|netsh (firewall|wlan)|\$\{IFS\}|getRuntime\(\)\.exec\(|\.execSync\(|freemaker\.template\.utility\.Execute\(\)\.exec\(|\bpowershell(\.exe)?\s+[-/]|\biex\s*\(|\.downloadstring\(|/dev/(tcp|udp)/|\bbash\s+-i\b|_memberaccess|class\.module\.classloader|java\.lang\.(runtime|processbuilder)\b|\b(system|passthru|popen|proc_open)\(\s*['\"]|[;|`]\s*(id|whoami|uname\s+-a)(\s|;|\||`|$)|httpcontext\.current"#,
-    ),
+    ("potential data leakage", r#"im[es]i=\d{15}|iccid=[a-zA-Z0-9]{18,22}|(mac([aA]ddress)?|sid)=([0-9a-f]{2}:){5}[0-9a-f]{2}|sim=\d{20}|([a-z0-9_.+-]+@[a-z0-9-.]+\.[a-z]+\b.{0,100}){4}|(telnum|telcompany)=[a-zA-Z0-9-]+"#),
+    ("config file access", r#"\.ht(access|passwd)|\bwp-config\.php|/\.env\b|/\.git/(config|head|index)\b|\bweb\.config\b|/\.aws/(credentials|config)\b|/\.ssh/(id_\w+|authorized_keys)\b|/\.docker/config\.json"#),
+    ("potential remote code execution", r#"\$_(REQUEST|GET|POST)\[|xp_cmdshell|shell_exec|exec_code|shell:::\{|oscmd\(|\bping(\.exe)? -[nc] \d+|timeout(\.exe)? /T|tftp -|wget http|curl -O|sh /tmp/|touch /tmp/|cmd\.exe|/bin/(ba)?sh\b|/sbin/launchd\b|2>&1|\b(cat|ls) /|chmod [0-7]{3,4}\b|chmod +x\b|base64 -d|nc -l -p \d+|>\s*/dev/null|-d (allow_url_include|safe_mode|auto_prepend_file)|ms-msdt:|mhtml:ftp:|jndi:(corba|dns|http|iiop|n(d|i)s|ldap[s]?|rmi):?|base64:JHtqbmRp|ipconfig|net (config|view)|nltest|netsh (firewall|wlan)|\$\{IFS\}|getRuntime\(\)\.exec\(|\.execSync\(|freemaker\.template\.utility\.Execute\(\)\.exec\(|\bpowershell(\.exe)?\s+[-/]|\biex\s*\(|\.downloadstring\(|/dev/(tcp|udp)/|\bbash\s+-i\b|_memberaccess|class\.module\.classloader|java\.lang\.(runtime|processbuilder)\b|\b(system|passthru|popen|proc_open)\(\s*['\"]|[;|`]\s*(id|whoami|uname\s+-a)(\s|;|\||`|$)|httpcontext\.current"#),
     ("potential ssrf", r#"169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200/latest"#),
-    (
-        "potential directory traversal",
-        r#"(\.{2,}[/\\]+){3,}|/etc/(group|passwd|shadow|issue|hostname|hosts|sudoers)|[/\\](boot|system|win)\.ini|[/\\]system32\b|%SYSTEMROOT%|%2e%2e(%2f|%5c|/|\\)|\.\.%(2f|5c)|\.\.;/|/proc/self/(environ|cmdline|maps)\b"#,
-    ),
-    (
-        "potential web scan",
-        r#"(acunetix|injected_by)_wvs_|SomeCustomInjectedHeader|some_inexistent_file_with_long_name|testasp\.vulnweb\.com/t/fit\.txt|www\.acunetix\.tst|\.bxss\.me|thishouldnotexistandhopefullyitwillnot|OWASP%\d+ZAP|chr\(122\)\.chr\(97\)\.chr\(112\)|Vega-Inject|VEGA123|vega\.invalid|PUT-putfile|w00tw00t|muieblackcat"#,
-    ),
-    (
-        "potential dns changer",
-        r#"\b(dhcpPriDns|dhcpSecDns|staticPriDns|staticSecDns|staticThiDns|PriDnsv6|SecDnsv6|ThiDnsv6|staticPriDnsv6|staticSecDnsv6|staticThiDnsv6|dnsipv4|dns2ipv4|dnsipv6|dns2ipv6|pppoePriDns|pppoeSecDns|wan_dns1|wan_dns2|dnsPrimary|dnsSecondary|dnsDynamic|dnsRefresh|DNS_FST|DNS_SND|dhcpPriDns|dhcpSecDns|dnsserver|dnsserver1|dnsserver2|dns_server_ip_1|dns_server_ip_2|dns_server_ip_3|dns_server_ip_4|dns1|dns2|dns3|dns4|dns1_1|dns1_2|dns1_3|dns1_4|dns2_1|dns2_2|dns2_3|dns2_4|wan_dns_x|wan_dns1_x|wan_dns2_x|wan_dns3_x|wan_dns4_x|wan_dnsenable_x|dns_status|p_DNS|a_DNS|uiViewDns1Mark|uiViewDns2Mark|uiViewDNSRelay|is_router_as_dns|Enable_DNSFollowing|domainserverip|DSEN|DNSEN|dnsmode|dns%5Bserver1%5D|dns%5Bserver2%5D)="#,
-    ),
+    ("potential directory traversal", r#"(\.{2,}[/\\]+){3,}|/etc/(group|passwd|shadow|issue|hostname|hosts|sudoers)|[/\\](boot|system|win)\.ini|[/\\]system32\b|%SYSTEMROOT%|%2e%2e(%2f|%5c|/|\\)|\.\.%(2f|5c)|\.\.;/|/proc/self/(environ|cmdline|maps)\b"#),
+    ("potential web scan", r#"(acunetix|injected_by)_wvs_|SomeCustomInjectedHeader|some_inexistent_file_with_long_name|testasp\.vulnweb\.com/t/fit\.txt|www\.acunetix\.tst|\.bxss\.me|thishouldnotexistandhopefullyitwillnot|OWASP%\d+ZAP|chr\(122\)\.chr\(97\)\.chr\(112\)|Vega-Inject|VEGA123|vega\.invalid|PUT-putfile|w00tw00t|muieblackcat"#),
+    ("potential dns changer", r#"\b(dhcpPriDns|dhcpSecDns|staticPriDns|staticSecDns|staticThiDns|PriDnsv6|SecDnsv6|ThiDnsv6|staticPriDnsv6|staticSecDnsv6|staticThiDnsv6|dnsipv4|dns2ipv4|dnsipv6|dns2ipv6|pppoePriDns|pppoeSecDns|wan_dns1|wan_dns2|dnsPrimary|dnsSecondary|dnsDynamic|dnsRefresh|DNS_FST|DNS_SND|dhcpPriDns|dhcpSecDns|dnsserver|dnsserver1|dnsserver2|dns_server_ip_1|dns_server_ip_2|dns_server_ip_3|dns_server_ip_4|dns1|dns2|dns3|dns4|dns1_1|dns1_2|dns1_3|dns1_4|dns2_1|dns2_2|dns2_3|dns2_4|wan_dns_x|wan_dns1_x|wan_dns2_x|wan_dns3_x|wan_dns4_x|wan_dnsenable_x|dns_status|p_DNS|a_DNS|uiViewDns1Mark|uiViewDns2Mark|uiViewDNSRelay|is_router_as_dns|Enable_DNSFollowing|domainserverip|DSEN|DNSEN|dnsmode|dns%5Bserver1%5D|dns%5Bserver2%5D)="#),
 ];
 
 pub const SUSPICIOUS_HTTP_PATH_REGEXES: &[(&str, &str)] = &[
     ("non-existent page", r#"defaultwebpage\.cgi"#),
-    (
-        "potential web scan",
-        r#"inexistent_file_name\.inexistent|test-for-some-inexistent-file|long_inexistent_path|some-inexistent-website\.acu"#,
-    ),
+    ("potential web scan", r#"inexistent_file_name\.inexistent|test-for-some-inexistent-file|long_inexistent_path|some-inexistent-website\.acu"#),
 ];
 
 /// (char, percent-encoding) applied to path/post_data before logging
-pub const SUSPICIOUS_HTTP_REQUEST_FORCE_ENCODE_CHARS: &[(&str, &str)] =
-    &[("(", "%28"), (" ", "%20"), (")", "%29"), ("\r", "%0D"), ("\n", "%0A")];
+pub const SUSPICIOUS_HTTP_REQUEST_FORCE_ENCODE_CHARS: &[(&str, &str)] = &[
+    ("(", "%28"),
+    (" ", "%20"),
+    (")", "%29"),
+    ("\r", "%0D"),
+    ("\n", "%0A"),
+];
 
 /// DLT_OFFSETS (core/settings.py, resolved for this platform)
-pub const DLT_OFFSETS: &[(i32, usize)] =
-    &[(0, 4), (1, 14), (6, 22), (7, 6), (8, 16), (9, 4), (10, 21), (12, 0), (108, 4), (113, 16), (117, 48)];
+pub const DLT_OFFSETS: &[(i32, usize)] = &[(0, 4), (1, 14), (6, 22), (7, 6), (8, 16), (9, 4), (10, 21), (12, 0), (108, 4), (113, 16), (117, 48)];
 
 /// IPPROTO_LUT (protocol number -> Maltrail protocol label)
-pub const IPPROTO_LUT: &[(u8, &str)] = &[
-    (0, "IP"),
-    (1, "ICMP"),
-    (2, "IGMP"),
-    (4, "IPIP"),
-    (6, "TCP"),
-    (8, "EGP"),
-    (12, "PUP"),
-    (17, "UDP"),
-    (22, "IDP"),
-    (29, "TP"),
-    (41, "IPV6"),
-    (43, "ROUTING"),
-    (44, "FRAGMENT"),
-    (46, "RSVP"),
-    (47, "GRE"),
-    (50, "ESP"),
-    (51, "AH"),
-    (58, "ICMPV6"),
-    (59, "NONE"),
-    (60, "DSTOPTS"),
-    (103, "PIM"),
-    (132, "SCTP"),
-    (136, "UDPLITE"),
-    (255, "RAW"),
-];
+pub const IPPROTO_LUT: &[(u8, &str)] = &[(0, "IP"), (1, "ICMP"), (2, "IGMP"), (4, "IPIP"), (6, "TCP"), (8, "EGP"), (12, "PUP"), (17, "UDP"), (22, "IDP"), (29, "TP"), (41, "IPV6"), (43, "ROUTING"), (44, "FRAGMENT"), (46, "RSVP"), (47, "GRE"), (50, "ESP"), (51, "AH"), (58, "ICMPV6"), (59, "NONE"), (60, "DSTOPTS"), (103, "PIM"), (132, "SCTP"), (136, "UDPLITE"), (255, "RAW")];

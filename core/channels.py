@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+# coding: utf-8
+"""
+Where alerts go and which ones: the ALERT_CHANNELS setting, one channel per line as JSON. Shared by
+core/alert.py, the dashboard and `maltrail alert`. How a message is delivered is core/notify.py.
+
+    {"id": "a1b2c3", "kind": "slack", "name": "team", "on": true, "severity": "high", "landed": true,
+     "sensors": true, "summary": "", "settings": {"url": "https://..."}}
+
+`severity` is the lowest one that is sent, or "none". `landed` adds whatever is new and got through,
+however low its severity. `summary` is the time of a daily summary ("08:00"), or empty.
+"""
+
+import binascii
+import json
+import os
+import re
+
+from core import notify
+from core import store
+from core.settings import config
+
+SEVERITIES = ("high", "medium", "low", "none")
+DEFAULTS = {"on": True, "severity": "high", "landed": True, "sensors": True, "summary": ""}
+MAX_CHANNELS = 50
+
+# What ALERT_WEBHOOK_URL, ALERT_SEVERITY and ALERT_FORMAT describe, for a maltrail.conf used as it is and
+# for a container that sets them in its environment. An import makes an ordinary channel of them.
+OLD_ID = "webhook"
+
+
+def parse(lines):
+    retval = []
+    for line in lines or ():
+        try:
+            channel = json.loads(line)
+            if isinstance(channel, dict) and channel.get("id") and isinstance(channel.get("settings"), dict) and channel.get("kind") in [_["key"] for _ in notify.KINDS]:
+                retval.append(dict(DEFAULTS, **channel))
+        except ValueError:
+            pass
+    return retval
+
+
+def old_webhook(url, severity, template):
+    return dict(DEFAULTS, id=OLD_ID, kind="webhook", name="webhook", severity=(severity or "high").strip().lower(), landed=False, settings={"url": url, "format": template or ""})
+
+
+def active():
+    """The channels in force, from the running configuration."""
+
+    retval = parse(config.ALERT_CHANNELS)
+    if config.ALERT_WEBHOOK_URL:
+        retval.append(old_webhook(config.ALERT_WEBHOOK_URL, config.ALERT_SEVERITY, config.ALERT_FORMAT))
+    return [_ for _ in retval if _["on"]]
+
+
+def stored():
+    return parse(store.effective(store.load_or_empty()).get("ALERT_CHANNELS"))
+
+
+def _fields(kind):
+    for each in notify.KINDS:
+        if each["key"] == kind:
+            return each["fields"]
+    raise ValueError("there is no channel '%s'. There are %s" % (kind, ", ".join(_["key"] for _ in notify.KINDS)))
+
+
+def shown(channel):
+    """For the browser: secrets are only said to be set."""
+
+    secret = [_["key"] for _ in _fields(channel["kind"]) if _["secret"]]
+    return dict(channel, settings=dict((key, bool(value) if key in secret else value) for key, value in channel["settings"].items()))
+
+
+def complete(given):
+    """
+    A channel as a form sent it -> as it is stored. A secret that was not typed again (absent, or the `true`
+    of shown()) is the stored one, but only for the same receiver: otherwise whoever may edit a channel could
+    have its password sent to an address of his own. Raises ValueError, or Wrong with a problem per field.
+    """
+
+    if not isinstance(given, dict) or not isinstance(given.get("settings"), dict):
+        raise ValueError("this is not a channel")
+    kind = given.get("kind")
+    fields = _fields(kind)
+    before = next((_ for _ in stored() if _["id"] == given.get("id")), None)
+    if before and before["kind"] != kind:
+        raise ValueError("the kind of a channel cannot be changed, add another one")
+
+    values, problems = {}, []
+    for field in fields:
+        key = field["key"]
+        value = given["settings"].get(key)
+        if field["secret"] and (value is None or value is True):
+            value = (before or {}).get("settings", {}).get(key) or ""
+            if value and any(str(given["settings"].get(_["key"]) or "") != str(before["settings"].get(_["key"]) or "") for _ in fields if _["key"] in ("server", "port", "security")):
+                problems.append((key, "Enter it again, the mail server is another one now."))
+        values[key] = str(value if value is not None else field["default"]).strip()
+    # the token in a header belongs to the address it was typed for, too
+    if kind == "webhook" and values["header_value"] and given["settings"].get("header_value") is True and values["url"] != before["settings"].get("url"):
+        problems.append(("header_value", "Enter it again, the address is another one now."))
+    problems += [_ for _ in notify.check(kind, values) if _[0] not in dict(problems)]
+
+    severity, summary, name = given.get("severity") or "high", given.get("summary") or "", re.sub(r"\s+", " ", str(given.get("name") or kind)).strip()[:40]
+    if severity not in SEVERITIES:
+        problems.append(("severity", "This has to be one of: %s." % ", ".join(SEVERITIES)))
+    if summary and not re.match(r"\A([01][0-9]|2[0-3]):[0-5][0-9]\Z", summary):
+        problems.append(("summary", "The time has to look like 08:00."))
+    if problems:
+        raise Wrong(problems)
+    return {"id": before["id"] if before else binascii.hexlify(os.urandom(4)).decode(), "kind": kind, "name": name, "on": given.get("on", True) is True, "severity": severity,
+            "landed": given.get("landed", True) is True, "sensors": given.get("sensors", True) is True, "summary": summary, "settings": dict((key, value) for key, value in values.items() if value)}
+
+
+class Wrong(ValueError):
+    def __init__(self, problems):
+        ValueError.__init__(self, " ".join(_[1] for _ in problems))
+        self.problems = problems
+
+
+def _line(channel):
+    return json.dumps(channel, sort_keys=True, ensure_ascii=False)
+
+
+def _change(function, who, text):
+    store.change(lambda before: {"ALERT_CHANNELS": [_line(_) for _ in function(parse(before.get("ALERT_CHANNELS")))] or None}, who, text)
+
+
+def save(given, who):
+    channel = complete(given)
+
+    def function(present):
+        ids = [_["id"] for _ in present]
+        if channel["id"] in ids:
+            return [channel if _["id"] == channel["id"] else _ for _ in present]
+        if len(present) >= MAX_CHANNELS:
+            raise ValueError("there are %d channels already" % MAX_CHANNELS)
+        return present + [channel]
+
+    _change(function, who, "alert channel %s '%s' saved" % (channel["kind"], channel["name"]))
+    return channel
+
+
+def remove(ident, who):
+    found = [_ for _ in stored() if _["id"] == ident]
+    if not found:
+        raise ValueError("there is no such channel")
+    _change(lambda present: [_ for _ in present if _["id"] != ident], who, "alert channel %s '%s' removed" % (found[0]["kind"], found[0]["name"]))
+
+
+# ---- "don't tell me again" ----
+
+def muted(patterns, src, trail):
+    """
+    >>> muted(["10.0.0.5;evil.example", "*;*.cdn.example"], "10.0.0.5", "evil.example"), muted(["*;*.cdn.example"], "10.0.0.9", "a.cdn.example"), muted(["10.0.0.5;evil.example"], "10.0.0.6", "evil.example")
+    (True, True, False)
+    """
+
+    for pattern in patterns or ():
+        source, _, what = pattern.partition(";")
+        if all(re.match(r"\A%s\Z" % ".*".join(re.escape(_) for _ in each.strip().split("*")), value, re.I) for each, value in ((source, src), (what, trail))):
+            return True
+    return False
+
+
+def mute(source, trail, who):
+    source, trail = (source or "").strip(), (trail or "").strip()
+    if not source or not trail or ";" in source or re.search(r"[\r\n]", source + trail) or (source == "*" and not trail.strip("*")):
+        raise ValueError("this needs a source and a trail")
+    entry = "%s;%s" % (source, trail)
+
+    def function(before):
+        present = before.get("ALERT_MUTED") or []
+        return {"ALERT_MUTED": present + ([entry] if entry not in present else [])}
+
+    store.change(function, who)
+    return entry

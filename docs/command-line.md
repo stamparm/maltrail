@@ -25,13 +25,74 @@ maltrail set IP_ALIASES 192.168.0.10:nas 192.168.0.11:printer
 
 A wrong value is refused with the reason, and nothing is saved. [All settings](settings.md) has the full list.
 
+## Users
+
+```
+maltrail setup                     prints the link for creating the first admin
+maltrail users                     who may log in
+maltrail user invite ana           prints a link where ana chooses a password
+maltrail user invite bob --admin   the same for an admin
+maltrail user add eve --networks 10.0.0.0/8     asks for the password here. Eve sees only that network
+maltrail user password ana         sets a new password here
+maltrail user reset ana            prints a link where ana chooses a new password
+maltrail user role ana --admin     viewer or admin
+maltrail user logout ana           ends every session of ana
+maltrail user remove ana
+```
+
+Links work once. An invitation is good for 7 days, a new password for one. The last admin cannot be removed.
+
+Without a terminal `add` and `password` read the password from standard input, so a script can set it:
+
+```
+echo "$PASSWORD" | maltrail user add admin --admin
+```
+
+To let everybody on the network look without a login, use `maltrail set USE_LOGIN false`. Changing settings still
+needs an admin.
+
+## Alerts
+
+```
+maltrail alerts                    the channels, and whether the last message arrived
+maltrail alert add slack           lists what a Slack channel needs
+maltrail alert add slack url=https://hooks.slack.com/services/... severity=medium
+maltrail alert test ID             sends a test and prints what the other side answered
+maltrail alert change ID summary=08:00
+maltrail alert remove ID
+maltrail alert mute 10.0.0.5 evil.example       never again for these two. * stands for anything
+```
+
+[Alerts](alerts.md) explains every channel.
+
+## Trails and lists
+
+```
+maltrail trails                    how old the trails are
+maltrail trails update             updates them now
+maltrail list                      your own lists: whitelist, ignore, trails
+maltrail list whitelist add 10.0.0.0/8 good.example
+maltrail list trails/apt load apt.txt           a list of your own trails, from a file
+```
+
+## The dashboard's address
+
+```
+maltrail set HTTP_PORT 443
+maltrail certificate               makes a certificate, or uses the one in a file you name
+maltrail set USE_SSL true
+maltrail confirm                   keeps an address that was changed in the browser
+```
+
+A new address set in the browser goes back by itself when nobody confirms it. One set here stays.
+
 ## Something went wrong
 
 ```
-maltrail undo                      the settings before the last change
+maltrail undo                      the settings before the last change. Users stay as they are
 maltrail history                   the last ten versions, and what was different in each
 maltrail go-back 3                 version 3 of that list
-maltrail reset --all               everything as on a fresh installation. Events and trails stay
+maltrail reset --all               every setting as on a fresh installation. Users, events and trails stay
 maltrail doctor                    checks the installation and says what is wrong
 ```
 

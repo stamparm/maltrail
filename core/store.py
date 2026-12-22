@@ -104,7 +104,8 @@ def parse_conf(content):
 def _environment(name):
     value = os.environ.get("MALTRAIL_%s" % name)
     if value and options.is_array(name):
-        return [_.strip() for _ in re.split(r"[;\n]", value) if _.strip()]
+        # an alert's channel and 'source;trail' have a ; of their own
+        return [_.strip() for _ in re.split(r"\n" if name.startswith("ALERT_") else r"[;\n]", value) if _.strip()]
     return value
 
 
@@ -133,7 +134,7 @@ def load(path=None):
     try:
         stored = json.loads(content.decode("utf8"), object_pairs_hook=collections.OrderedDict)
     except ValueError as ex:
-        raise ValueError("'%s' is not valid JSON (%s)" % (path, ex))
+        raise ValueError("'%s' is broken (%s). 'maltrail undo' takes the last good version" % (path, ex))
     if not isinstance(stored, dict):
         raise ValueError("'%s' does not hold settings" % path)
     return collections.OrderedDict((name.upper(), None if value is None else options.clean(name.upper(), value)) for name, value in stored.items())
@@ -161,13 +162,9 @@ def read(path):
         stored = load(path)
     except ValueError as ex:
         print("[!] %s" % ex)
-        for copy in reversed(history(path)):
-            try:
-                stored = load(copy)
-                print("[!] using the last good copy instead: '%s'" % copy)
-                break
-            except (IOError, OSError, ValueError):
-                pass
+        copy, stored = last_good(path)
+        if copy:
+            print("[!] using the last good copy instead: '%s'" % copy)
         else:
             raise ValueError("there is no good copy of '%s' either\n[?] (hint: 'maltrail reset --all' starts over with the defaults)" % path)
 
@@ -200,8 +197,19 @@ def history(path=None):
     return [os.path.join(directory, _) for _ in sorted(os.listdir(directory)) if re.match(r"\A\d{8}-\d{6}-\d{3}\.json\Z", _)]
 
 
+def last_good(path=None):
+    """(path, content) of the newest earlier version that can be read, (None, {}) without one."""
+
+    for copy in reversed(history(path)):
+        try:
+            return copy, load(copy)
+        except (IOError, OSError, ValueError):
+            pass
+    return None, collections.OrderedDict()
+
+
 @contextlib.contextmanager
-def _lock():
+def lock():
     """One writer at a time: the server and `maltrail` change the same file."""
 
     try:
@@ -214,7 +222,7 @@ def _lock():
         yield
 
 
-def _write(path, content):
+def write_private(path, content):
     """Whole or not at all, readable by nobody else (it holds password fields and keys)."""
 
     handle, temporary = tempfile.mkstemp(prefix=".%s." % os.path.basename(path), dir=os.path.dirname(path))     # 0600
@@ -229,7 +237,7 @@ def _write(path, content):
         raise
 
 
-def _note(who, text):
+def note(who, text):
     line = "%s %s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), re.sub(r"\s", "_", who), re.sub(r"[\r\n]+", " ", text))
     handle = os.open(os.path.join(state_dir(), CHANGES_NAME), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(handle, "a") as f:
@@ -274,11 +282,21 @@ def _replace(stored, who, text):
             os.mkdir(directory, 0o700)
         now = time.time()
         with open(path, "rb") as f:
-            _write(os.path.join(directory, "%s-%03d.json" % (time.strftime("%Y%m%d-%H%M%S", time.localtime(now)), now % 1 * 1000)), f.read())
+            write_private(os.path.join(directory, "%s-%03d.json" % (time.strftime("%Y%m%d-%H%M%S", time.localtime(now)), now % 1 * 1000)), f.read())
         for old in history()[:-HISTORY_KEEP]:
             os.unlink(old)
-    _write(path, (json.dumps(stored, indent=2, ensure_ascii=False) + "\n").encode("utf8"))
-    _note(who, text)
+    write_private(path, (json.dumps(stored, indent=2, ensure_ascii=False) + "\n").encode("utf8"))
+    note(who, text)
+
+
+def differs(version):
+    """Names of the settings that going back to this version would change."""
+
+    try:
+        current = load_or_empty()
+    except ValueError:
+        return ["everything"]       # the present file is broken
+    return [_ for _ in sorted(set(version) | set(current)) if _ not in options.INTERNAL and _ != "USERS" and version.get(_, "") != current.get(_, "")]
 
 
 def _describe(before, after):
@@ -293,20 +311,22 @@ def _describe(before, after):
     return ", ".join(parts)
 
 
-def change(changes, who):
+def change(changes, who, text=None):
     """
     Save {name: value}, where None is "back to the default" and an empty value is "none at all".
     Everything or nothing: Refused says what is wrong. Returns the names that really changed.
+    `changes` may be a function of the present settings, for a change that depends on them.
     """
 
-    fixed = locked()
-    wrong = [(name, "is set by the environment (MALTRAIL_%s)" % name) for name in changes if name in fixed]
-    if wrong:
-        raise Refused(wrong)
-
     ensure_state_dir()
-    with _lock():
+    with lock():
         before = load_or_empty()
+        if callable(changes):
+            changes = changes(before)
+        fixed = locked()
+        wrong = [(name, "is set by the environment (MALTRAIL_%s)" % name) for name in changes if name in fixed]
+        if wrong:
+            raise Refused(wrong)
         after = collections.OrderedDict(before)
         for name, value in changes.items():
             after.pop(name, None)
@@ -320,7 +340,7 @@ def change(changes, who):
             raise Refused(wrong)
         names = [_ for _ in sorted(set(before) | set(after)) if before.get(_, "") != after.get(_, "")]
         if names:
-            _replace(after, who, _describe(before, after))
+            _replace(after, who, text or _describe(before, after))
         return names
 
 
@@ -332,8 +352,52 @@ def replace_all(stored, who, text):
     wrong = problems(stored)
     if wrong:
         raise Refused(wrong)
-    with _lock():
+    with lock():
         _replace(stored, who, text)
+
+
+def replace_keeping_users(stored, who, text):
+    """
+    replace_all() for an earlier version, a backup or a reset. Users are not settings to go back with: a
+    removed one would be able to log in again. So the present ones stay, unless there is no admin among them.
+    """
+
+    from core import users
+    try:
+        present = load_or_empty()
+    except ValueError:
+        present = last_good()[1]        # what the server runs with, too
+    if any(_.admin for _ in users.everyone(present.get("USERS"))) or not any(_.admin for _ in users.everyone(stored.get("USERS"))):
+        stored = collections.OrderedDict(stored)
+        stored.pop("USERS", None)
+        if present.get("USERS"):
+            stored["USERS"] = present["USERS"]
+    replace_all(stored, who, text)
+
+
+def backup():
+    """The whole setup as one thing to save: the settings and the lists kept beside them."""
+
+    from core import lists
+    return collections.OrderedDict((("maltrail", "setup"), ("settings", load_or_empty()), ("lists", lists.everything())))
+
+
+def from_backup(content):
+    """(settings, lists) out of backup(), or out of a plain settings.json."""
+
+    if not isinstance(content, dict):
+        raise ValueError("this is not a saved setup")
+    stored, saved = (content.get("settings"), content.get("lists") or {}) if isinstance(content.get("settings"), dict) else (content, {})
+    if not isinstance(saved, dict) or any(not isinstance(_, dict) or not all(isinstance(entries, list) for entries in _.values()) for _ in saved.values()):
+        raise ValueError("this is not a saved setup")
+    from core import lists
+    lists.check_saved(saved)
+    stored = collections.OrderedDict((name.upper(), None if value is None else options.clean(name.upper(), value)) for name, value in stored.items())
+    for name in ("USER_WHITELIST", "USER_IGNORELIST", "CUSTOM_TRAILS_DIR") if saved else ():
+        path = stored.get(name)
+        if path and not os.path.exists(path):
+            del stored[name]            # from another machine, the lists that come with it set it again
+    return stored, saved
 
 
 def ensure_state_dir():
@@ -375,8 +439,17 @@ def from_conf(raw, published=lambda field: False, default_trails_file=None):
             continue
         stored[name] = value
 
+    if stored.get("ALERT_WEBHOOK_URL"):
+        from core import channels       # the webhook becomes the first of the alert channels
+        old = channels.old_webhook(stored.pop("ALERT_WEBHOOK_URL"), stored.pop("ALERT_SEVERITY", None), stored.pop("ALERT_FORMAT", None) or options.BY_NAME["ALERT_FORMAT"].default)
+        stored["ALERT_CHANNELS"] = [json.dumps(dict(old, id="imported"), sort_keys=True, ensure_ascii=False)]
+        notes.append("the alert webhook is an alert channel now. Its certificate is checked from now on, so a self-signed one has to be trusted by this machine")
+
+    if not raw.get("USERS"):
+        stored["USE_LOGIN"] = "false"       # no users meant no login, and that was somebody's choice
+
     for option in options.OPTIONS:
-        if option.default is not None and option.name not in raw and option.name not in options.REQUIRED:
+        if option.name != "USE_LOGIN" and option.default is not None and option.name not in raw and option.name not in options.REQUIRED:
             stored[option.name] = None
 
     if not stored.get("TRAILS_FILE") and default_trails_file and os.path.abspath(default_trails_file) != os.path.join(state_dir(), "trails.csv"):
@@ -398,7 +471,7 @@ def import_conf(path, who, published=lambda field: False, default_trails_file=No
 
 def remember_import(path, content):
     text = "%s %s\n" % (hashlib.sha256(content).hexdigest(), os.path.abspath(path))
-    _write(os.path.join(state_dir(), IMPORTED_NAME), text.encode("utf8"))
+    write_private(os.path.join(state_dir(), IMPORTED_NAME), text.encode("utf8"))
 
 
 def edited_after_import():

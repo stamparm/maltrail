@@ -29,10 +29,13 @@ from core.common import patch_parser
 from core.common import uses_published_key
 from core.httpd import _is_loopback
 from core.httpd import start_httpd
+from core import httpd
 from core import password
 from core import meta
 from core import options as option_table
 from core import store
+from core import users as user_table
+from core import webconfig
 from core.doctor import _port_free
 from core.log import create_log_directory
 from core.log import log_error
@@ -83,9 +86,27 @@ def watch_settings(path):
             if taken:
                 return "%s:%s cannot be used: %s" % (address, port, taken)
 
+    def refuse(problem=None):
+        """Said on the Settings page too, where the change was made."""
+
+        note = os.path.join(store.state_dir(), "refused.server")
+        try:
+            if problem:
+                store.write_private(note, problem.encode("utf8", "replace"))
+            elif os.path.isfile(note):
+                os.unlink(note)
+        except OSError:
+            pass
+
     def run(raw, seen):
+        refuse()
         while True:
             time.sleep(1)
+            try:
+                if webconfig.go_back_if_unconfirmed():
+                    log_error("nobody confirmed the new address of the dashboard, going back to the old one")
+            except (IOError, OSError, ValueError) as ex:
+                log_error("cannot go back to the old address (%s)" % ex)
             now = modified()
             if now == seen or now is None:
                 continue
@@ -98,6 +119,7 @@ def watch_settings(path):
                     for name in names:
                         config[name] = coerce_option(name, new[name]) if name in new else None
                     raw = new
+                    refuse()
                     if names:
                         print("[i] settings changed: %s" % ", ".join(sorted(names)))
                     continue
@@ -105,9 +127,11 @@ def watch_settings(path):
             except (Exception, SystemExit) as ex:
                 refused = str(ex)
             if refused:
+                refuse(refused)
                 log_error("new settings NOT used, going on with the previous ones: %s" % refused)
                 continue
             print("[i] settings changed (%s), starting over with them" % ", ".join(sorted(names)))
+            httpd.keep_sessions()
             sys.stdout.flush()
             sys.stderr.flush()
             os.execv(sys.executable, [sys.executable] + sys.argv)
@@ -155,6 +179,8 @@ def main():
     print("[*] starting @ %s\n" % time.strftime("%X /%Y-%m-%d/"))
 
     given = options.config_file
+    if not options.doctor and not (given and os.path.abspath(given) != store.RETIRED_CONFIG):
+        webconfig.go_back_if_unconfirmed()      # the new address may be why it starts again
     config_file = store.choose(given, CONFIG_FILE, password.is_published, DEFAULT_TRAILS_FILE, readonly=options.doctor)
     read_config(config_file)
 
@@ -203,11 +229,19 @@ def main():
     users = [_.split(':', 3) for _ in (re.sub(r"\s", "", _) for _ in (config.USERS or []))]
     legacy = [_[0] for _ in users if len(_) == 4 and not password.parse(_[1])]
     if legacy:
-        print("[!] 'USERS' stores sha256(password) for %s: that value logs in as well as the password does, for anyone who can read the configuration. Regenerate it with 'python3 server.py --hash-password'" % ", ".join("'%s'" % _ for _ in legacy))
+        print("[!] 'USERS' stores sha256(password) for %s: that value logs in as well as the password does, for anyone who can read the configuration. Give them a new password with 'maltrail user password NAME'" % ", ".join("'%s'" % _ for _ in legacy))
     if any(len(_) == 4 and password.is_published(_[1]) for _ in users):
         print("[!] 'USERS' still holds the published default password ('changeme!'): it is accepted only from this machine, set your own to sign in over the network")
-    if not users and not _is_loopback(config.HTTP_ADDRESS or "0.0.0.0"):
-        print("[!] 'USERS' is empty: the dashboard and the event log are served without login to anyone who can reach %s:%s" % (config.HTTP_ADDRESS or "0.0.0.0", config.HTTP_PORT))
+    if httpd.open_viewing() and not _is_loopback(config.HTTP_ADDRESS or "0.0.0.0"):
+        print("[!] the dashboard and the event log are served without login to anyone who can reach %s:%s" % (config.HTTP_ADDRESS or "0.0.0.0", config.HTTP_PORT))
+
+    if store.is_settings(config_file):
+        httpd.take_back_sessions()
+        if user_table.from_environment():
+            config.USERS = coerce_option("USERS", store.read(config_file).get("USERS"))
+        elif not webconfig.has_admin():
+            # the only way to the first admin besides `maltrail user add`: whoever reads this output
+            print("[i] there is no admin yet. %s:\n\n    %s\n" % ("To change settings in the browser, create one here" if httpd.open_viewing() else "Create one here", user_table.link(user_table.setup_code())), flush=True)     # into a journal or a container's log: now
 
     def refresh_reference_data():
         for refresh in (fetch_provenance, update_ipcat, update_geo, update_drop):

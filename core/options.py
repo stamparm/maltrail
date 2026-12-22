@@ -43,6 +43,10 @@ DEPRECATED = {
     "USE_MULTIPROCESSING": "PROCESS_COUNT",
 }
 
+# Kept in the same file, shown nowhere. LISTS_REVISION changes when the own whitelist or ignore rules
+# were edited, so that whoever read those files at its start reads them again.
+INTERNAL = ("LISTS_REVISION",)
+
 HEURISTICS = ("port_scanning", "udp_scanning", "infection", "web_scanning", "dns_exhaustion", "beaconing", "dns_tunneling", "icmp_tunneling", "idn_homograph")
 
 
@@ -67,6 +71,9 @@ OPTIONS = (
     _("SSL_PEM", "server", "file", "Certificate file",
       "A PEM file with the private key and the certificate.",
       unset="none"),
+    _("USE_LOGIN", "server", "bool", "Viewing needs a login",
+      "Off means that everybody who can reach the dashboard sees it. Changing settings always needs an admin.",
+      default="true", live=True),
     _("SESSION_EXPIRATION_HOURS", "server", "float", "Stay logged in",
       "How long a login lasts. Raise it at home, keep it short on a shared screen.",
       unset="24", low=0.001, unit="hours", live=True),
@@ -97,18 +104,27 @@ OPTIONS = (
     _("DISABLE_CHECK_SUDO", "server", "bool", "Skip the privilege check",
       "Start without checking for the rights to capture, when they are given in a way the check cannot see.",
       unset="false", sensor=True, advanced=True),
-    _("ALERT_WEBHOOK_URL", "alerts", "url", "Webhook address",
-      "Alerts are sent here with an HTTP POST. Slack, Mattermost and Discord webhooks work, and so does your own script.",
-      unset="off", secret=True),
-    _("ALERT_SEVERITY", "alerts", "choice", "Alert from severity",
-      "'high' is a host that contacted known malware. 'medium' adds exploit kits and C2 frameworks. 'low' adds scanners from outside, which never stop.",
-      default="high", choices=("low", "medium", "high")),
+    _("ALERT_CHANNELS", "alerts", "lines", "Channels",
+      "Email, Slack, Teams, Telegram, Discord and webhooks. Set them up under Alerts, or with 'maltrail alert'.",
+      unset="none", secret=True, live=True),
     _("ALERT_THROTTLE", "alerts", "int", "Repeat after",
       "How long the same threat stays quiet after an alert. 86400 is once a day, 0 sends every event.",
-      default="86400", low=0, unit="seconds"),
-    _("ALERT_FORMAT", "alerts", "text", "Message",
-      "The body that is sent, a Python format string. Fields: timestamp, sensor, severity, src_ip, src_port, dst_ip, dst_port, proto, type, trail, info, reference, threat and json, each written as %(name)s.",
-      default="{\"text\": \"%(severity)s: %(src_ip)s -> %(trail)s (%(info)s) [%(type)s] threat %(threat)s\"}", advanced=True),
+      default="86400", low=0, unit="seconds", live=True),
+    _("ALERT_MUTED", "alerts", "lines", "Never alert on",
+      "One per line, source;trail, where * stands for anything. The dashboard still shows them.",
+      unset="nothing", live=True),
+    _("DASHBOARD_URL", "alerts", "url", "Address for links",
+      "How people reach this dashboard, e.g. https://maltrail.example.com. Alerts and invitations link to it.",
+      unset="made from the listen address", live=True),
+    _("ALERT_WEBHOOK_URL", "alerts", "url", "Webhook address",
+      "One webhook set by a single value, for a container's environment. A channel does the same and more.",
+      unset="off", secret=True, live=True, advanced=True),
+    _("ALERT_SEVERITY", "alerts", "choice", "Webhook, from severity",
+      "For ALERT_WEBHOOK_URL. 'high' is a host that contacted known malware. 'medium' adds exploit kits and C2 frameworks. 'low' adds scanners from outside, which never stop.",
+      default="high", choices=("low", "medium", "high"), live=True, advanced=True),
+    _("ALERT_FORMAT", "alerts", "text", "Webhook, message",
+      "For ALERT_WEBHOOK_URL. The body that is sent, a Python format string. Fields: timestamp, sensor, severity, src_ip, src_port, dst_ip, dst_port, proto, type, trail, info, reference, threat and json, each written as %(name)s.",
+      default="{\"text\": \"%(severity)s: %(src_ip)s -> %(trail)s (%(info)s) [%(type)s] threat %(threat)s\"}", live=True, advanced=True),
     _("USE_FEED_UPDATES", "trails", "bool", "Public feeds",
       "Add the public blocklists to the trails.",
       default="true"),
@@ -348,7 +364,7 @@ SHARED = ("DISABLE_CHECK_SUDO", "DISABLE_LOCAL_LOG_STORAGE", "DISABLE_TRAIL_UPDA
 # Nothing starts without these, so they cannot be emptied
 REQUIRED = ("HTTP_PORT", "UPDATE_PERIOD", "MONITOR_INTERFACE", "LOG_DIR")
 
-ARRAYS = ("USERS", "IP_ALIASES", "BLACKLIST")
+ARRAYS = ("USERS",) + tuple(_.name for _ in OPTIONS if _.kind == "lines")
 
 
 def is_array(name):
@@ -356,7 +372,7 @@ def is_array(name):
 
 
 def known(name):
-    return name in BY_NAME or name in DEPRECATED or name == "USERS" or is_array(name)
+    return name in BY_NAME or name in DEPRECATED or name in INTERNAL or name == "USERS" or is_array(name)
 
 
 def get(name):
@@ -484,6 +500,9 @@ def check(name, value):
     """
 
     option = get(name)
+    if name == "USERS" and value:
+        wrong = [_entry for _entry in value if not re.match(r"\A[^\s:]+\s*:\s*(pbkdf2-sha256\$[^:]+|[0-9a-fA-F]{64})\s*:[^:]*:", _entry)]
+        return "%d entry(s) are not name:password_field:uid:networks" % len(wrong) if wrong else None
     if option is None or not value:
         return None
     if option.kind == "lines":

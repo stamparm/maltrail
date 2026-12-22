@@ -36,7 +36,10 @@ from core.attribdict import AttribDict
 from core import alert as _alert
 from core import log as _log
 from core import password
+from core import store
 from core import trailsbin
+from core import users
+from core import webconfig
 from core.common import get_regex
 from core.common import port_holder
 from core.common import trails_bin_path
@@ -234,6 +237,72 @@ def seen_key(trail, info):
         trail = re.sub(r"\\([\\()])", lambda _: _.group(0) if _.group(1) == "\\" else "", trail)
         trail = re.sub(r"\([^)]+\)", "", trail).strip(" ").strip(".")
     return trail + "\x01" + _SEEN_MORE.sub("", info)
+
+def _seen_answer(until, scope_key, mask, within=None):
+    """(keys, the same as JSON): every seen_key() logged on the _SEEN_LOOKBACK_DAYS days before `until`."""
+
+    until = until.replace(hour=0, minute=0, second=0, microsecond=0)
+    since = until - datetime.timedelta(days=_SEEN_LOOKBACK_DAYS)
+    logs = []
+    for filepath in sorted(glob.glob(os.path.join(config.LOG_DIR, "*.log"))):
+        filename = os.path.basename(filepath)
+        if not re.search(r"\A\d{4}-\d{2}-\d{2}\.log\Z", filename):
+            continue
+        try:
+            current = datetime.datetime.strptime(filename[:-4], DATE_FORMAT)
+        except ValueError:
+            continue
+        if not since <= current < until:
+            continue
+        try:
+            logs.append((filepath, os.path.getmtime(filepath), os.path.getsize(filepath)))
+        except OSError:
+            continue
+
+    with _seen_lock:
+        body = _seen_bodies.get((scope_key, mask))
+        if body and body[0] == until and body[1] == logs:
+            return body[2]
+        seen = set()
+        for filepath, mtime, size in logs:
+            cache_key = (filepath, scope_key, mask)
+            cached = _seen_cache.get(cache_key)
+            if not (cached and cached[0] == mtime and cached[1] == size):
+                keys = set()
+                try:
+                    with open(filepath, "rb") as f_log:
+                        for raw in f_log:
+                            values = logfmt.fields(raw)
+                            if not values:
+                                continue
+                            if within and not within(raw):
+                                continue
+                            keys.add(seen_key(values[8], "-" if mask and values[10] == "(custom)" else values[9]))
+                except (OSError, IOError):
+                    seen.update(keys)
+                    continue    # a partial read answers this request, but is not cached as the whole day
+                cached = (mtime, size, frozenset(keys))
+                _seen_cache[cache_key] = cached
+            seen.update(cached[2])
+
+        # Days nobody's window holds any more go: the cache only ever grew, a copy per scope per day.
+        # Kept: this request's days, and the default window's (today's 'novel').
+        keep = set(_[0] for _ in logs)
+        oldest = (datetime.datetime.now() - datetime.timedelta(days=_SEEN_LOOKBACK_DAYS + 1)).strftime(DATE_FORMAT)
+        for key in list(_seen_cache):
+            if key[0] not in keep and os.path.basename(key[0])[:-4] < oldest:
+                del _seen_cache[key]
+
+        answer = (seen, json.dumps(list(seen)))
+        _seen_bodies[(scope_key, mask)] = (until, logs, answer)
+        return answer
+
+
+def seen_before(date):
+    """The keys for core/alert.py, which sees everything: the same as for an admin's 'novel'."""
+
+    return _seen_answer(datetime.datetime.strptime(date, DATE_FORMAT), None, False)[0]
+
 
 _counts_cache = {}  # NOTE: per daily-log event count keyed by filepath -> (mtime, size, count); past-day logs are immutable so they're read once, not on every poll
 _geo_cache = {}  # NOTE: per daily-log country aggregation keyed by filepath -> running {mtime,size,offset,counts,mapped,unmapped}; grows INCREMENTALLY (only new bytes are scanned) so a live/growing current-day log stays cheap
@@ -864,6 +933,7 @@ MAX_POST_SIZE = 10 * 1024 * 1024  # NOTE: cap request body (real Maltrail POSTs 
 TLS_HANDSHAKE_TIMEOUT = 10  # NOTE: a client gets this long to complete the TLS handshake, in its own handler thread
 REQUEST_TIMEOUT = 60  # NOTE: per-socket-operation timeout; frees worker threads stuck on stalled/slowloris connections (active, progressing clients are unaffected)
 
+SESSIONS_NAME = "sessions.json"      # only between the two halves of a restart in place
 _sessions_lock = threading.Lock()  # NOTE: SESSIONS is mutated from worker threads (ThreadingMixIn)
 _sessions_reaped = [0]             # last-reap timestamp (list holder to avoid a global statement)
 SESSION_REAP_PERIOD = 60
@@ -895,6 +965,98 @@ def _drop_session(session_id):
                 pass
 
     return session
+
+
+def _netfilters(netfilter):
+    """What a user may see, from the last field of the USERS entry. None is everything."""
+
+    if netfilter in users.EVERYTHING:
+        return None
+
+    addresses = set()
+    netmasks = set()
+
+    # A CIDR of /16 or narrower used to be EXPANDED here into every address in it and
+    # compiled into one regex of up to 65,536 alternatives, which every scoped read then
+    # ran over every line: a /16 analyst's /counts over a month was 7 s of re.search
+    # (3M calls) against 0.2 s for an admin. A CIDR is kept as a CIDR - _line_in_scope
+    # tests it with one masked integer compare, and _scope_needles can skip the lines
+    # that cannot hold it - and a single address as an address. Only a dashed range,
+    # which is neither, still goes through the regex.
+    for item in set(re.split(r"[;,]", netfilter)):
+        item = item.strip()
+        if '/' in item:
+            # only accept a well-formed IPv4 CIDR (dotted-quad prefix + mask 0..32). Otherwise skip it:
+            # a mask > 32 made make_mask() do `1 << (32-bits)` -> ValueError (negative shift), and an
+            # IPv6/garbage prefix made addr_to_int() raise -> both crashed the login request uncaught.
+            # (Skipping also keeps such junk out of `netmasks`, where _filter_events would re-crash on it.)
+            prefix, _, bits = item.partition('/')
+            prefix = prefix.strip()
+            if is_decimal(bits) and int(bits) <= 32 and re.match(r"\A\d+\.\d+\.\d+\.\d+\Z", prefix):
+                netmasks.add("%s/%d" % (prefix, int(bits)))
+        elif '-' in item:
+            # require exactly two IPv4 endpoints + a bounded span (mirrors the /16 cap on the CIDR
+            # branch above); a malformed (multi-dash / non-IP) or oversized range is skipped, never
+            # crashed on the tuple-unpack nor expanded into a multi-million-address set (OOM/hang)
+            _ = [x.strip() for x in item.split('-')]
+            if len(_) == 2 and all(re.match(r"\A\d+\.\d+\.\d+\.\d+\Z", x) for x in _):
+                lower, upper = addr_to_int(_[0]), addr_to_int(_[1])
+                if 0 <= upper - lower <= 65536:
+                    # as the CIDRs it is made of: half the time of the regex it used to be
+                    netmasks.update(str(net) for net in ipaddress.summarize_address_range(ipaddress.ip_address(int_to_addr(lower)), ipaddress.ip_address(int_to_addr(upper))))
+        elif re.match(r"\A\d+\.\d+\.\d+\.\d+\Z", item):
+            netmasks.add(item)      # an exact address, as _build_netfilters reads it
+        elif re.search(r"\d+\.\d+\.\d+\.\d+", item):
+            addresses.add(item)
+
+    netfilters = netmasks
+    if addresses:
+        netfilters.add(get_regex(addresses))
+    return netfilters
+
+
+def _new_session(user, client_ip, expiration, session_id=None):
+    """The only insert into SESSIONS, removals go through _drop_session. Returns the id."""
+
+    session_id = session_id or os.urandom(SESSION_ID_LENGTH).hex()
+    session = AttribDict({"username": user.name, "uid": user.uid, "netfilters": _netfilters(user.networks), "mask_custom": bool(config.ENABLE_MASK_CUSTOM and user.uid is not None and user.uid >= 1000),
+                          "expiration": expiration, "client_ip": client_ip, "started": time.time(), "users": (user,)})
+    with _sessions_lock:
+        SESSIONS[session_id] = session
+    return session_id
+
+
+def _still_valid(session):
+    """A changed password or role, a removed user or 'log out' ends a session at its next request."""
+
+    return any(_ in session.users for _ in users.everyone(config.USERS)) and session.started > users.ended(session.username)
+
+
+def open_viewing():
+    """Is the dashboard shown without a login? A maltrail.conf without USE_LOGIN means what it always did."""
+
+    return not config.USERS if config.USE_LOGIN is None else not config.USE_LOGIN
+
+
+def keep_sessions():
+    """Called just before the server starts over in place, so that nobody has to log in again."""
+
+    with _sessions_lock:
+        kept = [(key, _.users[-1], _.client_ip, _.expiration, _.started) for key, _ in SESSIONS.items()]
+    store.write_private(os.path.join(store.state_dir(), SESSIONS_NAME), json.dumps(kept).encode("utf8"))
+
+
+def take_back_sessions():
+    path = os.path.join(store.state_dir(), SESSIONS_NAME)
+    try:
+        with open(path, "rb") as f:
+            kept = json.loads(f.read().decode("utf8"))
+        os.unlink(path)
+        for key, user, client_ip, expiration, started in kept:
+            if expiration > time.time() and time.time() - started >= 0:
+                SESSIONS[_new_session(users.User(*user), client_ip, expiration, key)].started = started
+    except (IOError, OSError, ValueError, TypeError):
+        pass
 
 
 def _reap_sessions():
@@ -1537,6 +1699,14 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 if params[key]:
                     params[key] = params[key][-1]
 
+            if path == '/' and store.is_settings(config.SETTINGS_FILE or "") and not open_viewing() and not webconfig.has_admin():
+                # nobody can log in yet. The part after '#' (the one-time code) stays with the browser
+                self.send_response(_http_client.FOUND)
+                self.send_header(HTTP_HEADER.CONNECTION, "close")
+                self.send_header(HTTP_HEADER.LOCATION, "/settings")
+                self.end_headers()
+                return
+
             if path == '/':
                 path = "index.html"
 
@@ -1548,7 +1718,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             # display helpers (_version, _logo, _assetver, _tzoffset, _statics, _format, _build_netfilters, _filter_events)
             # whose signature is NOT (self, params), so e.g. "GET /version" -> self._version(params) -> uncaught TypeError
             # (request crash) reachable by any client. Endpoints are an explicit allowlist, not "any _-prefixed method".
-            if splitpath[0] in ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "triage", "reference", "aliases", "countries", "ripe", "ptr", "sensors"):
+            if splitpath[0] in ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "triage", "reference", "aliases", "countries", "ripe", "ptr", "sensors", "config"):
                 if len(splitpath) > 1:
                     params["subpath"] = splitpath[1]
                 content = getattr(self, "_%s" % splitpath[0])(params)
@@ -1704,8 +1874,8 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 self.end_headers()
                 return
             data = self.rfile.read(length).decode(UNICODE_ENCODING, "replace") if length > 0 else ""   # tolerate invalid UTF-8 in a (pre-auth, client-controlled) POST body instead of raising an uncaught UnicodeDecodeError out of do_POST; matches the defensive decoding used elsewhere
-            data = _urllib.parse.unquote_plus(data)
-            self.data = data
+            self.raw_data = data
+            self.data = _urllib.parse.unquote_plus(data)
             self.do_GET()
 
         def get_session(self):
@@ -1722,12 +1892,12 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                     if _ is not None:
                         if _.client_ip != self.client_address[0]:
                             pass
-                        elif _.expiration > time.time():
+                        elif _.expiration > time.time() and _still_valid(_):
                             retval = _
                         else:
                             _drop_session(session)
 
-            if retval is None and not config.USERS:
+            if retval is None and open_viewing():
                 retval = AttribDict({"username": "?"})
 
             return retval
@@ -1818,7 +1988,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             # (index.html is served no-cache, so a changed token forces the browser to refetch the new files)
             try:
                 latest = 0
-                for rel in ("js/main.js", "js/engine.js", "js/worker.js", "js/console.js", "css/main.css"):
+                for rel in ("js/main.js", "js/auth.js", "js/settings.js", "css/settings.css", "js/engine.js", "js/worker.js", "js/console.js", "css/main.css"):
                     p = os.path.join(HTML_DIR, rel)
                     if os.path.isfile(p):
                         latest = max(latest, int(os.path.getmtime(p)))
@@ -1863,6 +2033,22 @@ def start_httpd(address=None, port=None, join=False, pem=None):
 
             return content
 
+        def _start_session(self, user):
+            """Log `user` in: the value for the Set-Cookie header."""
+
+            # A home setup reasonably wants a longer session than a SOC console (#106)
+            try:
+                hours = float(config.SESSION_EXPIRATION_HOURS)
+            except (TypeError, ValueError):
+                hours = SESSION_EXPIRATION_HOURS
+            expiration = time.time() + 3600 * (hours if hours > 0 else SESSION_EXPIRATION_HOURS)
+            cookie = "%s=%s; expires=%s; path=/; HttpOnly" % (SESSION_COOKIE_NAME, _new_session(user, self.client_address[0], expiration), time.strftime(HTTP_TIME_FORMAT, time.gmtime(expiration)))
+            if config.USE_SSL:
+                cookie += "; Secure"
+            if SESSION_COOKIE_FLAG_SAMESITE:
+                cookie += "; SameSite=strict"
+            return cookie
+
         def _login(self, params):
             valid = False
             stored_hash = None
@@ -1873,10 +2059,9 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 # and proves nothing, and a refused IP gets its 401 on the attempt itself.
                 username = params.get("username") or ""
                 field = None
-                for entry in (config.USERS or []):
-                    parts = re.sub(r"\s", "", entry).split(':', 3)
-                    if len(parts) == 4 and parts[0] == username:
-                        field = parts[1]
+                for user in users.everyone(config.USERS):
+                    if user.name == username:
+                        field = user.field
                         break
                 self.send_response(_http_client.OK)
                 self.send_header(HTTP_HEADER.CONNECTION, "close")
@@ -1897,21 +2082,8 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             if params.get("username") and (params.get("hash") or params.get("proof")) and params.get("nonce"):
                 if params.get("nonce") not in DISPOSED_NONCES:
                     DISPOSED_NONCES[params.get("nonce")] = True
-                    for entry in (config.USERS or []):
-                        entry = re.sub(r"\s", "", entry)
-                        # maxsplit=3: the netfilter (last field) may itself contain ':' (e.g. an IPv6 "::" = "all"), which
-                        # a plain split(':') would over-split into >4 parts -> ValueError that crashes EVERY login. Skip a
-                        # genuinely malformed line (wrong field count) rather than letting one bad USERS entry lock everyone out.
-                        parts = entry.split(':', 3)
-                        if len(parts) != 4:
-                            continue
-                        username, stored_hash, uid, netfilter = parts
-
-                        try:
-                            uid = int(uid)
-                        except ValueError:
-                            uid = None
-
+                    for user in users.everyone(config.USERS):
+                        username, stored_hash = user.name, user.field
                         if username == params.get("username"):
                             # The proof, for an entry in either form (an old sha256 one is turned
                             # into the new scheme by password._resolve). This is what the browser sends.
@@ -1951,75 +2123,14 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 self.send_header(HTTP_HEADER.CONNECTION, "close")
                 self.send_header(HTTP_HEADER.CONTENT_TYPE, "text/plain")
                 self.__log_auth(False, params.get("username"))
-                return ("The default password is accepted only from the server itself. Set your own in USERS "
-                        "(maltrail.conf), or sign in through 127.0.0.1 (e.g. an SSH tunnel).")
+                return ("The default password is accepted only from the server itself. Set your own with "
+                        "'maltrail user password NAME' (or in USERS, when it runs with a maltrail.conf).")
 
             if valid:
                 _login_succeeded(self.client_address[0])
-                _ = os.urandom(SESSION_ID_LENGTH)
-                session_id = _.hex() if hasattr(_, "hex") else _.encode("hex")
-                # A home setup reasonably wants a longer session than a SOC console (#106)
-                try:
-                    hours = float(config.SESSION_EXPIRATION_HOURS)
-                except (TypeError, ValueError):
-                    hours = SESSION_EXPIRATION_HOURS
-                expiration = time.time() + 3600 * (hours if hours > 0 else SESSION_EXPIRATION_HOURS)
-
                 self.send_response(_http_client.OK)
                 self.send_header(HTTP_HEADER.CONNECTION, "close")
-
-                cookie = "%s=%s; expires=%s; path=/; HttpOnly" % (SESSION_COOKIE_NAME, session_id, time.strftime(HTTP_TIME_FORMAT, time.gmtime(expiration)))
-                if config.USE_SSL:
-                    cookie += "; Secure"
-                if SESSION_COOKIE_FLAG_SAMESITE:
-                    cookie += "; SameSite=strict"
-                self.send_header(HTTP_HEADER.SET_COOKIE, cookie)
-
-                if netfilter in ("", '*', "::", "0.0.0.0/0"):
-                    netfilters = None
-                else:
-                    addresses = set()
-                    netmasks = set()
-
-                    # A CIDR of /16 or narrower used to be EXPANDED here into every address in it and
-                    # compiled into one regex of up to 65,536 alternatives, which every scoped read then
-                    # ran over every line: a /16 analyst's /counts over a month was 7 s of re.search
-                    # (3M calls) against 0.2 s for an admin. A CIDR is kept as a CIDR - _line_in_scope
-                    # tests it with one masked integer compare, and _scope_needles can skip the lines
-                    # that cannot hold it - and a single address as an address. Only a dashed range,
-                    # which is neither, still goes through the regex.
-                    for item in set(re.split(r"[;,]", netfilter)):
-                        item = item.strip()
-                        if '/' in item:
-                            # only accept a well-formed IPv4 CIDR (dotted-quad prefix + mask 0..32). Otherwise skip it:
-                            # a mask > 32 made make_mask() do `1 << (32-bits)` -> ValueError (negative shift), and an
-                            # IPv6/garbage prefix made addr_to_int() raise -> both crashed the login request uncaught.
-                            # (Skipping also keeps such junk out of `netmasks`, where _filter_events would re-crash on it.)
-                            prefix, _, bits = item.partition('/')
-                            prefix = prefix.strip()
-                            if is_decimal(bits) and int(bits) <= 32 and re.match(r"\A\d+\.\d+\.\d+\.\d+\Z", prefix):
-                                netmasks.add("%s/%d" % (prefix, int(bits)))
-                        elif '-' in item:
-                            # require exactly two IPv4 endpoints + a bounded span (mirrors the /16 cap on the CIDR
-                            # branch above); a malformed (multi-dash / non-IP) or oversized range is skipped, never
-                            # crashed on the tuple-unpack nor expanded into a multi-million-address set (OOM/hang)
-                            _ = [x.strip() for x in item.split('-')]
-                            if len(_) == 2 and all(re.match(r"\A\d+\.\d+\.\d+\.\d+\Z", x) for x in _):
-                                lower, upper = addr_to_int(_[0]), addr_to_int(_[1])
-                                if 0 <= upper - lower <= 65536:
-                                    # as the CIDRs it is made of: half the time of the regex it used to be
-                                    netmasks.update(str(net) for net in ipaddress.summarize_address_range(ipaddress.ip_address(int_to_addr(lower)), ipaddress.ip_address(int_to_addr(upper))))
-                        elif re.match(r"\A\d+\.\d+\.\d+\.\d+\Z", item):
-                            netmasks.add(item)      # an exact address, as _build_netfilters reads it
-                        elif re.search(r"\d+\.\d+\.\d+\.\d+", item):
-                            addresses.add(item)
-
-                    netfilters = netmasks
-                    if addresses:
-                        netfilters.add(get_regex(addresses))
-
-                with _sessions_lock:   # the only insert; removals go through _drop_session
-                    SESSIONS[session_id] = AttribDict({"username": username, "uid": uid, "netfilters": netfilters, "mask_custom": bool(config.ENABLE_MASK_CUSTOM and uid is not None and uid >= 1000), "expiration": expiration, "client_ip": self.client_address[0]})
+                self.send_header(HTTP_HEADER.SET_COOKIE, self._start_session(user))
             else:
                 _login_failed(self.client_address[0])
                 self.send_response(_http_client.UNAUTHORIZED)
@@ -2102,12 +2213,33 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
 
             refused = {}
-            state = triage.sync(session.username or "", triage.parse(params.get("delta")), refused)
-            return json.dumps({"available": state is not None, "account": session.username or "", "state": state or {}, "refused": refused})
+            # without a login everybody shares one state, and an admin who logs in there still sees it
+            account = "?" if open_viewing() else session.username or ""
+            state = triage.sync(account, triage.parse(params.get("delta")), refused)
+            return json.dumps({"available": state is not None, "account": account, "state": state or {}, "refused": refused})
+
+        def _config(self, params):
+            """Everything of the Settings page. Who may do what is decided in core/webconfig.py, in one place."""
+
+            session = self.get_session()
+            ip = self.client_address[0]
+            request = webconfig.Request(
+                action=params.get("subpath") or "", method=self.command, session=session if session and session.users else None,
+                body=getattr(self, "raw_data", ""), content_type=self.headers.get(HTTP_HEADER.CONTENT_TYPE) or "", site=self.headers.get("Sec-Fetch-Site"),
+                ip=ip, refused=lambda: _login_refused(ip), failed=lambda: _login_failed(ip), succeeded=lambda: _login_succeeded(ip),
+                proof=lambda user, nonce, proof: _redeem_nonce(nonce) and password.verify(user.field, user.name, nonce, proof))
+            status, answer, login = webconfig.answer(request)
+            self.send_response(status)
+            self.send_header(HTTP_HEADER.CONNECTION, "close")
+            self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
+            self.send_header(HTTP_HEADER.CACHE_CONTROL, "no-store")
+            if login:
+                self.send_header(HTTP_HEADER.SET_COOKIE, self._start_session(login))
+            return json.dumps(answer).replace("<!", "<\\u0021")     # not a template, see the token loop in do_GET
 
         def _whoami(self, params):
             session = self.get_session()
-            username = session.username if session else ""
+            username = "?" if open_viewing() else session.username if session else ""
 
             self.send_response(_http_client.OK)
             self.send_header(HTTP_HEADER.CONNECTION, "close")
@@ -3529,66 +3661,13 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 until = datetime.datetime.strptime(match.group(0), DATE_FORMAT) if match else datetime.datetime.now()
             except ValueError:
                 until = datetime.datetime.now()
-            until = until.replace(hour=0, minute=0, second=0, microsecond=0)
-            since = until - datetime.timedelta(days=_SEEN_LOOKBACK_DAYS)
 
             self.send_response(_http_client.OK)
             self.send_header(HTTP_HEADER.CONNECTION, "close")
             self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
 
-            logs = []
-            for filepath in sorted(glob.glob(os.path.join(config.LOG_DIR, "*.log"))):
-                filename = os.path.basename(filepath)
-                if not re.search(r"\A\d{4}-\d{2}-\d{2}\.log\Z", filename):
-                    continue
-                try:
-                    current = datetime.datetime.strptime(filename[:-4], DATE_FORMAT)
-                except ValueError:
-                    continue
-                if not since <= current < until:
-                    continue
-                try:
-                    logs.append((filepath, os.path.getmtime(filepath), os.path.getsize(filepath)))
-                except OSError:
-                    continue
-
-            with _seen_lock:
-                body = _seen_bodies.get((scope_key, mask))
-                if body and body[0] == until and body[1] == logs:
-                    return body[2]
-                seen = set()
-                for filepath, mtime, size in logs:
-                    cache_key = (filepath, scope_key, mask)
-                    cached = _seen_cache.get(cache_key)
-                    if not (cached and cached[0] == mtime and cached[1] == size):
-                        keys = set()
-                        try:
-                            with open(filepath, "rb") as f_log:
-                                for raw in f_log:
-                                    values = logfmt.fields(raw)
-                                    if not values:
-                                        continue
-                                    if restricted and not self._line_in_scope(raw.decode(UNICODE_ENCODING, "ignore"), addresses, netmasks, regex)[0]:
-                                        continue
-                                    keys.add(seen_key(values[8], "-" if mask and values[10] == "(custom)" else values[9]))
-                        except (OSError, IOError):
-                            seen.update(keys)
-                            continue    # a partial read answers this request, but is not cached as the whole day
-                        cached = (mtime, size, frozenset(keys))
-                        _seen_cache[cache_key] = cached
-                    seen.update(cached[2])
-
-                # Days nobody's window holds any more go: the cache only ever grew, a copy per scope per day.
-                # Kept: this request's days, and the default window's (today's 'novel').
-                keep = set(_[0] for _ in logs)
-                oldest = (datetime.datetime.now() - datetime.timedelta(days=_SEEN_LOOKBACK_DAYS + 1)).strftime(DATE_FORMAT)
-                for key in list(_seen_cache):
-                    if key[0] not in keep and os.path.basename(key[0])[:-4] < oldest:
-                        del _seen_cache[key]
-
-                body = json.dumps(list(seen))
-                _seen_bodies[(scope_key, mask)] = (until, logs, body)
-                return body
+            within = (lambda raw: self._line_in_scope(raw.decode(UNICODE_ENCODING, "ignore"), addresses, netmasks, regex)[0]) if restricted else None
+            return _seen_answer(until, scope_key, mask, within)[1]
 
         def _geo(self, params):
             # Per-country event density for one day's log, for the world map. Which IP to place depends on the trail

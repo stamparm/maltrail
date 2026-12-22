@@ -21,6 +21,7 @@ from core import options  # noqa: E402
 from core import password  # noqa: E402
 from core import settings  # noqa: E402
 from core import store  # noqa: E402
+from core import users  # noqa: E402
 import test_options  # noqa: E402
 
 SHIPPED = os.path.join(REPO, "maltrail.conf")
@@ -105,6 +106,7 @@ class TestTheTable(unittest.TestCase):
         with open(SHIPPED) as f:
             raw = store.parse_conf(f.read())
         raw.pop("USERS")
+        raw["USE_LOGIN"] = "true"       # not in the file, where having USERS says it
         self.assertEqual(dict((_.name, _.default) for _ in options.OPTIONS if _.default is not None), dict(raw))
 
     def test_a_default_is_a_value_it_accepts(self):
@@ -150,8 +152,12 @@ class TestTheDocumentation(unittest.TestCase):
 class TestImport(_Case):
     def same(self, conf, but=()):
         before, _ = self.config(conf)
+        self.assertIsNone(before.pop("USE_LOGIN", None))
         stored, notes = store.import_conf(conf, "test", password.is_published, settings.DEFAULT_TRAILS_FILE)
         after, _ = self.config(store.settings_path())
+        with open(conf) as f:
+            self.assertIs(after.pop("USE_LOGIN"), bool(store.parse_conf(f.read()).get("USERS")), "asked for a login before, or not")
+        self.assertEqual((before.pop("SETTINGS_FILE"), after.pop("SETTINGS_FILE")), (conf, store.settings_path()))
         differing = sorted(_ for _ in set(before) | set(after) if before.get(_) != after.get(_))
         self.assertEqual(differing, sorted(but), "changed by the import")
         return stored, notes
@@ -290,6 +296,19 @@ class TestTheCommand(_Case):
         self.write(store.SETTINGS_NAME, "{ broken")
         self.assertEqual(self.run_cli("undo")[0], 0)
         self.assertEqual(self.run_cli("get", "HTTP_PORT"), (0, "8111\n"))
+
+    def test_undo_skips_versions_that_differ_only_in_users(self):
+        self.run_cli("set", "HTTP_PORT", "8111")
+        self.run_cli("set", "HTTP_PORT", "8222")
+        field = password.make("a good password")
+        users.add("ana", field, True, "", "test")
+        self.assertEqual(self.run_cli("undo")[0], 0)
+        self.assertEqual(self.run_cli("get", "HTTP_PORT"), (0, "8111\n"))
+        self.assertEqual([_.field for _ in users.stored()], [field])
+        # a broken file does not cost the users either
+        self.write(store.SETTINGS_NAME, "{ broken")
+        self.assertEqual(self.run_cli("undo")[0], 0)
+        self.assertEqual([_.name for _ in users.stored()], ["ana"])
 
 
 if __name__ == "__main__":

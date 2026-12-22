@@ -1,0 +1,340 @@
+#!/usr/bin/env python
+
+"""
+Copyright (c) 2014-present Maltrail developers (https://github.com/stamparm/maltrail/)
+See the file 'LICENSE' for copying permission
+"""
+
+import calendar
+import collections
+import decimal
+import re
+
+from core.log import severity_of
+
+# What the dashboard decides about a threat, for the server: did it get through, is it background
+# noise, and the sentence that says so. A port of html/js/engine.js (grouping, facts, isNoise) and
+# html/js/main.js (landed, verdictOf, askedBy); tests/test_verdict.py runs both on the same events.
+#
+#     day = Day()                         # one per daily log, as the dashboard shows one day
+#     threat = day.add(event)             # core/alert.py:parse_event_line, one event at a time
+#     if landed(threat): sentence(threat)
+#
+# The answer to a threat may come with a later event, and for a lookup made by the network's DNS
+# resolver with ANOTHER threat's event (the client's own connection). So whoever waits for one asks
+# landed() again; it costs a few comparisons.
+
+MAX_THREATS = 50000     # per Day; past it the one longest without an event is forgotten
+MAX_NAMES = 2000        # names with a lookup or a connection remembered, for main.js:askedBy
+MAX_PER_NAME = 50       # the latest lookups and connections, each, per name
+
+_PATH_LIST_RE = re.compile(r"\A/\S*(?:, /\S*){2,}\Z")
+_MORE_RE = re.compile(r" \(\+\d+ more\)\Z")
+_FWD_CLIENT_RE = re.compile(r"\A(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F.]*:[0-9a-fA-F:.]*)\Z")
+_TYPE_RE = re.compile(r"\A[A-Z0-9]+\Z")
+_IPV4_RE = re.compile(r"\A[0-9]{1,3}(?:\.[0-9]{1,3}){3}\Z")
+_PRIVATE_RE = re.compile(r"\A(?:10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|22[4-9]\.|23[0-9]\.|255\.)")
+_LOCAL6_RE = re.compile(r"\A(?:::1\Z|f[cd]|fe80:)", re.I)
+_HTTP_RE = re.compile(r" \(HTTP ([0-9]{3})\)\Z")
+_OUTCOME_RE = re.compile(r" \((connected|refused|no answer|NXDOMAIN|SERVFAIL|REFUSED|sinkholed|resolved)\b[^()]*\)\Z", re.A)
+_CONNECTED_RE = re.compile(r" \(connected ([^)]+)\)\Z")
+_NOTE_RE = re.compile(r" \([^()]*\)\Z")
+_TIME_RE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2}(?:\.[0-9]+)?)")
+
+ASK_WAIT_SECS = 10      # main.js:ASK_WAIT_SECS, the sensor's CONNECT_WAIT_SECS
+
+
+# An alert is about a THREAT, the unit the dashboard shows: html/js/engine.js:aggregateRows groups
+# events by this key, and core/alert.py:threat_uid is the 8-hex id it displays (and its search
+# finds). Keyed on the raw (source, trail) instead, every heuristic or alias spelling of one threat -
+# "(a8f3k).com", "(b91x).com" - was a message of its own: 8,978 at ALERT_SEVERITY low over a week of
+# a home network, 2,427 threats. A flood is the one grouping left out: whether a trail is one depends
+# on the whole day, which an alert sent as the event happens cannot know.
+def _fwd_client(src):
+    """engine.js:fwdClient - "edge,client" (a request through a CDN) is the client's threat; a tail that
+    is not an address ("2", an IPv6 client a sensor before the fix cut short) leaves the edge.
+
+    >>> _fwd_client("172.71.247.142,2a02:8388:1:2::9"), _fwd_client("172.71.247.142,2"), _fwd_client("10.0.0.5")
+    ('2a02:8388:1:2::9', '172.71.247.142', '10.0.0.5')
+    """
+
+    edge, sep, client = src.partition(",")
+    if not sep:
+        return src
+    return client if _FWD_CLIENT_RE.match(client) else edge
+
+
+def _norm_trail(trail):
+    # engine.js:normTrail
+    if _PATH_LIST_RE.match(trail):
+        return "*"
+    return re.sub(r"\([^)]+\)", "", re.sub(r"\\([\\()])", lambda m: m.group(0) if m.group(1) == "\\" else "", trail)).strip(" ").strip(".")
+
+
+def threat_key(event):
+    """The dashboard's threat_text for one event (engine.js: normTrail, infoKey, the ttext ladder).
+
+    >>> threat_key({"src_ip": "10.0.0.5", "trail": "(api).ipify.org", "info": "ipinfo (suspicious)", "reference": "(static)"})
+    '10.0.0.5~>ipify.org'
+    >>> threat_key({"src_ip": "10.0.0.5", "trail": "(a8f3k).com", "info": "long domain (suspicious)", "reference": "(heuristic)"})
+    '10.0.0.5~>comlong domain (suspicious)'
+    """
+
+    src, info, ref = _fwd_client(event.get("src_ip", "")), event.get("info", ""), event.get("reference", "")
+    trail = _norm_trail(event.get("trail", ""))
+    ikey = _MORE_RE.sub("", info)
+    if " dns exhaustion " in info:
+        return "%s~>%s" % (ikey, trail)
+    if " dga " in info:
+        return "%s~>%s" % (src, ikey)
+    if "heuristic" in ref:
+        return "%s~>%s%s" % (src, trail, ikey)
+    return "%s~>%s" % (src, trail)
+
+
+def _is_private(ip):
+    # main.js:isPrivIP - IPv4 only, IPv6 is judged in _from_outside
+    return bool(_IPV4_RE.match(ip) and _PRIVATE_RE.match(ip))
+
+
+def _fact(trail):
+    # engine.js:factOf - what the sensor appended once it saw the answer: "404", "connected", "nxdomain"...
+    if not trail.endswith(")"):
+        return ""
+    match = _HTTP_RE.search(trail)
+    if match:
+        return match.group(1)
+    match = _OUTCOME_RE.search(trail)
+    if not match:
+        return ""
+    return "no-connection" if match.group(1) == "resolved" else match.group(1).lower().replace(" ", "-")
+
+
+def _name(trail):
+    # main.js:askedBy's name(): the trail as read, without its status and outcome
+    text = _OUTCOME_RE.sub("", _HTTP_RE.sub("", trail)).replace("\\(", "\ue000").replace("\\)", "\ue001")
+    notes = ""
+    match = _NOTE_RE.search(text)
+    while match:
+        notes, text = match.group(0) + notes, text[:match.start()]
+        match = _NOTE_RE.search(text)
+    return (re.sub(r"[()]", "", text) + notes).replace("\ue000", "(").replace("\ue001", ")").lower()
+
+
+def _seconds(when):
+    # The zone does not matter, only differences are used
+    match = _TIME_RE.search(when)
+    if not match:
+        return None
+    values = match.groups()
+    return calendar.timegm(tuple(int(_) for _ in values[:5]) + (0, 0, 0, 0)) + float(values[5])
+
+
+class Threat(object):
+    """What the answers below need, not the events: its size does not grow with them."""
+
+    __slots__ = ("day", "key", "src", "trail", "norm", "info", "ref", "type", "low", "facts",
+                 "dst", "spoke", "tcp_to", "connected_to", "asks", "hit")
+
+    def __init__(self, day, key, event):
+        self.day, self.key = day, key
+        self.src = _fwd_client(event["src_ip"])
+        self.trail, self.info, self.ref, self.type = event["trail"], event["info"], event["reference"], event["type"]
+        self.norm = _norm_trail(self.trail)
+        # not event["severity"]: a JSON line carries its writer's, the dashboard applies the server's regex
+        self.low = severity_of(self.info, self.ref) == "low"
+        self.facts = set()
+        self.dst = ""               # the first destination
+        self.spoke = False          # a TCP event that was not DNS
+        self.tcp_to = ""            # where the first of those went
+        self.connected_to = ""      # "(connected 1.2.3.4:443)"
+        self.asks = False           # a lookup on port 53 by a local host: a resolver, maybe
+        self.hit = None             # (delay, src, dst, dport): who connected after this lookup
+
+
+class Day(object):
+    """The threats of one day's log, built one event at a time."""
+
+    def __init__(self):
+        self.threats = collections.OrderedDict()    # threat_key -> Threat, the longest quiet first
+        self._asking = collections.Counter()        # local source -> its threats that are lookups (Threat.asks)
+        self._asking_total = 0
+        self._names = collections.OrderedDict()     # normalized trail -> (lookups, connections), each (seconds, name, ...)
+
+    def add(self, event):
+        """Fold one parsed event in; returns its Threat, or None for a line that is not an event."""
+
+        if not _TYPE_RE.match(event["type"]):
+            return None
+
+        key = threat_key(event)
+        threat = self.threats.get(key)
+        if threat is None:
+            while len(self.threats) >= MAX_THREATS:
+                self._forget(self.threats.popitem(last=False)[1])
+            threat = self.threats[key] = Threat(self, key, event)
+        else:
+            self.threats.move_to_end(key)
+
+        trail, dst, dport, tcp = event["trail"], event["dst_ip"], event["dst_port"], event["proto"] == "TCP"
+        fact = _fact(trail)
+        if fact:
+            threat.facts.add(fact)
+            if fact == "connected" and not threat.connected_to:
+                match = _CONNECTED_RE.search(trail)
+                threat.connected_to = match.group(1) if match else ""
+        if not threat.dst:
+            threat.dst = next((_ for _ in dst.split(",") if _), "")
+        if tcp and dport != "53":
+            threat.tcp_to = threat.tcp_to or _host(dst, dport)
+            threat.spoke = threat.spoke or event["src_port"] != "53"
+        if _is_private(threat.src):
+            if not threat.asks and threat.type == "DNS" and "53" in dport.split(","):
+                threat.asks = True
+                self._asking[threat.src] += 1
+                self._asking_total += 1
+            self._pair(threat, event)
+        return threat
+
+    def _forget(self, threat):
+        if threat.asks:
+            self._asking_total -= 1
+            self._asking[threat.src] -= 1
+            if not self._asking[threat.src]:
+                del self._asking[threat.src]
+
+    def _pair(self, threat, event):
+        """main.js:askedBy. The network's resolver looks a listed name up, and the client that asked then
+        makes its own flagged event for that name: "no connection" on the lookup, a connection after all.
+        The client's line is often written first (the lookup's waits for its outcome), so both are kept."""
+
+        at = _seconds(event["time"])
+        if at is None:
+            return
+        lookups, connections = self._names.pop(threat.norm, None) or (collections.deque(maxlen=MAX_PER_NAME), collections.deque(maxlen=MAX_PER_NAME))
+        self._names[threat.norm] = (lookups, connections)
+        if len(self._names) > MAX_NAMES:
+            self._names.popitem(last=False)
+
+        name = _name(event["trail"])
+        connection = (at, name, threat.src, event["src_ip"], event["dst_ip"], event["dst_port"])
+        connections.append(connection)
+        for lookup in lookups:
+            _match(lookup, connection)
+        if threat.type == "DNS" and event["trail"].endswith(", no connection)"):
+            lookup = (at, name, threat)
+            lookups.append(lookup)
+            for connection in connections:
+                _match(lookup, connection)
+
+
+def _match(lookup, connection):
+    asked, name, threat = lookup
+    delay = connection[0] - asked
+    if connection[1] == name and connection[2] != threat.src and 0 <= delay <= ASK_WAIT_SECS and (threat.hit is None or delay < threat.hit[0]):
+        threat.hit = (delay,) + connection[3:]
+
+
+def _host(ip, port):
+    return "%s:%s" % (ip, port) if port else ip
+
+
+def outside(src):
+    """Is this source not in the own network?"""
+
+    return bool(src) and not _is_private(src) and not _LOCAL6_RE.match(src)
+
+
+def _from_outside(threat):
+    return outside(threat.src)
+
+
+def _is_resolver(threat):
+    # main.js:dnsResolver - the one local source of most of the day's DNS threats
+    count = threat.day._asking.get(threat.src, 0)
+    return count >= 2 and count * 3 >= threat.day._asking_total * 2
+
+
+def _spoke(threat):
+    # What a client says once its TCP connection stands (a name, URL, user agent) proves the other side was there
+    return threat.spoke and threat.type not in ("IP", "IPORT") and not _from_outside(threat)
+
+
+def _codes(threat):
+    return sorted(_ for _ in threat.facts if _.isdigit())
+
+
+def landed(threat):
+    """Did it get through? True, False (known not to have), or None: how it ended was not seen."""
+
+    codes = _codes(threat)
+    if _from_outside(threat):
+        if any(_[0] == "2" for _ in codes):
+            return True
+        return False if codes and not any(_[0] == "5" for _ in codes) else None
+    if codes or "connected" in threat.facts or _spoke(threat):
+        return True
+    if _is_resolver(threat) and "no-connection" in threat.facts:
+        return True if threat.hit else None     # the client connects, not the resolver
+    return False if threat.facts else None
+
+
+def is_noise(threat):
+    """What the dashboard's 'denoise' hides: a LOW list hit on the address that came to us, nothing else seen."""
+
+    return threat.low and "heuristic" not in threat.ref and threat.norm == threat.src
+
+
+def sentence(threat, names=None):
+    """How it ended, in the words of the dashboard's drawer. `names`: address -> alias, for the local host."""
+
+    headline, text = _verdict(threat, names or {})
+    return "%s. %s" % (headline, text)
+
+
+def _verdict(threat, names):
+    # main.js:verdictOf, without its colour and without the drawer's /hunt for how other days answered
+    codes, facts, resolver = _codes(threat), threat.facts, _is_resolver(threat)
+    who, code = names.get(threat.src) or threat.src, ", ".join(codes)
+    ask = " Which device asked is in the resolver's query log (Pi-hole: Query Log, search the name)." if resolver else ""
+
+    if _from_outside(threat):
+        if codes:
+            through = landed(threat)
+            if through:
+                return "Your server answered %s" % code, "Look at what it gave back. Many servers say 200 to anything, so this is a question, not a verdict."
+            if through is None:
+                return "Your server failed on it: %s" % code, "The request reached the application and broke something. Worth a look in its error log."
+            return "Your server turned it away: %s" % code, "It was sent elsewhere (a redirect), not served." if codes[-1][0] == "3" else "What was asked for was not served."
+        if is_noise(threat):
+            return "A listed address came to you", "Its bad reputation is the whole finding. No request was flagged."
+        return "How it ended was not seen", "The sensor saw it come in, but no answer to it."
+
+    if resolver and threat.hit:
+        delay, src, dst, dport = threat.hit
+        # half up, as JavaScript's toFixed()
+        delay = decimal.Decimal(delay).quantize(decimal.Decimal("0.01"), decimal.ROUND_HALF_UP)
+        return "%s connected to it" % src, "Your DNS resolver looked the name up, and that host opened %s %s s later under the same name." % (_host(dst, dport), delay)
+    if "connected" in facts:
+        return "The connection was made", "%s reached %s." % (who, threat.connected_to or threat.dst or "it")
+    if not codes and _spoke(threat):
+        return "The connection was made", "%s opened %s and %s" % (who, threat.tcp_to, "named it there." if threat.type == "DNS" else "sent this.")
+    if codes:
+        return "The other side answered HTTP %s" % code, "%s sent the request and got a reply." % who
+    if "sinkholed" in facts:
+        return "Taken down: the name leads to a sinkhole", "Nobody is at the other end any more, but whatever asked is probably still there." + ask
+    if "no-connection" in facts:
+        if resolver:
+            return "Looked up by your DNS resolver", "The name resolves. Whether the client went there was not seen." + ask
+        return "Looked up, never contacted", "The name resolved, but %s did not connect to it." % who
+    if "refused" in facts:
+        return "Refused", "The other side answered with a reset. %s tried." % who
+    if "no-answer" in facts:
+        return "Nobody answered", "%s tried." % who
+    if "nxdomain" in facts:
+        return "The name does not exist", "There was nothing to connect to, but something asked for it." + ask
+    if facts:
+        return "The name could not be resolved", "There was nothing to connect to." + ask
+    if resolver:
+        return "Looked up by your DNS resolver", "For a client on your network." + ask
+    return "How it ended was not seen", "The sensor saw the traffic, but not what came of it."

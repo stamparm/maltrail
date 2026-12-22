@@ -1,0 +1,276 @@
+# coding: utf-8
+"""core/verdict.py must say what the dashboard says.
+
+The dashboard decides in JavaScript whether a threat got through (landed), whether it is background
+noise (isNoise) and the sentence for it (verdictOf); core/verdict.py is the server's copy, for alerts.
+Two copies drift, so the page's own code - html/js/engine.js, PapaParse and the functions out of
+main.js, not a transcript of them - runs here under node on the same log text, and the answers are
+compared threat by threat, after every chunk of the log rather than only at its end.
+"""
+
+import csv
+import io
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from core import verdict                                                    # noqa: E402
+from core.alert import parse_event_line                                     # noqa: E402
+from core.settings import config, read_config                               # noqa: E402
+
+NODE = shutil.which("node") or shutil.which("nodejs")
+JS_DIR = os.path.join(ROOT, "html", "js")
+
+FUNCTIONS = ("isPubIP", "isPrivIP", "fromOutside", "spoke", "landed", "verdictOf", "hostText", "answerKey", "facts", "httpCodes", "outcomes",
+             "isResolver", "dnsResolver", "evSec", "askedBy", "whoAsked", "readableTrail", "aliasOf")
+VARS = ("HTTP_CODE_RE", "OUTCOME_TRAIL_RE", "OUTCOMES", "ASK_WAIT_SECS", "_answers", "IP_ALIASES")
+
+DRIVER = r"""
+var input = %s, E = self.MT_ENGINE, _dataVer = 0;
+var setList = E.setList, normTrail = E.normTrail, isNoise = E.isNoise, state = { aliases: input.names };
+E.setSeverity(input.severity);
+%s
+var agg = E.aggregateRows([]), out = [];
+input.chunks.forEach(function (text) {
+  agg = E.mergeRows(agg, E.parseEvents(text)); state.all = agg.threats; _dataVer++; whoAsked();
+  var now = {};
+  agg.threats.forEach(function (t) { var v = verdictOf(t); now[t.key] = [landed(t), isNoise(t), v[1] + ". " + v[2]]; });
+  out.push(now);
+});
+console.log(JSON.stringify(out));
+"""
+
+
+def _read(name):
+    with io.open(os.path.join(JS_DIR, name), encoding="utf8") as handle:
+        return handle.read()
+
+
+def _script(data, override):
+    main, engine = _read("main.js"), _read("engine.js")
+    parts = []
+    for name in VARS:
+        parts.append(re.search(r"\n  var %s = .*" % name, main).group(0))
+    for name in FUNCTIONS:
+        parts.append(re.search(r"\n  function %s\(.*?(?=\n  [^ }])" % name, main, re.S).group(0))
+    # Grouping a flood into one row needs the whole day, so the server keeps its sources apart (see
+    # verdict.py); the page's own code does too once the threshold is out of reach.
+    engine, changed = re.subn(r"FLOOD_THRESH = 50\b", "FLOOD_THRESH = 1e9", engine)
+    assert changed == 1, "FLOOD_THRESH moved, so floods are compared as one row"
+    papa = "(function (exports, module, define) { %s\n}).call(globalThis);" % _read("thirdparty.min.js")
+    return "\n".join(("var self = globalThis;", papa, engine, DRIVER % (data, "".join(parts) + "\n" + override)))
+
+
+def javascript(chunks, names=None, override=""):
+    """[{threat key: [landed, noise, sentence]}], one per chunk, by the page's code."""
+
+    data = json.dumps({"chunks": chunks, "names": names or {}, "severity": config.REMOTE_SEVERITY_REGEX})
+    # the script goes in on stdin: it is over the size one argument may have
+    proc = subprocess.Popen([NODE, "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out, err = proc.communicate(_script(data, override).encode("utf8"))
+    if proc.returncode:
+        raise AssertionError("node failed: %s" % err.decode("utf8", "replace")[-2000:])
+    return json.loads(out.decode("utf8"))
+
+
+def python(chunks, names=None):
+    day, out = verdict.Day(), []
+    for text in chunks:
+        for line in text.split("\n"):
+            event = parse_event_line(line) if line else None
+            if event:
+                day.add(event)
+        out.append(dict((key, [verdict.landed(_), verdict.is_noise(_), verdict.sentence(_, names)]) for key, _ in day.threats.items()))
+    return out
+
+
+def differences(chunks, names=None, override=""):
+    retval = []
+    for i, (theirs, ours) in enumerate(zip(javascript(chunks, names, override), python(chunks, names))):
+        for key in sorted(set(theirs) | set(ours)):
+            if theirs.get(key) != ours.get(key):
+                retval.append("chunk %d, %r:\n    js     %s\n    python %s" % (i, key, theirs.get(key), ours.get(key)))
+    return retval
+
+
+def row(src, dst, dport, proto, kind, trail, info="x (malware)", ref="(static)", sport="40000", at="10:00:00.000000"):
+    out = io.StringIO()
+    csv.writer(out, delimiter=" ", lineterminator="").writerow(["2026-01-02 " + at, "box", src, sport, dst, dport, proto, kind, trail, info, ref])
+    return out.getvalue()
+
+
+OUT, IN, DNS, WEB = "198.51.100.7", "10.0.0.2", "10.0.0.53", "203.0.113.9"
+
+# One line per threat unless it says otherwise; every threat has a trail of its own
+CASES = [
+    # at our server
+    row(OUT, IN, "80", "TCP", "URL", "a.example(/1) (HTTP 200)", ref="(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "b.example(/1) (HTTP 404)", ref="(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "b.example(/2) (HTTP 200)", ref="(heuristic)"),            # the one that worked, later
+    row(OUT, IN, "80", "TCP", "URL", "c.example(/1) (HTTP 404)", ref="(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "c.example(/2) (HTTP 500)", ref="(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "d.example(/1) (HTTP 302)", ref="(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "d2.example(/1) (HTTP 404)", ref="(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "e.example(/1)", ref="(heuristic)"),
+    row("2001:db8::1", IN, "80", "TCP", "URL", "f.example(/1) (HTTP 403)"),
+    row("172.71.1.1," + OUT, IN, "80", "TCP", "URL", "g.example(/1) (HTTP 200)"),               # through a CDN
+    row("10.0.0.9,2", IN, "80", "TCP", "URL", "g2.example(/1)"),
+    row(OUT, IN, "22", "TCP", "IP", OUT, "known attacker"),                                     # noise
+    row(OUT, IN, "22", "TCP", "IP", OUT, "potential port scanning (suspicious)", "(heuristic)"),
+    row("198.51.100.8", IN, "22", "TCP", "IP", "198.51.100.8", "cobaltstrike (malware)"),       # not low
+    row("10.0.0.5", OUT, "22", "TCP", "IP", OUT, "known attacker"),                             # we went to it
+    # lookups and connections of a host of ours
+    row("10.0.0.5", "9.9.9.9", "53", "UDP", "DNS", "h.example (NXDOMAIN)"),
+    row("10.0.0.5", "9.9.9.9", "53", "UDP", "DNS", "h.example (connected %s:443)" % WEB),       # later the name was registered
+    row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "i.example (NXDOMAIN)"),
+    row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "j.example (SERVFAIL)"),
+    row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "k.example (REFUSED)"),
+    row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "l.example (sinkholed 192.0.2.1)"),
+    row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "m.example (resolved %s, no connection)" % WEB),
+    row("10.0.0.5", WEB, "443", "TCP", "IP", "203.0.113.10 (connected)"),
+    row("10.0.0.5", WEB + ",203.0.113.11", "443", "TCP", "IP", "203.0.113.11 (refused)"),
+    row("10.0.0.5", WEB, "443", "TCP", "IP", "203.0.113.12 (no answer)"),
+    row("10.0.0.5", WEB, "443", "TCP", "IP", "203.0.113.13"),
+    row("10.0.0.5", WEB, "443", "TCP", "DNS", "n.example"),                                     # the name in a TLS hello
+    row("10.0.0.5", WEB, "443", "UDP", "DNS", "o.example"),                                     # QUIC
+    row("10.0.0.5", WEB, "53", "TCP", "DNS", "p.example"),
+    row("10.0.0.5", WEB, "8080", "TCP", "URL", "q.example(/gate.php)"),
+    row("10.0.0.5", WEB, "8080", "TCP", "URL", "r.example(/gate.php) (HTTP 404)"),
+    row("10.0.0.5", WEB, "8080", "TCP", "URL", "r2.example(/a), \\(x\\) y"),
+    row("fe80::5", WEB, "443", "TCP", "DNS", "s.example"),
+    # types: digits belong, a shifted line does not
+    row("10.0.0.5", WEB, "443", "TCP", "JA3", "0123456789abcdef"),
+    row("10.0.0.5", WEB, "443", "TCP", "nonsense", "t.example"),
+    # keys of their own
+    row("10.0.0.5", "9.9.9.9", "53", "UDP", "DNS", "abc.example", "potential dga domain (suspicious) (+3 more)", "(heuristic)"),
+    row("10.0.0.5", "9.9.9.9", "53", "UDP", "DNS", "(u).example", "potential dns exhaustion (suspicious)", "(heuristic)"),
+    row(OUT, IN, "80", "TCP", "PATH", "/admin, /.env, /x", "web scanning (suspicious)", "(heuristic)"),
+    "not an event",
+    json.dumps({"time": "2026-01-02 10:00:00.000000", "sensor": "box", "severity": "high", "src_ip": "198.51.100.9", "src_port": 1, "dst_ip": IN, "dst_port": 22,
+                "proto": "TCP", "type": "IP", "trail": "198.51.100.9", "info": "mass scanner", "reference": "(static)"}),   # the page ignores the line's severity
+]
+
+# A resolver makes the lookups here, and is recognised by that. Its lookup is written after the
+# connection of the client that asked, because it waits for an outcome
+RESOLVER = [row(DNS, "9.9.9.9", "53", "UDP", "DNS", "v%d.example%s" % (i, note)) for i, note in enumerate(
+    ["", " (NXDOMAIN)", " (SERVFAIL)", " (sinkholed 192.0.2.1)", " (resolved %s, no connection)" % WEB])]
+RESOLVER += [
+    row("10.0.0.6", WEB, "443", "TCP", "DNS", "(www).w.example", at="10:00:10.125000"),
+    row(DNS, "9.9.9.9", "53", "UDP", "DNS", "(www).w.example (resolved %s, no connection)" % WEB, at="10:00:10.000000"),
+    row("10.0.0.7", WEB, "443", "TCP", "DNS", "(www).w.example", at="10:00:10.100000"),         # nearer
+    row(DNS, "9.9.9.9", "53", "UDP", "DNS", "x.example (resolved %s, no connection)" % WEB, at="10:01:00.000000"),
+    row("10.0.0.6", WEB, "443", "TCP", "DNS", "x.example", at="10:01:10.500000"),               # too late
+    row("10.0.0.6", WEB, "443", "TCP", "DNS", "x.example", at="10:00:59.000000"),               # before it
+    row(DNS, "9.9.9.9", "53", "UDP", "DNS", "(a).y.example (resolved %s, no connection)" % WEB, at="10:02:00.000000"),
+    row("10.0.0.6", WEB, "443", "TCP", "DNS", "(b).y.example", at="10:02:01.000000"),           # another name
+    row(OUT, WEB, "443", "TCP", "DNS", "(a).y.example", at="10:02:01.000000"),                  # not a host of ours
+]
+
+
+def fuzzed(seed, count):
+    """Lines out of small pools, so threats repeat, change their facts and pair up."""
+
+    rnd = random.Random(seed)
+    notes = ["", "", " (HTTP 200)", " (HTTP 301)", " (HTTP 404)", " (HTTP 503)", " (connected)", " (connected %s:443)" % WEB, " (refused)", " (no answer)",
+             " (NXDOMAIN)", " (SERVFAIL)", " (REFUSED)", " (sinkholed 192.0.2.1)", " (resolved %s, no connection)" % WEB, " (resolved %s, no connection)" % WEB, " (Mozilla/5.0)"]
+    infos = [("known attacker", "(static)"), ("x (malware)", "(static)"), ("long domain (suspicious)", "(heuristic)"), ("potential dga domain (suspicious)", "(heuristic)"),
+             ("mass scanner (+4 more)", "a.example (+b,c)"), ("potential dns exhaustion (suspicious)", "(heuristic)")]
+    lines = []
+    for i in range(count):
+        src = rnd.choice([DNS, DNS, DNS, DNS, "10.0.0.5", "192.168.1.6", "172.31.0.7", OUT, "172.32.0.1", "100.64.0.1", "2001:db8::1", "fd00::1", "172.71.1.1," + OUT])
+        kind = rnd.choice(["DNS"] * (12 if src == DNS else 1) + ["URL", "IP", "IPORT", "UA", "JA3"])
+        trail = src if rnd.random() < 0.1 else rnd.choice(["", "(www).", "(WWW)."]) + "z%d.example" % rnd.randrange(25) + rnd.choice(["", "", "(/a\\(b\\))", "."])
+        info, ref = rnd.choice(infos)
+        lines.append(row(src, rnd.choice([WEB, "9.9.9.9", "9.9.9.9," + WEB]), rnd.choice(["53", "53", "53", "443", "80,53", "8080"]), rnd.choice(["UDP", "TCP"]), kind,
+                         trail + rnd.choice(notes), info, ref, rnd.choice(["40000", "53", "40000,40001"]),
+                         "10:%02d:%02d.%03d000" % (i // 600, i // 10 % 60, rnd.randrange(8) * 125)))
+    return lines
+
+
+@unittest.skipUnless(NODE, "node not available")
+class VerdictParity(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        read_config(os.path.join(ROOT, "maltrail.conf"))
+
+    def test_every_case_after_every_event(self):
+        for lines in (CASES, RESOLVER):
+            found = differences(lines, {"10.0.0.5": "printer"})
+            self.assertEqual([], found, "\n".join(found))
+
+    def test_the_cases_reach_every_sentence(self):
+        block = re.search(r"\n  function verdictOf\(.*?\n  \}\n", _read("main.js"), re.S).group(0)
+        wanted = set(re.findall(r'\["(?:bad|ok|unk)", (?:res \? )?"([^"]+)"', block)) | set(re.findall(r' : "([^"]+)", res \?', block))
+        self.assertGreater(len(wanted), 12, "verdictOf() is not written the way this test reads it")
+        said = [_[2] for lines in (CASES, RESOLVER) for _ in python(lines)[-1].values()]
+        self.assertEqual([], sorted(_ for _ in wanted if not any(s.startswith(_) for s in said)))
+        self.assertTrue(any(" connected to it. " in _ for _ in said))
+        answers = set(_[0] for _ in python(CASES)[-1].values())
+        self.assertEqual(answers, {True, False, None})
+
+    def test_fuzzed_days(self):
+        paired = 0
+        for seed in range(6):
+            lines = fuzzed(seed, 1200)
+            chunks = ["\n".join(lines[i:i + 40]) for i in range(0, len(lines), 40)]
+            found = differences(chunks)
+            paired += sum(" connected to it. " in _[2] for _ in python(chunks)[-1].values())
+            self.assertEqual([], found, "seed %d, %d differences:\n%s" % (seed, len(found), "\n".join(found[:5])))
+        self.assertGreater(paired, 10, "no lookup met its client, so that path was not compared")
+
+    def test_a_stubbed_side_is_noticed(self):
+        # The control: a comparison that cannot fail proves nothing
+        for stub in ("landed = function () { return null; };", "isNoise = function () { return false; };", "verdictOf = function () { return ['', 'a', 'b']; };"):
+            self.assertTrue(differences(["\n".join(CASES)], override=stub), stub)
+        for name, value in (("landed", None), ("is_noise", False), ("sentence", "a. b")):
+            real = getattr(verdict, name)
+            setattr(verdict, name, lambda *_: value)
+            try:
+                self.assertTrue(differences(["\n".join(CASES)]), name)
+            finally:
+                setattr(verdict, name, real)
+
+
+class DayTest(unittest.TestCase):
+    """What the page has no counterpart for."""
+
+    @classmethod
+    def setUpClass(cls):
+        read_config(os.path.join(ROOT, "maltrail.conf"))
+
+    def test_a_connection_after_many_events_still_counts(self):
+        # The page looks for one in the first 500 rows it keeps of a threat, which this does not need
+        day = verdict.Day()
+        for _ in range(600):
+            threat = day.add(parse_event_line(row("10.0.0.5", WEB, "443", "UDP", "DNS", "n.example")))
+        self.assertIsNone(verdict.landed(threat))
+        self.assertIs(day.add(parse_event_line(row("10.0.0.5", WEB, "443", "TCP", "DNS", "n.example"))), threat)
+        self.assertTrue(verdict.landed(threat))
+
+    def test_what_is_kept_is_bounded(self):
+        kept, verdict.MAX_THREATS, names, verdict.MAX_NAMES = verdict.MAX_THREATS, 10, verdict.MAX_NAMES, 5
+        try:
+            day = verdict.Day()
+            for i in range(100):
+                day.add(parse_event_line(row(DNS, "9.9.9.9", "53", "UDP", "DNS", "busy.example")))
+                last = day.add(parse_event_line(row(DNS if i % 2 else "10.0.0.%d" % (i % 50), "9.9.9.9", "53", "UDP", "DNS", "v%d.example" % i)))
+            self.assertEqual((len(day.threats), len(day._names)), (10, 5))
+            self.assertIn(last.key, day.threats)
+            self.assertIn(DNS + "~>busy.example", day.threats, "the one in use was forgotten")
+            self.assertEqual(sum(day._asking.values()), 10, "a forgotten threat is still counted")
+            self.assertEqual(day._asking_total, 10)
+            self.assertLessEqual(max(len(_) for pair in day._names.values() for _ in pair), verdict.MAX_PER_NAME)
+        finally:
+            verdict.MAX_THREATS, verdict.MAX_NAMES = kept, names
+
+
+if __name__ == "__main__":
+    unittest.main()

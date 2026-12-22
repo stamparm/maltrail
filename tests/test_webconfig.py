@@ -1,0 +1,635 @@
+# coding: utf-8
+"""The Settings page's requests, against a running server: who may do what, first run, users, lists, alerts,
+the way back from a wrong address. The rule under test first: nothing is changed without an admin's login."""
+
+import http.client
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from core import channels
+from core import cli
+from core import httpd
+from core import lists
+from core import notify
+from core import options
+from core import password
+from core import store
+from core import users
+from core import webconfig
+from core.settings import config, read_config, SESSIONS
+
+PASSWORD = "a good password"
+FIELD = password.make(PASSWORD)     # made once, it costs a moment on purpose
+
+
+class Client(object):
+    def __init__(self, port):
+        self.port, self.cookie = port, None
+
+    def ask(self, method, path, body=None, headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        headers = dict(headers or {})
+        if self.cookie:
+            headers["Cookie"] = self.cookie
+        connection.request(method, path, body, headers)
+        response = connection.getresponse()
+        content = response.read()
+        cookie = response.getheader("Set-Cookie")
+        if cookie:
+            self.cookie = cookie.split(";")[0]
+        connection.close()
+        self.headers = dict(response.getheaders())
+        return response.status, content
+
+    def get(self, action):
+        status, content = self.ask("GET", "/config/" + action)
+        return status, json.loads(content.decode())
+
+    def post(self, action, **body):
+        status, content = self.ask("POST", "/config/" + action, json.dumps(body), {"Content-Type": "application/json"})
+        return status, json.loads(content.decode())
+
+    def proof(self, name, text):
+        parameters = json.loads(self.ask("GET", "/login/params?username=" + name)[1].decode())
+        field = "%s$%d$%s$%s" % (password.SCHEME, parameters["iterations"], parameters["salt"], "00" * 32)
+        return parameters["nonce"], password.proof_for(text, field, name, parameters["nonce"])
+
+    def login(self, name, text=PASSWORD):
+        nonce, proof = self.proof(name, text)
+        return self.ask("POST", "/login", "username=%s&nonce=%s&proof=%s" % (name, nonce, proof), {"Content-Type": "application/x-www-form-urlencoded"})[0]
+
+
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server_directory = tempfile.mkdtemp(prefix="mt_web_")
+        cls.environment = os.environ.get("MALTRAIL_STATE_DIR")
+        os.environ["MALTRAIL_STATE_DIR"] = cls.server_directory
+        store.replace_all({"LOG_DIR": cls.server_directory, "HTTP_ADDRESS": "127.0.0.1"}, "test", "start")
+        read_config(store.settings_path())
+        ready = threading.Event()
+        original = httpd._socketserver.TCPServer.server_activate
+
+        def activate(server):
+            original(server)
+            cls.port = server.server_address[1]
+            cls.http = server
+            ready.set()
+
+        httpd._socketserver.TCPServer.server_activate = activate
+        try:
+            httpd.start_httpd(address="127.0.0.1", port=0, join=False)
+            assert ready.wait(10)
+        finally:
+            httpd._socketserver.TCPServer.server_activate = original
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.http.shutdown()
+        cls.http.server_close()
+        config.clear()
+        SESSIONS.clear()
+        if cls.environment is None:
+            del os.environ["MALTRAIL_STATE_DIR"]
+        else:
+            os.environ["MALTRAIL_STATE_DIR"] = cls.environment
+        shutil.rmtree(cls.server_directory, True)
+
+    def setUp(self):
+        self.tmp = os.path.join(self.server_directory, self.id().split(".")[-1])
+        os.mkdir(self.tmp)
+        os.environ["MALTRAIL_STATE_DIR"] = self.tmp
+        SESSIONS.clear()
+        httpd._login_failures.clear()
+        self.settings()
+
+    def settings(self, **stored):
+        """Start from these settings, as the server would run with them."""
+        content = {"LOG_DIR": self.tmp, "HTTP_ADDRESS": "127.0.0.1", "HTTP_PORT": "%d" % self.port}
+        content.update(stored)
+        store.replace_all(content, "test", "start")
+        self.reread()
+
+    def reread(self):
+        read_config(store.settings_path())
+
+    def people(self):
+        self.settings(USERS=["ana:%s:0:" % FIELD, "eve:%s:1000:" % FIELD, "net:%s:1000:10.0.0.0/8" % FIELD, "old:%s:0:10.0.0.0/8" % FIELD])
+
+    def client(self, name=None):
+        client = Client(self.port)
+        if name:
+            self.assertEqual(client.login(name), 200)
+        return client
+
+
+class RightsTest(Base):
+    """Every request in the table, by everybody who is no admin."""
+
+    def _everybody(self):
+        self.people()
+        yield "nobody", self.client(), 401
+        for name in ("eve", "net", "old"):      # 'old': uid 0 but limited to networks, which never meant everything
+            yield name, self.client(name), 403
+        forged = self.client()
+        forged.cookie = "%s=%s" % (httpd.SESSION_COOKIE_NAME, "ab" * 16)
+        yield "a forged cookie", forged, 401
+
+    def test_nothing_is_given_or_changed_without_an_admin(self):
+        before = None
+        for who, client, status in self._everybody():
+            before = before or store.load()
+            for name, action in sorted(webconfig.ACTIONS.items()):
+                if action.who == webconfig.ANYONE or (action.who == webconfig.USER and status == 403):
+                    continue
+                answer = client.get(name) if action.method == "GET" else client.post(name, changes={"HTTP_PORT": "1"}, name="ana", kind="trails", entries=["x.example"], id="x", content={})
+                self.assertEqual(answer[0], status, "%s got %s on %s: %s" % (who, answer[0], name, answer[1]))
+                self.assertEqual(list(answer[1]), ["error"])
+        self.assertEqual(store.load(), before)
+        self.assertGreater(len(webconfig.ACTIONS), 20, "the control: the table is the real one")
+
+    def test_the_same_where_viewing_needs_no_login(self):
+        for stored in ({"USE_LOGIN": "false"}, {"USE_LOGIN": "false", "USERS": ["ana:%s:0:" % FIELD]}):
+            self.settings(**stored)
+            client = self.client()
+            self.assertEqual(client.ask("GET", "/whoami")[1], b"?", "the control: viewing is open")
+            for name, action in webconfig.ACTIONS.items():
+                if action.who != webconfig.ANYONE:
+                    self.assertEqual((client.get if action.method == "GET" else client.post)(name)[0], 401, name)
+
+    def test_only_these_are_for_anyone(self):
+        self.assertEqual(sorted(name for name, _ in webconfig.ACTIONS.items() if _.who == webconfig.ANYONE), ["accept", "code", "me"])
+        self.assertEqual([name for name, _ in webconfig.ACTIONS.items() if _.who == webconfig.USER], ["password"])
+
+    def test_what_changes_something_is_a_post_with_json_from_this_page(self):
+        self.people()
+        client = self.client("ana")
+        changing = [name for name, _ in webconfig.ACTIONS.items() if _.method == "POST"]
+        self.assertEqual(sorted(set(webconfig.ACTIONS) - set(changing)), ["all", "backup", "me", "trails"])
+        body = json.dumps({"changes": {"SCAN_WINDOW": "60"}})
+        for method, headers, status in (("GET", {}, 405), ("POST", {}, 403), ("POST", {"Content-Type": "text/plain"}, 403), ("POST", {"Content-Type": "application/x-www-form-urlencoded"}, 403),
+                                        ("POST", {"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"}, 403), ("POST", {"Content-Type": "application/json", "Sec-Fetch-Site": "same-site"}, 403)):
+            self.assertEqual(client.ask(method, "/config/save", body, headers)[0], status, (method, headers))
+        self.assertNotIn("SCAN_WINDOW", store.load())
+        self.assertEqual(client.ask("POST", "/config/save", body, {"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})[0], 200, "the control")
+
+    def test_a_right_that_is_taken_away_is_gone_at_once(self):
+        self.people()
+        ana, eve = self.client("ana"), self.client("eve")
+        self.assertEqual(ana.post("user/change", name="eve", admin=True)[0], 200)
+        self.assertEqual(eve.get("all")[0], 401, "another role is another login")
+        eve = self.client("eve")
+        self.assertEqual(eve.get("all")[0], 200)
+        # by the command line, before the server has noticed anything
+        users.modify("eve", "test", admin=False)
+        self.assertEqual(eve.get("all")[0], 401)
+        users.remove("eve", "test")
+        self.reread()
+        self.assertEqual(eve.ask("GET", "/events?date=2026-01-01")[0], 401)
+
+    def test_a_server_with_a_file_of_its_own_is_not_changed_here(self):
+        path = os.path.join(self.tmp, "my.conf")
+        with open(path, "w") as f:
+            f.write("LOG_DIR %s\nHTTP_ADDRESS 127.0.0.1\nHTTP_PORT %d\nMONITOR_INTERFACE any\nUPDATE_PERIOD 86400\nUSERS\n    ana:%s:0:\n" % (self.tmp, self.port, FIELD))
+        read_config(path)
+        client = self.client("ana")
+        self.assertFalse(client.get("me")[1]["managed"])
+        self.assertEqual(client.post("save", changes={"SCAN_WINDOW": "60"})[0], 409)
+
+    def test_garbage_is_refused_and_nothing_breaks(self):
+        self.people()
+        client = self.client("ana")
+        for body in ("", "[]", "null", "{", "1", '"x"', '{"changes": 1}', '{"changes": {"HTTP_PORT": 5}}', '{"changes": {"HTTP_PORT": {"a": 1}}}', '{"changes": {"": ""}}', '{"name": [], "channel": 3, "entries": "x", "code": 5, "id": {}}'):
+            for name, action in webconfig.ACTIONS.items():
+                if action.method == "POST" and name not in ("trails/update", "certificate", "reset", "confirm"):
+                    status = client.ask("POST", "/config/" + name, body, {"Content-Type": "application/json"})[0]
+                    self.assertIn(status, (400, 403, 422, 429), (name, body))
+            httpd._login_failures.clear()
+        self.assertEqual(client.get("nothing/such")[0], 404)
+        self.assertEqual(client.get("me")[1]["user"], "ana")
+
+    def test_an_answer_is_no_template_and_is_not_stored(self):
+        self.people()
+        client = self.client("ana")
+        client.post("save", changes={"HEADER_LOGO": "<!version!> </script>"})
+        status, content = client.ask("GET", "/config/all")
+        self.assertIn(b"<\\u0021version!>", content)
+        self.assertEqual(client.headers["Cache-Control"], "no-store")
+
+
+class FirstRunTest(Base):
+    def test_no_admin_shows_the_settings_page_and_nothing_else(self):
+        client = self.client()
+        self.assertEqual(client.ask("GET", "/")[0], 302)
+        self.assertEqual(client.headers["Location"], "/settings")
+        self.assertEqual(client.ask("GET", "/settings")[0], 200)
+        self.assertEqual(client.ask("GET", "/events?date=2026-01-01")[0], 401)
+        self.assertEqual(client.get("me")[1]["has_admin"], False)
+
+    def test_the_link_makes_one_admin(self):
+        code = users.setup_code()
+        client = self.client()
+        self.assertEqual(client.post("code", code=code)[1]["kind"], "setup")
+        self.assertEqual(client.post("accept", code=code.lower().replace("-", " "), name="ana", field=FIELD)[0], 200, "typed by hand it works too")
+        self.assertEqual(client.get("me")[1]["admin"], True, "and one is logged in")
+        self.assertEqual(client.get("all")[0], 200)
+        other = self.client()
+        self.assertEqual(other.post("accept", code=code, name="eve", field=FIELD)[0], 400)
+        self.assertEqual([_.name for _ in users.stored()], ["ana"])
+        self.assertEqual(other.ask("GET", "/")[0], 200)
+
+    def test_every_open_setup_link_dies_with_the_first_admin(self):
+        first, second = users.setup_code(), users.setup_code()
+        self.client().post("accept", code=first, name="ana", field=FIELD)
+        self.assertEqual(self.client().post("code", code=second)[0], 400)
+
+    def test_a_link_is_used_once_even_at_the_same_time(self):
+        code, results = users.setup_code(), []
+        threads = [threading.Thread(target=lambda n=n: results.append(self.client().post("accept", code=code, name="a%d" % n, field=FIELD)[0])) for n in range(8)]
+        [_.start() for _ in threads]; [_.join() for _ in threads]
+        self.assertEqual(results.count(200), 1, results)
+        self.assertEqual(len(users.stored()), 1)
+
+    def test_codes_are_not_guessed(self):
+        users.setup_code()
+        statuses = [self.client().post("code", code="AAAA-AAAA-AAA%d" % n)[0] for n in range(12)]
+        self.assertEqual(statuses[0], 400)
+        self.assertEqual(statuses[-1], 429)
+
+    def test_an_old_link_is_refused_and_the_file_holds_no_code(self):
+        code = users.setup_code()
+        with open(users._path()) as f:
+            content = f.read()
+        self.assertNotIn(code, content)
+        self.assertNotIn(code.replace("-", ""), content)
+        self.assertEqual(os.stat(users._path()).st_mode & 0o777, 0o600)
+        with open(users._path(), "w") as f:
+            f.write(re.sub(r'"expires": \d+', '"expires": 1000', content))
+        self.assertEqual(self.client().post("code", code=code)[0], 400)
+
+    def test_weak_and_foreign_password_fields_are_refused(self):
+        code = users.setup_code()
+        for field in ("", "x", "9ab3cd9d67bf49d01f6a2e33d0bd9bc804ddbe6ce1ff5d219c42624851db5dbc", password.make(PASSWORD, iterations=1000), password.make("changeme!"), FIELD + ":0:", FIELD + "\nroot:x:0:", " " + FIELD):
+            self.assertEqual(self.client().post("accept", code=code, name="ana", field=field)[0], 400, field)
+            httpd._login_failures.clear()
+        for name in ("", "a b", "a:b", "a\nb", "x" * 65, "<b>", None):
+            self.assertEqual(self.client().post("accept", code=code, name=name, field=FIELD)[0], 400, name)
+            httpd._login_failures.clear()
+        self.assertEqual(self.client().post("accept", code=code, name="ana", field=FIELD)[0], 200, "the control: the link still works after all that")
+
+    def test_an_import_with_the_published_password_is_not_open(self):
+        path = os.path.join(self.tmp, "maltrail.conf")
+        with open(path, "w") as f:
+            f.write("LOG_DIR %s\nHTTP_ADDRESS 0.0.0.0\nHTTP_PORT 8338\nUSERS\n    admin:9ab3cd9d67bf49d01f6a2e33d0bd9bc804ddbe6ce1ff5d219c42624851db5dbc:0:\n" % self.tmp)
+        store.import_conf(path, "test", password.is_published)
+        self.reread()
+        self.assertFalse(httpd.open_viewing())
+        self.assertEqual(self.client().ask("GET", "/events?date=2026-01-01")[0], 401)
+
+    def test_an_import_without_users_stays_open_for_viewing_only(self):
+        path = os.path.join(self.tmp, "maltrail.conf")
+        with open(path, "w") as f:
+            f.write("LOG_DIR %s\nHTTP_ADDRESS 0.0.0.0\nHTTP_PORT 8338\n#USERS\n" % self.tmp)
+        store.import_conf(path, "test", password.is_published)
+        self.reread()
+        client = self.client()
+        self.assertEqual(client.ask("GET", "/")[0], 200)
+        self.assertEqual(client.ask("GET", "/whoami")[1], b"?")
+        self.assertEqual(client.post("save", changes={"USE_LOGIN": "true"})[0], 401)
+
+    def test_the_environment_can_make_the_admin(self):
+        os.environ["MALTRAIL_ADMIN_PASSWORD"] = PASSWORD
+        try:
+            self.assertEqual(users.from_environment(), "admin")
+            before = store.load()
+            users.from_environment()
+            self.assertEqual(store.load(), before, "a restart changes nothing")
+            os.environ["MALTRAIL_ADMIN_PASSWORD"] = "short"
+            self.assertRaises(ValueError, users.from_environment)
+        finally:
+            del os.environ["MALTRAIL_ADMIN_PASSWORD"]
+        self.reread()
+        self.assertEqual(self.client("admin").get("all")[0], 200)
+
+
+class UsersTest(Base):
+    def setUp(self):
+        Base.setUp(self)
+        self.people()
+        self.ana = self.client("ana")
+
+    def test_invite_accept_and_remove(self):
+        status, answer = self.ana.post("user/invite", name="bob", admin=False, networks="10.1.0.0/16, 10.2.0.5")
+        self.assertEqual(status, 200)
+        self.assertEqual([_["name"] for _ in self.ana.get("all")[1]["users"]["invited"]], ["bob"])
+        bob = self.client()
+        self.assertEqual(bob.post("accept", code=answer["code"], name="root", field=FIELD)[1], {"name": "bob"}, "the name is the invited one")
+        self.assertEqual(bob.get("me")[1]["networks"], "10.1.0.0/16,10.2.0.5")
+        self.assertEqual(bob.get("all")[0], 403)
+        self.assertEqual(self.ana.post("user/remove", name="bob")[0], 200)
+        self.assertEqual(bob.ask("GET", "/events?date=2026-01-01")[0], 401, "removed is logged out")
+        self.assertNotEqual(self.client().login("bob"), 200)
+
+    def test_a_newer_invitation_replaces_the_older(self):
+        first = self.ana.post("user/invite", name="bob")[1]["code"]
+        second = self.ana.post("user/invite", name="bob")[1]["code"]
+        self.assertEqual(self.client().post("code", code=first)[0], 400)
+        self.assertEqual(self.client().post("code", code=second)[0], 200)
+        self.ana.post("user/remove", name="bob")
+        self.assertEqual(self.client().post("code", code=second)[0], 400)
+
+    def test_reset(self):
+        eve = self.client("eve")
+        code = self.ana.post("user/reset", name="eve")[1]["code"]
+        self.assertEqual(eve.get("me")[1]["user"], "eve", "nothing happens until it is used")
+        new = password.make("another password")
+        self.assertEqual(self.client().post("accept", code=code, field=new)[0], 200)
+        self.assertIsNone(eve.get("me")[1]["user"])
+        self.assertEqual(self.client().login("eve", "another password"), 200)
+        self.assertEqual([_.uid for _ in users.stored()], [0, 1000, 1000, 0], "roles are as they were")
+
+    def test_the_last_admin_stays(self):
+        for action, body in (("user/remove", {"name": "ana"}), ("user/change", {"name": "ana", "admin": False})):
+            status, answer = self.ana.post(action, **body)
+            self.assertEqual((status, "last admin" in answer["error"]), (400, True), action)
+        self.ana.post("user/change", name="eve", admin=True)
+        self.assertEqual(self.ana.post("user/remove", name="ana")[0], 200, "the control: with another admin it goes")
+
+    def test_own_password(self):
+        nonce, proof = self.ana.proof("ana", "wrong password")
+        new = password.make("another password")
+        self.assertEqual(self.ana.post("password", nonce=nonce, proof=proof, field=new)[0], 403)
+        elsewhere = self.client("ana")
+        nonce, proof = self.ana.proof("ana", PASSWORD)
+        self.assertEqual(self.ana.post("password", nonce=nonce, proof=proof, field=new)[0], 200)
+        self.assertEqual(self.ana.get("me")[1]["user"], "ana", "this browser stays in")
+        self.assertIsNone(elsewhere.get("me")[1]["user"], "others do not")
+        nonce, proof = self.client("eve").proof("eve", PASSWORD)
+        self.assertEqual(self.client("eve").post("password", nonce=nonce, proof=proof, field=password.make("another password"))[0], 200, "a viewer can too")
+
+    def test_log_out_now(self):
+        eve, other = self.client("eve"), self.client("net")
+        self.assertEqual(self.ana.post("user/logout", name="eve")[0], 200)
+        self.assertIsNone(eve.get("me")[1]["user"])
+        self.assertEqual(other.get("me")[1]["user"], "net")
+        self.assertEqual(self.client("eve").get("me")[1]["user"], "eve")
+
+    def test_sessions_survive_a_restart_in_place_but_no_changed_user(self):
+        eve = self.client("eve")
+        httpd.keep_sessions()
+        path = os.path.join(self.tmp, httpd.SESSIONS_NAME)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        SESSIONS.clear()
+        self.assertIsNone(self.ana.get("me")[1]["user"], "the control")
+        users.modify("eve", "test", networks="10.0.0.0/8")
+        self.reread()
+        httpd.take_back_sessions()
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual(self.ana.get("me")[1]["user"], "ana")
+        self.assertIsNone(eve.get("me")[1]["user"])
+
+
+class SettingsTest(Base):
+    def setUp(self):
+        Base.setUp(self)
+        self.people()
+        self.ana = self.client("ana")
+
+    def test_all_or_nothing_and_every_problem_named(self):
+        before = store.load()
+        status, answer = self.ana.post("save", changes={"SCAN_WINDOW": "60", "HTTP_PORT": "99999", "HOME_LAT": "north"})
+        self.assertEqual(status, 422)
+        self.assertEqual(sorted(_[0] for _ in answer["problems"]), ["HOME_LAT", "HTTP_PORT"])
+        self.assertEqual(store.load(), before)
+
+    def test_every_setting_is_offered(self):
+        shown = [_["name"] for _ in self.ana.get("all")[1]["options"]]
+        self.assertEqual(sorted(set(options.BY_NAME) - set(shown)), ["ALERT_CHANNELS"], "which has its own page")
+
+    def test_secrets_are_never_shown(self):
+        self.ana.post("save", changes={"LOG_SERVER_SECRET": "s3cretvalue", "ABUSE_CH_AUTH_KEY": "k3yvalue"})
+        self.ana.post("alert/save", channel={"kind": "slack", "settings": {"url": "https://hooks.slack.com/services/T0/B0/t0kenvalue"}})
+        status, content = self.ana.ask("GET", "/config/all")
+        for secret in (b"s3cretvalue", b"k3yvalue", b"t0kenvalue", FIELD.encode()):
+            self.assertNotIn(secret, content)
+        self.assertEqual([_["value"] for _ in json.loads(content.decode())["options"] if _["name"] == "LOG_SERVER_SECRET"], [True])
+
+    def test_users_and_channels_are_not_settings_here(self):
+        for name in ("USERS", "users", "ALERT_CHANNELS", "LISTS_REVISION"):
+            self.assertEqual(self.ana.post("save", changes={name: ["x:y:0:"]})[0], 400, name)
+
+    def test_what_the_environment_decides_cannot_be_changed(self):
+        os.environ["MALTRAIL_SCAN_WINDOW"] = "45"
+        try:
+            item = [_ for _ in self.ana.get("all")[1]["options"] if _["name"] == "SCAN_WINDOW"][0]
+            self.assertEqual((item["value"], item["environment"]), ("45", True))
+            self.assertEqual(self.ana.post("save", changes={"SCAN_WINDOW": "60"})[0], 422)
+        finally:
+            del os.environ["MALTRAIL_SCAN_WINDOW"]
+
+    def test_a_new_address_comes_back_unless_confirmed(self):
+        import socket
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            spare = s.getsockname()[1]
+        status, answer = self.ana.post("save", changes={"HTTP_PORT": "%d" % spare})
+        self.assertEqual((status, answer["moved"], answer["server"]), (200, webconfig.CONFIRM_WITHIN, True))
+        self.assertIsNotNone(self.ana.get("me")[1]["unconfirmed"])
+        self.assertFalse(webconfig.go_back_if_unconfirmed(), "not yet")
+        self.assertTrue(webconfig.go_back_if_unconfirmed(time.time() + 61))
+        self.assertEqual(store.load()["HTTP_PORT"], "%d" % self.port)
+        # a second change before the first is confirmed goes back to where it all began
+        self.ana.post("save", changes={"HTTP_PORT": "%d" % spare})
+        self.ana.post("save", changes={"HTTP_ADDRESS": "0.0.0.0"})
+        webconfig.go_back_if_unconfirmed(time.time() + 1000)
+        self.assertEqual((store.load()["HTTP_PORT"], store.load()["HTTP_ADDRESS"]), ("%d" % self.port, "127.0.0.1"))
+        # and confirmed it stays
+        self.ana.post("save", changes={"HTTP_PORT": "%d" % spare})
+        self.assertEqual(self.ana.post("confirm")[0], 200)
+        self.assertFalse(webconfig.go_back_if_unconfirmed(time.time() + 1000))
+        self.assertEqual(store.load()["HTTP_PORT"], "%d" % spare)
+
+    def test_a_taken_port_is_refused_before_it_is_saved(self):
+        import socket
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            s.listen(1)
+            status, answer = self.ana.post("save", changes={"HTTP_PORT": "%d" % s.getsockname()[1]})
+        self.assertEqual((status, answer["problems"][0][0]), (422, "HTTP_PORT"))
+        self.assertIsNone(webconfig.unconfirmed())
+
+    @unittest.skipUnless(shutil.which("openssl"), "no openssl")
+    def test_https(self):
+        self.assertEqual(self.ana.post("save", changes={"USE_SSL": "true"})[0], 422, "without a certificate")
+        status, answer = self.ana.post("certificate")
+        self.assertEqual(status, 200)
+        self.assertEqual(os.stat(answer["path"]).st_mode & 0o777, 0o600)
+        self.assertEqual(self.ana.post("certificate", pem="nonsense")[0], 400)
+        self.assertIsNone(webconfig.certificate_problem(answer["path"]), "the good one is still there")
+        with open(answer["path"]) as f:
+            self.assertEqual(self.ana.post("certificate", pem=f.read())[0], 200)
+        status, answer = self.ana.post("save", changes={"USE_SSL": "true", "SSL_PEM": answer["path"]})
+        self.assertEqual((status, answer["moved"]), (200, webconfig.CONFIRM_WITHIN_ELSEWHERE))
+        self.assertEqual(self.ana.post("save", changes={"SSL_PEM": "/etc/hostname"})[0], 422)
+
+    def test_backup_restore_go_back_and_reset(self):
+        self.ana.post("save", changes={"SCAN_WINDOW": "60"})
+        self.ana.post("list/save", kind="whitelist", entries=["good.example"])
+        saved = self.ana.get("backup")[1]
+        self.assertEqual(self.ana.post("reset")[0], 200)
+        self.assertNotIn("SCAN_WINDOW", store.load())
+        self.assertEqual(store.load()["HTTP_PORT"], "%d" % self.port, "the address one talks to stays")
+        self.assertEqual(self.ana.get("me")[1]["user"], "ana", "and so do users")
+        users.remove("eve", "test")
+        self.assertEqual(self.ana.post("restore", content=saved)[0], 200)
+        self.assertEqual(store.load()["SCAN_WINDOW"], "60")
+        self.assertEqual(lists.read("whitelist")["lists"]["whitelist"], ["good.example"])
+        self.assertNotIn("eve", [_.name for _ in users.stored()], "a backup brings no removed user back")
+        self.ana.post("save", changes={"SCAN_WINDOW": "70"})
+        version = self.ana.get("all")[1]["history"][0]
+        self.assertEqual(version["differs"], ["SCAN_WINDOW"])
+        self.assertEqual(self.ana.post("go-back", id=version["id"])[0], 200)
+        self.assertEqual(store.load()["SCAN_WINDOW"], "60")
+        for wrong in ([], "x", {"settings": {"SCAN_WINDOW": "x"}}, {"settings": {"NOPE": "1"}}, {"settings": {}, "lists": {"whitelist": {"whitelist": "x"}}}):
+            self.assertIn(self.ana.post("restore", content=wrong)[0], (400, 422), wrong)
+        self.assertEqual(self.ana.post("go-back", id="../../etc/passwd")[0], 400)
+
+    def test_a_wrong_list_in_a_backup_leaves_everything_as_it_was(self):
+        before = store.load()
+        self.assertEqual(self.ana.post("restore", content={"settings": {"SCAN_WINDOW": "60"}, "lists": {"whitelist": {"whitelist": ["not an entry"]}}})[0], 400)
+        self.assertEqual(store.load(), before)
+
+
+class ListsTest(Base):
+    def setUp(self):
+        Base.setUp(self)
+        self.people()
+        self.ana = self.client("ana")
+
+    def test_lists_are_saved_and_wrong_entries_named(self):
+        status, answer = self.ana.post("list/save", kind="whitelist", entries=["good.example", " 10.0.0.0/8 ", "", "good.example"])
+        self.assertEqual((status, answer["count"]), (200, 2))
+        self.assertEqual(store.load()["USER_WHITELIST"], lists.own_path("whitelist"))
+        revision = store.load()["LISTS_REVISION"]
+        time.sleep(0.01)
+        self.ana.post("list/save", kind="whitelist", entries=["good.example"])
+        self.assertNotEqual(store.load()["LISTS_REVISION"], revision, "whoever read the file has to read it again")
+        status, answer = self.ana.post("list/save", kind="ignore", entries=["*;*;*;22", "10.0.0.1"])
+        self.assertEqual(status, 400)
+        self.assertIn("'10.0.0.1'", answer["error"])
+        self.assertEqual(self.ana.post("list/save", kind="trails", name="../x", entries=["a.example"])[0], 400)
+        self.assertEqual(self.ana.post("list/save", kind="users", entries=["a.example"])[0], 400)
+
+    def test_a_file_from_elsewhere_is_taken_over_but_never_shown_whole(self):
+        path = os.path.join(self.tmp, "mine.txt")
+        with open(path, "w") as f:
+            f.write("# mine\ngood.example\nroot:x:0:0:root:/root:/bin/bash\n")
+        self.ana.post("save", changes={"USER_WHITELIST": path})
+        shown = self.ana.get("all")[1]["lists"]["whitelist"]
+        self.assertEqual((shown["lists"], shown["own"], shown["odd"]), ({"whitelist": ["good.example"]}, False, 1))
+        self.ana.post("list/save", kind="whitelist", entries=["good.example", "other.example"])
+        with open(path) as f:
+            self.assertIn("root:x", f.read(), "the file itself is not touched")
+        self.assertEqual(store.load()["USER_WHITELIST"], lists.own_path("whitelist"))
+
+    def test_own_trails_from_elsewhere_come_along(self):
+        folder = os.path.join(self.tmp, "custom")
+        os.mkdir(folder)
+        with open(os.path.join(folder, "apt.txt"), "w") as f:
+            f.write("evil.example # why\n")
+        store.change({"CUSTOM_TRAILS_DIR": folder}, "test")
+        lists.save("trails", "own", ["other.example"], "test")
+        self.assertEqual(dict(lists.read("trails")["lists"]), {"apt": ["evil.example"], "own": ["other.example"]})
+        lists.save("trails", "apt", [], "test")
+        self.assertEqual(list(lists.read("trails")["lists"]), ["own"], "an empty list is gone")
+
+
+class AlertsTest(Base):
+    def setUp(self):
+        Base.setUp(self)
+        self.people()
+        self.ana = self.client("ana")
+        self.sent = []
+        self.addCleanup(setattr, notify, "send", notify.send)
+        notify.send = lambda kind, settings, message, timeout=10: self.sent.append((kind, settings, message))
+
+    MAIL = {"server": "smtp.example.com", "port": "587", "security": "starttls", "username": "u", "password": "p4ss", "from": "a@example.com", "to": "b@example.com"}
+
+    def test_a_channel_is_saved_changed_tested_and_removed(self):
+        status, answer = self.ana.post("alert/save", channel={"kind": "email", "name": "me", "settings": self.MAIL, "summary": "08:00"})
+        channel = answer["channels"][0]
+        self.assertEqual((status, channel["settings"]["password"], channel["summary"]), (200, True, "08:00"))
+        self.assertEqual(channels.active()[0]["settings"]["password"], "p4ss", "the running server has it at once")
+        channel["severity"] = "medium"
+        self.assertEqual(self.ana.post("alert/save", channel=channel)[1]["channels"][0]["severity"], "medium")
+        self.assertEqual(channels.stored()[0]["settings"]["password"], "p4ss", "a secret that was not typed again stays")
+        self.assertEqual(self.ana.post("alert/test", channel=channel)[1], {"delivered": True})
+        self.assertEqual((self.sent[0][1]["password"], self.sent[0][2]["kind"]), ("p4ss", "test"))
+        self.assertEqual(self.ana.post("alert/remove", id=channel["id"])[1]["channels"], [])
+
+    def test_a_secret_does_not_go_to_another_server(self):
+        channel = self.ana.post("alert/save", channel={"kind": "email", "settings": self.MAIL})[1]["channels"][0]
+        for key, value in (("server", "evil.example"), ("port", "25"), ("security", "none")):
+            moved = dict(channel, settings=dict(channel["settings"], **{key: value}))
+            for action in ("alert/test", "alert/save"):
+                status, answer = self.ana.post(action, channel=moved)
+                self.assertEqual((status, answer.get("problems", [[None]])[0][0]), (422, "password"), key)
+        hook = {"kind": "webhook", "settings": {"url": "https://a.example/", "header_name": "Authorization", "header_value": "Bearer x"}}
+        hook = [_ for _ in self.ana.post("alert/save", channel=hook)[1]["channels"] if _["kind"] == "webhook"][0]
+        hook["settings"]["url"] = "https://evil.example/"
+        self.assertEqual(self.ana.post("alert/test", channel=hook)[0], 422)
+        self.assertEqual(self.sent, [])
+
+    def test_the_real_answer_is_shown(self):
+        def refuse(*args, **kwargs):
+            raise notify.Failed("Slack answered 404: no_service", True)
+        notify.send = refuse
+        answer = self.ana.post("alert/test", channel={"kind": "slack", "settings": {"url": "https://hooks.slack.com/services/T0/B0/x"}})
+        self.assertEqual(answer, (200, {"delivered": False, "answer": "Slack answered 404: no_service"}))
+
+    def test_wrong_forms_name_the_field(self):
+        for channel, field in (({"kind": "slack", "settings": {"url": "http://x"}}, "url"), ({"kind": "slack", "settings": {}}, "url"), ({"kind": "webhook", "settings": {"url": "file:///etc/passwd"}}, "url"),
+                               ({"kind": "webhook", "settings": {"url": "https://x.example"}, "summary": "8"}, "summary"), ({"kind": "webhook", "settings": {"url": "https://x.example"}, "severity": "x"}, "severity")):
+            status, answer = self.ana.post("alert/save", channel=channel)
+            self.assertEqual((status, answer["problems"][0][0]), (422, field))
+
+    def test_mute(self):
+        self.assertEqual(self.ana.post("alert/mute", source="10.0.0.5", trail="evil.example")[1]["entry"], "10.0.0.5;evil.example")
+        self.assertEqual(self.ana.post("alert/mute", source="*", trail="*")[0], 400)
+        self.assertEqual(store.load()["ALERT_MUTED"], ["10.0.0.5;evil.example"])
+
+    def test_an_imported_webhook_becomes_a_channel(self):
+        stored = store.from_conf({"ALERT_WEBHOOK_URL": "https://x.example/hook", "ALERT_SEVERITY": "medium"})[0]
+        self.assertNotIn("ALERT_WEBHOOK_URL", stored)
+        channel = channels.parse(stored["ALERT_CHANNELS"])[0]
+        self.assertEqual((channel["severity"], channel["landed"], channel["settings"]["url"]), ("medium", False, "https://x.example/hook"))
+        self.assertIn("%(threat)s", channel["settings"]["format"])
+        store.replace_all(stored, "test", "import")
+
+
+class CommandLineTest(unittest.TestCase):
+    # what each request is called on the command line
+    SAME = {"me": "users", "code": None, "accept": "user add", "password": "user password", "all": "settings", "save": "set", "confirm": "confirm", "go-back": "go-back", "reset": "reset", "backup": "backup",
+            "restore": "restore", "certificate": "certificate", "user/invite": "user invite", "user/reset": "user reset", "user/change": "user role", "user/remove": "user remove", "user/logout": "user logout",
+            "trails": "trails", "trails/update": "trails update", "list/save": "list", "alert/save": "alert add", "alert/remove": "alert remove", "alert/test": "alert test", "alert/mute": "alert mute"}
+
+    def test_the_command_line_can_do_all_of_it(self):
+        self.assertEqual(sorted(self.SAME), sorted(webconfig.ACTIONS), "a request nobody gave a command")
+        for action, command in self.SAME.items():
+            if command:
+                self.assertIn("maltrail %s" % command, cli.USAGE, action)
+                self.assertIn(command.split()[0], list(cli.COMMANDS) + ["backup"], action)
+
+
+if __name__ == "__main__":
+    unittest.main()

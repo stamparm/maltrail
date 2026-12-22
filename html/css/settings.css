@@ -1,0 +1,114 @@
+/* the Settings page. Colours, buttons and the header come from main.css */
+body.settings{font-size:14px;padding-bottom:90px}
+body.settings::after{display:none}     /* the dashboard's moving scan line: a form is read, not watched */
+.settings header{gap:12px}
+.settings header .spacer{flex:1}
+.settings a.brand{text-decoration:none}
+.settings header a.ghost-btn,.settings .btnlink{text-decoration:none}
+.crumb{color:var(--muted);font-size:13px;border-left:1px solid var(--line-solid);padding-left:12px}
+.settings #theme{display:inline-flex}
+.loading{color:var(--muted);text-align:center;padding:60px 16px}
+
+/* login, first run, choosing a password */
+.gate{max-width:400px;margin:8vh auto 0;padding:26px;background:var(--surface);border:1px solid var(--line-solid);border-radius:14px}
+.gate h1{font-size:19px;margin:0 0 6px;font-weight:600}
+.gate p{color:var(--muted);margin:0 0 14px;line-height:1.5}
+.gate label{display:block;margin:14px 0 5px;color:var(--text);font-size:13px}
+.gate .actions{margin-top:20px;display:flex;gap:10px;align-items:center;justify-content:space-between}
+.gate code,.settings pre.cmd{display:block;background:var(--input-bg);border:1px solid var(--line-solid);border-radius:8px;padding:9px 11px;font-family:var(--mono);font-size:12.5px;margin:0 0 14px;overflow-wrap:anywhere;color:var(--text)}
+
+/* layout */
+.shell{display:grid;grid-template-columns:190px minmax(0,1fr);gap:30px;max-width:1080px;margin:0 auto;padding:26px 20px}
+.menu{position:sticky;top:78px;align-self:start;display:flex;flex-direction:column;gap:2px}
+.menu a{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:8px;color:var(--muted);text-decoration:none;white-space:nowrap}
+.menu a:hover{color:var(--text);background:var(--surface)}
+.menu a.on{color:var(--text);background:var(--surface-2);font-weight:600}
+.menu .n{font-family:var(--mono);font-size:11px;color:var(--accent)}
+.pane h1{font-size:20px;font-weight:600;margin:2px 0 4px}
+.pane>.lead{color:var(--muted);margin:0 0 18px;max-width:70ch}
+.box{background:var(--surface);border:1px solid var(--line-solid);border-radius:12px;margin:0 0 18px;overflow:hidden}
+.box>h2{font-size:14px;font-weight:600;margin:0;padding:13px 16px 0}
+.box>h2+.row{border-top:0}
+.box>p{margin:0;padding:6px 16px 12px;color:var(--muted);line-height:1.5}
+.box>.pad{padding:12px 16px 16px}
+
+/* one setting */
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,340px);gap:6px 24px;padding:13px 16px;border-top:1px solid var(--line);align-items:start}
+.box>.row:first-child{border-top:0}
+.row.wide{grid-template-columns:minmax(0,1fr)}
+.row .t{font-weight:600;color:var(--text)}
+.row .t label{cursor:pointer}
+.row .d{color:var(--muted);font-size:12.5px;line-height:1.45;margin-top:2px;overflow-wrap:break-word}
+.row .meta{color:var(--faint);font-size:11.5px;margin-top:5px;font-family:var(--mono);overflow-wrap:anywhere}
+.row .meta button{font:inherit}
+.row .wrong{color:var(--sev-high);font-size:12.5px;margin-top:6px}
+.row .ctl{min-width:0}
+.row.dirty{box-shadow:inset 3px 0 0 var(--accent)}
+.row.bad{box-shadow:inset 3px 0 0 var(--sev-high)}
+.linkbtn{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font:inherit;text-align:left}
+.linkbtn:hover{text-decoration:underline}
+body.light .linkbtn{color:#0a6aa0}
+
+.settings input[type=text],.settings input[type=password],.settings input[type=search],.settings select,.settings textarea{
+  width:100%;background:var(--input-bg);border:1px solid var(--line-solid);border-radius:8px;padding:8px 10px;color:var(--text);font-family:var(--mono);font-size:13px;line-height:1.4;min-height:36px}
+.settings select{font-family:var(--sans)}
+.settings textarea{resize:vertical;min-height:74px;display:block}
+.settings input:focus,.settings select:focus,.settings textarea:focus{border-color:var(--accent);outline:none;box-shadow:0 0 0 2px var(--accent-dim)}
+.settings input::placeholder,.settings textarea::placeholder{color:var(--faint);opacity:1}
+.settings :disabled{opacity:.6;cursor:not-allowed}
+.unit{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.unit input{flex:1;min-width:0}
+/* a switch is a checkbox that looks like one, so the keyboard and screen readers get a checkbox */
+.switch{appearance:none;-webkit-appearance:none;width:38px;height:22px;border-radius:11px;background:var(--line-solid);position:relative;cursor:pointer;margin:0;flex:none;transition:background .12s}
+.switch::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .12s}
+.switch:checked{background:var(--accent)}
+.switch:checked::after{left:19px}
+body.light .switch:checked{background:#0a6aa0}
+.settings .switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ctl.sw{display:flex;justify-content:flex-end}
+.btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.settings .ghost-btn,.settings .btn-primary{font-size:13px}
+.settings .ghost-btn.danger:hover{border-color:var(--sev-high);color:var(--sev-high)}
+
+table.list{width:100%;border-collapse:collapse;font-size:13px}
+table.list th{font-size:11.5px;text-align:left;color:var(--muted);font-weight:600;padding:9px 16px;border-bottom:1px solid var(--line-solid);background:none;position:static;text-transform:none;letter-spacing:0;cursor:default}
+table.list td{padding:10px 16px;border-top:1px solid var(--line);vertical-align:middle}
+table.list tr:first-child td{border-top:0}
+table.list td.act{text-align:right}
+table.list td.act .btns{justify-content:flex-end}
+table.list .sub{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}
+.badge{display:inline-block;border:1px solid var(--line-solid);border-radius:6px;padding:1px 7px;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.badge.ok{color:#34D399;border-color:#34D39966} body.light .badge.ok{color:#0f7a52;border-color:#0f7a5266}
+.badge.warn{color:var(--sev-med);border-color:var(--sev-med)} .badge.bad{color:var(--sev-high);border-color:var(--sev-high)}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;align-items:end}
+.fields label{display:block;font-size:12.5px;color:var(--muted)}
+.fields label>*{margin-top:5px}
+.onelink{display:flex;gap:8px;margin-top:12px}
+.note{border:1px solid var(--line-solid);border-left:3px solid var(--accent);border-radius:8px;background:var(--surface);padding:11px 14px;margin:0 0 18px;line-height:1.5}
+.note.bad{border-left-color:var(--sev-high)} .note.warn{border-left-color:var(--sev-med)}
+.note pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--mono);font-size:12px;margin:6px 0 0;color:var(--muted)}
+pre.out{white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--mono);font-size:12px;color:var(--muted);margin:12px 0 0;max-height:200px;overflow:auto}
+.filter{display:flex;gap:14px;align-items:center;margin-bottom:16px}
+.filter input[type=search]{flex:1}
+.filter label{display:flex;gap:8px;align-items:center;white-space:nowrap;color:var(--muted);cursor:pointer}
+.err{color:var(--sev-high);min-height:20px;margin-top:10px;font-size:13px}
+
+.savebar{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--surface-2);border-top:1px solid var(--accent);padding:12px 20px;display:flex;gap:14px;align-items:center;justify-content:center;flex-wrap:wrap}
+.savebar[hidden],.toast[hidden]{display:none}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;z-index:40;background:var(--surface-2);border:1px solid var(--line-solid);border-radius:10px;padding:10px 16px;max-width:92vw;box-shadow:0 10px 30px -12px #000}
+.toast.bad{border-color:var(--sev-high)}
+.settings .modal{width:420px}
+.settings .modal-h{font-family:var(--sans);font-size:16px;font-weight:600}
+.settings .modal p{color:var(--muted);line-height:1.5;margin:0 0 6px}
+
+@media (max-width:760px){
+  .shell{grid-template-columns:minmax(0,1fr);gap:14px;padding:14px 12px}
+  .menu{position:static;flex-direction:row;overflow-x:auto;margin:0 -12px;padding:0 12px 4px}
+  .row{grid-template-columns:minmax(0,1fr)}
+  .row.switchrow{grid-template-columns:minmax(0,1fr) auto}
+  .settings header{padding:0 12px;height:56px;flex-wrap:nowrap}
+  .crumb{display:none}
+  table.list th,table.list td{padding:9px 12px}
+}
+.modal .switch{width:38px;padding:0}

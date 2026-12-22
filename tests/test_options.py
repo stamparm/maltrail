@@ -1,7 +1,7 @@
 # coding: utf-8
-"""Every configuration option the code reads must appear in maltrail.conf.
+"""Every configuration option the code reads must appear in maltrail.conf, or be one for the dashboard only.
 
-maltrail.conf is the file operators actually edit, and an option that exists only in the source
+maltrail.conf is the file of a sensor on its own and of whoever starts with '-c', and an option that exists only in the source
 is an option nobody finds. Seventeen of the Rust sensor's own settings were in that state -
 CAPTURE_WORKERS, the EVENT_THROTTLE_* family, CAPTURE_SNAPLEN and the rest were documented in
 sensor/docs/ but absent from the config file itself, so the only way to learn they existed was to
@@ -22,7 +22,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Read through a variable rather than a literal (e.g. __is_allowlisted(*options), the geo home
 # coordinates, the feed threshold), so no static scan can attribute them to a call site.
-DYNAMIC = {"FAIL2BAN_ALLOWLIST", "BLACKLIST_ALLOWLIST", "HOME_LAT", "HOME_LON", "IP_MINIMUM_FEEDS"}
+DYNAMIC = {"FAIL2BAN_ALLOWLIST", "BLACKLIST_ALLOWLIST", "HOME_LAT", "HOME_LON", "IP_MINIMUM_FEEDS", "DASHBOARD_URL"}
+
+# Set in the dashboard or with `maltrail`, documented in docs/settings.md, and pointless in a file.
+DASHBOARD_ONLY = {"USE_LOGIN", "ALERT_CHANNELS", "ALERT_MUTED", "DASHBOARD_URL", "LISTS_REVISION"}
 
 # Read only in order to tell the operator to stop using it, so it must NOT be advertised in the
 # configuration file.
@@ -60,8 +63,8 @@ def read_by_python():
     for path in sources:
         with open(path, errors="replace") as f:
             text += f.read()
-    return set(re.findall(r"config\.(%s)" % OPTION, text)) | \
-           set(re.findall(r'getattr\(config,\s*"(%s)"' % OPTION, text))
+    return (set(re.findall(r"config\.(%s)" % OPTION, text)) |
+            set(re.findall(r'getattr\(config,\s*"(%s)"' % OPTION, text))) - {"SETTINGS_FILE"}     # says which file, is none of them
 
 
 def read_by_sensor():
@@ -77,7 +80,7 @@ def read_by_sensor():
 
 class TestOptionCoverage(unittest.TestCase):
     def test_every_option_the_code_reads_is_in_maltrail_conf(self):
-        missing = sorted((read_by_python() | read_by_sensor()) - documented() - DEPRECATED)
+        missing = sorted((read_by_python() | read_by_sensor()) - documented() - DEPRECATED - DASHBOARD_ONLY)
         self.assertEqual(missing, [], "read by the code but absent from maltrail.conf: %s" % ", ".join(missing))
 
     def test_documented_defaults_match_the_sensor(self):
@@ -138,7 +141,7 @@ class TestOptionCoverage(unittest.TestCase):
         sys.path.insert(0, REPO)
         from core.settings import KNOWN_CONFIG_OPTIONS
 
-        undocumented = sorted(KNOWN_CONFIG_OPTIONS - documented() - read_by_python() - DEPRECATED - {"BLACKLIST"})   # shown there as an example only
+        undocumented = sorted(KNOWN_CONFIG_OPTIONS - documented() - read_by_python() - DEPRECATED - DASHBOARD_ONLY - {"BLACKLIST"})   # shown there as an example only
         self.assertEqual(undocumented, [], "accepted by KNOWN_CONFIG_OPTIONS but neither documented nor read: %s" % ", ".join(undocumented))
 
         unwarned = sorted(documented() - KNOWN_CONFIG_OPTIONS)

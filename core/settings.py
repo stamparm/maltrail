@@ -283,7 +283,7 @@ except ImportError:
 # mass_scanner.txt, which already carries the addresses that WERE observed.
 LOCAL_STATIC_TRAIL_FILES = ("mass_scanner.txt",)
 
-KNOWN_CONFIG_OPTIONS = frozenset(set(options.BY_NAME) | set(options.DEPRECATED) | {"USERS"})
+KNOWN_CONFIG_OPTIONS = frozenset(set(options.BY_NAME) | set(options.DEPRECATED) | set(options.INTERNAL) | {"USERS"})
 
 config = AttribDict({"TRAILS_FILE": DEFAULT_TRAILS_FILE})
 trails = TrailsDict()
@@ -554,6 +554,8 @@ def read_config(config_file):
         config.TRAILS_FILE = os.path.join(store.state_dir(), "trails.csv") if store.is_settings(config_file) else DEFAULT_TRAILS_FILE
     else:
         config.TRAILS_FILE = os.path.abspath(os.path.expanduser(config.TRAILS_FILE))
+
+    config.SETTINGS_FILE = config_file      # core/webconfig.py: can the dashboard change them?
 
     if int(os.environ.get("MALTRAIL_DREI", 0)) > 0:
         config.SHOW_DEBUG = True

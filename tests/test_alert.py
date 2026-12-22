@@ -15,6 +15,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from core import alert
+from core import channels
+from core import notify
 from core.log import severity_of
 from core.settings import config, read_config
 
@@ -23,6 +25,15 @@ LINE = ('"2026-08-18 10:00:00.000000" box 10.0.0.5 4421 8.8.8.8 53 UDP DNS %s "%
 
 def event_line(trail, info):
     return LINE % (trail, info)
+
+
+def hook():
+    """What ALERT_WEBHOOK_URL and its two companions describe."""
+    return channels.old_webhook(config.ALERT_WEBHOOK_URL or "http://127.0.0.1:9/hook", config.ALERT_SEVERITY, config.ALERT_FORMAT)
+
+
+def body(event):
+    return notify._webhook(alert.message(event), config.ALERT_FORMAT)[0]
 
 
 class SeverityTest(unittest.TestCase):
@@ -79,20 +90,20 @@ class SeverityTest(unittest.TestCase):
 
     def test_the_default_threshold_takes_high_only(self):
         config.ALERT_SEVERITY = "high"
-        self.assertTrue(alert.wanted({"severity": "high"}))
-        self.assertFalse(alert.wanted({"severity": "medium"}))
-        self.assertFalse(alert.wanted({"severity": "low"}))
+        self.assertTrue(alert.wanted({"severity": "high"}, hook()))
+        self.assertFalse(alert.wanted({"severity": "medium"}, hook()))
+        self.assertFalse(alert.wanted({"severity": "low"}, hook()))
 
     def test_a_lower_threshold_includes_everything_above_it(self):
         config.ALERT_SEVERITY = "medium"
-        self.assertTrue(alert.wanted({"severity": "high"}))
-        self.assertTrue(alert.wanted({"severity": "medium"}))
-        self.assertFalse(alert.wanted({"severity": "low"}))
+        self.assertTrue(alert.wanted({"severity": "high"}, hook()))
+        self.assertTrue(alert.wanted({"severity": "medium"}, hook()))
+        self.assertFalse(alert.wanted({"severity": "low"}, hook()))
 
     def test_a_junk_threshold_falls_back_to_high(self):
         config.ALERT_SEVERITY = "URGENT!!"
-        self.assertTrue(alert.wanted({"severity": "high"}))
-        self.assertFalse(alert.wanted({"severity": "low"}))
+        self.assertTrue(alert.wanted({"severity": "high"}, hook()))
+        self.assertFalse(alert.wanted({"severity": "low"}, hook()))
 
 
 class ParseTest(unittest.TestCase):
@@ -182,34 +193,41 @@ class BodyTest(unittest.TestCase):
 
     def test_the_shipped_slack_template(self):
         config.ALERT_FORMAT = '{"text": "%(severity)s: %(src_ip)s -> %(trail)s (%(info)s) [%(type)s]"}'
-        self.assertIn('10.0.0.5 -> evil.biz (apt darkhotel (malware)) [DNS]', alert.body(self.event))
+        self.assertIn('10.0.0.5 -> evil.biz (apt darkhotel (malware)) [DNS]', body(self.event))
 
-    def test_json_is_the_logstash_payload(self):
+    def test_json_holds_the_logstash_payload(self):
         import json
         config.ALERT_FORMAT = "%(json)s"
-        payload = json.loads(alert.body(self.event))
-        self.assertEqual(list(payload), ["timestamp", "sensor", "severity", "src_ip", "src_port",
-                                         "dst_ip", "dst_port", "proto", "type", "trail", "info", "reference"])
+        payload = json.loads(body(self.event))
+        for name in ("timestamp", "sensor", "severity", "src_ip", "src_port", "dst_ip", "dst_port", "proto", "type", "trail", "info", "reference"):
+            self.assertEqual(payload[name], self.event[name])
         self.assertEqual(payload["trail"], "evil.biz")
 
     def test_a_json_template_stays_json_whatever_the_event_holds(self):
         import json as _json
-        event = {"severity": "high", "src_ip": "10.0.0.5", "trail": r'1.2.3.4(/gate \(POST id="1"\))', "info": "x (malware)", "type": "HTTP", "reference": "", "time": ""}
+        event = {"severity": "high", "src_ip": "10.0.0.5", "trail": r'1.2.3.4(/gate \(POST id="1"\))', "info": "x (malware)", "type": "HTTP", "reference": "", "time": "", "sensor": "box", "src_port": "1", "dst_ip": "1.2.3.4", "dst_port": "80"}
         config.ALERT_FORMAT = '{"text": "%(trail)s"}'
-        self.assertEqual(_json.loads(alert.body(event))["text"], event["trail"])
+        self.assertEqual(_json.loads(body(event))["text"], event["trail"])
         config.ALERT_FORMAT = "%(trail)s"
-        self.assertEqual(alert.body(event), event["trail"], "plain text is not escaped")
+        self.assertEqual(body(event), event["trail"], "plain text is not escaped")
 
     def test_threat_is_the_id_the_dashboard_shows(self):
         # expected values computed by html/js/engine.js:threatUID, not by the code under test
         config.ALERT_FORMAT = "%(threat)s"
-        self.assertEqual(alert.body(self.event), "86905c1d")
+        self.assertEqual(body(self.event), "86905c1d")
         heuristic = {"src_ip": "10.0.0.5", "trail": "(a8f3k).com", "info": "long domain (suspicious)", "reference": "(heuristic)"}
         self.assertEqual(alert.threat_uid(heuristic), "6b007af1")
 
-    def test_a_broken_template_returns_none_instead_of_raising(self):
-        config.ALERT_FORMAT = "%(nosuchfield)s"
-        self.assertIsNone(alert.body(self.event))
+    def test_a_message_is_a_sentence_with_a_link_to_the_threat(self):
+        config.DASHBOARD_URL = "https://maltrail.example/"
+        self.addCleanup(config.__setitem__, "DASHBOARD_URL", None)
+        day = alert.verdict.Day()
+        event = alert.parse_event_line(event_line('"evil.biz (connected 1.2.3.4:443)"', "apt darkhotel (malware)").replace(" UDP ", " TCP ").replace(" 53 ", " 443 "))
+        message = alert.message(event, day.add(event))
+        self.assertEqual(message["title"], "10.0.0.5 looked up evil.biz: apt darkhotel (malware)")
+        self.assertEqual(message["link"], "https://maltrail.example/#date=2026-08-18&q=%s" % alert.threat_uid(event))
+        self.assertIn("connect", message["text"].split("\n")[0])
+        self.assertIn("https://maltrail.example/settings#mute=10.0.0.5%3Bevil.biz", message["text"])
 
 
 class TailTest(unittest.TestCase):
@@ -225,13 +243,14 @@ class TailTest(unittest.TestCase):
         config.ALERT_THROTTLE = 0
         alert._throttle.clear()
         self.sent = []
-        self._saved = alert.send
-        alert.send = lambda event: (self.sent.append(event), True)[1]
+        self._saved = alert.send, config.ALERT_WEBHOOK_URL
+        config.ALERT_WEBHOOK_URL = "http://127.0.0.1:9/hook"
+        alert.send = lambda event, channel, threat=None: (self.sent.append(event), True)[1]
         self.path = alert._log_path()
 
     def tearDown(self):
         import shutil
-        alert.send = self._saved
+        alert.send, config.ALERT_WEBHOOK_URL = self._saved
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _append(self, *lines):
@@ -321,33 +340,48 @@ class DeliveryTest(unittest.TestCase):
         self.server.shutdown()
         config.ALERT_WEBHOOK_URL, alert.RETRY_MIN, alert.RETRY_MAX = self._saved
 
-    def test_an_error_status_is_a_failure(self):
-        self.answers = [500, 404]
-        self.assertEqual(alert.post("{}"), "HTTP 500")
-        self.assertEqual(alert.post("{}"), "HTTP 404")
-        self.assertIsNone(alert.post("{}"), "the control: a 200 is a delivery")
+    def _deliver(self, *trails):
+        alert._outboxes.clear()
+        for trail in trails:
+            self.assertTrue(alert.send(alert.parse_event_line(event_line(trail, "apt r (malware)")), hook()))
+        deadline = time.time() + 10
+        while time.time() < deadline and alert.delivery_status()["queued"]:
+            time.sleep(0.02)
+        self.assertEqual(alert.delivery_status()["queued"], 0, "the alert was never delivered")
 
     def test_a_failed_alert_is_retried_until_it_is_delivered(self):
         config.ALERT_FORMAT = "%(json)s"
         self.answers = [503, 503]
-        event = alert.parse_event_line(event_line("retried.biz", "apt r (malware)"))
-        self.assertTrue(alert.send(event))
-        deadline = time.time() + 10
-        while time.time() < deadline and alert.delivery_status()["queued"]:
-            time.sleep(0.05)
-        self.assertEqual(alert.delivery_status()["queued"], 0, "the alert was never delivered")
+        self._deliver("retried.biz")
         self.assertEqual(len(self.received), 3, "two refusals and one delivery, not one silent loss")
         self.assertIn(b"retried.biz", self.received[-1])
 
     def test_a_refused_alert_does_not_hold_back_the_next(self):
         config.ALERT_FORMAT = "%(json)s"
         self.answers = [400] * alert.REFUSED_TRIES
-        for trail in ("refused.biz", "next.biz"):
-            alert.send(alert.parse_event_line(event_line(trail, "apt r (malware)")))
-        deadline = time.time() + 10
-        while time.time() < deadline and alert.delivery_status()["queued"]:
-            time.sleep(0.05)
+        self._deliver("refused.biz", "next.biz")
         self.assertEqual([b"next.biz" in _ for _ in self.received], [False] * alert.REFUSED_TRIES + [True])
+
+    def test_refused_settings_lose_nothing(self):
+        config.ALERT_FORMAT = "%(json)s"
+        self.answers = [401] * (alert.REFUSED_TRIES + 2)
+        self._deliver("waits.biz")
+        self.assertEqual(alert.delivery_status()["dropped"], 0)
+        self.assertEqual(len(self.received), alert.REFUSED_TRIES + 3)
+
+    def test_a_dead_channel_holds_back_no_other(self):
+        import json
+        dead = json.dumps({"id": "dead", "kind": "webhook", "settings": {"url": "http://127.0.0.1:9/"}})
+        self.addCleanup(config.__setitem__, "ALERT_CHANNELS", config.ALERT_CHANNELS)
+        config.ALERT_CHANNELS = [dead]
+        alert._outboxes.clear()
+        for channel in alert.channels.active():
+            alert.deliver({"title": "x", "kind": "test"}, channel)
+        deadline = time.time() + 10
+        while time.time() < deadline and not (self.received and alert.delivery_status()["channels"]["dead"]["failures"]):
+            time.sleep(0.02)
+        self.assertEqual(len(self.received), 1)
+        self.assertEqual(alert.delivery_status()["channels"]["dead"]["queued"], 1)
 
 
 class SensorSilenceTest(unittest.TestCase):
@@ -362,16 +396,16 @@ class SensorSilenceTest(unittest.TestCase):
         self.L = L
         self.tmp = tempfile.mkdtemp(prefix="mt_silence_")
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self._saved = (config.LOG_DIR, config.ALERT_WEBHOOK_URL, config.ALERT_FORMAT, alert.send, alert.log_error)
+        self._saved = (config.LOG_DIR, config.ALERT_WEBHOOK_URL, config.ALERT_FORMAT, alert.deliver, alert.log_error)
         self._table = (dict(L._sensor_status), dict(L._receiver_status))
         config.LOG_DIR, config.ALERT_WEBHOOK_URL = self.tmp, "http://127.0.0.1:9/hook"
         self.sent, self.errors = [], []
-        alert.send = self.sent.append
+        alert.deliver = lambda content, channel: self.sent.append(content["event"])
         alert.log_error = lambda msg, single=False: self.errors.append(msg)
         self._restart()
 
     def tearDown(self):
-        config.LOG_DIR, config.ALERT_WEBHOOK_URL, config.ALERT_FORMAT, alert.send, alert.log_error = self._saved
+        config.LOG_DIR, config.ALERT_WEBHOOK_URL, config.ALERT_FORMAT, alert.deliver, alert.log_error = self._saved
         self.L._sensor_status.clear(); self.L._sensor_status.update(self._table[0])
         self.L._receiver_status.clear(); self.L._receiver_status.update(self._table[1])
         alert._silent.clear()
@@ -485,16 +519,21 @@ class SensorSilenceTest(unittest.TestCase):
         shipped = config.ALERT_FORMAT
         config.LOG_DIR, config.ALERT_WEBHOOK_URL = self.tmp, "http://127.0.0.1:9/hook"
         self._seen("box", 1000)
-        event = {}
-        alert.send = lambda e: event.update(e)
+        contents = []
+        alert.deliver = lambda content, channel: contents.append(content)
         alert.check_sensors(now=5000)
         config.ALERT_FORMAT = shipped
-        text = alert.body(event)
+
+        def body(content):
+            return notify._webhook(content, config.ALERT_FORMAT)[0]
+
+        event = contents[0]
+        text = body(event)
         self.assertRegex(__import__("json").loads(text)["text"], r'^high: 10\.0\.0\.9 -> box \(sensor silent since [-0-9: ]+ \(no heartbeat for 66 min\)\) \[SENSOR\] threat [0-9a-f]{8}$')
         config.ALERT_FORMAT = "%(sensor)s|%(severity)s|%(dst_ip)s|%(reference)s"
-        self.assertEqual(alert.body(event), "box|high|-|(liveness)")
+        self.assertEqual(body(event), "box|high|-|(liveness)")
         config.ALERT_FORMAT = "%(json)s"
-        self.assertEqual(__import__("json").loads(alert.body(event))["type"], "SENSOR")
+        self.assertEqual(__import__("json").loads(body(event))["type"], "SENSOR")
 
 
 
@@ -554,30 +593,32 @@ class CefEscapeTest(unittest.TestCase):
 
 
 class _QueueIsolation(unittest.TestCase):
-    """A private queue, condition and no delivery thread: a deliverer left running by an earlier
-    test waits on the OLD condition, so it cannot race these tests for the queue or the counters."""
+    """Fresh outboxes without a delivery thread, so nothing races these tests for a queue."""
 
     def setUp(self):
-        import collections
         import shutil
         import tempfile
-        import threading as _threading
-        self._saved = (alert._queue, alert._queue_cond, alert._deliverer, dict(alert._delivery), dict(alert._outage),
-                       alert.MAX_ALERT_QUEUE, alert.log_error, config.ALERT_FORMAT, config.LOG_DIR, dict(alert._tail_saved))
-        alert._queue, alert._queue_cond, alert._deliverer = collections.deque(), _threading.Condition(), [None]
-        alert._delivery.update(sent=0, dropped=0, failures=0, last_error=None, last_sent=None)
-        alert._outage.update(since=None, reported=0, dropped=0, told=0)
+
+        class Parked(alert.Outbox):
+            def __init__(self, ident):
+                alert_outbox.__init__(self, ident)
+                self.thread = True
+
+        alert_outbox = alert.Outbox
+        self._saved = (alert.Outbox, alert.MAX_ALERT_QUEUE, alert.log_error, config.ALERT_FORMAT, config.LOG_DIR, config.ALERT_WEBHOOK_URL, dict(alert._tail_saved))
+        alert.Outbox = Parked
+        alert._outboxes.clear()
         alert._tail_saved.update(at=0, sig=None)
         self.errors = []
         alert.log_error = lambda msg, single=False: self.errors.append(msg)
-        config.ALERT_FORMAT = "%(json)s"
+        config.ALERT_FORMAT, config.ALERT_WEBHOOK_URL = "%(json)s", "http://127.0.0.1:9/hook"
         self.tmp = config.LOG_DIR = tempfile.mkdtemp(prefix="mt_alertq_")
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def tearDown(self):
-        (alert._queue, alert._queue_cond, alert._deliverer, delivery, outage, alert.MAX_ALERT_QUEUE, alert.log_error,
-         config.ALERT_FORMAT, config.LOG_DIR, tail_saved) = self._saved
-        alert._delivery.update(delivery); alert._outage.update(outage); alert._tail_saved.update(tail_saved)
+        alert.Outbox, alert.MAX_ALERT_QUEUE, alert.log_error, config.ALERT_FORMAT, config.LOG_DIR, config.ALERT_WEBHOOK_URL, tail_saved = self._saved
+        alert._outboxes.clear()
+        alert._tail_saved.update(tail_saved)
 
 
 class DropReportTest(_QueueIsolation):
@@ -586,25 +627,27 @@ class DropReportTest(_QueueIsolation):
 
     def test_the_drop_count_is_in_the_error_log(self):
         alert.MAX_ALERT_QUEUE = 3
-        alert._failed("HTTP 503", now=1000)
+        box = alert.outbox(channels.OLD_ID)
+        box.failed("HTTP 503", now=1000)
         self.assertEqual(len(self.errors), 1)
         self.assertIn("0 dropped", self.errors[0], "the control: nothing dropped yet")
         for i in range(5):
-            alert.send(alert.parse_event_line(event_line("d%d.biz" % i, "apt d (malware)")))
+            alert.send(alert.parse_event_line(event_line("d%d.biz" % i, "apt d (malware)")), hook())
         self.assertEqual(alert.delivery_status()["dropped"], 2)
         self.assertEqual(alert.delivery_status()["queued"], 3)
-        self.assertIn(b"d2.biz", alert._queue[0].encode(), "the oldest go first")
-        alert._failed("HTTP 503", now=1010)
+        self.assertEqual(box.queue[0]["event"]["trail"], "d2.biz", "the oldest go first")
+        box.failed("HTTP 503", now=1010)
         self.assertEqual(len(self.errors), 2, "the first drop is told at the next retry, not an hour later")
         self.assertIn("3 alert(s) waiting, 2 dropped", self.errors[1])
-        alert._failed("HTTP 503", now=1020)
+        box.failed("HTTP 503", now=1020)
         self.assertEqual(len(self.errors), 2, "and then paced")
-        alert._recovered()
+        box.recovered()
         self.assertIn("2 alert(s) were dropped", self.errors[2])
 
     def test_a_recovery_without_drops_says_nothing_of_them(self):
-        alert._failed("HTTP 503", now=1000)
-        alert._recovered()
+        box = alert.outbox(channels.OLD_ID)
+        box.failed("HTTP 503", now=1000)
+        box.recovered()
         self.assertNotIn("dropped", self.errors[1])
 
 
@@ -624,7 +667,7 @@ class ResumeTest(_QueueIsolation):
         alert._throttle.clear()
         self.sent = []
         self._send = alert.send
-        alert.send = lambda event: (self.sent.append(event["trail"]), True)[1]
+        alert.send = lambda event, channel, threat=None: (self.sent.append(event["trail"]), True)[1]
         self.path = alert._log_path()
 
     def tearDown(self):
@@ -677,7 +720,7 @@ class ResumeTest(_QueueIsolation):
         os.rename(self.path, path)
         import json as _json
         with open(os.path.join(self.tmp, alert.TAIL_STATE_FILE), "w") as f:
-            _json.dump({"path": path, "inode": state["inode"], "offset": state["offset"], "queue": []}, f)
+            _json.dump({"path": path, "inode": state["inode"], "offset": state["offset"], "queues": {}}, f)
         self._append("today.biz")
         state = alert._load_tail()
         alert._tail_once(state)
@@ -729,12 +772,12 @@ class ResumeTest(_QueueIsolation):
         alert._tail_once(state)
         self._append("pending.biz")
         alert._tail_once(state)
-        self.assertEqual(len(alert._queue), 1)
+        self.assertEqual(len(alert.outbox(channels.OLD_ID).queue), 1)
         alert._save_tail(state, now=10 ** 9)
-        alert._queue.clear()
+        alert._outboxes.clear()
         alert._load_tail()
-        self.assertEqual(len(alert._queue), 1, "the waiting alert was lost with the process")
-        self.assertIn("pending.biz", alert._queue[0])
+        self.assertEqual(len(alert.outbox(channels.OLD_ID).queue), 1, "the waiting alert was lost with the process")
+        self.assertEqual(alert.outbox(channels.OLD_ID).queue[0]["event"]["trail"], "pending.biz")
 
     def test_saving_is_throttled(self):
         state = alert._load_tail()
@@ -743,6 +786,87 @@ class ResumeTest(_QueueIsolation):
         self.assertFalse(alert._save_tail(state, now=1001))
         self.assertTrue(alert._save_tail(state, now=1000 + alert.TAIL_SAVE_PERIOD))
         self.assertFalse(alert._save_tail(state, now=2000), "nothing changed, nothing written")
+
+
+class LandedTest(_QueueIsolation):
+    """What a channel gets beyond its severity: what is new, no noise, and got through - also when the
+    proof comes with a later line. Summaries and mutes."""
+
+    setUpClass = ResumeTest.setUpClass
+
+    def setUp(self):
+        _QueueIsolation.setUp(self)
+        import json
+        self._more = dict((_, config.get(_)) for _ in ("ALERT_CHANNELS", "ALERT_MUTED", "ALERT_THROTTLE", "ALERT_WEBHOOK_URL"))
+        config.ALERT_CHANNELS = [json.dumps({"id": "one", "kind": "webhook", "name": "one", "severity": "high", "landed": True, "sensors": True, "summary": "08:00", "settings": {"url": "http://127.0.0.1:9/"}}),
+                                 json.dumps({"id": "two", "kind": "webhook", "name": "two", "severity": "high", "landed": False, "settings": {"url": "http://127.0.0.1:9/"}})]
+        config.ALERT_WEBHOOK_URL, config.ALERT_MUTED, config.ALERT_THROTTLE = None, None, 86400
+        for each in (alert._throttle, alert._watched, alert._summaries):
+            each.clear()
+        alert._day.update(date=None, day=None, previous=None); alert._known.update(date=None, keys=None)
+        self.now = time.time()
+        self.today = time.strftime("%Y-%m-%d", time.localtime(self.now))
+
+    def tearDown(self):
+        config.update(self._more)
+        _QueueIsolation.tearDown(self)
+
+    def _line(self, trail, info="ipinfo (suspicious)", src="10.0.0.5", date=None, kind="HTTP", port=80):
+        return '"%s 10:00:00.000000" box %s 4421 8.8.8.8 %d TCP %s "%s" "%s" (static)' % (date or self.today, src, port, kind, trail, info)
+
+    def _got(self, ident):
+        return [_["event"]["trail"] for _ in alert.outbox(ident).queue]
+
+    def test_a_low_one_that_got_through_and_is_new_is_told(self):
+        self.assertFalse(alert.process(self._line("8.8.8.8", kind="IP")))
+        self.assertEqual(alert.check_landed(), 0, "how it ended is not known yet")
+        alert.process(self._line("8.8.8.8 (connected 8.8.8.8:80)", kind="IP"))
+        self.assertEqual(alert.check_landed(), 1)
+        self.assertEqual(alert.check_landed(), 0, "once")
+        self.assertEqual((len(self._got("one")), self._got("two")), (1, []))
+
+    def test_what_was_seen_before_is_not(self):
+        yesterday = time.strftime("%Y-%m-%d", time.localtime(self.now - 86400))
+        with open(os.path.join(self.tmp, yesterday + ".log"), "w") as f:
+            f.write(self._line("api.example", date=yesterday) + "\n")
+        alert.process(self._line("api.example"))
+        alert.process(self._line("new.example"))
+        self.assertEqual(alert.check_landed(), 1)
+        self.assertEqual(self._got("one"), ["new.example"])
+
+    def test_a_refused_one_is_not_and_is_let_go(self):
+        alert.process(self._line("8.8.4.4 (refused)", kind="IP"))
+        self.assertEqual(alert.check_landed(), 0)
+        self.assertEqual(alert.check_landed(self.now + alert.LANDED_WAIT + 5), 0)
+        self.assertFalse(alert._watched)
+
+    def test_a_high_one_is_told_once_to_each(self):
+        for _ in range(3):
+            alert.process(self._line("evil.example", "apt x (malware)"))
+        alert.check_landed()
+        self.assertEqual((self._got("one"), self._got("two")), (["evil.example"], ["evil.example"]))
+
+    def test_a_muted_one_is_not_told(self):
+        config.ALERT_MUTED = ["10.0.0.5;evil.example"]
+        alert.process(self._line("evil.example", "apt x (malware)"))
+        alert.process(self._line("evil.example", "apt x (malware)", src="10.0.0.6"))
+        self.assertEqual(len(self._got("two")), 1, "the control: another device is")
+
+    def test_the_summary_comes_once_a_day_at_its_time(self):
+        yesterday = time.strftime("%Y-%m-%d", time.localtime(self.now - 86400))
+        with open(os.path.join(self.tmp, yesterday + ".log"), "w") as f:
+            f.write(self._line("evil.example", "apt x (malware)", date=yesterday) + "\n" + self._line("seven.example", date=yesterday) + "\n")
+        at = lambda clock: time.mktime(time.strptime("%s %s" % (self.today, clock), "%Y-%m-%d %H:%M"))
+        self.assertEqual(alert.check_summaries(at("07:00")), 0, "too early")
+        self.assertEqual(alert.check_summaries(at("08:01")), 1)
+        self.assertEqual(alert.check_summaries(at("08:02")), 0, "once")
+        content = alert.outbox("one").queue[0]
+        self.assertEqual(content["title"], "%s: 2 threats, 2 of them new and got through" % yesterday)
+        self.assertTrue(content["text"].startswith("high: 10.0.0.5 contacted evil.example"), content["text"])
+
+    def test_a_channel_set_up_after_its_time_waits_for_tomorrow(self):
+        self.assertEqual(alert.check_summaries(time.mktime(time.strptime(self.today + " 09:00", "%Y-%m-%d %H:%M"))), 0)
+        self.assertEqual(alert.check_summaries(time.mktime(time.strptime(self.today + " 09:01", "%Y-%m-%d %H:%M"))), 0)
 
 
 if __name__ == "__main__":

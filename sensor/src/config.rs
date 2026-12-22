@@ -1420,6 +1420,7 @@ mod tests {
         let conf = std::fs::read_to_string(root.join("maltrail.conf")).unwrap();
         let mut shipped = parse_raw(&conf, &root).unwrap();
         shipped.remove("USERS");
+        shipped.insert("USE_LOGIN".into(), Value::Bool(true)); // the server's: in the file, having USERS says it
         let defaults = parse_settings("{}", &root).unwrap();
         assert!(defaults.len() > 20);
         for name in shipped.keys().chain(defaults.keys()) {

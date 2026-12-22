@@ -6,16 +6,18 @@ See the file 'LICENSE' for copying permission
 """
 
 import collections
-import csv
 import json
 import os
-import re
 import threading
 import time
 import traceback
-import urllib.request
+import urllib.parse
 
+from core import channels
 from core import logfmt
+from core import notify
+from core import users
+from core import verdict
 from core.log import load_sensor_status
 from core.log import read_local_heartbeats
 from core.log import log_error
@@ -28,11 +30,11 @@ from core.settings import SENSOR_DROP_ALERT
 from core.settings import SENSOR_DROP_WINDOW
 from core.settings import SENSOR_FORGET_AFTER
 from core.settings import SENSOR_STALE_AFTER
-from core.settings import ALERT_TIMEOUT
 from core.settings import MAX_ALERT_QUEUE
 from core.settings import ALERT_SEVERITY_ORDER
 from core.settings import MAX_ALERT_THROTTLE_KEYS
 from core.settings import UNICODE_ENCODING
+from core.verdict import threat_key
 
 # Outbound notification for events worth waking someone up for.
 #
@@ -88,55 +90,6 @@ def parse_event_line(line):
     return event
 
 
-# An alert is about a THREAT, the unit the dashboard shows: html/js/engine.js:aggregateRows groups
-# events by this key, and threat_uid() is the 8-hex id it displays (and its search finds). Keyed on
-# the raw (source, trail) instead, every heuristic or alias spelling of one threat - "(a8f3k).com",
-# "(b91x).com" - was a message of its own: 8,978 at ALERT_SEVERITY low over a week of a home
-# network, 2,427 threats. A flood is the one grouping left out: whether a trail is one depends on
-# the whole day, which an alert sent as the event happens cannot know.
-_PATH_LIST_RE = re.compile(r"\A/\S*(?:, /\S*){2,}\Z")
-_MORE_RE = re.compile(r" \(\+\d+ more\)\Z")
-
-
-_FWD_CLIENT_RE = re.compile(r"\A(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F.]*:[0-9a-fA-F:.]*)\Z")
-
-
-def _fwd_client(src):
-    """engine.js:fwdClient - "edge,client" (a request through a CDN) is the client's threat; a tail that
-    is not an address ("2", an IPv6 client a sensor before the fix cut short) leaves the edge.
-
-    >>> _fwd_client("172.71.247.142,2a02:8388:1:2::9"), _fwd_client("172.71.247.142,2"), _fwd_client("10.0.0.5")
-    ('2a02:8388:1:2::9', '172.71.247.142', '10.0.0.5')
-    """
-
-    edge, sep, client = src.partition(",")
-    if not sep:
-        return src
-    return client if _FWD_CLIENT_RE.match(client) else edge
-
-
-def threat_key(event):
-    """The dashboard's threat_text for one event (engine.js: normTrail, infoKey, the ttext ladder).
-
-    >>> threat_key({"src_ip": "10.0.0.5", "trail": "(api).ipify.org", "info": "ipinfo (suspicious)", "reference": "(static)"})
-    '10.0.0.5~>ipify.org'
-    >>> threat_key({"src_ip": "10.0.0.5", "trail": "(a8f3k).com", "info": "long domain (suspicious)", "reference": "(heuristic)"})
-    '10.0.0.5~>comlong domain (suspicious)'
-    """
-
-    src, info, ref = _fwd_client(event.get("src_ip", "")), event.get("info", ""), event.get("reference", "")
-    trail = event.get("trail", "")
-    trail = "*" if _PATH_LIST_RE.match(trail) else re.sub(r"\([^)]+\)", "", re.sub(r"\\([\\()])", lambda m: m.group(0) if m.group(1) == "\\" else "", trail)).strip(" ").strip(".")
-    ikey = _MORE_RE.sub("", info)
-    if " dns exhaustion " in info:
-        return "%s~>%s" % (ikey, trail)
-    if " dga " in info:
-        return "%s~>%s" % (src, ikey)
-    if "heuristic" in ref:
-        return "%s~>%s%s" % (src, trail, ikey)
-    return "%s~>%s" % (src, trail)
-
-
 def _murmur3(text, seed=13):
     # engine.js:murmur3 hashes the low byte of each UTF-16 code unit, so this does too
     data = bytearray(text.encode("utf-16-le")[0::2])
@@ -171,17 +124,20 @@ def threat_uid(event):
     return hexed.zfill(8)
 
 
-def wanted(event):
-    """Is this event at or above the configured severity threshold?"""
-
-    minimum = (config.ALERT_SEVERITY or "high").strip().lower()
-    if minimum not in ALERT_SEVERITY_ORDER:
-        minimum = "high"
-    return ALERT_SEVERITY_ORDER.index(event["severity"]) >= ALERT_SEVERITY_ORDER.index(minimum)
+def _in_order(severity):
+    severity = (severity or "high").strip().lower()
+    return severity if severity in ALERT_SEVERITY_ORDER + ("none",) else "high"
 
 
-def throttled(event, now=None):
-    """True when the same threat, on the same day, was already sent inside ALERT_THROTTLE seconds.
+def wanted(event, channel):
+    """Is this event at or above the channel's severity?"""
+
+    minimum = _in_order(channel["severity"])
+    return minimum != "none" and ALERT_SEVERITY_ORDER.index(event["severity"]) >= ALERT_SEVERITY_ORDER.index(minimum)
+
+
+def throttled(event, now=None, channel=""):
+    """True when the same threat, on the same day, was already sent there inside ALERT_THROTTLE seconds.
 
     Keyed on the threat (threat_key), not the line, so a changing port, timestamp or heuristic
     spelling does not defeat it; and on the day, because that is what the dashboard shows - a
@@ -196,7 +152,7 @@ def throttled(event, now=None):
         return False
 
     now = time.time() if now is None else now
-    key = (str(event.get("time", ""))[:10], threat_key(event))
+    key = (str(event.get("time", ""))[:10], (channel and channel + "\x01") + threat_key(event))
 
     with _throttle_lock:
         last = _throttle.get(key)
@@ -213,176 +169,317 @@ def throttled(event, now=None):
         return False
 
 
-def body(event):
-    """The request body, from ALERT_FORMAT.
+# ---- what a message says ----
 
-    A format string rather than a fixed structure, for the same reason CEF_FORMAT is one: there is
-    no webhook standard. Slack, Mattermost, Rocket.Chat and Google Chat take {"text": ...}, Discord
-    takes {"content": ...}, Teams wants an Adaptive Card, and a SIEM wants the event itself.
-    """
-
-    template = config.ALERT_FORMAT or ""
-    fields = dict(event)
-    if template.lstrip()[:1] in ("{", "["):
-        # A value inside a JSON template is escaped like any JSON string. The sensor writes a POST as
-        # "\\(POST ...\\)", which is not a legal JSON escape, so a malware check-in was an invalid body.
-        fields = dict((key, json.dumps(value)[1:-1] if isinstance(value, str) else value) for key, value in fields.items())
-    fields["json"] = json_line(event)
-    fields["threat"] = threat_uid(event)
-    try:
-        return template % fields
-    except (KeyError, TypeError, ValueError) as ex:
-        log_error("invalid 'ALERT_FORMAT' ('%s')" % ex, single=True)
-        return None
+_ACTS = {"DNS": "looked up", "URL": "opened", "HTTP": "opened", "UA": "used a known bad program:", "PATH": "asked for"}
 
 
-def json_line(event):
-    """The event as LOGSTASH_SERVER sends it, so anything already parsing that keeps working."""
-
-    from collections import OrderedDict
-    return json.dumps(OrderedDict((key, event.get(key, "")) for key in
-                                  ("timestamp", "sensor", "severity", "src_ip", "src_port", "dst_ip",
-                                   "dst_port", "proto", "type", "trail", "info", "reference")))
+def _shorter(text, limit=120):
+    return text if len(text) <= limit else text[:limit - 1] + u"\u2026"
 
 
-# Alerts waiting for the webhook, oldest first. Delivery is its own thread: a POST used to run on
-# the tailer with a 30 s timeout, so a slow webhook held every later alert back by that much each.
-_queue = collections.deque()
-_queue_cond = threading.Condition()
-_deliverer = []
-_delivery = {"sent": 0, "dropped": 0, "failures": 0, "last_error": None, "last_sent": None}
+def link(event):
+    """The threat in the dashboard. Its search finds the id."""
 
-# How long a failing webhook waits before the next attempt, doubling up to the cap.
+    return "%s/#date=%s&q=%s" % (_dashboard(), str(event.get("time", ""))[:10], threat_uid(event))
+
+
+def _dashboard():
+    # of the running configuration, which with '-c' is not what the settings say
+    return users.dashboard(dict((name, "" if config.get(name) is None else "%s" % config.get(name)) for name in ("DASHBOARD_URL", "HTTP_ADDRESS", "HTTP_PORT", "USE_SSL")))
+
+
+def message(event, threat=None):
+    """What core/notify.py sends for an event: a sentence, how it ended, the facts, a link."""
+
+    src, trail, info = event["src_ip"], event["trail"], event["info"]
+    if verdict.outside(src):
+        title = "%s reached %s: %s" % (src, event["dst_ip"], info) if threat and verdict.is_noise(threat) else "%s sent %s a suspicious request: %s" % (src, event["dst_ip"], info)
+    else:
+        title = "%s %s %s: %s" % (src, _ACTS.get(event["type"], "contacted"), _shorter(threat.norm if threat and threat.norm not in ("", "*") else trail), info)
+    return {
+        "kind": "threat", "title": title, "severity": event["severity"], "link": link(event),
+        "text": "%s\nDon't tell me again: %s/settings#mute=%s" % (verdict.sentence(threat) + "\n" if threat else "", _dashboard(), urllib.parse.quote("%s;%s" % (threat.src, threat.norm) if threat else "%s;%s" % (src, trail), safe="")),
+        "fields": [("Trail", trail), ("Found by", "%s %s" % (info, event["reference"])), ("From", "%s:%s" % (src, event["src_port"]) if event["src_port"] not in ("-", "") else src),
+                   ("To", "%s:%s" % (event["dst_ip"], event["dst_port"]) if event["dst_port"] not in ("-", "") else event["dst_ip"]),
+                   ("Seen", "%s by %s" % (event["time"].split(".")[0], event["sensor"])), ("Threat", threat_uid(event))],
+        "event": dict(event, threat=threat_uid(event)),
+    }
+
+
+# ---- delivery: a queue and a thread for each channel, so that a dead one holds back nobody else ----
+
+# How long a failing channel waits before the next attempt, doubling up to the cap.
 RETRY_MIN, RETRY_MAX = 1, 60
-# The answers that are about this one body, not about the webhook. Such an alert is given up after
-# REFUSED_TRIES: kept at the head of the queue, it held back every later one, across restarts too.
-REFUSED, REFUSED_TRIES = ("HTTP 400", "HTTP 413", "HTTP 422"), 3
-# A webhook that keeps failing is reported at most this often, not once per attempt.
+# A message that is refused for what it says is given up after REFUSED_TRIES: kept at the head of the queue,
+# it held back every later one, across restarts too. Refused settings are different, they get corrected.
+REFUSED_TRIES = 3
+# A channel that keeps failing is reported at most this often, not once per attempt.
 FAILURE_REPORT_PERIOD = 3600
 
 
-def send(event):
-    """Queue one event for the webhook. Never raises: an outage must not stop the server or the tailer."""
+class Outbox(object):
+    def __init__(self, ident):
+        self.ident = ident
+        self.queue = collections.deque()    # oldest first
+        self.changed = threading.Condition()
+        self.thread = None
+        self.status = {"sent": 0, "dropped": 0, "failures": 0, "last_error": None, "last_sent": None}
+        # The outage being reported: when it started, when it was last reported, and the drop counter at
+        # its start - so a line says how many alerts THIS outage has cost, not the process's lifetime.
+        self.outage = {"since": None, "reported": 0, "dropped": 0, "told": 0}
 
-    payload = body(event)
-    if payload is None:
-        return False
+    def channel(self):
+        return next((_ for _ in channels.active() if _["id"] == self.ident), None)
 
-    with _queue_cond:
-        if len(_queue) >= MAX_ALERT_QUEUE:
-            _queue.popleft()
-            _delivery["dropped"] += 1
-        _queue.append(payload)
-        _queue_cond.notify()
-        _start_deliverer()
+    def put(self, content):
+        with self.changed:
+            if len(self.queue) >= MAX_ALERT_QUEUE:
+                self.queue.popleft()
+                self.status["dropped"] += 1
+            self.queue.append(content)
+            self.changed.notify()
+            if self.thread is None:
+                self.thread = threading.Thread(target=self.run)
+                self.thread.daemon = True
+                self.thread.start()
+
+    def done(self, content, counter):
+        with self.changed:
+            if self.queue and self.queue[0] is content:
+                self.queue.popleft()
+            self.status[counter] += 1
+
+    def failed(self, error, now):
+        """One failed attempt: count it, and say so - at the start, at the first drop, then hourly."""
+
+        outage, status = self.outage, self.status
+        status["failures"] += 1
+        status["last_error"] = error
+        if outage["since"] is None:
+            outage.update(since=now, reported=None, dropped=status["dropped"], told=0)
+        dropped = status["dropped"] - outage["dropped"]
+        if outage["reported"] is None or now - outage["reported"] >= FAILURE_REPORT_PERIOD or (dropped and not outage["told"]):
+            outage.update(reported=now, told=dropped)
+            log_error("alert channel '%s' failed (%s); %d alert(s) waiting, %d dropped (queue full at %d, oldest first), retrying" % (self.name(), error, len(self.queue), dropped, MAX_ALERT_QUEUE))
+
+    def recovered(self):
+        outage, status = self.outage, self.status
+        if outage["since"] is not None:
+            dropped = status["dropped"] - outage["dropped"]
+            log_error("alert channel '%s' delivering again after %d failed attempt(s)%s" % (self.name(), status["failures"], "; %d alert(s) were dropped" % dropped if dropped else ""))
+            outage["since"], status["failures"], status["last_error"] = None, 0, None
+
+    def name(self):
+        return (self.channel() or {}).get("name") or self.ident
+
+    def run(self):
+        """Send in order; on failure keep the message and retry with a growing delay."""
+
+        delay, refused = RETRY_MIN, 0
+        while True:
+            with self.changed:
+                while not self.queue:
+                    self.changed.wait()
+                content = self.queue[0]
+
+            channel, now = self.channel(), time.time()
+            if channel is None:             # removed or switched off
+                with self.changed:
+                    self.queue.clear()
+                continue
+            try:
+                notify.send(channel["kind"], channel["settings"], content)
+            except Exception as ex:
+                settings, error = getattr(ex, "settings", False), "%s" % ex
+                self.failed(error, now)
+                refused = refused + 1 if getattr(ex, "permanent", not isinstance(ex, notify.Failed)) and not settings else 0
+                if refused >= REFUSED_TRIES or (refused and "the others got" in error):
+                    self.done(content, "dropped")
+                    log_error("alert channel '%s' refused a message (%s), given up: %s" % (self.name(), error, content.get("title")))
+                    delay, refused = RETRY_MIN, 0
+                    continue
+                time.sleep(max(delay, getattr(ex, "retry_after", None) or 0))
+                delay = min(delay * 2, RETRY_MAX)
+                continue
+            self.done(content, "sent")
+            self.status["last_sent"] = now
+            self.recovered()
+            delay, refused = RETRY_MIN, 0
+
+
+_outboxes = {}
+_outboxes_lock = threading.Lock()
+
+
+def outbox(ident):
+    with _outboxes_lock:
+        if ident not in _outboxes:
+            _outboxes[ident] = Outbox(ident)
+        return _outboxes[ident]
+
+
+def deliver(content, channel):
+    """Queue a message for one channel. Never raises: an outage must not stop the server or the tailer."""
+
+    outbox(channel["id"]).put(content)
     return True
 
 
-def _start_deliverer():
-    # caller holds _queue_cond
-    if not _deliverer:
-        thread = threading.Thread(target=_deliver)
-        thread.daemon = True
-        thread.start()
-        _deliverer.append(thread)
-
-
-def post(payload):
-    """POST one payload. Returns None on a 2xx answer, otherwise why it failed.
-
-    This used to go through retrieve_content(), which swallows every error and returns empty
-    bytes - so a 404, a 500, a refused connection and a timeout all looked like a delivered
-    alert, and the "failed" branch could not run.
-    """
-
-    request = urllib.request.Request(config.ALERT_WEBHOOK_URL, data=payload.encode(UNICODE_ENCODING),
-                                     headers={"Content-Type": "application/json"})
-    try:
-        response = urllib.request.urlopen(request, timeout=ALERT_TIMEOUT)  # nosec B310
-        try:
-            code = response.getcode()
-        finally:
-            response.close()
-    except Exception as ex:     # HTTPError (4xx/5xx) included
-        return "%s" % (getattr(ex, "code", None) and "HTTP %s" % ex.code or ex)
-    return None if 200 <= (code or 0) < 300 else "HTTP %s" % code
-
-
-# The outage being reported: when it started, when it was last reported, and the drop counter at
-# its start - so a line says how many alerts THIS outage has cost, not the process's lifetime.
-_outage = {"since": None, "reported": 0, "dropped": 0, "told": 0}
-
-
-def _failed(error, now):
-    """One failed POST: count it, and say so - at the start, at the first drop, then hourly."""
-
-    _delivery["failures"] += 1
-    _delivery["last_error"] = error
-    if _outage["since"] is None:
-        _outage.update(since=now, reported=None, dropped=_delivery["dropped"], told=0)
-    dropped = _delivery["dropped"] - _outage["dropped"]
-    if _outage["reported"] is None or now - _outage["reported"] >= FAILURE_REPORT_PERIOD or (dropped and not _outage["told"]):
-        _outage.update(reported=now, told=dropped)
-        log_error("alert webhook POST failed (%s); %d alert(s) waiting, %d dropped (queue full at %d, oldest first), retrying" % (error, len(_queue), dropped, MAX_ALERT_QUEUE))
-
-
-def _recovered():
-    if _outage["since"] is not None:
-        dropped = _delivery["dropped"] - _outage["dropped"]
-        log_error("alert webhook delivering again after %d failed attempt(s)%s" % (_delivery["failures"], "; %d alert(s) were dropped" % dropped if dropped else ""))
-        _outage["since"], _delivery["failures"] = None, 0
-
-
-def _deliver():
-    """Send queued alerts in order; on failure keep the alert and retry with a growing delay."""
-
-    delay, refused = RETRY_MIN, 0
-    while True:
-        with _queue_cond:
-            while not _queue:
-                _queue_cond.wait()
-            payload = _queue[0]
-
-        error = post(payload)
-        now = time.time()
-        if error is None:
-            with _queue_cond:
-                if _queue and _queue[0] is payload:
-                    _queue.popleft()
-                _delivery["sent"] += 1
-                _delivery["last_sent"] = now
-            _recovered()
-            delay, refused = RETRY_MIN, 0
-            continue
-
-        _failed(error, now)
-        refused = refused + 1 if error in REFUSED else 0
-        if refused >= REFUSED_TRIES:
-            with _queue_cond:
-                if _queue and _queue[0] is payload:
-                    _queue.popleft()
-                    _delivery["dropped"] += 1
-            log_error("alert webhook refused an alert %d times (%s), given up: %s" % (refused, error, payload[:500]))
-            delay, refused = RETRY_MIN, 0
-            continue
-        time.sleep(delay)
-        delay = min(delay * 2, RETRY_MAX)
+def send(event, channel, threat=None):
+    return deliver(message(event, threat), channel)
 
 
 def delivery_status():
-    """Counters for the webhook: sent, dropped (queue full), consecutive failures, last error."""
+    """For every channel in force: sent, dropped (queue full or refused), consecutive failures, last error, queued."""
 
-    with _queue_cond:
-        return dict(_delivery, queued=len(_queue))
+    ids = [_["id"] for _ in channels.active()]
+    with _outboxes_lock:
+        boxes = [_ for _ in _outboxes.values() if _.ident in ids]
+    each = dict((_.ident, dict(_.status, queued=len(_.queue))) for _ in boxes)
+    total = {"sent": 0, "dropped": 0, "failures": 0, "last_error": None, "last_sent": None, "queued": 0}
+    for status in each.values():
+        for key in ("sent", "dropped", "failures", "queued"):
+            total[key] += status[key]
+        total["last_error"] = status["last_error"] or total["last_error"]
+        total["last_sent"] = max(status["last_sent"] or 0, total["last_sent"] or 0) or None
+    return dict(total, channels=each)
+
+
+# ---- which events ----
+#
+# At once when the severity is reached. Whatever is lower counts for a channel with `landed` when it is what
+# the dashboard shows with denoise, novel and landed on: not noise, not seen on an earlier day, and it got
+# through. How a threat ended can be written after it, so such a one is watched for LANDED_WAIT seconds.
+
+LANDED_WAIT = 60
+_watched = collections.OrderedDict()    # threat key -> (event, threat, until)
+_day = {"date": None, "day": None, "previous": None}
+_known = {"date": None, "keys": None}
+
+
+def _threat_of(event):
+    date = str(event.get("time", ""))[:10]
+    if _day["date"] is None or date > _day["date"]:
+        _day.update(date=date, previous=(_day["date"], _day["day"]) if _day["day"] else None, day=verdict.Day())
+    if date == _day["date"]:
+        return _day["day"].add(event)
+    if _day["previous"] and date == _day["previous"][0]:
+        return _day["previous"][1].add(event)
+
+
+def _novel(event):
+    """Not seen on the days before, by the rule and from the logs of the dashboard's 'novel'."""
+
+    from core import httpd      # it imports this module
+    date = str(event.get("time", ""))[:10]
+    if _known["date"] != date:
+        _known.update(date=date, keys=httpd.seen_before(date))
+    return httpd.seen_key(event["trail"], event["info"]) not in _known["keys"]
 
 
 def process(line):
-    """Filter, throttle and queue one log line. Returns True when a message was queued."""
+    """Take one log line in. Returns True when a message was queued."""
 
     event = parse_event_line(line)
-    if event is None or not wanted(event) or throttled(event):
+    if event is None:
         return False
-    return send(event)
+    threat, sent = _threat_of(event), False
+    if channels.muted(config.ALERT_MUTED, threat.src if threat else event["src_ip"], threat.norm if threat else event["trail"]):
+        return False
+    waiting = False
+    for channel in channels.active():
+        if wanted(event, channel):
+            if not throttled(event, channel=channel["id"]):
+                sent = send(event, channel, threat) or sent
+        elif channel["landed"]:
+            waiting = True
+    if waiting and threat and not verdict.is_noise(threat):
+        _watched[threat.key] = (event, threat, time.time() + LANDED_WAIT)
+        while len(_watched) > MAX_ALERT_QUEUE:
+            _watched.popitem(last=False)
+    return sent
+
+
+def check_landed(now=None):
+    """Alert on what got through meanwhile. Returns the number of alerts."""
+
+    now, sent = time.time() if now is None else now, 0
+    for key, (event, threat, until) in list(_watched.items()):
+        if verdict.landed(threat):
+            del _watched[key]
+            if _novel(event):
+                for channel in channels.active():
+                    if channel["landed"] and not wanted(event, channel) and not throttled(event, now, channel["id"]):
+                        sent += bool(send(event, channel, threat))
+        elif now > until:
+            del _watched[key]
+    return sent
+
+
+# ---- the daily summary ----
+
+_summaries = {}         # channel id -> the date its last summary was sent on
+
+
+def summary(date, day):
+    """A message about one day, from its threats (verdict.Day)."""
+
+    threats = [_ for _ in day.threats.values() if not verdict.is_noise(_)] if day else []
+    ranks = [(threat, severity_of(threat.info, threat.ref)) for threat in threats]
+    count = dict((severity, sum(1 for _ in ranks if _[1] == severity)) for severity in ALERT_SEVERITY_ORDER)
+    through = [_ for _ in ranks if verdict.landed(_[0]) and _novel_on(date, _[0])]
+    through.sort(key=lambda _: -ALERT_SEVERITY_ORDER.index(_[1]))
+    silent = sorted(_silent)
+    title = "%s: %d threat%s, %d of them new and got through" % (date, len(threats), "" if len(threats) == 1 else "s", len(through)) if threats else "%s: nothing found" % date
+    lines = ["%s: %s %s %s" % (severity, threat.src, "reached" if verdict.outside(threat.src) else "contacted", _shorter("%s (%s)" % (threat.trail, threat.info), 160)) for threat, severity in through[:10]]
+    if len(through) > 10:
+        lines.append("and %d more" % (len(through) - 10))
+    lines += ["Silent sensor: %s" % _ for _ in silent]
+    return {"kind": "summary", "title": title, "text": "\n".join(lines), "severity": "high" if count["high"] or silent else "low", "link": "%s/#date=%s" % (_dashboard(), date),
+            "fields": [("High", "%d" % count["high"]), ("Medium", "%d" % count["medium"]), ("Low", "%d" % count["low"])]}
+
+
+def _novel_on(date, threat):
+    from core import httpd
+    return httpd.seen_key(threat.trail, threat.info) not in httpd.seen_before(date)
+
+
+def check_summaries(now=None):
+    """Yesterday's, at the time each channel wants it. Returns the number sent."""
+
+    now, sent, built = time.time() if now is None else now, 0, None
+    today, clock = time.strftime("%Y-%m-%d", time.localtime(now)), time.strftime("%H:%M", time.localtime(now))
+    for channel in channels.active():
+        if not channel["summary"]:
+            continue
+        last = _summaries.get(channel["id"])
+        if last is None:        # just set up: the first one comes when its time comes, not at once
+            _summaries[channel["id"]] = today if clock >= channel["summary"] else ""
+        elif last != today and clock >= channel["summary"]:
+            _summaries[channel["id"]] = today
+            if built is None:
+                # noon, so that a day of 23 or 25 hours does not matter
+                yesterday = time.strftime("%Y-%m-%d", time.localtime(time.mktime(time.strptime(today + " 12", "%Y-%m-%d %H")) - 86400))
+                built = summary(yesterday, _read_day(yesterday))
+            sent += bool(deliver(built, channel))
+    return sent
+
+
+def _read_day(date):
+    """The day's threats: from what was followed as it happened, or from the log."""
+
+    # ponytail: a log of 1M events takes some 20 s here, in the tailer's thread. Keep per-day totals if that ever hurts
+    day = verdict.Day()
+    try:
+        with open(os.path.join(config.LOG_DIR, "%s.log" % date), "rb") as f:
+            for line in f:
+                event = parse_event_line(line.decode(UNICODE_ENCODING, "replace"))
+                if event:
+                    day.add(event)
+    except (IOError, OSError):
+        return None
+    return day
 
 
 def _log_path(sec=None):
@@ -492,9 +589,14 @@ _tail_saved = {"at": 0, "sig": None}
 
 def _save_tail(state, now=None):
     now = time.time() if now is None else now
-    with _queue_cond:
-        queue = list(_queue)
-    sig = (state.get("path"), state.get("inode"), state.get("offset"), (state.get("previous") or {}).get("offset"), _delivery["sent"], _delivery["dropped"], len(queue))
+    with _outboxes_lock:
+        boxes = list(_outboxes.values())
+    queues = {}
+    for box in boxes:
+        with box.changed:
+            if box.queue:
+                queues[box.ident] = list(box.queue)
+    sig = (state.get("path"), state.get("inode"), state.get("offset"), (state.get("previous") or {}).get("offset"), sorted((_.ident, _.status["sent"], _.status["dropped"], len(_.queue)) for _ in boxes), sorted(_summaries.items()))
     if sig == _tail_saved["sig"] or now - _tail_saved["at"] < TAIL_SAVE_PERIOD:
         return False
     path = os.path.join(config.LOG_DIR, TAIL_STATE_FILE)
@@ -502,7 +604,7 @@ def _save_tail(state, now=None):
         throttle = sorted(((when, day, key) for (day, key), when in _throttle.items()), reverse=True)[:MAX_SAVED_THROTTLE]
     try:
         with open(path + ".tmp", "w") as f:
-            json.dump({"path": state.get("path"), "inode": state.get("inode"), "offset": state.get("offset"), "previous": state.get("previous"), "throttle": throttle, "queue": queue}, f)
+            json.dump({"path": state.get("path"), "inode": state.get("inode"), "offset": state.get("offset"), "previous": state.get("previous"), "throttle": throttle, "queues": queues, "summaries": _summaries}, f)
         os.replace(path + ".tmp", path)
     except (IOError, OSError) as ex:
         log_error("unable to write '%s' (%s)" % (path, ex), single=True)
@@ -520,7 +622,8 @@ def _load_tail():
     try:
         with open(os.path.join(config.LOG_DIR, TAIL_STATE_FILE)) as f:
             saved = json.load(f)
-        queue = [_ for _ in saved.get("queue") or [] if isinstance(_, str)][-MAX_ALERT_QUEUE:]
+        queues = dict((ident, [_ for _ in queue if isinstance(_, dict)][-MAX_ALERT_QUEUE:]) for ident, queue in (saved.get("queues") or {}).items())
+        summaries = dict((str(ident), str(date)) for ident, date in (saved.get("summaries") or {}).items())
         path, inode, offset = saved.get("path"), saved.get("inode"), saved.get("offset")
         previous = saved.get("previous")
         throttle = dict(((str(day), str(key)), float(when)) for when, day, key in saved.get("throttle") or [])
@@ -530,11 +633,10 @@ def _load_tail():
     with _throttle_lock:
         _throttle.update(throttle)
 
-    if queue:
-        with _queue_cond:
-            _queue.extendleft(reversed(queue[:MAX_ALERT_QUEUE - len(_queue)]))
-            _queue_cond.notify()
-            _start_deliverer()
+    _summaries.update(summaries)
+    for ident in set(queues) & set(_["id"] for _ in channels.active()):
+        for content in queues[ident]:
+            outbox(ident).put(content)
 
     def resume(path, inode, offset):
         try:
@@ -587,14 +689,25 @@ def _sensor_alert(row, silent, now, info=None):
         info = "sensor reporting again"
     log_error("sensor '%s' (%s): %s" % (row["sensor"], row.get("address") or "-", info))
 
-    if config.ALERT_WEBHOOK_URL:
-        # Through send() directly: ALERT_SEVERITY and ALERT_THROTTLE gate detections, and a dead
-        # sensor is not a "low" detection - it is every detection stopping.
-        event = dict.fromkeys(_FIELDS, "-")
-        event.update(timestamp=int(now), time=time.strftime("%Y-%m-%d %H:%M:%S.000000", time.localtime(now)),
-                     sensor=row["sensor"], severity="high" if silent else "medium", src_ip=row.get("address") or "-",
-                     type="SENSOR", trail=row["sensor"], info=info, reference="(liveness)")
-        send(event)
+    # Severity and ALERT_THROTTLE gate detections, and a dead sensor is not a "low" detection - it is
+    # every detection stopping. So only the channel's own switch counts here.
+    for channel in channels.active():
+        if channel["sensors"]:
+            deliver(sensor_message(row, silent, now, info), channel)
+
+
+def test_message():
+    return {"kind": "test", "title": "A test from Maltrail", "severity": "low", "link": _dashboard() + "/", "text": "Alerts sent to this channel arrive.", "fields": []}
+
+
+def sensor_message(row, silent, now, info):
+    event = dict.fromkeys(_FIELDS, "-")
+    event.update(timestamp=int(now), time=time.strftime("%Y-%m-%d %H:%M:%S.000000", time.localtime(now)),
+                 sensor=row["sensor"], severity="high" if silent else "medium", src_ip=row.get("address") or "-",
+                 type="SENSOR", trail=row["sensor"], info=info, reference="(liveness)")
+    return {"kind": "sensor", "title": "Sensor %s: %s" % (row["sensor"], info), "severity": event["severity"], "link": _dashboard() + "/",
+            "text": "Nothing is detected there until it is back." if silent and "silent" in info else "", "fields": [("Sensor", row["sensor"]), ("Address", row.get("address") or "-")],
+            "event": dict(event, threat=threat_uid(event))}
 
 
 def check_sensors(now=None):
@@ -651,21 +764,50 @@ def _check_drops(row, now):
     return 1
 
 
+def _catch_up(state):
+    """The threats of today so far, for what is asked of whole threats (landed, the day's resolver). Alerts on nothing."""
+
+    path, end = state.get("path") or _log_path(), state.get("offset")
+    try:
+        with open(path, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            end = size if state.get("path") is None or end is None else end
+            if end > MAX_CATCH_UP:
+                f.seek(end - MAX_CATCH_UP)
+                f.readline()
+            while f.tell() < end:
+                event = parse_event_line(f.readline().decode(UNICODE_ENCODING, "replace"))
+                if event:
+                    _threat_of(event)
+    except (IOError, OSError):
+        pass
+
+
+MAX_CATCH_UP = 64 * 1024 * 1024
+
+
 def start(join=False):
-    """Start the alert tailer (only with ALERT_WEBHOOK_URL) and the sensor liveness check (always)."""
+    """Start following the event log for the alert channels, and the check for silent sensors."""
 
     _silent.update(load_sensor_status())
-
-    if config.ALERT_WEBHOOK_URL:
-        print("[i] alerting on '%s' events to '%s'" % (config.ALERT_SEVERITY or "high", config.ALERT_WEBHOOK_URL))
+    names = ["%s (%s)" % (_["name"], _["kind"]) for _ in channels.active()]
+    if names:
+        print("[i] sending alerts to %s" % ", ".join(names))
 
     def run():
-        state = _load_tail() if config.ALERT_WEBHOOK_URL else {"path": None, "offset": 0}
+        state = None
         while True:
             try:
-                if config.ALERT_WEBHOOK_URL:
+                if channels.active():
+                    if state is None:
+                        state = _load_tail()
+                        _catch_up(state)
                     _tail_once(state)
+                    check_landed()
+                    check_summaries()
                     _save_tail(state)
+                else:
+                    state = None
                 check_sensors()     # one pass over at most MAX_SENSOR_STATUS rows; it writes only on change or once a minute
             except Exception:
                 if config.SHOW_DEBUG:

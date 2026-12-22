@@ -768,6 +768,7 @@ class TestServedAssets(unittest.TestCase):
     # without one is an orphan wearing a disguise.
     UNREFERENCED_BY_DESIGN = {
         "index.html": "the entry point itself; the server serves it for /",
+        "settings.html": "the Settings page; the server serves it for /settings",
         "favicon.ico": "browsers request /favicon.ico whether or not the markup mentions it",
         "robots.txt": "fetched by crawlers, and named in CONTENT_EXTENSIONS_EXCLUSIONS for exactly that",
         "README.txt": "documents the directory; .txt is in DISABLED_CONTENT_EXTENSIONS, so it is not servable",
@@ -777,6 +778,7 @@ class TestServedAssets(unittest.TestCase):
     SOURCES = (
         "html/index.html",
         "html/css/main.css",
+        "html/settings.html",
         "html/js/main.js",
         "html/js/demo.js",
         "html/js/worldmap.js",

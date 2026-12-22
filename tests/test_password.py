@@ -1,7 +1,7 @@
 # coding: utf-8
 """core/password.py: the USERS password field and the login proof. Pure stdlib, no server.
 
-The browser half lives in html/js/main.js (loginProof); it is run under node, when there is one,
+The browser half lives in html/js/auth.js (loginProof); it is run under node, when there is one,
 against the same pinned vector."""
 import binascii
 import os
@@ -35,7 +35,7 @@ class TestPassword(unittest.TestCase):
         self.assertFalse(P.verify(self.field, "admin", "n1", P.proof_for(self.field, self.field, "admin", "n1")))
 
     def test_the_field_is_the_published_vector(self):
-        # pinned, so main.js and this file cannot drift apart unnoticed
+        # pinned, so auth.js and this file cannot drift apart unnoticed
         self.assertEqual(P.proof_for("s3cret", P.make("s3cret", 1000, SALT), "admin", "abcd"),
                          "4043b51417a1a9bf11d9224efe529de98fc78cccb2df8976621400258cb3f3b6")
 
@@ -44,12 +44,16 @@ class TestPassword(unittest.TestCase):
         if not node:
             self.skipTest("no node")
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        with open(os.path.join(root, "html", "js", "main.js")) as f:
+        with open(os.path.join(root, "html", "js", "auth.js")) as f:
             src = f.read()
-        block = src[src.index("  // ---- SHA-256, HMAC and PBKDF2"):src.index("  function showLogin()")]
+        block = src[src.index("  // ---- SHA-256, HMAC and PBKDF2"):src.index("  // Resolves to")]
         script = block + 'console.log(loginProof("admin", "s3cret", {salt: "00112233445566778899aabbccddeeff", iterations: 1000, nonce: "abcd"}));'
         out = subprocess.check_output([node, "-e", script]).decode().strip()
         self.assertEqual(out, P.proof_for("s3cret", P.make("s3cret", 1000, SALT), "admin", "abcd"))
+        # and the field it makes for a new password is one the server verifies that password with
+        field = subprocess.check_output([node, "-e", "var crypto = require('crypto').webcrypto;" + block + 'console.log(passwordField("n\u00e9w one", 1000));']).decode().strip()
+        self.assertTrue(P.is_password(field, "n\u00e9w one"), field)
+        self.assertFalse(P.is_password(field, "new one"))
 
     def test_garbage_never_verifies_and_never_raises(self):
         for field in ("", None, "9ab3cd9d67bf49d01f6a2e33d0bd9bc804ddbe6ce1ff5d219c42624851db5dbc", "pbkdf2-sha256$x$00$00",

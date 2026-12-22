@@ -13,6 +13,7 @@ This page is written by `python3 core/options.py > docs/settings.md`, do not edi
 | `HTTP_PORT` | **Port.** The dashboard's port. | `8338` |
 | `USE_SSL` | **HTTPS.** Serve the dashboard over HTTPS. Needs a certificate. | `false` |
 | `SSL_PEM` | **Certificate file.** A PEM file with the private key and the certificate. | none |
+| `USE_LOGIN` | **Viewing needs a login.** Off means that everybody who can reach the dashboard sees it. Changing settings always needs an admin. | `true` |
 | `SESSION_EXPIRATION_HOURS` | **Stay logged in.** How long a login lasts. Raise it at home, keep it short on a shared screen. | 24 hours |
 | `ENABLE_MASK_CUSTOM` | **Hide own trail names from viewers.** Users who are not admins see '(custom)' without the name of the trail. | `true` |
 | `IP_ALIASES` | **Names for addresses.** Shown next to an address in the dashboard. One per line, address:name. A range works too. | none |
@@ -28,10 +29,13 @@ This page is written by `python3 core/options.py > docs/settings.md`, do not edi
 
 | Setting | What it does | Default |
 | --- | --- | --- |
-| `ALERT_WEBHOOK_URL` | **Webhook address.** Alerts are sent here with an HTTP POST. Slack, Mattermost and Discord webhooks work, and so does your own script. | off |
-| `ALERT_SEVERITY` | **Alert from severity.** 'high' is a host that contacted known malware. 'medium' adds exploit kits and C2 frameworks. 'low' adds scanners from outside, which never stop. One of: low, medium, high. | `high` |
+| `ALERT_CHANNELS` | **Channels.** Email, Slack, Teams, Telegram, Discord and webhooks. Set them up under Alerts, or with 'maltrail alert'. | none |
 | `ALERT_THROTTLE` | **Repeat after.** How long the same threat stays quiet after an alert. 86400 is once a day, 0 sends every event. | `86400` seconds |
-| `ALERT_FORMAT` | **Message.** The body that is sent, a Python format string. Fields: timestamp, sensor, severity, src_ip, src_port, dst_ip, dst_port, proto, type, trail, info, reference, threat and json, each written as %(name)s. | `maltrail get ALERT_FORMAT` |
+| `ALERT_MUTED` | **Never alert on.** One per line, source;trail, where * stands for anything. The dashboard still shows them. | nothing |
+| `DASHBOARD_URL` | **Address for links.** How people reach this dashboard, e.g. https://maltrail.example.com. Alerts and invitations link to it. | made from the listen address |
+| `ALERT_WEBHOOK_URL` | **Webhook address.** One webhook set by a single value, for a container's environment. A channel does the same and more. | off |
+| `ALERT_SEVERITY` | **Webhook, from severity.** For ALERT_WEBHOOK_URL. 'high' is a host that contacted known malware. 'medium' adds exploit kits and C2 frameworks. 'low' adds scanners from outside, which never stop. One of: low, medium, high. | `high` |
+| `ALERT_FORMAT` | **Webhook, message.** For ALERT_WEBHOOK_URL. The body that is sent, a Python format string. Fields: timestamp, sensor, severity, src_ip, src_port, dst_ip, dst_port, proto, type, trail, info, reference, threat and json, each written as %(name)s. | `maltrail get ALERT_FORMAT` |
 
 ## Trails
 
