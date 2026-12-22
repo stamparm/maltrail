@@ -126,7 +126,7 @@ judge() {
     out=$(cat "$WORK/$env.out" 2>/dev/null)
     printf '\n\033[1;36m== %s (%s)\033[0m\n' "$env" "$(image_for "$env")"
     marks=$(printf '%s\n' "$out" | sed -n 's/^A //p')
-    got() { printf '%s\n' "$marks" | grep -qx "$1"; }
+    got() { grep -qx "$1" <<< "$marks"; }
 
     local skip_sensor=0
     while IFS= read -r f; do
@@ -138,7 +138,7 @@ judge() {
 
     local expected=(tree settings user logdir logdir-writable
                     unit-server unit-server-settings server-ping first-admin-by-link
-                    rerun-ok settings-preserved rerun-asks-no-new-admin upgrade-took-over-conf upgrade-left-the-file tree-after-rerun rerun-restarts-unit
+                    rerun-ok settings-preserved rerun-asks-no-new-admin upgrade-took-over-conf upgrade-left-the-file old-tree-replaced old-tree-kept-custom-trail old-tree-files-taken-over old-tree-kept-beside tree-after-rerun tree-not-writable planted-record-ignored rerun-restarts-unit
                     inplace-adopted inplace-kept-edit inplace-kept-custom-trail
                     inplace-cloned-nothing inplace-uninstall-kept-tree
                     dirty-tree-refused dirty-tree-edit-kept force-upgraded force-kept-custom-trail
@@ -157,7 +157,7 @@ judge() {
 
     # Nothing may be REFUSED for being musl any more. The warning that used to be the correct
     # answer on Alpine is now the symptom of a missing musl artefact.
-    if printf '%s\n' "$out" | grep -qi 'glibc-linked and'; then
+    if grep -qi 'glibc-linked and' <<< "$out"; then
         bad "musl-not-refused" "installer still refuses musl instead of using the musl build" "$env"
     else
         ok "musl-not-refused"

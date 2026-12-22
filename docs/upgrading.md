@@ -19,6 +19,10 @@ Your settings, users, passwords, own trails, events and whitelist stay. You log 
   used, and the Settings page says why.
 * **The alert webhook is a channel now**, next to email, Slack, Teams, Telegram and Discord. Yours is taken over.
   Its certificate is checked from now on, so a self-signed one has to be trusted by the machine.
+* **The program's folder belongs to root** (`/opt/maltrail`), so own trails in `trails/custom` are edited as root,
+  or more easily in the dashboard. The upgrade puts a fresh copy there and brings along your
+  `trails/custom`, a `maltrail.conf` that was in there and the files it names. The old folder stays beside the new one
+  as `/opt/maltrail.old-<date>`. Remove it when there is nothing of yours in it.
 * **Values you never changed get the new defaults.** An old `maltrail.conf` also held the defaults of its time, first
   of all a capture filter that hid answers from the sensor. The upgrade lists each of them.
 

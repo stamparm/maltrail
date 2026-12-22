@@ -24,6 +24,11 @@
 [+] Dashboard: Settings, behind the gear. Every option, users, alerts, trails, own lists, backup and earlier
     versions. Changing anything needs an admin's login, also where viewing needs none. A new address or
     certificate goes back by itself unless somebody confirms it from there.
+[!] Installer: the program's folder belongs to root. It belonged to the service's user, whose code root then
+    ran at the next upgrade. Such a folder is replaced by a fresh one and kept beside it. Own trails, a
+    maltrail.conf in there and the files it names are brought along.
+[!] Server and sensor: logs are not opened through a link, a nested JSON line does not end the server. A
+    sensor that runs as root updates the trails as the service's user.
 [+] Users: invite somebody with a link where they choose a password, limit them to networks, log them out at
     once. The first admin is created with a one-time link that the installer and the server print.
 [+] Alerts: email, Slack, Teams, Telegram, Discord and webhooks, each with its own severity and a test button.

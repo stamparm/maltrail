@@ -40,6 +40,9 @@ case $(uname -s) in
     *)      SENSOR_LINK=/usr/local/bin/maltrail-sensor ;;
 esac
 COMMAND_LINK=$(dirname "$SENSOR_LINK")/maltrail
+# What was installed here, for an uninstall. Not in $STATE_DIR: that belongs to the service's user, who could
+# name anything there and have root remove it, or make root write through a link.
+RECORD=${SENSOR_LINK%/bin/*}/share/maltrail/installed-prefix
 LOG_DIR=${MALTRAIL_LOG_DIR:-/var/log/maltrail}
 STATE_DIR=${MALTRAIL_STATE_DIR:-/var/lib/maltrail}
 RUN_USER=${MALTRAIL_USER:-maltrail}
@@ -288,6 +291,119 @@ detect_python() {
 # ---------------------------------------------------------------------------------------------
 # source
 # ---------------------------------------------------------------------------------------------
+# clone_tree <folder>
+clone_tree() {
+    say "cloning $REPO (ref: $REF, shallow)"
+    run mkdir -p "$(dirname "$1")"
+    case $REF in
+        # A commit SHA is not a branch, so --branch rejects it. Fetching it explicitly also
+        # covers a detached HEAD, which is what CI checkouts hand us.
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)
+            if git -C / ls-remote --exit-code --heads "$REPO" "$REF" >/dev/null 2>&1; then
+                run git -c advice.detachedHead=false clone --depth 1 --branch "$REF" --quiet "$REPO" "$1"
+            else
+                run git -c advice.detachedHead=false clone --depth 1 --quiet "$REPO" "$1"
+                run git -C "$1" fetch --depth 1 --quiet origin "$REF"
+                run git -C "$1" checkout --quiet --detach FETCH_HEAD
+            fi
+            ;;
+        *)  run git -c advice.detachedHead=false clone --depth 1 --branch "$REF" --quiet "$REPO" "$1" ;;
+    esac
+}
+
+# Up to 3.7 the tree belonged to the service user. This script and 'maltrail' run its code as root, so a
+# git hook or a json.py left there by whoever took that user over would run as root too. Such a tree is
+# not updated but replaced. The old one stays beside it: what an operator keeps in there is not ours to judge.
+
+# Prints the uid of the first thing in there that is not root's. Not with find: Tumbleweed's image has none.
+foreign_owner() {
+    "$PYTHON" -I - "$PREFIX" <<'PY'
+import os, sys
+for folder, folders, files in os.walk(sys.argv[1] + "/"):
+    for name in [folder] + [os.path.join(folder, _) for _ in folders + files]:
+        uid = os.lstat(name).st_uid
+        if uid:
+            print(uid)
+            sys.exit()
+PY
+}
+
+# carry_over <old tree> <new tree> <uid>: own trails, an old maltrail.conf (as maltrail.conf.old) and the
+# files it names. Data only, and read with the rights of the old tree's owner: a link there shows no more
+# than its owner could see anyway.
+carry_over() {
+    "$PYTHON" -I - "$1" "$2" "$3" "$CONF" <<'PY'
+import os, stat, sys
+tree, fresh, uid, conf = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+found, failed = {}, []
+
+def read(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise OSError("not a plain file")
+        return f.read()
+
+def take(name):
+    if name not in found and not os.path.lexists(os.path.join(fresh, name)):
+        try:
+            found[name] = read(os.path.join(tree, name))
+        except (IOError, OSError) as ex:
+            failed.append("%s (%s)" % (ascii(name), ex.strerror or ex))
+
+def take_folder(name):
+    for folder, _, files in os.walk(os.path.join(tree, name)):
+        for each in files:
+            if not each.endswith((".py", ".pyc")):
+                take(os.path.relpath(os.path.join(folder, each), tree))
+
+inside = os.path.realpath(conf).startswith(tree + "/")
+text = b"" if inside or not os.path.isfile(conf) else read(os.path.realpath(conf))
+os.setgroups([])
+os.setegid(os.lstat(tree).st_gid)
+os.seteuid(uid)
+if inside and os.path.isfile(conf):
+    text = found["maltrail.conf.old"] = read(os.path.realpath(conf))
+take_folder("trails/custom")
+for line in text.decode("utf8", "replace").splitlines():
+    value = (line.split("#")[0].split(None, 1) + ["", ""])[1].strip()
+    path = os.path.realpath(os.path.join(tree, value))
+    if value and path.startswith(tree + "/") and os.path.exists(path):
+        name = os.path.relpath(path, tree)
+        if os.path.isdir(path):
+            take_folder(name)
+        elif not name.endswith((".py", ".pyc")):
+            take(name)
+os.seteuid(0)
+os.setegid(0)
+os.umask(0o077)
+for name, content in found.items():
+    path = os.path.join(fresh, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(content)
+    print("    taken over: %s" % ascii(name))
+for each in failed:
+    print("    NOT taken over: %s" % each)
+PY
+}
+
+# replace_tree <uid>
+replace_tree() {
+    tree=$(cd "$PREFIX" && pwd -P)      # it may be a link to another disk
+    fresh="$tree.new"
+    kept="$tree.old-$(date +%Y%m%d-%H%M%S)"
+    say "replacing $PREFIX, which did not belong to root"
+    run rm -rf "$fresh"
+    clone_tree "$fresh"
+    [ "$DRY" = 1 ] && return 0
+    [ -f "$fresh/server.py" ] || die "$fresh/server.py missing after checkout"
+    carry_over "$tree" "$fresh" "$1"
+    if [ -f "$fresh/maltrail.conf.old" ]; then CONF="$PREFIX/maltrail.conf.old"; fi
+    mv "$tree" "$kept"
+    mv "$fresh" "$tree"
+    warn "the old folder is kept as $kept. Remove it when there is nothing of yours in it."
+}
+
 clone_or_update() {
     if [ "$IN_PLACE" = 1 ]; then
         say "installing from this checkout: $PREFIX"
@@ -295,7 +411,13 @@ clone_or_update() {
         info "(pass --prefix to install a separate copy instead)"
         return 0
     fi
-    if [ -d "$PREFIX/.git" ]; then
+    owner=""
+    # an assignment of its own, so that a check that cannot run ends the script
+    if [ -d "$PREFIX" ]; then owner=$(foreign_owner); fi
+    if [ -n "$owner" ] && { [ "$DRY" = 1 ] || ! rmdir "$PREFIX" 2>/dev/null; }; then       # an empty one is just made anew
+        [ -f "$PREFIX/server.py" ] || die "$PREFIX is not empty and holds no Maltrail, choose another --prefix"
+        replace_tree "$owner"
+    elif [ -d "$PREFIX/.git" ]; then
         say "updating $PREFIX (ref: $REF)"
         # A dirty tree is not ours to throw away. CUSTOM_TRAILS_DIR now defaults outside the
         # checkout, but an existing install may still have trails/custom/*.txt - an operator's OWN
@@ -315,22 +437,7 @@ clone_or_update() {
         run tree_git checkout --quiet --detach FETCH_HEAD
         run tree_git reset --hard --quiet FETCH_HEAD
     else
-        say "cloning $REPO (ref: $REF, shallow)"
-        run mkdir -p "$(dirname "$PREFIX")"
-        case $REF in
-            # A commit SHA is not a branch, so --branch rejects it. Fetching it explicitly also
-            # covers a detached HEAD, which is what CI checkouts hand us.
-            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)
-                if git -C / ls-remote --exit-code --heads "$REPO" "$REF" >/dev/null 2>&1; then
-                    run git -c advice.detachedHead=false clone --depth 1 --branch "$REF" --quiet "$REPO" "$PREFIX"
-                else
-                    run git -c advice.detachedHead=false clone --depth 1 --quiet "$REPO" "$PREFIX"
-                    run git -C "$PREFIX" fetch --depth 1 --quiet origin "$REF"
-                    run git -C "$PREFIX" checkout --quiet --detach FETCH_HEAD
-                fi
-                ;;
-            *)  run git -c advice.detachedHead=false clone --depth 1 --branch "$REF" --quiet "$REPO" "$PREFIX" ;;
-        esac
+        clone_tree "$PREFIX"
     fi
     [ "$DRY" = 1 ] || [ -f "$PREFIX/server.py" ] || die "$PREFIX/server.py missing after checkout"
 }
@@ -667,7 +774,7 @@ ensure_user() {
 # both of which look like a broken user rather than a broken command line. The service account has
 # nologin as its shell precisely so it cannot be used, so -m (keep environment, use the CALLER's
 # shell) is the portable way to run one command as it.
-# git on the managed tree. It belongs to $RUN_USER (main chowns it) and this runs as root, so
+# git on the managed tree. Up to 3.7 it belonged to $RUN_USER and this runs as root, so
 # git 2.35.2+ refused it as "dubious ownership" and every re-run died - while the dirty check, whose
 # error goes to /dev/null, read the refusal as a clean tree. -c is protected configuration.
 tree_git() {
@@ -932,6 +1039,21 @@ start_units() {
 # ---------------------------------------------------------------------------------------------
 # uninstall
 # ---------------------------------------------------------------------------------------------
+# The old place counts only if root wrote it (every version up to 3.7 did).
+installed_prefix() {
+    if [ -s "$RECORD" ]; then
+        cat "$RECORD"
+    else
+        # owner and content of the same open file: the service user can put another in its place
+        python3 -I - "$STATE_DIR/installed-prefix" 2>/dev/null <<'PY' || true
+import os, sys
+handle = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+if os.fstat(handle).st_uid == 0:
+    print(os.read(handle, 4096).decode().strip())
+PY
+    fi
+}
+
 do_uninstall() {
     say "removing Maltrail"
     if have_systemd; then
@@ -948,8 +1070,9 @@ do_uninstall() {
     # Never delete a tree this script did not create. A checkout it merely adopted, or any
     # directory an operator pointed it at, is not ours to remove - that would take their work with
     # it. The record of what WAS created lives outside the tree, so it cannot dirty their git.
-    if [ -f "$STATE_DIR/installed-prefix" ] && [ "$(cat "$STATE_DIR/installed-prefix")" = "$PREFIX" ]; then
+    if [ -n "$(installed_prefix)" ] && [ "$(installed_prefix)" = "$PREFIX" ]; then
         run rm -rf "$PREFIX"
+        run rm -rf "$(dirname "$RECORD")"
         run rm -f "$STATE_DIR/installed-prefix"
     elif [ -d "$PREFIX" ]; then
         warn "$PREFIX was not created by this installer, so it was left alone"
@@ -1024,9 +1147,9 @@ main() {
         # What to remove is what was INSTALLED, which is recorded outside the tree - not whatever
         # checkout this script happens to be sitting in. Running `sh install.sh --uninstall` from a
         # clone otherwise aimed the uninstall at the clone.
-        if [ "$PREFIX_SET" = 0 ] && [ -s "$STATE_DIR/installed-prefix" ]; then
-            PREFIX=$(cat "$STATE_DIR/installed-prefix")
-            info "installed at $PREFIX (recorded in $STATE_DIR/installed-prefix)"
+        if [ "$PREFIX_SET" = 0 ] && [ -n "$(installed_prefix)" ]; then
+            PREFIX=$(installed_prefix)
+            info "installed at $PREFIX"
         fi
         do_uninstall
         return 0
@@ -1047,7 +1170,10 @@ main() {
     ensure_user
     ensure_dirs
     install_conf
-    [ "$IN_PLACE" = 1 ] || [ "$DRY" = 1 ] || printf '%s\n' "$PREFIX" > "$STATE_DIR/installed-prefix"
+    if [ "$IN_PLACE" = 0 ] && [ "$DRY" = 0 ]; then
+        mkdir -p "$(dirname "$RECORD")" && printf '%s\n' "$PREFIX" > "$RECORD"
+        rm -f "$STATE_DIR/installed-prefix"
+    fi
     case $roles in *sensor*) install_sensor_binary || true ;; esac
     seed_trail_cache || true
     if [ "$IN_PLACE" = 1 ]; then
@@ -1058,7 +1184,10 @@ main() {
             warn "either loosen the path, or install a separate copy: sh install.sh --prefix /opt/maltrail"
         fi
     else
-        run chown -R "$RUN_USER":"$RUN_USER" "$PREFIX" 2>/dev/null || true
+        # Root's, and only readable for the service: 'maltrail' and this script run its code as root, so
+        # whoever could write here would be root.
+        run chown -R 0:"$RUN_USER" "$PREFIX/" 2>/dev/null || true
+        run chmod -R u+rwX,g+rX,g-w,o-w "$PREFIX/" 2>/dev/null || true
         # chown clears file capabilities, and install_sensor's setcap ran before it: the service
         # still captured (systemd grants them), but -T and every manual run said no CAP_NET_RAW
         sensor_bin="$PREFIX/sensor/target/release/maltrail-sensor"

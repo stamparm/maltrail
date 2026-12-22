@@ -467,7 +467,7 @@ journalctl -u maltrail-sensor -f
 
 The unit runs `maltrail-sensor -T` as `ExecStartPre=`, so a deployment that could not detect
 anything fails at start instead of running blind. It also sets `UMask=0027` (event logs name
-internal addresses, domains and URLs), `ProtectSystem=strict`, `NoNewPrivileges=yes`,
+internal addresses, domains and URLs), `ProtectSystem=full`, `NoNewPrivileges=yes`,
 `MemoryDenyWriteExecute=yes` and a restricted address-family set.
 
 `ExecStart` points at `/opt/maltrail/sensor/target/release/maltrail-sensor`. If the sensor lives

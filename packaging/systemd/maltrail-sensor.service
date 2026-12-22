@@ -59,7 +59,9 @@ TimeoutStopSec=30
 
 # Hardening. None of this restricts what the sensor legitimately does (capture, read trails,
 # append to LOG_DIR, send UDP to LOG_SERVER / SYSLOG_SERVER / LOGSTASH_SERVER).
-ProtectSystem=strict
+# 'full' and not 'strict', so that another LOG_DIR needs only a folder that belongs to maltrail, not a
+# changed unit. The user may write nowhere else anyway.
+ProtectSystem=full
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -71,8 +73,6 @@ RestrictRealtime=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_PACKET
-# ProtectSystem=strict makes the filesystem read-only; StateDirectory= and LogsDirectory= are
-# writable automatically, so nothing else needs naming here.
 
 [Install]
 WantedBy=multi-user.target

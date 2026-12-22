@@ -350,6 +350,15 @@ fi
 [ "$(maltrail get HEADER_LOGO)" = marker ] && [ "$(maltrail users | awk '$2 == "admin" {print $1}')" = ana ] && echo "A settings-preserved"
 grep -q 'Create your admin account' /tmp/rerun.log || echo "A rerun-asks-no-new-admin"
 [ -f "$PREFIX/server.py" ] && echo "A tree-after-rerun"
+# root runs this code ('maltrail', a re-run), so the service must be able to read it and not to write it
+as_user maltrail "test -r $PREFIX/core/options.py" && ! as_user maltrail "echo '' >> $PREFIX/core/options.py" 2>/dev/null &&
+    ! as_user maltrail "touch $PREFIX/feeds/x.py" 2>/dev/null && echo "A tree-not-writable"
+# ...nor may a record in its own folder say what root has to remove
+mv /usr/local/share/maltrail /tmp/record.kept 2>/dev/null
+as_user maltrail "echo /usr/share/planted > /var/lib/maltrail/installed-prefix"
+sh "$SRC"/install.sh --uninstall --dry-run --unit-dir "$UNITS" >/tmp/planted.log 2>&1
+grep -q planted /tmp/planted.log || echo "A planted-record-ignored"
+rm -f /var/lib/maltrail/installed-prefix; mv /tmp/record.kept /usr/local/share/maltrail
 
 # 5b. ...and the upgrade must reach the running service. `systemctl enable --now` is a no-op for an
 #     active unit, so a re-run used to leave the old server and sensor running until a reboot.
@@ -378,14 +387,31 @@ TRAILS_FILE /var/lib/maltrail/trails.csv
 USERS
     old:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:0:
 OLD
-chown root:maltrail "$CONF" 2>/dev/null; chmod 0640 "$CONF"; cksum "$CONF" > /tmp/conf.before
-sh "$SRC"/install.sh "$@" >/tmp/upgrade.log 2>&1
+chown root:maltrail "$CONF" 2>/dev/null; chmod 0640 "$CONF"
+# ...and its tree belongs to the service user, who left things there for root to run
+mkdir -p "$PREFIX/trails/custom" "$PREFIX/.git/hooks"; echo 'own.test' > "$PREFIX/trails/custom/own.txt"
+printf '#!/bin/sh\nid -u > /tmp/hook-ran\n' > "$PREFIX/.git/hooks/post-checkout"; chmod +x "$PREFIX/.git/hooks/post-checkout"
+echo 'raise SystemExit("planted")' > "$PREFIX/json.py"
+# ...and its settings and certificate are in there, as somebody who followed an old guide has it
+mkdir -p "$PREFIX/misc"; echo pem > "$PREFIX/misc/own.pem"; echo 'SSL_PEM misc/own.pem' >> "$CONF"
+mv "$CONF" "$PREFIX/maltrail.conf"; cksum < "$PREFIX/maltrail.conf" > /tmp/conf.before
+ln -s /etc/shadow "$PREFIX/trails/custom/shadow.txt"
+chown -R maltrail "$PREFIX"
+sh "$SRC"/install.sh "$@" --conf "$PREFIX/maltrail.conf" >/tmp/upgrade.log 2>&1
 if [ "$(maltrail get HTTP_PORT)" = 8444 ] && maltrail users | grep -q '^ *old  *admin' && ! grep -q 'Create your admin account' /tmp/upgrade.log; then
     echo "A upgrade-took-over-conf"
 else
     echo "upgrade:"; tail -30 /tmp/upgrade.log; maltrail settings --changed; maltrail users
 fi
-cksum "$CONF" | cmp -s - /tmp/conf.before && echo "A upgrade-left-the-file"
+[ "$(cat "$PREFIX".old-*/maltrail.conf | cksum)" = "$(cat /tmp/conf.before)" ] && echo "A upgrade-left-the-file"
+# shellcheck disable=SC2012 # find is not everywhere, and the name is known
+if [ ! -e /tmp/hook-ran ] && [ ! -e "$PREFIX/json.py" ] && [ "$(ls -ld "$PREFIX/core/options.py" | awk '{print $3}')" = root ]; then
+    echo "A old-tree-replaced"
+fi
+[ "$(cat "$PREFIX/trails/custom/own.txt")" = own.test ] && echo "A old-tree-kept-custom-trail"
+[ "$(cat "$PREFIX/misc/own.pem")" = pem ] && [ ! -e "$PREFIX/trails/custom/shadow.txt" ] && echo "A old-tree-files-taken-over"
+[ -f "$(ls -d "$PREFIX".old-*)/json.py" ] && echo "A old-tree-kept-beside"
+rm -rf "$PREFIX".old-* "$PREFIX/trails/custom" "$PREFIX/misc" "$PREFIX/maltrail.conf.old"
 mv /tmp/settings.new "$SETTINGS"; rm -f "$CONF"
 
 # 6. run from inside a checkout (what someone who already cloned will type): it must adopt THAT
