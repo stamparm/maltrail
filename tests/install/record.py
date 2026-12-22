@@ -43,15 +43,15 @@ PAGE = os.path.join(ROOT, "docs", "compat", "README.md")
 # (column heading, the marks that must ALL be present). Order is the story an operator reads:
 # it installed, it runs, it is correct, it upgrades, it leaves cleanly.
 CAPABILITIES = [
-    ("install", ["tree", "conf", "user", "logdir", "logdir-writable"]),
-    ("server", ["unit-server", "unit-server-conf"]),
+    ("install", ["tree", "settings", "user", "logdir", "logdir-writable"]),
+    ("server", ["unit-server", "unit-server-settings", "first-admin-by-link"]),
     ("/ping", ["server-ping"]),
-    ("sensor", ["unit-sensor", "unit-sensor-conf"]),
+    ("sensor", ["unit-sensor", "unit-sensor-settings"]),
     ("sensor runs", ["sensor-runs", "sensor-selftest"]),
     ("captures", ["sensor-captures", "sensor-captures-ip"]),
-    ("upgrade", ["rerun-ok", "conf-preserved", "tree-after-rerun"]),
+    ("upgrade", ["rerun-ok", "settings-preserved", "upgrade-took-over-conf", "tree-after-rerun"]),
     ("in-place", ["inplace-adopted", "inplace-kept-edit", "inplace-kept-custom-trail"]),
-    ("uninstall", ["uninstall-ran", "uninstall-removed-tree", "uninstall-kept-conf"]),
+    ("uninstall", ["uninstall-ran", "uninstall-removed-tree", "uninstall-kept-settings"]),
 ]
 
 YES, NO, NA = "✅", "❌", "➖"

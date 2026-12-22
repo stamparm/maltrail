@@ -55,6 +55,7 @@ UNINSTALL=0
 PYTHON=""
 GENERATED_PASSWORD=""
 DASHBOARD_LINK=""
+OLD_SENSOR=0
 PKG=""
 warned=0
 
@@ -509,6 +510,12 @@ install_sensor_binary() {
     else write_wrapper "$SENSOR_LINK" MALTRAIL_CONFIG "$CONF" "'$dest'"; fi
     link_libpcap_soname "$dest"
     verify_sensor "$dest" || true
+    # The sensor of a release before 4.0 reads a maltrail.conf only, and says nothing about the rest.
+    if [ "$DRY" = 0 ] && has_settings && ! grep -q 'settings\.json' "$dest"; then
+        OLD_SENSOR=1
+        write_wrapper "$SENSOR_LINK" MALTRAIL_CONFIG "$(old_sensor_conf)" "'$dest'"
+        warn "this sensor is older than the tree and does not know the dashboard's settings. It uses $(old_sensor_conf)"
+    fi
     # Capture without root. Systemd grants these through AmbientCapabilities, but a manual run
     # needs them on the file, and this is also what `-T` checks.
     if have setcap; then
@@ -746,6 +753,8 @@ seed_trail_cache() {
 # release, so it needs both ways until that release is 4.0.
 has_settings() { [ -f "$PREFIX/maltrail" ]; }
 
+old_sensor_conf() { if [ -f "$CONF" ]; then printf '%s' "$CONF"; else printf '%s' "$PREFIX/maltrail.conf"; fi; }
+
 write_wrapper() { # path variable value command
     if [ "$DRY" = 1 ]; then printf '    + write %s (exec %s, %s=%s)\n' "$1" "$4" "$2" "$3"; return 0; fi
     mkdir -p "$(dirname "$1")"
@@ -891,6 +900,7 @@ install_units() {
             continue
         fi
         with=" -c $CONF"; if has_settings; then with=""; fi
+        [ "$role$OLD_SENSOR" = sensor1 ] && with=" -c $(old_sensor_conf)"
         sed -e "s#^WorkingDirectory=.*#WorkingDirectory=$PREFIX#" \
             -e "s#^Environment=MALTRAIL_STATE_DIR=.*#Environment=MALTRAIL_STATE_DIR=$STATE_DIR#" \
             -e "s#^ExecStart=/usr/bin/python3 server.py.*#ExecStart=$PYTHON server.py$with#" \

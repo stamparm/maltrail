@@ -452,7 +452,11 @@ def from_conf(raw, published=lambda field: False, default_trails_file=None):
         if option.name != "USE_LOGIN" and option.default is not None and option.name not in raw and option.name not in options.REQUIRED:
             stored[option.name] = None
 
-    if not stored.get("TRAILS_FILE") and default_trails_file and os.path.abspath(default_trails_file) != os.path.join(state_dir(), "trails.csv"):
+    if stored.get("LOG_DIR") and "$" not in stored["LOG_DIR"] and os.path.normpath(stored["LOG_DIR"]) == "/var/log/maltrail":
+        del stored["LOG_DIR"]           # what the default comes to
+    if stored.get("TRAILS_FILE") and os.path.abspath(stored["TRAILS_FILE"]) == os.path.join(state_dir(), "trails.csv"):
+        del stored["TRAILS_FILE"]
+    elif not stored.get("TRAILS_FILE") and default_trails_file and os.path.abspath(default_trails_file) != os.path.join(state_dir(), "trails.csv"):
         stored["TRAILS_FILE"] = os.path.abspath(default_trails_file)
 
     return _trim(stored), notes
