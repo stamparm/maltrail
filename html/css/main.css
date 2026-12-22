@@ -582,6 +582,10 @@ header::after{content:"";position:absolute;left:0;right:0;top:0;height:1px;
 .stats.intro .card:nth-child(3){animation-delay:.10s}
 .stats.intro .card:nth-child(4){animation-delay:.15s}
 .stats.intro .card:nth-child(5){animation-delay:.20s}
+/* a day change keeps the old day until the new one is whole: inert at once, dimmed only if that takes a while */
+body.dayload #rows{pointer-events:none}
+body.dayload #rows,body.dayload .stats{opacity:.5;transition:opacity .15s .25s}
+html{scrollbar-gutter:stable}   /* a short day after a long one must not shift the page sideways */
 .grid-wrap.intro{animation:riseIn .5s cubic-bezier(.22,.61,.36,1) .18s both}
 
 /* honor reduced-motion: no transforms/animations, instant transitions */

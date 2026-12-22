@@ -2247,9 +2247,42 @@
     for (var i = 0; i < rs.length; i++) rs[i].classList.toggle('selrow', i === state.selIdx);
     var sel = rs[state.selIdx]; if (sel && sel.scrollIntoView) sel.scrollIntoView({ block: 'nearest' });
   }
+  // One day change is one repaint. The day on screen stays (inert, dimmed if it lasts) until the new one can be
+  // shown as it will remain: every event in, and what 'novel' hides known. Painting each step showed four screens
+  // in 250 ms: a wiped table, the day without 'novel', its cards, then most of the rows gone again. Past HOLD_MS a
+  // big day streams in as it arrives, but never before the history answers.
+  var HOLD_MS = 400;
+  function holdView(msg) {
+    var h = state._hold = { data: false, slow: !state._painted };   // nothing on screen yet: nothing to hold on to
+    if (h.slow) { setStatus(msg); return; }
+    document.body.classList.add("dayload");
+    setTimeout(function () { if (state._hold !== h) return; h.slow = true; setStatus(msg); refresh(); }, HOLD_MS);
+  }
+  function held() {
+    var h = state._hold; if (!h) return false;
+    var wait = state.newOnly && !state._seen && !state._seenErr;
+    if (!h.data || wait || (state._partial && !h.slow)) {
+      if (h.data && wait && h.slow) setStatus("checking the 30 days before…");
+      return true;
+    }
+    if (!h.slow && namesPending()) return true;
+    state._hold = null; document.body.classList.remove("dayload");
+    return false;
+  }
+  // The network names on the page about to show ("cloudflare"): arriving after it, they pushed its columns around.
+  function namesPending() {
+    var at = state.page * state.limit, ips = [];
+    viewList().slice(at, at + state.limit).forEach(function (t) { ips.push(setList(t.srcS)[0], setList(t.dstS)[0]); });
+    ips = ips.filter(function (ip) { return ip && isPubIP(ip); });
+    enrichIPs(ips);
+    return ips.some(function (ip) { return ipInfo[ip] === "pending"; });
+  }
   function refresh() {
-    renderChips(); renderNewPill();
     if (state.newOnly && state._seenFor !== currentDate()) loadSeen();
+    var _was = state._hold;
+    if (held()) return;
+    state._painted = true;
+    renderChips(); renderNewPill();
     var _sc = document.getElementById("search_clear"); if (_sc) _sc.style.display = state.input ? "" : "none";
     if (/country:/i.test(state.input + " " + state.filters.join(" "))) loadCC();
     var list = viewList();
@@ -2295,6 +2328,8 @@
       th.setAttribute("aria-sort", on ? (state.sortDir > 0 ? "ascending" : "descending") : "none");
     });
     syncHash();
+    if (_was && state._openChart && !state.chart) showChart(state._openChart);
+    state.newUids = {};   // flash is one-time; the 'N new' pill (newCount) persists until cleared
   }
   function pageSeq(cur, pages) {  // 1-based page numbers with "…" gaps around the current page + ends
     var set = {}, out = [], prev = 0;
@@ -2656,10 +2691,11 @@
       if (info.drop) { var d = document.createElement("span"); d.className = "droplist"; d.title = "rogue network (Spamhaus)"; c.appendChild(d); }
     }
   }
-  function enrichIPs() {
+  function enrichIPs(ips) {   // the addresses given, else those in the table
     if (DEMO) return;
-    var cells = document.querySelectorAll("#rows .ip[data-ip]"), want = {};
-    for (var i = 0; i < cells.length; i++) { var ip = cells[i].getAttribute("data-ip"); if (isPubIP(ip)) want[ip] = 1; }
+    var want = {};
+    (ips || Array.prototype.map.call(document.querySelectorAll("#rows .ip[data-ip]"), function (c) { return c.getAttribute("data-ip"); }))
+      .forEach(function (ip) { if (isPubIP(ip)) want[ip] = 1; });
     Object.keys(want).forEach(function (ip) {
       if (ipInfo[ip] !== undefined) { applyIPInfo(ip); return; }
       ipInfo[ip] = "pending";
@@ -2672,7 +2708,8 @@
           if (j && j.country && !(ripe[ip] && ripe[ip].cc)) { ripe[ip] = ripe[ip] || { t: +new Date() }; ripe[ip].cc = j.country.toLowerCase(); applyRipe(ip); }
           applyIPInfo(ip); refreshTipFor(ip);
         })
-        .catch(function () { ipInfo[ip] = { cat: "", worst: false, drop: false }; });
+        .catch(function () { ipInfo[ip] = { cat: "", worst: false, drop: false }; })
+        .then(function () { if (state._hold) refresh(); });   // the page is waiting for its names
     });
   }
 
@@ -3889,7 +3926,9 @@
     } else if (!DEMO) {
       // Step to the nearest day that HAS events (#19614): an empty day shows nothing, so landing on one is a
       // wasted click. Today is always a stop (live). Without counts it is a plain one-day step, as before.
-      var today = todayStr(), lo = delta < 0 ? addDays(cur, -366) : addDays(cur, 1), hi = delta < 0 ? addDays(cur, -1) : today;
+      var today = todayStr(), next = addDays(cur, delta);
+      if (_counts[next] > 0 && next <= today) { setDate(next); navigate(next); return; }   // known to have events: no need to ask
+      var lo = delta < 0 ? addDays(cur, -366) : addDays(cur, 1), hi = delta < 0 ? addDays(cur, -1) : today;
       Promise.resolve(fetchCounts(lo, hi)).then(function (ok) {
         var d = addDays(cur, delta);
         if (ok) for (var x = d; x >= lo && x <= hi; x = addDays(x, delta)) if (_counts[x] > 0 || x === today) { d = x; break; }
@@ -3911,19 +3950,20 @@
       var newHigh = newOnes.filter(function (t) { return t.sev === 3; });
       if (state.live && newHigh.length) alertNew(newHigh);
     }
+    if (state._hold) state._hold.data = true;
     state._statsSig = null; refresh();   // refresh() owns stats rendering now (full or filtered); null forces a redraw on new data
-    state.newUids = {};   // flash is one-time; the 'N new' pill (newCount) persists until cleared
     if (!state._intro) {   // one orchestrated reveal on first paint; removed so later renders/refreshes don't replay
       state._intro = true;
       var st = document.getElementById("stats"), gw = document.querySelector(".grid-wrap");
       if (st) st.classList.add("intro"); if (gw) gw.classList.add("intro");
       setTimeout(function () { if (st) st.classList.remove("intro"); if (gw) gw.classList.remove("intro"); }, 1000);
     }
-    if (state._openChart) showChart(state._openChart);
+    if (state._openChart && !state._hold) showChart(state._openChart);
     scheduleMapRefresh();   // attack map follows live/new data too (throttled; no-op unless the map view is open)
     window.__MT = d;
   }
   function setStatus(msg) {
+    document.body.classList.remove("dayload");
     var tb = document.getElementById("rows");
     if (tb) tb.innerHTML = '<tr><td colspan="11" style="padding:48px;text-align:center;color:var(--muted);font-family:var(--mono)">' + esc(msg) + '</td></tr>';
   }
@@ -4082,19 +4122,22 @@
   // a fifth of the time wherever the page runs, without touching the first paint.
   var RENDER_DUTY = 4;
   function parseRows(text) { return parseEvents(text); }
+  // the message stays until a load succeeds: a late history answer must not put the old day's rows under the new date
+  function loadFailed(msg) { state._hold = { data: false, slow: true }; setStatus(msg); }
   function loadEvents(date, again) {
-    if (!again) setStatus("loading events…");
+    if (!again) holdView("loading events…");
+    if (state.newOnly && state._seenFor !== date) loadSeen();   // beside the events, not after them
     var seq = ++state._loadSeq;
     if (state._wload) state._wload.cancel();
     state._wload = null;
-    function fail() { if (seq !== state._loadSeq) return; state.streaming = false; state._wload = null; setConnected(false); setStatus("no connection to the server, trying again…"); retryLoad(date, seq); }
+    function fail() { if (seq !== state._loadSeq) return; state.streaming = false; state._wload = null; setConnected(false); loadFailed("no connection to the server, trying again…"); retryLoad(date, seq); }
     fetch("/events?date=" + encodeURIComponent(date), { credentials: "same-origin" })
       .then(function (r) {
         setConnected(r.status < 500);                                // server responded -> reachable (a proxy's 502 is not the server)
         if (seq !== state._loadSeq) return;                         // superseded by a newer navigation
-        if (r.status >= 500) { setStatus("could not load events (HTTP " + r.status + "), trying again…"); retryLoad(date, seq); return; }
-        if (r.status === 401) { setStatus("authentication required — log in to view events"); showLogin(); return; }
-        if (!r.ok) { setStatus("could not load events (HTTP " + r.status + ")"); return; }
+        if (r.status >= 500) { loadFailed("could not load events (HTTP " + r.status + "), trying again…"); retryLoad(date, seq); return; }
+        if (r.status === 401) { loadFailed("authentication required — log in to view events"); showLogin(); return; }
+        if (!r.ok) { loadFailed("could not load events (HTTP " + r.status + ")"); return; }
         if (!r.body || !r.body.getReader) {                         // no streaming support -> one-shot
           return r.text().then(function (t) {
             if (seq !== state._loadSeq) return;

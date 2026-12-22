@@ -1716,6 +1716,26 @@ class TestThreatGrouping(unittest.TestCase):
         import subprocess
         self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [True, True, None, True, 1, True])
 
+    def test_a_day_change_is_one_repaint(self):
+        # With 'novel' on, a day change painted the wiped table, the day unfiltered, then the day filtered.
+        # held() keeps the old day until the events, the history and the names are in, HOLD_MS at most for
+        # the events and the names, and as long as it takes for the history.
+        main = _read(MAIN_JS)
+        def fn(name):
+            i = main.index("\n  function %s(" % name)
+            return main[i:main.index("\n  }\n", i) + 5]
+        script = ("var document = {body: {classList: {add: function () {}, remove: function () {}}}}, said = [], names = false;"
+                  "function setStatus(m) { said.push(m); } function namesPending() { return names; }"
+                  "var state = {}; function h(hold, more) { state = Object.assign({newOnly: true, _seen: null, _seenErr: false, _partial: false, _hold: hold}, more); return held(); }"
+                  + fn("held") +
+                  "\nvar S = {_seen: {}}, D = {data: true, slow: false}, L = {data: true, slow: true};"
+                  "\nvar out = [h(null), h({data: false, slow: true}, S), h(D), h(D, S), h(D, {_seenErr: true}), h(D, {newOnly: false}),"
+                  "\n  h(D, {_seen: {}, _partial: true}), h(L, {_seen: {}, _partial: true}), h(L)]; names = true;"
+                  "\nout.push(h(D, S), h(L, S)); console.log(JSON.stringify([out, said.length]));")
+        import subprocess
+        self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")),
+                         [[False, True, True, False, False, False, True, False, True, True, False], 1])
+
     def test_who_is_the_server(self):
         # main.js:portInfo decides which address gets the service port and whether a row is a reply (the
         # cyan curl). Every case below was shown wrong at some point, on real tripice traffic.

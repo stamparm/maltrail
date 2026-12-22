@@ -44,6 +44,8 @@
     country on the map is a click away from its threats.
 [!] Retro-hunt found nothing for a name the sensor logs in brackets: 'api.ipify.org' is written
     '(api).ipify.org'. On one network 146 of 147 such names came back as never logged.
+[!] Dashboard: changing the day is one repaint. With 'novel' on it painted four screens in a quarter of a
+    second: an empty table, the day unfiltered, its cards, then most of the rows gone again.
 [+] Dashboard: 'landed', next to denoise and novel. Only what got through: a listed address or name that
     was reached, a server outside that answered, a request your own server answered with 2xx. Eight real
     days came down to 0 to 9 rows each.
