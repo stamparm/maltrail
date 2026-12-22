@@ -409,5 +409,35 @@ class IpcatFetchIsAtomicTest(unittest.TestCase):
                          "the staging file must be cleaned up on failure")
 
 
+class TestReferenceDataInTheDefaultConfiguration(unittest.TestCase):
+    """USE_SERVER_UPDATE_TRAILS is off by default, and the citations, the country tables and Spamhaus DROP
+    were refreshed only when it was on: a stock install never got any of them."""
+
+    def test_a_server_that_does_not_update_trails_still_refreshes_them(self):
+        import subprocess
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        with open(os.path.join(tmp, "c.conf"), "w") as f:
+            f.write("HTTP_ADDRESS 127.0.0.1\nHTTP_PORT 18339\nUSE_SERVER_UPDATE_TRAILS false\nLOG_DIR %s\nMONITOR_INTERFACE any\nCAPTURE_BUFFER 10MB\n" % tmp)
+        script = """
+import os, runpy, sys
+sys.path.insert(0, os.getcwd()); sys.argv = ["server.py", "-c", sys.argv[1]]
+import core.common, core.httpd, core.settings, core.update as U
+core.settings.REFERENCE_DATA_DELAY = 0
+core.common.check_connection = lambda: True
+def trails(*a, **k): print("TRAILS")
+def bad(): raise OSError("read-only")
+U.update_trails, U.fetch_provenance = trails, bad
+U.update_ipcat, U.update_geo = (lambda: print("IPCAT")), (lambda: print("GEO"))
+def last(): print("DROP", flush=True); os._exit(0)
+U.update_drop = last
+import time; core.httpd.start_httpd = lambda **k: time.sleep(20)
+runpy.run_path("server.py", run_name="__main__")
+"""
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        out = subprocess.run([sys.executable, "-B", "-c", script, os.path.join(tmp, "c.conf")], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode()
+        self.assertEqual([_ for _ in out.split() if _ in ("TRAILS", "IPCAT", "GEO", "DROP")], ["IPCAT", "GEO", "DROP"], out)
+
+
 if __name__ == "__main__":
     unittest.main()

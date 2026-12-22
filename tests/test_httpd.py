@@ -1008,6 +1008,7 @@ class TestHttpd(unittest.TestCase):
         import json as _json
         st, _, _ = _http(self.port, "GET", "/reference?trail=x")
         self.assertEqual(st, 401, "/reference must require a session")
+        self.assertEqual(_http(self.port, "GET", "/aliases")[0], 401, "/aliases must require a session")
         ck = self._login()
         st, _, body = _http(self.port, "GET", "/reference?trail=no-such-trail-xyz.invalid", cookie=ck)
         self.assertEqual(st, 200)

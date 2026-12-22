@@ -41,6 +41,7 @@ from core.settings import HOMEPAGE
 from core.settings import IS_WIN
 from core.settings import META_DB_FILENAME
 from core.settings import NAME
+from core.settings import REFERENCE_DATA_DELAY
 from core.settings import VERSION
 from core.update import update_geo
 from core.update import update_drop
@@ -139,6 +140,28 @@ def main():
     if not users and not _is_loopback(config.HTTP_ADDRESS or "0.0.0.0"):
         print("[!] 'USERS' is empty: the dashboard and the event log are served without login to anyone who can reach %s:%s" % (config.HTTP_ADDRESS or "0.0.0.0", config.HTTP_PORT))
 
+    def refresh_reference_data():
+        for refresh in (fetch_provenance, update_ipcat, update_geo, update_drop):
+            try:
+                refresh()
+            except (Exception, SystemExit) as ex:   # one unwritable directory must not end the thread
+                print("[x] %s failed ('%s')" % (refresh.__name__, ex))
+
+    # What only the dashboard uses - where a trail comes from, countries, Spamhaus DROP - is the server's
+    # to keep fresh whoever updates the trails. It used to hang off USE_SERVER_UPDATE_TRAILS, which is off
+    # by default: a stock install never cited a source and kept the release's tables for good.
+    # The first pass waits a minute, for the update a sensor on this host runs as it starts.
+    def reference_timer(delay=REFERENCE_DATA_DELAY):
+        def run():
+            online = check_connection()
+            if online:
+                refresh_reference_data()
+            reference_timer(config.UPDATE_PERIOD if online else 3600)
+
+        thread = threading.Timer(delay, run)
+        thread.daemon = True
+        thread.start()
+
     def update_timer():
         retries = 0
         while retries < CHECK_CONNECTION_MAX_RETRIES and not check_connection():
@@ -155,10 +178,7 @@ def main():
             _ = update_trails(offline=True)
         else:
             _ = update_trails()
-            fetch_provenance()
-            update_ipcat()
-            update_geo()
-            update_drop()
+            refresh_reference_data()
 
         thread = threading.Timer(config.UPDATE_PERIOD, update_timer)
         thread.daemon = True
@@ -184,6 +204,8 @@ def main():
             thread = threading.Thread(target=update_timer)
             thread.daemon = True
             thread.start()
+        else:
+            reference_timer()
 
         start_httpd(address=config.HTTP_ADDRESS, port=config.HTTP_PORT, pem=config.SSL_PEM if config.USE_SSL else None, join=True)
     except KeyboardInterrupt:

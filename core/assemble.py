@@ -88,6 +88,11 @@ def parse_static_lines(handle, info, reference, retval, provenance=None, source=
             match = re.match(r"#\s*Reference:\s*(.*)$", line)
             if match is not None:
                 pile = match.group(1).strip()
+            elif provenance is not None:
+                match = re.match(r"#\s*Aliases:\s*(.+)$", line)
+                if match is not None:       # "interlock-2.txt" repeats interlock.txt's: same info, same names
+                    names = provenance[2].setdefault(info, [])
+                    names.extend(_ for _ in (_.strip() for _ in match.group(1).split(',')) if _ and _ not in names)
             continue
         if not line:
             continue
@@ -128,7 +133,7 @@ def _note(provenance, source, pile, trail):
 
     if provenance is None:
         return
-    pairs, trails = provenance
+    pairs, trails = provenance[:2]
     key = (source, pile)
     index = pairs.get(key)
     if index is None:
@@ -314,7 +319,7 @@ def main():
     if not os.path.isdir(options.root):
         sys.exit("[!] not a directory: '%s'" % options.root)
 
-    provenance = ({}, {}) if options.provenance else None
+    provenance = ({}, {}, {}) if options.provenance else None   # {(file, reference): index}, {trail: index}, {info: aliases}
     trails = fetch(options.root, provenance)
     if not trails:
         # An empty aggregate published to every sensor is the worst possible outcome: it installs
@@ -356,7 +361,7 @@ def main():
     if options.provenance:
         from core import provenance as provenance_module
 
-        pairs, trail_index = provenance
+        pairs, trail_index, aliases = provenance
         # The pair table is written in index order, so a lookup can index straight into it.
         table = [None] * len(pairs)
         for (source, reference), index in pairs.items():
@@ -365,11 +370,11 @@ def main():
         # that actually won, and one dropped along the way is not cited at all.
         entries = [(trail, index) for trail, index in trail_index.items() if trail in trails]
         try:
-            rows, npairs = provenance_module.build(entries, table, options.provenance)
+            rows, npairs = provenance_module.build(entries, table, options.provenance, aliases)
         except (IOError, OSError) as ex:
             sys.exit("[!] unable to write '%s' ('%s')" % (options.provenance, ex))
-        print("[i] provenance: %d trails, %d distinct (file, reference) pair(s), %d bytes"
-              % (rows, npairs, os.path.getsize(options.provenance)), file=sys.stderr)
+        print("[i] provenance: %d trails, %d distinct (file, reference) pair(s), aliases of %d families, %d bytes"
+              % (rows, npairs, len(aliases), os.path.getsize(options.provenance)), file=sys.stderr)
 
 
 if __name__ == "__main__":

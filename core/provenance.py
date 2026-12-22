@@ -22,6 +22,7 @@ See the file 'LICENSE' for copying permission
 # The SERVER fetches this, not the sensor: it exists only to render a citation. One host, not every
 # deployed sensor, which is what makes the download affordable at all.
 
+import array
 import hashlib
 import json
 import mmap
@@ -46,15 +47,18 @@ def trail_hash(trail):
     return struct.unpack("<Q", hashlib.md5(trail).digest()[:8])[0]
 
 
-def build(entries, pairs, path):
+def build(entries, pairs, path, aliases=None):
     """Write the sidecar.
 
-    `entries` is an iterable of (trail, pair_index); `pairs` a list of (source_path, reference).
+    `entries` is an iterable of (trail, pair_index); `pairs` a list of (source_path, reference);
+    `aliases` maps an event's info ("apt lazarus (malware)") to the other names its trail file lists.
+    They ride at the end of the pair table as three-element rows no entry points at, so a server that
+    does not know about them reads the file as before.
     """
 
     rows = sorted((trail_hash(trail), index) for trail, index in entries)
 
-    table = json.dumps(pairs, separators=(',', ':')).encode("utf8")
+    table = json.dumps(list(pairs) + [["", info, names] for info, names in sorted((aliases or {}).items())], separators=(',', ':')).encode("utf8")
     tmp = "%s.new" % path
     with open(tmp, "wb") as f:
         f.write(_HEADER.pack(_MAGIC, len(rows), len(table)))
@@ -83,7 +87,20 @@ class Provenance(object):
             raise ValueError("not a Maltrail provenance sidecar (bad magic)")
 
         self.count = count
-        self._pairs = json.loads(self._map[_HEADER.size:_HEADER.size + table_len].decode("utf8"))
+        self.aliases = {}
+        # Where each row of the table starts, not the rows: parsed whole, 107k pairs held 43 MB in
+        # the server for good, to answer one click at a time. json.dumps() writes ASCII, so a
+        # position in the text is a position in the file.
+        self._pairs = array.array("L")
+        text, scan, pos = self._map[_HEADER.size:_HEADER.size + table_len].decode("ascii"), json.JSONDecoder().raw_decode, 1
+        while pos < len(text) and text[pos] == '[':
+            row, end = scan(text, pos)
+            if len(row) == 3:
+                self.aliases[row[1]] = row[2]
+            else:
+                self._pairs.append(pos)
+            pos = end + 1       # past the comma, or the closing bracket
+        del text
         self._base = _HEADER.size + table_len
 
         if self._base + count * _ENTRY_SIZE > len(self._map):
@@ -113,7 +130,9 @@ class Provenance(object):
             return None
         index = struct.unpack_from("<I", self._map, self._base + lo * _ENTRY_SIZE + 8)[0]
         try:
-            source, reference = self._pairs[index]
+            start = _HEADER.size + self._pairs[index]
+            end = self._pairs[index + 1] if index + 1 < len(self._pairs) else self._base - _HEADER.size
+            source, reference = json.JSONDecoder().raw_decode(self._map[start:_HEADER.size + end].decode("ascii"))[0]
         except (IndexError, ValueError):
             return None
         return (reference, source)

@@ -477,7 +477,9 @@ def fetch_provenance(offline=False):
 
     path = "%s.provenance" % config.TRAILS_FILE
     stamp = "%s.sha256" % path
-    published = (retrieve_content("%s.sha256" % url) or "").strip().split(' ')[0].strip()
+    # The digest is of the decompressed file and named after it. Asked for as "....bin.gz.sha256" it was
+    # a 404, so every update downloaded the whole sidecar again and checked it against nothing.
+    published = (retrieve_content("%s.sha256" % url[:-len(".gz")]) or "").strip().split(' ')[0].strip()
     published = published if re.match(r"\A[0-9a-f]{64}\Z", published) else None
 
     try:

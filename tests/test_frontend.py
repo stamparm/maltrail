@@ -1619,7 +1619,7 @@ class TestThreatGrouping(unittest.TestCase):
             return main[i:main.index("\n  }\n", i) + 5] if not main[i:main.index("\n", i + 1)].rstrip().endswith("}") else main[i:main.index("\n", i + 1)]
         script = (re.search(r"\n  var TRAIL_NOTES_RE = .*\n", main).group(0) + "var _globCache = {}, _globN = 0;\n" +
                   "".join(fn(_) for _ in ("_lc", "readableTrail", "_glob", "_fieldVals", "_matchText", "threatHay")) +
-                  "\nfunction setList(s) { return Array.from(s.vals); } function sevName() { return 'low'; } function S(v) { return {vals: new Set(v)}; }" +
+                  "\nfunction setList(s) { return Array.from(s.vals); } function akaOf(info) { return info === 'x' ? ['Hidden Cobra', 'zinc'] : []; } function sevName() { return 'low'; } function S(v) { return {vals: new Set(v)}; }" +
                   "\nfunction t(trail) { return {trail: trail, uidc: 'u', srcS: S(['10.0.0.5']), dstS: S([]), sportS: S([]), dportS: S([]), protoS: S([]), sensorS: S([]), type: 'URL', info: 'x', ref: 'y', sev: 1}; }"
                   "\nfunction m(trail, part) { return _matchText('trail', part, _fieldVals('trail', t(trail))); }"
                   "\nconsole.log(JSON.stringify(["
@@ -1628,9 +1628,10 @@ class TestThreatGrouping(unittest.TestCase):
                   "m('planted-http.example(/download) (HTTP 404)', 'planted-http.example/download'),"
                   "m('(abc).evil.example', 'abc.evil.example'),"
                   "m('198.51.100.77:443', '*.example.com'),"
-                  "threatHay(t('(abc).evil.example')).indexOf('abc.evil.example') > -1]));")
+                  "threatHay(t('(abc).evil.example')).indexOf('abc.evil.example') > -1,"
+                  "threatHay(t('a')).indexOf('hidden cobra') > -1, _matchText('alias', 'zinc', _fieldVals('alias', t('a')))]));")
         import subprocess
-        self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [True, True, True, True, False, True])
+        self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [True, True, True, True, False, True, True, True])
 
     def test_an_emptied_day_says_what_emptied_it(self):
         # The switches and the hidden/whitelisted lists are filters too: a day they empty is not "No threats

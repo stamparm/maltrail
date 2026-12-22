@@ -120,6 +120,46 @@ class ProvenanceSidecar(unittest.TestCase):
         self.assertEqual(reference, "")
         self.assertIn("STATIC_TRAILS_PROVENANCE", note)
 
+    def test_aliases_ride_along_and_do_not_disturb_the_citations(self):
+        from core import provenance
+        provenance.build([("evil.example", 0), ("9.9.9.9", 1)],
+                         [["malware/a.txt", "https://x/],[\"\u010d\\"], ["suspicious/b.txt", ""]], self.path,
+                         {"apt lazarus (malware)": ["hidden cobra", "zinc"]})
+        handle = provenance.Provenance(self.path)
+        self.addCleanup(handle.close)
+        self.assertEqual(handle.aliases, {"apt lazarus (malware)": ["hidden cobra", "zinc"]})
+        self.assertEqual(handle.lookup("evil.example"), ("https://x/],[\"\u010d\\", "malware/a.txt"))
+        self.assertEqual(handle.lookup("9.9.9.9"), ("", "suspicious/b.txt"))
+
+    def test_a_replaced_sidecar_is_asked_even_about_a_cached_trail(self):
+        self.assertEqual(H._lookup_trail_reference("late.example"), ("", ""))
+        from core import provenance
+        provenance.build([("late.example", 0)], [["malware/late.txt", "https://example.com/late"]], self.path)
+        self.assertEqual(H._lookup_trail_reference("late.example"), ("https://example.com/late", "malware/late.txt"))
+
+    def test_an_unchanged_sidecar_is_not_downloaded_again(self):
+        import core.update as U
+        with open(self.path, "rb") as f:
+            raw = f.read()
+        import gzip, hashlib
+        base, asked = "https://x.invalid/trails", []
+        files = {base + "-provenance.bin.gz": gzip.compress(raw), base + "-provenance.bin.sha256": hashlib.sha256(raw).hexdigest() + "  trails-provenance.bin"}   # as published
+
+        def fetch(url, binary=False, **kwargs):
+            asked.append(url)
+            return files.get(url, b"" if binary else "")
+        saved, U.retrieve_content = U.retrieve_content, fetch
+        self.addCleanup(setattr, U, "retrieve_content", saved)
+        H.config.STATIC_TRAILS_URL = base + ".csv.gz"
+        H.config.STATIC_TRAILS_PROVENANCE = None
+        U.fetch_provenance()
+        U.fetch_provenance()
+        self.assertEqual([_.rsplit("/", 1)[1] for _ in asked], ["trails-provenance.bin.sha256", "trails-provenance.bin.gz", "trails-provenance.bin.sha256"])
+        files[base + "-provenance.bin.sha256"] = "0" * 64
+        U.fetch_provenance()
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), raw, "a sidecar that fails its digest must not replace the good one")
+
     def test_a_corrupt_sidecar_does_not_take_the_endpoint_down(self):
         with open(self.path, "wb") as f:
             f.write(b"not a sidecar at all")

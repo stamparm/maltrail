@@ -248,10 +248,17 @@
       ctx.fillRect(i * bw + 1, h - bh, Math.max(1, bw - 1.5), bh);
     }
   }
+  // The other names a trail file gives its family ("# Aliases:", /aliases): "hidden cobra" must find "apt lazarus".
+  var _aka = {};
+  function akaOf(info) { return _aka[E.infoKey(("" + info).replace(RETRO_RX, ""))] || []; }
+  function loadAka() {
+    fetch("/aliases", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (!d) return; _aka = d; (state.all || []).forEach(function (t) { t._hay = null; }); if (state.input || state.filters.length) { _viewVer++; if (state.agg) refresh(); } }).catch(function () { });
+  }
   function threatHay(th) {
     return (th.uidc + " " + setList(th.srcS).join(" ") + " " + setList(th.dstS).join(" ") + " " +
             setList(th.sportS).join(" ") + " " + setList(th.dportS).join(" ") + " " + setList(th.protoS).join(" ") + " " + setList(th.sensorS).join(" ") + " " +
-            th.type + " " + th.trail + " " + (("" + th.trail).indexOf("(") > -1 ? readableTrail(th.trail) + " " : "") + th.info + " " + th.ref + " " + sevName(th.sev)).toLowerCase();
+            th.type + " " + th.trail + " " + (("" + th.trail).indexOf("(") > -1 ? readableTrail(th.trail) + " " : "") + th.info + " " + akaOf(th.info).join(" ") + " " + th.ref + " " + sevName(th.sev)).toLowerCase();
   }
 
   function fmtK(n) { return n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : "" + n; }
@@ -1120,7 +1127,7 @@
     var m = document.getElementById("ctxmenu"); if (!m) return; m.innerHTML = "";
     var h = document.createElement("div"); h.className = "ctxnote qhelp-h"; h.textContent = "Search syntax \u00b7 space = AND \u00b7 click to try"; m.appendChild(h);
     [["sev:high", "high severity"], ["type:dns,http", "type (OR-list)"], ["port:443,8080", "port list"], ["port:1000-2000", "port range"], ["port:>1024", "port compare"],
-     ["count:>=100", "noisy threats"], ["src:10.0.0.0/8", "source subnet (CIDR)"], ["dst:8.8.8.8", "destination"], ["dir:out", "flagged reply (→ out)"], ["dir:in", "flagged request (← in)"], ["trail:*.ru", "trail wildcard"], ["sensor:r2d2", "by sensor"], ["class:malware", "threat class"], ["family:interlock", "campaign, all shards"], ["tag:apt", "your tag"], ["http:200", "server answered (status)"], ["outcome:connected", "outbound hit reached its target"],
+     ["count:>=100", "noisy threats"], ["src:10.0.0.0/8", "source subnet (CIDR)"], ["dst:8.8.8.8", "destination"], ["dir:out", "flagged reply (→ out)"], ["dir:in", "flagged request (← in)"], ["trail:*.ru", "trail wildcard"], ["sensor:r2d2", "by sensor"], ["class:malware", "threat class"], ["family:interlock", "campaign, all shards"], ["alias:lazarus", "another name of the family"], ["tag:apt", "your tag"], ["http:200", "server answered (status)"], ["outcome:connected", "outbound hit reached its target"],
      ["type:dns sev:high", "both (AND)"], ["sev:high,med OR type:http", "OR / lists"], ["NOT type:dns", "negate (or -)"], ["(sev:high OR sev:med) type:http", "group ( )"], ['info:"cobalt strike"', "quoted phrase"]].forEach(function (e) {
       var b = document.createElement("button"); b.type = "button"; b.className = "ctxitem qhelp-i";
       b.innerHTML = '<span class="qk">' + e[0] + '</span><span class="qd">' + e[1] + '</span>';
@@ -1258,7 +1265,7 @@
     var hue = (murmur3(t.uidc, 7) >>> 0) % 360, trg = state.triage[t.uidc];
     var srcs = setList(t.srcS), dsts = setList(t.dstS), ports = setList(t.dportS), ev = t.events || [];
     var sports = setList(t.sportS), protos = setList(t.protoS);
-    var _nt = normTrail(t.trail), _rel = relIndex();
+    var _nt = normTrail(t.trail), _rel = relIndex(), aka = akaOf(t.info);
     // the index counts this threat too; the walk it replaces skipped it ("OTHER threats")
     var relSrc = Math.max(0, (_rel.src.get(t.src) || 0) - 1),
         relTrail = Math.max(0, (_rel.trail.get(_nt) || 0) - 1);
@@ -1299,6 +1306,7 @@
         (isResolver(t) ? '<div class="dwr-retro">' + ((state._askedBy || {})[t.uidc] ? '<b>Looked up for ' + esc(state._askedBy[t.uidc].src) + '</b> by your DNS resolver: that host connected to ' + esc(state._askedBy[t.uidc].dst + (state._askedBy[t.uidc].dport ? ":" + state._askedBy[t.uidc].dport : "")) + ' ' + state._askedBy[t.uidc].dt.toFixed(2) + ' s later, under the same name.'
           : '<b>Looked up by your DNS resolver</b> for a client on your network. Which one is in the resolver\'s query log (Pi-hole: Query Log, search the name).') + '</div>' : '') +
         '<div class="dwr-info">' + esc(("" + t.info).replace(RETRO_RX, "")) + (t.ref ? '  <span class="dwr-ref">' + esc(t.ref) + '</span>' : '') + '</div>' +
+        (aka.length ? '<div class="dwr-aka" title="' + esc(aka.join(", ")) + '">also known as ' + esc(aka.slice(0, 8).join(", ")) + (aka.length > 8 ? ' <span class="dwr-ref">+' + (aka.length - 8) + '</span>' : '') + '</div>' : '') +
         attackChipsHTML(t.info) +
         '<div class="dwr-stats"><div><b>' + t.count + '</b><span>events</span></div><div><b>' + srcs.length + '</b><span>sources</span></div><div><b>' + dsts.length + '</b><span>destinations</span></div><div><b>' + ports.length + '</b><span>ports</span></div></div>' +
         '<canvas class="dwr-spark"></canvas>' +
@@ -1617,6 +1625,7 @@
         if (r !== tr) v.push(r);
         return v;
       case "info": return [_lc(t.info)];
+      case "alias": return akaOf(t.info).map(_lc);
       case "family": return [familyOf(t.info)];
       case "tag": return tagsOf(t.uidc).map(_lc);
       case "note": return [_lc(getNote(t.uidc))];
@@ -3734,7 +3743,7 @@
       .then(function (r) { return r.status === 200 ? r.text() : ""; })
       .then(function (u) {
         var link = document.getElementById("login_link"); if (!link) return;
-        if (u) { _sync.account = u; syncState(); }   // logged in, or no auth configured ("?")
+        if (u) { _sync.account = u; syncState(); loadAka(); }   // logged in, or no auth configured ("?")
         if (u && u !== "?") { link.textContent = "Log out (" + u + ")"; link.onclick = function () { location.href = "logout"; }; }
         else if (u === "?") { link.style.display = "none"; }              // no auth configured
         else { link.textContent = "Log in"; link.onclick = showLogin; }   // anonymous, auth required

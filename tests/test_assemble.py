@@ -13,7 +13,9 @@ that operators feed to a resolver would block whatever it happened to match.
 """
 
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -218,6 +220,18 @@ class MainReportsAnUnwritableDestination(unittest.TestCase):
             self.assertEqual(result.returncode, 1, output)
             self.assertIn("[!] unable to write", output)
             self.assertNotIn("Traceback", output)
+
+    def test_aliases_are_collected_per_info_across_shards(self):
+        from core.assemble import fetch
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        os.makedirs(os.path.join(root, "malware"))
+        for name, text in (("apt_x.txt", "# Aliases: Hidden Cobra, zinc\n\nevil.example\n"), ("apt_x-1.txt", "# Aliases: zinc, jade sleet\n\nevil2.example\n"), ("plain.txt", "evil3.example\n")):
+            with open(os.path.join(root, "malware", name), "w") as f:
+                f.write(text)
+        provenance = ({}, {}, {})
+        self.assertEqual(len(fetch(root, provenance)), 3)
+        self.assertEqual(provenance[2], {"apt x (malware)": ["Hidden Cobra", "zinc", "jade sleet"]})
 
     def test_an_unwritable_provenance_is_a_one_line_error(self):
         import tempfile

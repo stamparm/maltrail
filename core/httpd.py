@@ -746,6 +746,7 @@ def _provenance_open():
             if _provenance_handle:
                 _provenance_handle.close()
             _provenance_handle, _provenance_key = False, key
+            _reference_cache.clear()    # answers of the previous sidecar, "not there" included
             try:
                 from core import provenance
 
@@ -775,6 +776,7 @@ def _lookup_trail_reference(trail):
     trail files ship with the code, so they're scanned only when an analyst actually asks - result cached.
     The reference is per-PILE (a '# Reference:' line then its trails), so we locate the trail's line and take
     the nearest preceding header. Bounded by a time budget so a miss can't stall the request."""
+    handle = _provenance_open()     # first: a replaced sidecar empties the cache
     cached = _reference_cache.get(trail)
     if cached is not None:
         return cached
@@ -782,7 +784,6 @@ def _lookup_trail_reference(trail):
     # The sidecar first: an exact answer from a binary search, against a scan of thousands of files
     # bounded by a time budget. It is also the only one that works at all now that static content
     # is a separate repository - a deployment has the aggregate, not the tree it was built from.
-    handle = _provenance_open()
     if handle is not None:
         found = _provenance_lookup(handle, trail) or ("", "")
         if len(_reference_cache) < _REFERENCE_CACHE_MAX:
@@ -803,7 +804,7 @@ def _lookup_trail_reference(trail):
         if static_dir is None:
             # No sidecar and no checkout, so there is nothing to cite. Name what restores it rather
             # than returning a blank citation, which reads as "this trail has no source".
-            return ("", "(no provenance sidecar; set 'STATIC_TRAILS_PROVENANCE true' or point 'STATIC_TRAILS_DIR' at a trails checkout)")
+            return ("", "(no provenance sidecar yet: the server downloads it unless 'STATIC_TRAILS_PROVENANCE false', or point 'STATIC_TRAILS_DIR' at a trails checkout)")
         for root, _dirs, files in os.walk(static_dir):   # os.walk: py2/py3-safe (glob recursive is py3-only)
             if found or time.time() > deadline:
                 break
@@ -1493,7 +1494,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             # display helpers (_version, _logo, _assetver, _tzoffset, _statics, _format, _build_netfilters, _filter_events)
             # whose signature is NOT (self, params), so e.g. "GET /version" -> self._version(params) -> uncaught TypeError
             # (request crash) reachable by any client. Endpoints are an explicit allowlist, not "any _-prefixed method".
-            if splitpath[0] in ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "triage", "reference", "ripe", "ptr", "sensors"):
+            if splitpath[0] in ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "triage", "reference", "aliases", "ripe", "ptr", "sensors"):
                 if len(splitpath) > 1:
                     params["subpath"] = splitpath[1]
                 content = getattr(self, "_%s" % splitpath[0])(params)
@@ -2296,6 +2297,20 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             except Exception:
                 if config.SHOW_DEBUG:
                     traceback.print_exc()
+
+        def _aliases(self, params):
+            # {info: [other names]} from the trail files' "# Aliases:" lines, so that a search for "hidden
+            # cobra" finds "apt lazarus" (#1472). Public knowledge, the same for every account.
+            if self.get_session() is None:
+                self.send_response(_http_client.UNAUTHORIZED)
+                self.send_header(HTTP_HEADER.CONNECTION, "close")
+                return None
+
+            self.send_response(_http_client.OK)
+            self.send_header(HTTP_HEADER.CONNECTION, "close")
+            self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
+
+            return json.dumps(getattr(_provenance_open(), "aliases", None) or {})
 
         def _trails(self, params):
             """The whole trail set, as CSV. This is how a sensor pulls from UPDATE_SERVER.

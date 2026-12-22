@@ -843,6 +843,7 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
 .dwr-trail{font-family:var(--mono);font-size:14px;color:var(--text);word-break:break-all;margin-bottom:4px}
 .dwr-info{color:var(--muted);font-family:var(--mono);font-size:12px;margin-bottom:13px}
 .dwr-ref{color:var(--faint)}
+.dwr-aka{color:var(--muted);font-size:12px;margin:-7px 0 13px}
 .dwr-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
 .dwr-stats>div{background:var(--ground);border:1px solid var(--line-solid);border-radius:8px;padding:8px 4px;text-align:center}
 .dwr-stats b{display:block;font-family:var(--mono);font-size:18px;color:var(--text);font-variant-numeric:tabular-nums}
