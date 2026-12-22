@@ -42,7 +42,7 @@ This page is written by `python3 core/options.py > docs/settings.md`, do not edi
 | Setting | What it does | Default |
 | --- | --- | --- |
 | `USE_FEED_UPDATES` | **Use public threat feeds.** Adds the public blocklists to Maltrail's own trails. | `true` |
-| `DISABLED_FEEDS` | **Disabled feeds.** Names of the public feeds that are not used. | `turris, ciarmy, policeman, myip, alienvault` |
+| `DISABLED_FEEDS` | **Disabled feeds.** Names of the public feeds that are not used. | `turris, ciarmy, policeman, myip` |
 | `IP_MINIMUM_FEEDS` | **Feeds that must list an IP address.** An IP address from the public feeds is used only if at least this many of them list it. A higher number means fewer false alarms. Maltrail's own trails are always used. | `3` feeds |
 | `DISABLED_TRAILS_INFO_REGEX` | **Skip trails by description.** Trails whose description matches this regular expression are not used. Example: `tor exit node\|crawler` | none |
 | `ABUSE_CH_AUTH_KEY` | **abuse.ch Auth-Key.** Needed for the abuse.ch feeds, such as URLhaus. The key is free: https://auth.abuse.ch/. | none |

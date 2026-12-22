@@ -134,7 +134,7 @@ OPTIONS = (
       default="true"),
     _("DISABLED_FEEDS", "trails", "list", "Disabled feeds",
       "Names of the public feeds that are not used.",
-      default="turris, ciarmy, policeman, myip, alienvault"),
+      default="turris, ciarmy, policeman, myip"),
     _("IP_MINIMUM_FEEDS", "trails", "int", "Feeds that must list an IP address",
       "An IP address from the public feeds is used only if at least this many of them list it. A higher number means fewer false alarms. Maltrail's own trails are always used.",
       default="3", low=1, unit="feeds"),
