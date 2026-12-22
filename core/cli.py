@@ -137,7 +137,8 @@ def settings(arguments):
             group = title
         value = _shown(name, raw.get(name))
         note = "environment" if name in fixed else "changed" if name in stored else ""
-        text = (value if value else "- (%s)" % option.unset if option and option.default is None else "-").replace("\n", " | ")
+        nothing = "false" if option and option.kind == "bool" else "- (%s)" % option.unset if option and option.default is None else "-"
+        text = (value or nothing).replace("\n", " | ")
         print("  %-27s %s%s" % (name, text if len(text) <= 90 else text[:87] + "...", "   [%s]" % note if note else ""))
 
 
@@ -465,18 +466,11 @@ def url(arguments):
 def ping(arguments):
     """For a health check, which has to know a port or HTTPS that was changed since."""
 
-    import ssl
-    import urllib.request
+    from core.common import dashboard_answers
     raw = store.effective(store.load_or_empty())
-    secure = options.truth(raw.get("USE_SSL") or "")
-    host = raw.get("HTTP_ADDRESS") or "127.0.0.1"
-    host = {"0.0.0.0": "127.0.0.1", "::": "[::1]"}.get(host, "[%s]" % host if ":" in host else host)
-    context = ssl.create_default_context()
-    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # its own certificate, asked on this machine
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
-    address = "%s://%s:%s" % ("https" if secure else "http", host, raw["HTTP_PORT"])
-    if opener.open(address + "/ping", timeout=10).read().strip() != b"pong":
-        raise Problem("something else answers at %s" % address)
+    address = dashboard_answers(options.truth(raw.get("USE_SSL") or ""), raw.get("HTTP_ADDRESS"), raw["HTTP_PORT"])
+    if not address:
+        raise Problem("something else answers on port %s" % raw["HTTP_PORT"])
     print("the dashboard answers at %s" % address)
 
 

@@ -255,7 +255,7 @@ class TestTheFile(_Case):
         self.assertLessEqual(len(store.history()), store.HISTORY_KEEP)
 
     def test_a_secret_is_not_written_to_the_log_of_changes(self):
-        store.change({"LOG_SERVER_SECRET": "topsecret", "HTTP_PORT": "8111"}, "test")
+        store.change({"LOG_SERVER_SECRET": "topsecret", "HTTP_PORT": "8111"}, "test")  # nosec B105
         with open(os.path.join(self.dir, store.CHANGES_NAME)) as f:
             text = f.read()
         self.assertNotIn("topsecret", text)

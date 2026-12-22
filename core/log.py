@@ -81,6 +81,15 @@ def create_log_directory():
         os.makedirs(config.LOG_DIR, 0o755)
     print("[i] using '%s' for log storage" % config.LOG_DIR)
 
+def _open_event_log(path, flags):
+    """One open that never truncates (the sensor may create the same file) and never follows a link: whoever owns LOG_DIR could point root at any file."""
+
+    created = not os.path.lexists(path)
+    handle = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), DEFAULT_EVENT_LOG_PERMISSIONS)
+    if created and hasattr(os, "fchmod"):
+        os.fchmod(handle, DEFAULT_EVENT_LOG_PERMISSIONS)        # whatever the umask is
+    return handle
+
 def get_event_log_handle(sec, flags=os.O_APPEND | os.O_CREAT | os.O_WRONLY, reuse=True):
     retval = None
     localtime = time.localtime(sec)
@@ -88,11 +97,7 @@ def get_event_log_handle(sec, flags=os.O_APPEND | os.O_CREAT | os.O_WRONLY, reus
     _ = os.path.join(config.LOG_DIR, "%d-%02d-%02d.log" % (localtime.tm_year, localtime.tm_mon, localtime.tm_mday))
 
     if not reuse:
-        if not os.path.exists(_):
-            open(_, "w+").close()
-            os.chmod(_, DEFAULT_EVENT_LOG_PERMISSIONS)
-
-        retval = os.open(_, flags)
+        retval = _open_event_log(_, flags)
     else:
         # A day's log renamed or deleted under us (logrotate, an operator's `mv`) would keep taking
         # events through the cached descriptor until midnight. Checked at most once a second: a
@@ -107,13 +112,9 @@ def get_event_log_handle(sec, flags=os.O_APPEND | os.O_CREAT | os.O_WRONLY, reus
                 _thread_data.event_log_path = None
 
         if _ != getattr(_thread_data, "event_log_path", None):
-            if not os.path.exists(_):
-                open(_, "w+").close()
-                os.chmod(_, DEFAULT_EVENT_LOG_PERMISSIONS)
-
             # The cache changes only once the new file is open: a failed open must leave the next
             # call retrying it, not a matching path with a closed descriptor behind it.
-            handle = os.open(_, flags)
+            handle = _open_event_log(_, flags)
             if getattr(_thread_data, "event_log_handle", None) is not None:
                 try:
                     os.close(_thread_data.event_log_handle)
@@ -126,7 +127,7 @@ def get_event_log_handle(sec, flags=os.O_APPEND | os.O_CREAT | os.O_WRONLY, reus
 
     return retval
 
-def _share_error_log(path):
+def _share_error_log(path, handle):
     """
     error.log is shared with the sensor, which may run as another user. It used to be created 0666
     for that, so any local account could append forged lines or fill the disk through it. Now
@@ -137,22 +138,21 @@ def _share_error_log(path):
     try:
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             directory = os.stat(os.path.dirname(os.path.abspath(path)))
-            os.chown(path, directory.st_uid, directory.st_gid)
-        mode = os.stat(path).st_mode
+            os.fchown(handle, directory.st_uid, directory.st_gid)
+        mode = os.fstat(handle).st_mode
         if mode & stat.S_IWOTH:
-            os.chmod(path, stat.S_IMODE(mode) & 0o755)
-    except OSError:
+            os.fchmod(handle, stat.S_IMODE(mode) & 0o755)
+    except (AttributeError, OSError):       # Windows has no fchmod()
         pass
 
 def get_error_log_handle(flags=os.O_APPEND | os.O_CREAT | os.O_WRONLY):
     if not hasattr(_thread_data, "error_log_handle"):
         _ = os.path.join(config.get("LOG_DIR") or os.curdir, "error.log")
-        if not os.path.exists(_):
-            open(_, "w+").close()
-            os.chmod(_, DEFAULT_ERROR_LOG_PERMISSIONS)
-        _share_error_log(_)
+        # never through a link: the folder belongs to the service, and this may run as root
+        handle = os.open(_, flags | getattr(os, "O_NOFOLLOW", 0), DEFAULT_ERROR_LOG_PERMISSIONS)
+        _share_error_log(_, handle)
         _thread_data.error_log_path = _
-        _thread_data.error_log_handle = os.open(_thread_data.error_log_path, flags)
+        _thread_data.error_log_handle = handle
     return _thread_data.error_log_handle
 
 def safe_value(value):

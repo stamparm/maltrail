@@ -94,11 +94,13 @@ def password_problem(text):
         return "that password is public, everybody knows it"
 
 
-def _change(function, who, text):
+def _change(function, who, text, first=False):
     """function([User]) -> [entry], in one step with everybody else's changes."""
 
     def changes(before):
         entries = [_ for _ in before.get("USERS") or []]
+        if first and any(_.admin for _ in everyone(entries)):
+            raise ValueError("there is an admin already")
         after = function([(entry, parse(entry)) for entry in entries])
         if any(_.admin for _ in everyone(entries)) and not any(_.admin for _ in everyone(after)):
             raise ValueError("this is the last admin, somebody has to be able to change the settings")
@@ -112,7 +114,7 @@ def _must_exist(name):
         raise ValueError("there is no user '%s'" % name)
 
 
-def add(name, field, admin, networks, who):
+def add(name, field, admin, networks, who, first=False):
     problem = name_problem(name) or networks_problem(networks)
     if problem:
         raise ValueError(problem)
@@ -123,7 +125,7 @@ def add(name, field, admin, networks, who):
             raise ValueError("there is already a user '%s'" % name)
         return [entry for entry, _ in entries] + [_entry(name, field, admin, networks)]
 
-    _change(function, who, "added user %s (%s)" % (name, "admin" if admin else "viewer"))
+    _change(function, who, "added user %s (%s)" % (name, "admin" if admin else "viewer"), first)
 
 
 def remove(name, who):
@@ -135,7 +137,7 @@ def remove(name, who):
     _drop_codes(lambda code: code.get("name") == name)
 
 
-def modify(name, who, field=None, admin=None, networks=None):
+def modify(name, who, field=None, admin=None, networks=None, first=False):
     _must_exist(name)
     problem = networks_problem(networks) if networks else None
     if problem:
@@ -156,7 +158,9 @@ def modify(name, who, field=None, admin=None, networks=None):
         return retval
 
     what = [_ for _ in ("password" if field else "", "admin" if admin else "viewer" if admin is not None else "", "networks" if networks is not None else "") if _]
-    _change(function, who, "changed user %s (%s)" % (name, ", ".join(what)))
+    _change(function, who, "changed user %s (%s)" % (name, ", ".join(what)), first)
+    if field:
+        _drop_codes(lambda code: code.get("name") == name)      # a link for a new password, still unused
 
 
 # ---- log out ----
@@ -303,9 +307,9 @@ def accept(code, name, field):
         if record["kind"] == "reset":
             modify(name, name, field=field)
         elif record["kind"] == "setup" and name in [_.name for _ in stored()]:
-            modify(name, name, field=field, admin=True, networks="")
+            modify(name, name, field=field, admin=True, networks="", first=True)
         else:
-            add(name, field, record["admin"], record["networks"], name)
+            add(name, field, record["admin"], record["networks"], name, first=record["kind"] == "setup")
     except Exception:
         _change_codes(lambda codes: codes.__setitem__(_digest(code), record))
         raise

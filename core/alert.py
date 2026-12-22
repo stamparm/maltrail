@@ -196,7 +196,9 @@ def message(event, threat=None):
     if verdict.outside(src):
         title = "%s reached %s: %s" % (src, event["dst_ip"], info) if threat and verdict.is_noise(threat) else "%s sent %s a suspicious request: %s" % (src, event["dst_ip"], info)
     else:
-        title = "%s %s %s: %s" % (src, _ACTS.get(event["type"], "contacted"), _shorter(threat.norm if threat and threat.norm not in ("", "*") else trail), info)
+        # a name as it was asked for: the threat of '(shop).xin' is 'xin', which says nothing
+        what = verdict.full_name(trail) if event["type"] == "DNS" else threat.norm if threat and threat.norm not in ("", "*") else trail
+        title = "%s %s %s: %s" % (src, _ACTS.get(event["type"], "contacted"), _shorter(what), info)
     return {
         "kind": "threat", "title": title, "severity": event["severity"], "link": link(event),
         "text": "%s\nDon't tell me again: %s/settings#mute=%s" % (verdict.sentence(threat) + "\n" if threat else "", _dashboard(), urllib.parse.quote("%s;%s" % (threat.src, threat.norm) if threat else "%s;%s" % (src, trail), safe="")),
@@ -809,7 +811,8 @@ def start(join=False):
                 else:
                     state = None
                 check_sensors()     # one pass over at most MAX_SENSOR_STATUS rows; it writes only on change or once a minute
-            except Exception:
+            except Exception as ex:
+                log_error("alerts: %s: %s" % (type(ex).__name__, ex), single=True)
                 if config.SHOW_DEBUG:
                     traceback.print_exc()
             time.sleep(ALERT_POLL_PERIOD)

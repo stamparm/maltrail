@@ -23,6 +23,8 @@ import csv
 import json
 import re
 
+from core.common import load_json
+
 FIELDS = ("time", "sensor", "src_ip", "src_port", "dst_ip", "dst_port", "proto", "type", "trail", "info", "reference")
 
 def is_json_line(line):
@@ -101,7 +103,7 @@ def fields(line):
         return values[:len(FIELDS)] if len(values) >= len(FIELDS) else None
 
     try:
-        obj = json.loads(line)
+        obj = load_json(line)
     except Exception:
         return None
     if not isinstance(obj, dict):
@@ -202,7 +204,7 @@ def severity_of_line(line):
     if not is_json_line(line):
         return None
     try:
-        obj = json.loads(line if not isinstance(line, bytes) else line.decode("utf8", "replace"))
+        obj = load_json(line)
     except Exception:
         return None
     return obj.get("severity") if isinstance(obj, dict) else None
@@ -224,7 +226,7 @@ def redact_json(line, mask_custom, ip):
     """
 
     try:
-        obj = json.loads(line, object_pairs_hook=_ordered)
+        obj = load_json(line, object_pairs_hook=_ordered)
     except Exception:
         return line     # not parseable: hand it on untouched rather than lose the event
     if not isinstance(obj, dict):

@@ -34,7 +34,13 @@ def main():
     parser.add_argument("--offline", action="store_true", help="do not use the network (static/custom only)")
     options = parser.parse_args()
 
+    from core import store
     from core.settings import config, read_config
+    # A sensor may run as root (macOS and the BSDs), what it keeps in the state folder is the service
+    # user's. From the start again, so that HOME is the one the service has too.
+    if os.path.abspath(options.config_file) == store.settings_path() and store.drop_privileges():
+        os.environ["HOME"] = store.state_dir()
+        os.execv(sys.executable, [sys.executable] + sys.argv)  # nosec B606
     read_config(options.config_file)
     config.offline = options.offline
 

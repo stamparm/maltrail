@@ -20,15 +20,14 @@ import threading
 import time
 import traceback
 
+from core.common import load_json
 from core.settings import config
 
 KINDS = frozenset(("triage", "hidden", "tags", "notes", "aliases", "wl.src", "wl.trail"))
 MAX_ITEMS = 50000       # per account, all kinds together
 MAX_BYTES = 16 * 1024 * 1024    # per account: with USERS unset everyone shares one, and 50k items of 4 KB were ~220 MB
 MAX_KEY, MAX_VALUE = 256, 4096  # characters
-MAX_DELTA, MAX_DEPTH = 4 * 1024 * 1024, 8
-
-_TOKEN_RE = re.compile(r'"(?:[^"\\]|\\.)*"|[\[\]{}]')
+MAX_DELTA = 4 * 1024 * 1024
 
 _lock = threading.Lock()   # ponytail: one lock for every account; a dashboard save is a few rows
 
@@ -44,22 +43,11 @@ def _connect():
     return con
 
 def parse(text):
-    """A client's delta as a dict, or None. The nesting is checked BEFORE json.loads: the C decoder
-    recurses per level, and on Python 3.12+ a 20,000-deep array (a 200 KB POST) overran the 1 MB
-    stack of a request thread (core/httpd.py) and segfaulted the whole server."""
+    """A client's delta as a dict, or None."""
     if not text or len(text) > MAX_DELTA:
         return None
-    depth = 0
-    for match in _TOKEN_RE.finditer(text):
-        token = match.group()
-        if token in "[{":  # nosec B105
-            depth += 1
-            if depth > MAX_DEPTH:
-                return None
-        elif token in "]}":  # nosec B105
-            depth -= 1
     try:
-        value = json.loads(text)
+        value = load_json(text)
     except ValueError:
         return None
     return value if isinstance(value, dict) else None

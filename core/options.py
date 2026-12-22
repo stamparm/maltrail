@@ -398,6 +398,10 @@ def is_former_default(name, value):
     return name in FORMER_DEFAULTS and hashlib.sha256(value.encode("utf8")).hexdigest()[:16] in FORMER_DEFAULTS[name]
 
 
+# the only $NAMEs that mean something in a setting, sensor/src/config.rs has the same
+VARIABLES = ("HOSTNAME", "HOME")
+
+
 def suggest(name, count=3):
     import difflib
     return difflib.get_close_matches(name.upper(), sorted(BY_NAME) + ["USERS"], count, 0.6)
@@ -457,6 +461,46 @@ def _check_regex(name, text):
         return "not a valid regular expression (%s)" % ex
 
 
+_TRY = r"""
+import re, sys
+pattern = sys.stdin.buffer.read().decode("utf8")
+line = '"2026-01-01 10:00:00.000000" sensor 10.0.0.5 4421 8.8.8.8 53 UDP DNS evil.example "malware (test)" (static)'
+own = sorted(set(re.findall(r"[a-zA-Z0-9]", pattern)))[:12] + sorted(set(re.findall(r"[a-zA-Z0-9]{2,}", pattern)))[:12] + ["a", "0", " ", ".", "-", "/", "ab", "a ", "a.", "0."]
+for text in [line, line * 20] + [_ * n + "!\n" for _ in own for n in (40, 2000)]:
+    re.search(pattern, text, re.I)
+"""
+
+
+def too_slow(changes):
+    """
+    [(name, problem)] of regular expressions that can take for ever. Python cannot interrupt one, so a
+    single line in the log would hang the server. Tried in a process that can be ended.
+    ponytail: tries likely texts, no proof. A matcher without backtracking (RE2) would be one.
+
+    >>> too_slow({"FAIL2BAN_REGEX": "attacker|reputation"}), [_[0] for _ in too_slow({"FAIL2BAN_REGEX": "(a+)+$"})]
+    ([], ['FAIL2BAN_REGEX'])
+    """
+
+    import subprocess
+    import sys
+    retval = []
+    for name, value in changes.items():
+        option = get(name)
+        if not value or not (name.startswith("BLACKLIST") or (option and option.kind == "regex")):
+            continue
+        patterns = [value] if not isinstance(value, list) else [match.group(1) for line in value for match in (re.match(r".*?~\s+(.+)", _) for _ in re.split(r"\s+and\s+", line)) if match]
+        for pattern in patterns:
+            process = subprocess.Popen([sys.executable, "-c", _TRY], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                process.communicate(pattern.encode("utf8"), timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                retval.append((name, "can take for ever on some texts: '%s'. A repetition inside of a repetition, as in (a+)+, usually does that" % pattern[:80]))
+                break
+    return retval
+
+
 def _check_number(option, text):
     if not re.match(r"\A[0-9]+\Z" if option.kind == "int" else r"\A-?[0-9]+(\.[0-9]+)?\Z", text):
         return "expects a %snumber" % ("whole " if option.kind == "int" else "")
@@ -466,6 +510,8 @@ def _check_number(option, text):
 
 def _check_text(name, text):
     if name == "ALERT_FORMAT":
+        if re.search(r"%\(\w+\)[^a-zA-Z%]*([0-9]{4}|\*)", text):
+            return "asks for too many characters"
         fields = ("timestamp", "sensor", "severity", "src_ip", "src_port", "dst_ip", "dst_port", "proto", "type", "trail", "info", "reference", "threat", "json")
         try:
             text % dict((_field, "") for _field in fields)
@@ -475,7 +521,17 @@ def _check_text(name, text):
         return "expects a number from 1 or 'auto'"
 
 
+MAX_ALIASES = 65536                 # each is kept in memory and sent with the page
+
+
 def _check_lines(name, lines):
+    if name == "IP_ALIASES":
+        from core.addr import expand_range
+        total = 0
+        for line in lines:
+            total += len(expand_range(line.split(":")[0]) if re.search(r"[/-]", line.split(":")[0]) else (line,))
+            if total > MAX_ALIASES:
+                return "names more than %d addresses" % MAX_ALIASES
     for line in lines:
         if name == "IP_ALIASES" and not re.match(r"\A[^\s:].*:.*\S\Z", line):
             return "'%s' is not address:name" % line

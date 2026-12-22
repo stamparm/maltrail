@@ -29,7 +29,7 @@ sys.path.insert(0, ROOT)
 import core.update  # noqa: F401 - it turns off certificate checks for the whole process, which must not reach alerts
 from core import notify
 
-TOKEN = "123456:SECRETtokenSECRETtoken"
+TOKEN = "123456:SECRETtokenSECRETtoken"  # nosec B105
 PATH = "/services/T0SECRET0/B0SECRET0/xoSECRETxoSECRETxo"
 MESSAGE = {
     "title": "Malware contact", "text": "First line\nSecond line", "severity": "high", "kind": "threat",
@@ -212,7 +212,7 @@ class CheckTest(unittest.TestCase):
         "email": {"server": "smtp.example.com", "from": "maltrail@example.com", "to": "a@example.com, b@example.com"},
         "slack": {"url": "https://hooks.slack.com/services/T00000000/B00000000/XXXX"},
         "teams": {"url": "https://default1.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/1/triggers/manual/paths/invoke?api-version=1&sig=x"},
-        "telegram": {"token": "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11", "chat": "-1001234567890"},
+        "telegram": {"token": "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11", "chat": "-1001234567890"},  # nosec B105
         "discord": {"url": "https://discord.com/api/webhooks/123/abc-DEF_1"},
         "webhook": {"url": "http://127.0.0.1:8080/hook"},
     }
@@ -245,8 +245,8 @@ class CheckTest(unittest.TestCase):
 
     def test_pairs(self):
         mail, hook = self.GOOD["email"], self.GOOD["webhook"]
-        for kind, settings, field in (("email", dict(mail, username="u"), "password"), ("email", dict(mail, password="p"), "username"),
-                                      ("email", dict(mail, username="u", password=u"p\xe9"), "password"),
+        for kind, settings, field in (("email", dict(mail, username="u"), "password"), ("email", dict(mail, password="p"), "username"),  # nosec B106
+                                      ("email", dict(mail, username="u", password=u"p\xe9"), "password"),  # nosec B106
                                       ("webhook", dict(hook, header_name="X"), "header_value"), ("webhook", dict(hook, header_value="X"), "header_name"),
                                       ("webhook", dict(hook, header_name="X: y", header_value="z"), "header_name"), ("webhook", dict(hook, header_name="Host", header_value="z"), "header_name"),
                                       ("webhook", dict(hook, header_name="X", header_value="a\r\nY: b"), "header_value")):
@@ -524,7 +524,7 @@ class FailureTest(Base):
 class MailTest(Base):
     def settings(self, server, **more):
         return dict({"server": "127.0.0.1", "port": server.port, "security": "none", "from": "maltrail@example.com", "to": "a@example.com, b@example.com",
-                     "username": "me", "password": "SECRETpass"}, **more)
+                     "username": "me", "password": "SECRETpass"}, **more)  # nosec B105
 
     def test_delivered(self):
         with Mail() as server:
@@ -543,7 +543,7 @@ class MailTest(Base):
 
     def test_no_login(self):
         with Mail(offer=()) as server:
-            notify.send("email", self.settings(server, username="", password=""), dict(MESSAGE, title=u"\u4e2d" * 100, text=u"\xe9" * 3000), timeout=5)
+            notify.send("email", self.settings(server, username="", password=""), dict(MESSAGE, title=u"\u4e2d" * 100, text=u"\xe9" * 3000), timeout=5)  # nosec B106
         self.assertFalse([line for line in server.commands if line.startswith("AUTH")])
         self.assertTrue(all(byte < 128 for byte in server.data))
         self.assertLessEqual(max(len(line) for line in server.data.split(b"\r\n")), 998)
@@ -620,7 +620,7 @@ class TlsTest(Base):
             self.assertEqual(len(web.requests), 1)
 
     def test_starttls(self):
-        settings = {"server": "127.0.0.1", "from": "a@example.com", "to": "b@example.com", "username": "me", "password": "SECRETpass"}
+        settings = {"server": "127.0.0.1", "from": "a@example.com", "to": "b@example.com", "username": "me", "password": "SECRETpass"}  # nosec B105
         with Mail(certificate=self.certificate, offer=("STARTTLS", "AUTH PLAIN")) as server:
             failure = self.failed("email", dict(settings, port=server.port))
         self.assertIn("was not accepted", str(failure))

@@ -227,6 +227,8 @@ class BodyTest(unittest.TestCase):
         self.assertEqual(message["title"], "10.0.0.5 looked up evil.biz: apt darkhotel (malware)")
         self.assertEqual(message["link"], "https://maltrail.example/#date=2026-08-18&q=%s" % alert.threat_uid(event))
         self.assertIn("connect", message["text"].split("\n")[0])
+        event = alert.parse_event_line(event_line('"(shop).xin (resolved 1.2.3.4, no connection)"', "domain (suspicious)"))
+        self.assertEqual(alert.message(event, day.add(event))["title"], "10.0.0.5 looked up shop.xin: domain (suspicious)")
         self.assertIn("https://maltrail.example/settings#mute=10.0.0.5%3Bevil.biz", message["text"])
 
 

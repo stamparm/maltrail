@@ -7,13 +7,16 @@ build each failure for real - a chmod'd directory, a stale mtime, a bound socket
 cannot pass vacuously.
 """
 
+import http.server
 import os
 import shutil
 import socket
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -131,6 +134,33 @@ class DoctorChecks(unittest.TestCase):
         findings = doctor.check_http_endpoint()
         self.assertEqual(doctor.WARN, findings[0][0])
         self.assertIn("not bindable", findings[0][1])
+
+    def test_the_running_server_is_not_a_taken_port(self):
+        class Pong(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"pong")
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Pong)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        settings.config.HTTP_ADDRESS, settings.config.HTTP_PORT = "127.0.0.1", server.server_port
+        self.assertEqual([doctor.OK], [_[0] for _ in doctor.check_http_endpoint()])
+
+    def test_a_folder_for_events_has_to_be_writable(self):
+        self.assertIsNone(doctor.unwritable(self.dir))
+        self.assertIsNone(doctor.unwritable(os.path.join(self.dir, "not", "there", "yet")))
+        with open(os.path.join(self.dir, "file"), "w"):
+            pass
+        self.assertIn("not a folder", doctor.unwritable(os.path.join(self.dir, "file")))
+        self.assertIn("not a folder", doctor.unwritable(os.path.join(self.dir, "file", "below")))
+        with mock.patch.object(doctor.os, "access", return_value=False):      # root may write everywhere
+            self.assertIn("chown", doctor.unwritable(self.dir))
 
     def test_taken_udp_intake_warns(self):
         blocker = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

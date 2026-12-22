@@ -37,6 +37,7 @@ from core import store
 from core import users as user_table
 from core import webconfig
 from core.doctor import _port_free
+from core.doctor import unwritable
 from core.log import create_log_directory
 from core.log import log_error
 from core.log import start_logd
@@ -85,6 +86,8 @@ def watch_settings(path):
             taken = _port_free(socket.SOCK_STREAM, socket.AF_INET6 if ":" in address else socket.AF_INET, address, port if port != int(config.HTTP_PORT) else 0)
             if taken:
                 return "%s:%s cannot be used: %s" % (address, port, taken)
+        if "LOG_DIR" in names:
+            return unwritable(raw["LOG_DIR"])
 
     def refuse(problem=None):
         """Said on the Settings page too, where the change was made."""
@@ -100,6 +103,7 @@ def watch_settings(path):
 
     def run(raw, seen):
         refuse()
+        refused, again = None, 0
         while True:
             time.sleep(1)
             try:
@@ -108,9 +112,10 @@ def watch_settings(path):
             except (IOError, OSError, ValueError) as ex:
                 log_error("cannot go back to the old address (%s)" % ex)
             now = modified()
-            if now == seen or now is None:
+            # refused ones are tried again: what was wrong can also be put right outside of the settings
+            if now is None or now == seen and not (refused and time.time() > again):
                 continue
-            seen = now
+            seen, before, refused, again = now, refused, None, time.time() + 30
             try:
                 store.load(path)        # a broken file: what runs now is newer than any copy of it
                 new = store.read(path)
@@ -128,7 +133,8 @@ def watch_settings(path):
                 refused = str(ex)
             if refused:
                 refuse(refused)
-                log_error("new settings NOT used, going on with the previous ones: %s" % refused)
+                if refused != before:
+                    log_error("new settings NOT used, going on with the previous ones: %s" % refused)
                 continue
             print("[i] settings changed (%s), starting over with them" % ", ".join(sorted(names)))
             httpd.keep_sessions()
@@ -323,8 +329,9 @@ if __name__ == "__main__":
     try:
         main()
     except SystemExit as ex:
-        if isinstance(get_ex_message(ex), str) and get_ex_message(ex).strip('0'):
-            print(get_ex_message(ex))
+        if ex.code:
+            if not isinstance(ex.code, int):
+                print(get_ex_message(ex))
             code = 1
     # NOTE: this used to be a bare `except IOError`, and IOError is an alias of OSError - so EVERY OSError
     # raised anywhere in main() was reported as "session abruptly terminated", which log_error() writes to

@@ -40,6 +40,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from core.common import load_json
 from core.settings import ALERT_TIMEOUT
 from core.settings import NAME
 from core.settings import PROXIES
@@ -214,6 +215,8 @@ def check(kind, settings):
             sample = dict.fromkeys(MESSAGE_NAMES + EVENT_NAMES, "x")
             sample.update(json='{"title": "x"}', timestamp=0)
             try:
+                if re.search(r"%\(\w+\)[^a-zA-Z%]*([0-9]{4}|\*)", values["format"]):
+                    raise ValueError
                 body = values["format"] % sample
                 if _is_json(values["format"]):
                     json.loads(body)
@@ -448,7 +451,7 @@ def _said(answer, secrets):
         answer = answer.decode(UNICODE_ENCODING, "replace")
     answer = str(answer)
     try:
-        parsed = json.loads(answer)
+        parsed = load_json(answer)
         for name in ("description", "message", "error"):
             value = parsed.get(name) if isinstance(parsed, dict) else None
             value = value.get("message") if isinstance(value, dict) else value
@@ -467,7 +470,7 @@ def _said(answer, secrets):
 def _retry_after(header, body):
     values = [header]
     try:
-        parsed = json.loads(body.decode(UNICODE_ENCODING, "replace"))
+        parsed = load_json(body)
         values += [parsed.get("retry_after"), (parsed.get("parameters") or {}).get("retry_after")]   # Discord, Telegram
     except (AttributeError, ValueError, RecursionError):
         pass

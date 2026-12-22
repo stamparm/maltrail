@@ -351,8 +351,12 @@ def _get_total_physmem():
 
     return retval
 
-def coerce_option(name, value):
-    """The value the code works with, from the text (or lines) an option is written as."""
+def coerce_option(name, value, environment=False):
+    """
+    The value the code works with, from the text (or lines) an option is written as. $NAME is any variable
+    only in a maltrail.conf, which root wrote (`environment`). In the settings, which a web admin changes,
+    it could show the passwords that a container has in its environment.
+    """
 
     if isinstance(value, list):
         if name != "IP_ALIASES":
@@ -360,8 +364,11 @@ def coerce_option(name, value):
         retval = []
         for line in value:
             if any(_ in line.split(':')[0] for _ in ('/', '-')):
-                for addr in expand_range(line.split(':')[0]):
-                    retval.append("%s:%s" % (addr, line.split(':', 1)[-1]))
+                addresses = expand_range(line.split(':')[0])
+                if len(retval) + len(addresses) > options.MAX_ALIASES:
+                    print("[!] 'IP_ALIASES' names more than %d addresses, '%s' is left out" % (options.MAX_ALIASES, line))
+                    continue
+                retval.extend("%s:%s" % (addr, line.split(':', 1)[-1]) for addr in addresses)
             else:
                 retval.append(line)
         return retval
@@ -382,7 +389,8 @@ def coerce_option(name, value):
         if match.group(1) in globals():
             value = value.replace(match.group(0), str(globals()[match.group(1)]))
         else:
-            value = value.replace(match.group(0), os.environ.get(match.group(1), match.group(0)))
+            known = environment or match.group(1) in options.VARIABLES
+            value = value.replace(match.group(0), os.environ.get(match.group(1), match.group(0)) if known else match.group(0))
     if name.endswith("_DIR"):
         value = os.path.realpath(os.path.join(ROOT_DIR, os.path.expanduser(value)))
 
@@ -408,7 +416,7 @@ def read_config(config_file):
         sys.exit("[!] %s" % ex)
 
     for name, value in raw.items():
-        config[name] = coerce_option(name, value)
+        config[name] = coerce_option(name, value, not store.is_settings(config_file))
 
     for option in ("MONITOR_INTERFACE", "LOG_DIR"):
         if option not in config:

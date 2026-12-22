@@ -18,10 +18,11 @@ import re
 
 from core import notify
 from core import store
+from core.common import load_json
 from core.settings import config
 
 SEVERITIES = ("high", "medium", "low", "none")
-DEFAULTS = {"on": True, "severity": "high", "landed": True, "sensors": True, "summary": ""}
+DEFAULTS = {"name": "", "on": True, "severity": "high", "landed": True, "sensors": True, "summary": ""}
 MAX_CHANNELS = 50
 
 # What ALERT_WEBHOOK_URL, ALERT_SEVERITY and ALERT_FORMAT describe, for a maltrail.conf used as it is and
@@ -33,12 +34,26 @@ def parse(lines):
     retval = []
     for line in lines or ():
         try:
-            channel = json.loads(line)
-            if isinstance(channel, dict) and channel.get("id") and isinstance(channel.get("settings"), dict) and channel.get("kind") in [_["key"] for _ in notify.KINDS]:
-                retval.append(dict(DEFAULTS, **channel))
-        except ValueError:
+            channel = load_json(line)
+            if isinstance(channel, dict) and isinstance(channel.get("id"), str) and channel["id"] and isinstance(channel.get("settings"), dict) and channel.get("kind") in [_["key"] for _ in notify.KINDS]:
+                channel = dict(DEFAULTS, **channel)
+                if channel["severity"] in SEVERITIES and isinstance(channel["summary"], str) and isinstance(channel["name"], str):
+                    retval.append(channel)
+        except (TypeError, ValueError):
             pass
     return retval
+
+
+def check_saved(lines):
+    """Before a backup is put in place: a line that is no channel would be left out, and nobody would be told."""
+
+    if not isinstance(lines, list) or len(lines) > MAX_CHANNELS:
+        raise ValueError("this is not a saved setup")
+    for line in lines:
+        found = parse([line])
+        problems = notify.check(found[0]["kind"], found[0]["settings"]) if found else [("", "It is not an alert channel.")]
+        if problems:
+            raise ValueError("the alert channel '%s' in it cannot be used: %s" % (found[0]["name"] if found else str(line)[:40], problems[0][1]))
 
 
 def old_webhook(url, severity, template):
@@ -97,7 +112,7 @@ def complete(given):
                 problems.append((key, "Enter it again, the mail server is another one now."))
         values[key] = str(value if value is not None else field["default"]).strip()
     # the token in a header belongs to the address it was typed for, too
-    if kind == "webhook" and values["header_value"] and given["settings"].get("header_value") is True and values["url"] != before["settings"].get("url"):
+    if kind == "webhook" and values["header_value"] and given["settings"].get("header_value") in (None, True) and values["url"] != before["settings"].get("url"):
         problems.append(("header_value", "Enter it again, the address is another one now."))
     problems += [_ for _ in notify.check(kind, values) if _[0] not in dict(problems)]
 
@@ -150,6 +165,29 @@ def remove(ident, who):
 
 # ---- "don't tell me again" ----
 
+def _fits(pattern, value):
+    """
+    Whether `pattern`, with * for any text, is `value`. Not a regular expression: '*a*a*a*a*b' as one never ended.
+
+    >>> _fits("*.cdn.example", "a.CDN.example"), _fits("a*a", "a"), _fits("a*b*c", "a-b-b-c"), _fits("a*c", "a-b"), _fits("ab", "ab")
+    (True, False, True, False, True)
+    """
+
+    parts, value = pattern.strip().lower().split("*"), value.lower()
+    if len(parts) == 1:
+        return parts[0] == value
+    first, last = parts[0], parts[-1]
+    if len(value) < len(first) + len(last) or not value.startswith(first) or not value.endswith(last):
+        return False
+    position, end = len(first), len(value) - len(last)
+    for part in parts[1:-1]:
+        position = value.find(part, position, end)
+        if position < 0:
+            return False
+        position += len(part)
+    return True
+
+
 def muted(patterns, src, trail):
     """
     >>> muted(["10.0.0.5;evil.example", "*;*.cdn.example"], "10.0.0.5", "evil.example"), muted(["*;*.cdn.example"], "10.0.0.9", "a.cdn.example"), muted(["10.0.0.5;evil.example"], "10.0.0.6", "evil.example")
@@ -158,7 +196,7 @@ def muted(patterns, src, trail):
 
     for pattern in patterns or ():
         source, _, what = pattern.partition(";")
-        if all(re.match(r"\A%s\Z" % ".*".join(re.escape(_) for _ in each.strip().split("*")), value, re.I) for each, value in ((source, src), (what, trail))):
+        if _fits(source, src) and _fits(what, trail):
             return True
     return False
 

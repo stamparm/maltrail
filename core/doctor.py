@@ -17,6 +17,7 @@ Usage: server.py --doctor [-c maltrail.conf]. Exits 0 when healthy, 1 when any [
 found; [!] warnings do not change the exit code.
 """
 
+import getpass
 import os
 import re
 import shutil
@@ -112,6 +113,19 @@ def check_ssl_pem():
     return [(OK, "SSL_PEM '%s' present and not a known-public key" % pem)]
 
 
+def unwritable(path):
+    """Why events could not be stored in `path`, or None. One that is not there yet has to be possible to create."""
+    there = path
+    while not os.path.exists(there) and os.path.dirname(there) != there:
+        there = os.path.dirname(there)
+    if os.path.isdir(there) and os.access(there, os.W_OK | os.X_OK):
+        return None
+    if not os.path.isdir(there):
+        return "'%s' is not a folder" % there
+    who = getpass.getuser()
+    return "'%s' cannot be written by the user '%s', who runs this. As root: mkdir -p '%s' && chown %s '%s'" % (path, who, path, who, path)
+
+
 def _port_free(kind, family, address, port):
     """True when a listening socket can still be bound to address:port (the usual port-taken diagnosis)."""
     try:
@@ -138,7 +152,17 @@ def check_http_endpoint():
     else:
         family = socket.AF_INET
     problem = _port_free(socket.SOCK_STREAM, family, str(config.HTTP_ADDRESS or "0.0.0.0"), int(config.HTTP_PORT or 0))
+    if problem and _answers():
+        return [(OK, "the server is running and answers on port %s" % config.HTTP_PORT)]
     return [] if problem is None else [(WARN, problem)]
+
+
+def _answers():
+    from core.common import dashboard_answers
+    try:
+        return dashboard_answers(config.USE_SSL, config.HTTP_ADDRESS, config.HTTP_PORT, 2)
+    except Exception:
+        return None
 
 
 def check_udp_intake():

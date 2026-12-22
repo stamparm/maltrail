@@ -336,6 +336,7 @@ def change(changes, who, text=None):
         # a problem that was there before is not a reason to refuse an unrelated change
         known = problems(before)
         wrong = [_ for _ in problems(after) if _ not in known or _[0] in changes]
+        wrong = wrong or options.too_slow(dict((_, after.get(_)) for _ in changes if after.get(_) != before.get(_)))
         if wrong:
             raise Refused(wrong)
         names = [_ for _ in sorted(set(before) | set(after)) if before.get(_, "") != after.get(_, "")]
@@ -349,7 +350,7 @@ def replace_all(stored, who, text):
 
     ensure_state_dir()
     stored = _trim(stored)
-    wrong = problems(stored)
+    wrong = problems(stored) or options.too_slow(stored)
     if wrong:
         raise Refused(wrong)
     with lock():
@@ -391,7 +392,9 @@ def from_backup(content):
     if not isinstance(saved, dict) or any(not isinstance(_, dict) or not all(isinstance(entries, list) for entries in _.values()) for _ in saved.values()):
         raise ValueError("this is not a saved setup")
     from core import lists
+    from core import channels
     lists.check_saved(saved)
+    channels.check_saved(dict((name.upper(), value) for name, value in stored.items()).get("ALERT_CHANNELS") or [])
     stored = collections.OrderedDict((name.upper(), None if value is None else options.clean(name.upper(), value)) for name, value in stored.items())
     for name in ("USER_WHITELIST", "USER_IGNORELIST", "CUSTOM_TRAILS_DIR") if saved else ():
         path = stored.get(name)
@@ -529,13 +532,16 @@ def drop_privileges():
     """
     Root becomes the owner of the state directory before it touches anything there. A file left behind
     by root is one the service cannot read, and root following a link the service user planted there
-    could be made to overwrite any file on the machine.
+    could be made to overwrite any file on the machine. True when that is what happened.
     """
 
     if not hasattr(os, "geteuid") or os.geteuid() != 0 or not os.path.isdir(state_dir()):
-        return
+        return False
     owner = os.stat(state_dir())
     if owner.st_uid:
         os.setgroups([])
         os.setgid(owner.st_gid)
         os.setuid(owner.st_uid)
+        for name in ("SUDO_UID", "SUDO_GID"):       # files are the owner's now, there is nobody to hand them to
+            os.environ.pop(name, None)
+    return bool(owner.st_uid)

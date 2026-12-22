@@ -110,7 +110,7 @@ def _fact(trail):
     return "no-connection" if match.group(1) == "resolved" else match.group(1).lower().replace(" ", "-")
 
 
-def _name(trail):
+def full_name(trail):
     # main.js:askedBy's name(): the trail as read, without its status and outcome
     text = _OUTCOME_RE.sub("", _HTTP_RE.sub("", trail)).replace("\\(", "\ue000").replace("\\)", "\ue001")
     notes = ""
@@ -216,7 +216,7 @@ class Day(object):
         if len(self._names) > MAX_NAMES:
             self._names.popitem(last=False)
 
-        name = _name(event["trail"])
+        name = full_name(event["trail"])
         connection = (at, name, threat.src, event["src_ip"], event["dst_ip"], event["dst_port"])
         connections.append(connection)
         for lookup in lookups:

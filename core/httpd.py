@@ -639,7 +639,7 @@ def _live_release():
         _live_streams[0] = max(0, _live_streams[0] - 1)
 
 LOGIN_FAILURE_THRESHOLD = 5     # consecutive failures from one IP before its attempts are refused unevaluated
-_login_failures = {}            # client IP -> [consecutive failures, epoch the window expires]
+_login_failures = {}            # client IP -> [{user name: consecutive failures}, epoch the window expires]
 _login_failures_lock = threading.Lock()
 MAX_LOGIN_FAILURE_ENTRIES = 4096
 
@@ -700,8 +700,8 @@ def _login_refused(ip):
     consecutive failures is well clear of ordinary mistyping and still bounds a brute-force run
     to five guesses per window, against the unbounded concurrent evaluation it replaces.
 
-    A successful login clears the counter, so a user who mistypes twice and then succeeds carries
-    nothing forward.
+    A successful login forgets the failures at that user, so somebody who mistypes twice and then
+    succeeds carries nothing forward.
     """
 
     now = time.time()
@@ -717,22 +717,27 @@ def _login_refused(ip):
         if now >= entry[1]:     # window elapsed -> the streak is over
             del _login_failures[ip]
             return False
-        return entry[0] >= LOGIN_FAILURE_THRESHOLD
+        return sum(entry[0].values()) >= LOGIN_FAILURE_THRESHOLD
 
-def _login_failed(ip):
-    """Count one failure for `ip` and (re)start its window."""
+def _login_failed(ip, name=""):
+    """Count one failure of `ip` at `name` and (re)start its window."""
 
     now = time.time()
     with _login_failures_lock:
         entry = _login_failures.get(ip)
-        count = entry[0] + 1 if entry is not None and now < entry[1] else 1
-        _login_failures[ip] = [count, now + UNAUTHORIZED_SLEEP_TIME]
+        counts = entry[0] if entry is not None and now < entry[1] else {}
+        counts[name] = counts.get(name, 0) + 1
+        _login_failures[ip] = [counts, now + UNAUTHORIZED_SLEEP_TIME]
 
-def _login_succeeded(ip):
-    """Clear `ip`'s failure streak: the credentials were right, so it was not an attack."""
+def _login_succeeded(ip, name):
+    """
+    Forget the failures at this user: the credentials were right, so it was not an attack. Those at others
+    stay, else whoever has any login could use it between guesses at somebody else's password for ever.
+    """
 
     with _login_failures_lock:
-        _login_failures.pop(ip, None)
+        if ip in _login_failures:
+            _login_failures[ip][0].pop(name, None)
 
 CUSTOM_TRAIL_MARKER = b",(custom)"  # the reference column of a trails-file row sourced from trails/custom
 _public_trails_cache = None  # the trails file with every custom row removed, for the last _public_trails_key
@@ -2127,12 +2132,12 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                         "'maltrail user password NAME' (or in USERS, when it runs with a maltrail.conf).")
 
             if valid:
-                _login_succeeded(self.client_address[0])
+                _login_succeeded(self.client_address[0], user.name)
                 self.send_response(_http_client.OK)
                 self.send_header(HTTP_HEADER.CONNECTION, "close")
                 self.send_header(HTTP_HEADER.SET_COOKIE, self._start_session(user))
             else:
-                _login_failed(self.client_address[0])
+                _login_failed(self.client_address[0], params.get("username") or "")
                 self.send_response(_http_client.UNAUTHORIZED)
                 self.send_header(HTTP_HEADER.CONNECTION, "close")
 
@@ -2226,7 +2231,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             request = webconfig.Request(
                 action=params.get("subpath") or "", method=self.command, session=session if session and session.users else None,
                 body=getattr(self, "raw_data", ""), content_type=self.headers.get(HTTP_HEADER.CONTENT_TYPE) or "", site=self.headers.get("Sec-Fetch-Site"),
-                ip=ip, refused=lambda: _login_refused(ip), failed=lambda: _login_failed(ip), succeeded=lambda: _login_succeeded(ip),
+                ip=ip, refused=lambda: _login_refused(ip), failed=lambda: _login_failed(ip),
                 proof=lambda user, nonce, proof: _redeem_nonce(nonce) and password.verify(user.field, user.name, nonce, proof))
             status, answer, login = webconfig.answer(request)
             self.send_response(status)

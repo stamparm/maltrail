@@ -24,11 +24,12 @@ from core import options
 from core import password
 from core import store
 from core import users
+from core.common import load_json
 from core.settings import config
 from core.settings import coerce_option
 from core.settings import VERSION
 
-Request = collections.namedtuple("Request", ("action", "method", "session", "body", "content_type", "site", "ip", "refused", "failed", "succeeded", "proof"))
+Request = collections.namedtuple("Request", ("action", "method", "session", "body", "content_type", "site", "ip", "refused", "failed", "proof"))
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STARTED = "%d.%d" % (time.time() * 1000, os.getpid())    # another value means that it started over
@@ -38,6 +39,10 @@ STARTED = "%d.%d" % (time.time() * 1000, os.getpid())    # another value means t
 UNCONFIRMED_NAME = "unconfirmed.json"
 OWN_REQUESTS = ("USERS", "ALERT_CHANNELS")      # changed by requests of their own, which check more
 PLACE = ("HTTP_ADDRESS", "HTTP_PORT", "USE_SSL", "SSL_PEM")
+# Files that are read, written or handed out. From the browser only inside of the state folder: whoever
+# may set any path could have code written into the program, or /trails hand out a private key.
+FILES = ("TRAILS_FILE", "USER_WHITELIST", "USER_IGNORELIST", "CUSTOM_TRAILS_DIR")
+MAX_BODY_ANYONE = 10000             # a name, a code and a password
 CONFIRM_WITHIN = 60
 CONFIRM_WITHIN_ELSEWHERE = 180      # another name or HTTPS: a new login, a browser's warning to click through
 
@@ -105,14 +110,12 @@ def _limited(request, function):
     if request.refused():
         raise Wrong(429, "Too many wrong attempts. Wait a few seconds and try again")
     try:
-        retval = function()
+        return function()
     except store.Refused:
         raise
     except ValueError:
         request.failed()
         raise
-    request.succeeded()
-    return retval
 
 
 def code(request, body):
@@ -143,7 +146,6 @@ def own_password(request, body):
     if not request.proof(user, body.get("nonce"), body.get("proof")):
         request.failed()
         raise Wrong(403, "The present password is wrong")
-    request.succeeded()
     problem = users.field_problem(body.get("field") or "")
     if problem:
         raise ValueError(problem)
@@ -248,6 +250,18 @@ def check_place(changes):
     return []
 
 
+def file_problem(name, value, before):
+    """Why this path is not taken from a browser, or None."""
+
+    if name not in FILES or not value or value == before.get(name):
+        return None
+    path, folder = os.path.realpath(os.path.expanduser(value)), os.path.realpath(store.state_dir())
+    # no $NAME: what it stands for is not known to realpath(), and '$HOME/..' went up two levels
+    if "$" not in value and path.startswith(folder + os.sep) and (name != "TRAILS_FILE" or path.endswith(".csv")):
+        return None
+    return "can only be inside of '%s' when it is set here%s. Anywhere else: sudo maltrail set %s '%s'" % (folder, ", and end with .csv" if name == "TRAILS_FILE" else "", name, value)
+
+
 def certificate_problem(path):
     import ssl
     from core.common import uses_published_key
@@ -270,7 +284,9 @@ def save_changes(changes, who, function=None):
             raise ValueError("%s has the wrong form" % name)
     before = store.load_or_empty()
     wrong = [(name, "is not a setting" if not options.known(name) else options.check(name, options.clean(name, value))) for name, value in changes.items() if value or not (options.known(name) or name in before)]
-    wrong = [_ for _ in wrong if _[1]] or check_place(changes)
+    # first, so that nobody learns here which files there are
+    outside = [_ for _ in ((name, file_problem(name, value, before)) for name, value in changes.items()) if _[1]]
+    wrong = outside or [_ for _ in wrong if _[1]] or check_place(changes)
     if wrong:
         raise store.Refused(wrong)
 
@@ -353,7 +369,7 @@ def _replaced(request, stored, text):
     """Everything at once, but never the address one is talking to, and never the last admin."""
 
     before = store.load_or_empty()
-    for name in PLACE:
+    for name in PLACE + tuple(_ for _ in FILES if file_problem(_, stored.get(_), before)):
         stored.pop(name, None)
         if name in before:
             stored[name] = before[name]
@@ -395,8 +411,9 @@ def user_reset(request, body):
 
 def user_change(request, body):
     name = body.get("name")
-    users.modify(name, _who(request), admin=body.get("admin") is True, networks=body.get("networks") or "")
-    _take_over_users(request.session, name)
+    admin = body.get("admin") is True
+    users.modify(name, _who(request), admin=admin, networks=body.get("networks") or "")
+    _take_over_users(request.session if admin else None, name)      # who gives up his own rights logs in again
     return _users()
 
 
@@ -597,8 +614,10 @@ def answer(request):
             # A form on another page cannot send this type, and a script there is stopped by its browser
             if request.content_type.split(";")[0].strip().lower() != "application/json" or request.site not in (None, "same-origin", "none"):
                 raise Wrong(403, "This request did not come from the Settings page")
+            if action.who == ANYONE and len(request.body or "") > MAX_BODY_ANYONE:
+                raise Wrong(413, "The request is too long")
             try:
-                body = json.loads(request.body or "{}")
+                body = load_json(request.body or "{}")
             except ValueError:
                 body = None
             if not isinstance(body, dict):

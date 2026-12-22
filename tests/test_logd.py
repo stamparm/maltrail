@@ -525,6 +525,28 @@ class TestLogServerSecretUnset(unittest.TestCase):
         self.assertNotIn(b"MTS1", data, "the framing was written into the event log as if it were data")
 
 
+class TestEventLogLink(unittest.TestCase):
+    """Whoever owns LOG_DIR could leave a link under tomorrow's name, and a root process would write where it points."""
+
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "no such flag here")
+    def test_a_link_is_not_followed(self):
+        saved, config.LOG_DIR = config.LOG_DIR, tempfile.mkdtemp(prefix="mt_link_")
+        self.addCleanup(setattr, config, "LOG_DIR", saved)
+        self.addCleanup(shutil.rmtree, config.LOG_DIR, True)
+        sec, victim = int(time.time()), os.path.join(config.LOG_DIR, "victim")
+        path = os.path.join(config.LOG_DIR, time.strftime("%Y-%m-%d.log", time.localtime(sec)))
+        os.symlink(victim, path)
+        self.assertRaises(OSError, L.get_event_log_handle, sec, reuse=False)
+        self.assertFalse(os.path.exists(victim))
+        os.remove(path)
+        umask = os.umask(0o077)
+        try:
+            os.close(L.get_event_log_handle(sec, reuse=False))
+        finally:
+            os.umask(umask)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+
+
 class TestEventLogWriteFailure(unittest.TestCase):
     """A write the receiver cannot make (LOG_DIR unwritable, disk full) used to vanish into an
     `except Exception` shown only under SHOW_DEBUG: nothing in error.log, an empty dashboard, a green

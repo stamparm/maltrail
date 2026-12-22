@@ -2,11 +2,14 @@
 """The Settings page's requests, against a running server: who may do what, first run, users, lists, alerts,
 the way back from a wrong address. The rule under test first: nothing is changed without an admin's login."""
 
+import contextlib
 import http.client
+import io
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -26,9 +29,9 @@ from core import password
 from core import store
 from core import users
 from core import webconfig
-from core.settings import config, read_config, SESSIONS
+from core.settings import coerce_option, config, read_config, SESSIONS
 
-PASSWORD = "a good password"
+PASSWORD = "a good password"  # nosec B105
 FIELD = password.make(PASSWORD)     # made once, it costs a moment on purpose
 
 
@@ -314,7 +317,7 @@ class FirstRunTest(Base):
             before = store.load()
             users.from_environment()
             self.assertEqual(store.load(), before, "a restart changes nothing")
-            os.environ["MALTRAIL_ADMIN_PASSWORD"] = "short"
+            os.environ["MALTRAIL_ADMIN_PASSWORD"] = "short"  # nosec B105
             self.assertRaises(ValueError, users.from_environment)
         finally:
             del os.environ["MALTRAIL_ADMIN_PASSWORD"]
@@ -417,7 +420,7 @@ class SettingsTest(Base):
         self.assertEqual(sorted(set(options.BY_NAME) - set(shown)), ["ALERT_CHANNELS"], "which has its own page")
 
     def test_secrets_are_never_shown(self):
-        self.ana.post("save", changes={"LOG_SERVER_SECRET": "s3cretvalue", "ABUSE_CH_AUTH_KEY": "k3yvalue"})
+        self.ana.post("save", changes={"LOG_SERVER_SECRET": "s3cretvalue", "ABUSE_CH_AUTH_KEY": "k3yvalue"})  # nosec B105
         self.ana.post("alert/save", channel={"kind": "slack", "settings": {"url": "https://hooks.slack.com/services/T0/B0/t0kenvalue"}})
         status, content = self.ana.ask("GET", "/config/all")
         for secret in (b"s3cretvalue", b"k3yvalue", b"t0kenvalue", FIELD.encode()):
@@ -563,7 +566,7 @@ class AlertsTest(Base):
         self.addCleanup(setattr, notify, "send", notify.send)
         notify.send = lambda kind, settings, message, timeout=10: self.sent.append((kind, settings, message))
 
-    MAIL = {"server": "smtp.example.com", "port": "587", "security": "starttls", "username": "u", "password": "p4ss", "from": "a@example.com", "to": "b@example.com"}
+    MAIL = {"server": "smtp.example.com", "port": "587", "security": "starttls", "username": "u", "password": "p4ss", "from": "a@example.com", "to": "b@example.com"}  # nosec B105
 
     def test_a_channel_is_saved_changed_tested_and_removed(self):
         status, answer = self.ana.post("alert/save", channel={"kind": "email", "name": "me", "settings": self.MAIL, "summary": "08:00"})
@@ -617,9 +620,159 @@ class AlertsTest(Base):
         store.replace_all(stored, "test", "import")
 
 
+class AttackTest(Base):
+    """What a review found, each with the harmless version of the same request as the control."""
+
+    JSON = {"Content-Type": "application/json"}
+
+    def setUp(self):
+        Base.setUp(self)
+        self.people()
+        self.ana = self.client("ana")
+
+    def saved(self, **changes):
+        return self.ana.post("save", changes=changes)[0]
+
+    def test_deep_json_does_not_take_the_server_down(self):
+        for client, body in ((self.client(), "[" * 9000), (self.client(), '{"code": ' + "[" * 9000), (self.ana, '{"code": ' + "[" * 200000), (self.ana, '{"code": "' + '\\"' * 100000)):
+            started = time.time()
+            self.assertEqual(client.ask("POST", "/config/code" if len(body) < 10000 else "/config/save", body, self.JSON)[0], 400)
+            self.assertLess(time.time() - started, 5)
+        self.assertEqual(self.client().get("me")[0], 200)
+
+    def test_files_are_not_chosen_from_a_browser(self):
+        key = os.path.join(self.tmp, "..", "private.key")
+        inside = os.path.join(self.tmp, "mine.csv")
+        for name, path in [(_, key) for _ in webconfig.FILES] + [("TRAILS_FILE", os.path.join(self.tmp, "$HOME", "..", "x.csv")), ("TRAILS_FILE", os.path.join(self.tmp, "settings.json")), ("TRAILS_FILE", os.path.join(self.tmp, "..", "feeds", "x.csv"))]:
+            status, answer = self.ana.post("save", changes={name: path})
+            self.assertEqual((status, answer["problems"][0][0]), (422, name), path)
+            self.assertIn("sudo maltrail set", answer["problems"][0][1])
+        self.assertEqual(self.saved(TRAILS_FILE=inside), 200)
+        # nor by the ways around it
+        content = dict(self.ana.get("backup")[1])
+        content["settings"] = dict(content["settings"], TRAILS_FILE=key)
+        self.assertEqual(self.ana.post("restore", content=content)[0], 200)
+        self.assertEqual(store.load()["TRAILS_FILE"], inside)
+        store.change({"TRAILS_FILE": key}, "root")      # the machine's own admin may, and it stays when others change
+        self.assertEqual(self.saved(SCAN_WINDOW="60", TRAILS_FILE=key), 200)
+        self.assertEqual(store.load()["TRAILS_FILE"], key)
+
+    def test_a_long_request_without_a_login_is_not_read(self):
+        def ask(n):
+            return self.client().ask("POST", "/config/code", json.dumps({"code": "x" * n}), self.JSON)[0]
+        self.assertEqual((ask(20000), ask(100)), (413, 400))
+        self.assertEqual(self.saved(HEADER_LOGO="x" * 20000), 200, "an admin's may be long")
+
+    def test_a_pattern_to_mute_cannot_hang_the_server(self):
+        started = time.time()
+        self.assertFalse(channels.muted(["*;" + "*a" * 20 + "*b"], "10.0.0.5", "a" * 63 + ".example"))
+        self.assertTrue(channels.muted(["*;" + "*a" * 20 + "*e"], "10.0.0.5", "a" * 63 + ".example"))
+        self.assertLess(time.time() - started, 1)
+
+    def test_names_for_too_many_addresses_are_refused(self):
+        self.assertEqual(self.saved(IP_ALIASES=["10.%d.0.0/16:n" % _ for _ in range(2)]), 422)
+        self.assertEqual(self.saved(IP_ALIASES=["10.0.0.0/16:n"]), 200)
+        with contextlib.redirect_stdout(io.StringIO()):     # in a file, or saved before there was a limit
+            self.assertEqual(len(coerce_option("IP_ALIASES", ["10.%d.0.0/16:n" % _ for _ in range(9)] + ["10.9.0.1:x"])), 65537)
+
+    def test_the_environment_is_not_shown(self):
+        os.environ["MT_TEST_SECRET"] = "k3y"  # nosec B105
+        self.addCleanup(os.environ.pop, "MT_TEST_SECRET")
+        self.assertEqual(self.saved(HEADER_LOGO="$MT_TEST_SECRET|$HOME"), 200)
+        self.reread()
+        self.assertEqual(config.HEADER_LOGO, "$MT_TEST_SECRET|%s" % os.environ.get("HOME", "$HOME"))
+
+    def test_a_valid_login_or_link_does_not_buy_more_guesses(self):
+        code = self.ana.post("user/invite", name="kim")[1]["code"]
+        client, statuses = self.client(), []
+        for _ in range(httpd.LOGIN_FAILURE_THRESHOLD):
+            statuses.append(client.login("ana", "wrong"))
+            client.post("code", code=code)
+            self.client().login("eve")
+        self.assertEqual(set(statuses), {401})
+        self.assertEqual(client.login("ana"), 401, "the right password came through after too many wrong ones")
+        httpd._login_failures.clear()
+        self.assertEqual(client.login("ana"), 200, "the control")
+
+    def test_a_channel_that_cannot_work_is_not_restored(self):
+        good = {"id": "x", "kind": "webhook", "name": "a", "severity": "high", "settings": {"url": "https://example.com/"}}
+        for more in ({"severity": ["high"]}, {"settings": {"url": "file:///etc/passwd"}}, {"summary": 5}, {"id": {}}, {"kind": []}, {}):
+            status = self.ana.post("restore", content={"ALERT_CHANNELS": [json.dumps(dict(good, **more))]})[0]
+            self.assertEqual(status, 400 if more else 200, more)
+        self.assertEqual(channels.parse([json.dumps(dict(good, severity=["high"])), json.dumps(good)])[0]["severity"], "high")
+
+    def test_a_regular_expression_that_never_ends_is_refused(self):
+        for name, value in (("FAIL2BAN_REGEX", "(a+)+$"), ("FAIL2BAN_REGEX", "(evil|evil)+$"), ("BLACKLIST_X", ["trail ~ evil and info ~ ([a-z]+)*$"])):
+            status, answer = self.ana.post("save", changes={name: value})
+            self.assertEqual((status, answer["problems"][0][0]), (422, name))
+        self.assertEqual(self.saved(FAIL2BAN_REGEX="attacker|reputation", BLACKLIST_X=["trail ~ evil"]), 200)
+
+    def test_a_format_cannot_fill_the_memory(self):
+        for template in ("%(json)700000000s", "%(json)*s", "%(json).99999s"):
+            self.assertEqual(self.ana.post("alert/save", channel={"kind": "webhook", "settings": {"url": "https://example.com/", "format": template}})[0], 422, template)
+        self.assertEqual(self.ana.post("alert/save", channel={"kind": "webhook", "settings": {"url": "https://example.com/", "format": "%(title)-80s"}})[0], 200)
+
+    def test_a_token_left_out_does_not_go_to_a_new_address(self):
+        form = {"kind": "webhook", "settings": {"url": "https://example.com/", "header_name": "X-Token", "header_value": "t0ken"}}
+        self.assertEqual(self.ana.post("alert/save", channel=form)[0], 200)
+        ident = channels.stored()[0]["id"]
+        for value in ({}, {"header_value": True}, {"header_value": None}):
+            settings = dict({"url": "http://127.0.0.1:9/", "header_name": "X-Token"}, **value)
+            self.assertEqual(self.ana.post("alert/test", channel={"id": ident, "kind": "webhook", "settings": settings})[0], 422, value)
+
+    def test_two_setup_links_make_one_admin(self):
+        self.settings()
+        codes = [users.setup_code(), users.setup_code()]
+        real, both = users.check_code, threading.Barrier(2, timeout=10)
+
+        def slowly(code):
+            retval = real(code)
+            both.wait()
+            return retval
+
+        users.check_code = slowly
+        self.addCleanup(setattr, users, "check_code", real)
+        got = []
+        threads = [threading.Thread(target=lambda each: got.append(self.client().post("accept", code=codes[each], name="u%d" % each, field=FIELD)[0]), args=(_,)) for _ in (0, 1)]
+        [_.start() for _ in threads]
+        [_.join() for _ in threads]
+        self.assertEqual(sorted(got), [200, 400])
+        self.assertEqual(len(users.stored()), 1)
+
+    def test_a_new_password_ends_an_unused_reset_link(self):
+        code = users.reset("eve", "test")
+        self.assertTrue(users.check_code(code))
+        users.modify("eve", "eve", field=FIELD)
+        self.assertIsNone(users.check_code(code))
+
+    def test_who_gives_up_his_rights_logs_in_again(self):
+        self.ana.post("user/change", name="eve", admin=True)
+        self.assertEqual(self.ana.post("user/change", name="ana", networks="10.0.0.0/8")[0], 200)
+        self.assertEqual(self.ana.ask("GET", "/events?date=2026-01-01")[0], 401)
+
+    @unittest.skipIf(os.name == "nt", "no links there")
+    def test_the_error_log_does_not_follow_a_link(self):
+        from core import log
+        victim, link = os.path.join(self.tmp, "victim"), os.path.join(self.tmp, "error.log")
+        if os.path.exists(link):
+            os.unlink(link)
+        os.symlink(victim, link)
+        kept = log._thread_data.__dict__.pop("error_log_handle", None)
+        try:
+            log.log_error("x")
+            self.assertFalse(os.path.exists(victim))
+            os.unlink(link)
+            log.log_error("y")
+            self.assertTrue(os.path.getsize(link), "the control")
+        finally:
+            os.close(log._thread_data.__dict__.pop("error_log_handle"))
+            if kept is not None:
+                log._thread_data.error_log_handle = kept
+
+
 class CommandLineTest(unittest.TestCase):
     # what each request is called on the command line
-    SAME = {"me": "users", "code": None, "accept": "user add", "password": "user password", "all": "settings", "save": "set", "confirm": "confirm", "go-back": "go-back", "reset": "reset", "backup": "backup",
+    SAME = {"me": "users", "code": None, "accept": "user add", "password": "user password", "all": "settings", "save": "set", "confirm": "confirm", "go-back": "go-back", "reset": "reset", "backup": "backup",  # nosec B105
             "restore": "restore", "certificate": "certificate", "user/invite": "user invite", "user/reset": "user reset", "user/change": "user role", "user/remove": "user remove", "user/logout": "user logout",
             "trails": "trails", "trails/update": "trails update", "list/save": "list", "alert/save": "alert add", "alert/remove": "alert remove", "alert/test": "alert test", "alert/mute": "alert mute"}
 
@@ -629,6 +782,16 @@ class CommandLineTest(unittest.TestCase):
             if command:
                 self.assertIn("maltrail %s" % command, cli.USAGE, action)
                 self.assertIn(command.split()[0], list(cli.COMMANDS) + ["backup"], action)
+
+    def test_the_listing_shows_the_values(self):
+        state = tempfile.mkdtemp(prefix="mt-cli-")
+        self.addCleanup(shutil.rmtree, state, ignore_errors=True)
+        with open(os.path.join(state, "settings.json"), "w") as f:
+            json.dump({"LOG_DIR": "/srv/events", "HTTP_PORT": "9999", "USE_HEURISTICS": None}, f)
+        command = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "maltrail")
+        shown = subprocess.check_output([sys.executable, "-B", command, "settings", "--changed"], env=dict(os.environ, MALTRAIL_STATE_DIR=state)).decode("utf8")
+        shown = dict(_.split()[:2] for _ in shown.splitlines() if _.startswith("  "))
+        self.assertEqual({"LOG_DIR": "/srv/events", "HTTP_PORT": "9999", "USE_HEURISTICS": "false"}, shown)
 
 
 if __name__ == "__main__":

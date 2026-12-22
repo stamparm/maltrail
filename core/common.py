@@ -925,3 +925,45 @@ def port_holder(port, udp=False):
             except (IOError, OSError):
                 continue
     return None
+
+def dashboard_answers(secure, host, port, timeout=10):
+    """The address where the dashboard of this machine answers, None if that is something else. Raises if nothing does."""
+
+    import ssl
+    import urllib.request
+    host = {None: "127.0.0.1", "": "127.0.0.1", "0.0.0.0": "127.0.0.1", "::": "[::1]"}.get(host, "[%s]" % host if ":" in (host or "") else host)
+    context = ssl.create_default_context()
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # its own certificate, asked on this machine
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
+    address = "%s://%s:%s" % ("https" if secure else "http", host, port)
+    return address if opener.open(address + "/ping", timeout=timeout).read().strip() == b"pong" else None
+
+_JSON_TOKEN_RE = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*(?:"|\\?\Z)|[\[\]{}]', re.S)
+
+def load_json(text, depth=8, **options):
+    """
+    json.loads() for what somebody else sent. The C decoder recurses per level, and on Python 3.12 a
+    7,000-deep array (a few KB) overran the 1 MB stack of a request thread and took the whole server
+    down, so the nesting is counted first. ValueError for whatever is not JSON or too deep.
+
+    >>> load_json('{"a": ["]]]][[[[[[[[[[[[[["]}')["a"][0][:2], load_json("[1]")
+    (']]', [1])
+    >>> load_json("[" * 100000)
+    Traceback (most recent call last):
+    ...
+    ValueError: nested too deeply
+    """
+
+    if isinstance(text, bytes):
+        text = text.decode("utf8", "replace")
+    if text.count("[") + text.count("{") > depth:       # most are flat, and need no look inside
+        level = 0
+        for match in _JSON_TOKEN_RE.finditer(text):
+            token = match.group()
+            if token in ("[", "{"):
+                level += 1
+                if level > depth:
+                    raise ValueError("nested too deeply")
+            elif token in ("]", "}"):
+                level -= 1
+    return json.loads(text, **options)
