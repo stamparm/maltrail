@@ -124,7 +124,7 @@ def _port_free(kind, family, address, port):
         if ex.errno == 13:  # EACCES: privileged port, or a sandbox - not "in use"
             return "binding port %d requires privileges (or is blocked here)" % port
         holder = port_holder(port, udp=kind == socket.SOCK_DGRAM)
-        return "%s endpoint %s:%d is not bindable (%s) - %s" % (kind, address, port, ex.strerror or str(ex),
+        return "%s endpoint %s:%d is not bindable (%s) - %s" % ("UDP" if kind == socket.SOCK_DGRAM else "TCP", address, port, ex.strerror or str(ex),
                                                                "held by %s" % holder if holder else "is another instance running?")
 
 

@@ -15,6 +15,8 @@ import errno
 import os
 import re
 import platform
+import socket
+import subprocess
 import threading
 import time
 import traceback
@@ -26,17 +28,22 @@ from core.common import get_ex_message
 from core.common import patch_parser
 from core.common import uses_published_key
 from core.httpd import _is_loopback
-from core.httpd import is_published_password
 from core.httpd import start_httpd
 from core import password
 from core import meta
+from core import options as option_table
+from core import store
+from core.doctor import _port_free
 from core.log import create_log_directory
 from core.log import log_error
 from core.log import start_logd
+from core.settings import coerce_option
 from core.settings import config
 from core.settings import read_config
 from core.settings import CHECK_CONNECTION_MAX_RETRIES
 from core.settings import CONFIG_FILE
+from core.settings import DEFAULT_TRAILS_FILE
+from core.settings import ROOT_DIR
 from core.settings import HOMEPAGE
 from core.settings import IS_WIN
 from core.settings import META_DB_FILENAME
@@ -49,6 +56,66 @@ from core.update import update_ipcat
 from core.update import fetch_provenance
 from core.update import update_trails
 
+def watch_settings(path):
+    """
+    Take over a change of the settings, whoever made it (the dashboard, `maltrail`, an editor). What the
+    server can take over as it runs it does, for the rest it starts over in place: same process, same
+    arguments, so nothing that started it notices.
+    """
+
+    def modified():
+        try:
+            return os.stat(path).st_mtime_ns
+        except OSError:
+            return None
+
+    def problem(raw, names):
+        """Why the server would not come back with these. Asked before it is too late."""
+
+        code = "import sys; sys.path.insert(0, sys.argv[2]); from core.settings import read_config; read_config(sys.argv[1])"
+        result = subprocess.run([sys.executable, "-B", "-c", code, path, ROOT_DIR], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if result.returncode:
+            return result.stderr.decode("utf8", "replace").strip()
+        if "HTTP_PORT" in names or "HTTP_ADDRESS" in names:
+            address, port = raw.get("HTTP_ADDRESS") or "0.0.0.0", int(raw["HTTP_PORT"])
+            # the present port is held by this very server, so then only the address can be asked about
+            taken = _port_free(socket.SOCK_STREAM, socket.AF_INET6 if ":" in address else socket.AF_INET, address, port if port != int(config.HTTP_PORT) else 0)
+            if taken:
+                return "%s:%s cannot be used: %s" % (address, port, taken)
+
+    def run(raw, seen):
+        while True:
+            time.sleep(1)
+            now = modified()
+            if now == seen or now is None:
+                continue
+            seen = now
+            try:
+                store.load(path)        # a broken file: what runs now is newer than any copy of it
+                new = store.read(path)
+                names = [_ for _ in set(raw) | set(new) if raw.get(_) != new.get(_) and option_table.needs(_) != ("sensor",)]
+                if all(option_table.needs(_) == ("live",) for _ in names):
+                    for name in names:
+                        config[name] = coerce_option(name, new[name]) if name in new else None
+                    raw = new
+                    if names:
+                        print("[i] settings changed: %s" % ", ".join(sorted(names)))
+                    continue
+                refused = problem(new, names)
+            except (Exception, SystemExit) as ex:
+                refused = str(ex)
+            if refused:
+                log_error("new settings NOT used, going on with the previous ones: %s" % refused)
+                continue
+            print("[i] settings changed (%s), starting over with them" % ", ".join(sorted(names)))
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os.execv(sys.executable, [sys.executable] + sys.argv)
+
+    thread = threading.Thread(target=run, args=(store.read(path), modified()))
+    thread.daemon = True
+    thread.start()
+
 def main():
     print("%s (server) #v%s {%s}\n" % (NAME, VERSION, HOMEPAGE))
 
@@ -57,7 +124,7 @@ def main():
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", action="version", version=VERSION)
-    parser.add_argument("-c", dest="config_file", default=CONFIG_FILE, help="configuration file (default: '%s')" % os.path.split(CONFIG_FILE)[-1])
+    parser.add_argument("-c", dest="config_file", help="run with this configuration file instead of the settings of the dashboard")
     parser.add_argument("--debug", dest="debug", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--smoke-test", dest="smoke_test", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--detect-test", dest="detect_test", action="store_true", help=argparse.SUPPRESS)
@@ -87,7 +154,9 @@ def main():
 
     print("[*] starting @ %s\n" % time.strftime("%X /%Y-%m-%d/"))
 
-    read_config(options.config_file)
+    given = options.config_file
+    config_file = store.choose(given, CONFIG_FILE, password.is_published, DEFAULT_TRAILS_FILE, readonly=options.doctor)
+    read_config(config_file)
 
     if options.debug:
         config.SHOW_DEBUG = True
@@ -135,7 +204,7 @@ def main():
     legacy = [_[0] for _ in users if len(_) == 4 and not password.parse(_[1])]
     if legacy:
         print("[!] 'USERS' stores sha256(password) for %s: that value logs in as well as the password does, for anyone who can read the configuration. Regenerate it with 'python3 server.py --hash-password'" % ", ".join("'%s'" % _ for _ in legacy))
-    if any(len(_) == 4 and is_published_password(_[1]) for _ in users):
+    if any(len(_) == 4 and password.is_published(_[1]) for _ in users):
         print("[!] 'USERS' still holds the published default password ('changeme!'): it is accepted only from this machine, set your own to sign in over the network")
     if not users and not _is_loopback(config.HTTP_ADDRESS or "0.0.0.0"):
         print("[!] 'USERS' is empty: the dashboard and the event log are served without login to anyone who can reach %s:%s" % (config.HTTP_ADDRESS or "0.0.0.0", config.HTTP_PORT))
@@ -193,6 +262,9 @@ def main():
 
     # configure the condensed observable store for read-side /meta lookups + prune (the sensor writes it)
     meta.configure(os.path.join(config.LOG_DIR, META_DB_FILENAME), enabled=False)
+
+    if store.is_settings(config_file):
+        watch_settings(config_file)
 
     alert.start()   # sensor liveness always; the event tailer only with ALERT_WEBHOOK_URL
 

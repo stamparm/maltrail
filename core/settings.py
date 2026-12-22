@@ -19,6 +19,8 @@ import time
 from core.addr import addr_to_int
 from core.addr import canonical_ip_trail
 from core.compat import is_decimal
+from core import options
+from core import store
 from core.addr import expand_range
 from core.addr import make_mask
 from core.attribdict import AttribDict
@@ -281,102 +283,7 @@ except ImportError:
 # mass_scanner.txt, which already carries the addresses that WERE observed.
 LOCAL_STATIC_TRAIL_FILES = ("mass_scanner.txt",)
 
-KNOWN_CONFIG_OPTIONS = frozenset((
-    "ABUSE_CH_AUTH_KEY",
-    "ALERT_FORMAT",
-    "ALERT_SEVERITY",
-    "ALERT_THROTTLE",
-    "ALERT_WEBHOOK_URL",
-    "ALLOW_EMPTY_TRAILS",
-    "BLACKLIST_ALLOWLIST",
-    "CAPTURE_BUFFER",
-    "CAPTURE_BUFFER_SIZE",
-    "CAPTURE_FANOUT",
-    "CAPTURE_FANOUT_DEFRAG",
-    "CAPTURE_FANOUT_GROUP",
-    "CAPTURE_FANOUT_MODE",
-    "CAPTURE_FILTER",
-    "CAPTURE_IMMEDIATE",
-    "CAPTURE_SNAPLEN",
-    "CAPTURE_TIMEOUT",
-    "CAPTURE_WORKERS",
-    "CHECK_HOST_DOMAINS",
-    "CHECK_MISSING_HOST",
-    "CHECK_TLS_CERTIFICATES",
-    "CHECK_TLS_FINGERPRINTS",
-    "CHECK_TLS_SNI",
-    "CUSTOM_TRAILS_DIR",
-    "CUSTOM_TRAILS_URL",
-    "STATIC_TRAILS_URL",
-    "STATIC_TRAILS_DIR",
-    "STATIC_TRAILS_PROVENANCE",
-    "DISABLED_FEEDS",
-    "DISABLED_HEURISTICS",
-    "DISABLED_TRAILS_INFO_REGEX",
-    "DISABLE_CHECK_SUDO",
-    "DISABLE_CPU_AFFINITY",
-    "DISABLE_LOCAL_LOG_STORAGE",
-    "LOCAL_LOG_FORMAT",
-    "DISABLE_RIPE_LOOKUPS",
-    "DISABLE_TRAIL_UPDATES",
-    "DOMAIN_CACHE_ENTRIES",
-    "ENABLE_MASK_CUSTOM",
-    "EVENT_THROTTLE_BURST",
-    "EVENT_THROTTLE_MAX_KEYS",
-    "EVENT_THROTTLE_MODE",
-    "EVENT_THROTTLE_WINDOW",
-    "FAIL2BAN_ALLOWLIST",
-    "FAIL2BAN_REGEX",
-    "HEADER_LOGO",
-    "HEARTBEAT_PERIOD",
-    "HOME_LAT",
-    "HOME_LON",
-    "HTTP_ADDRESS",
-    "HTTP_PORT",
-    "HUNT_TIME_BUDGET",
-    "IGNORE_EVENTS_REGEX",
-    "IP_ALIASES",
-    "IP_MINIMUM_FEEDS",
-    "LOGSTASH_SERVER",
-    "LOG_DIR",
-    "LOG_SERVER",
-    "LOG_SERVER_SECRET",
-    "LOG_SERVER_SKEW",
-    "MAX_CONNECTIONS_PER_IP",
-    "MAX_LIVE_STREAMS",
-    "MAX_REQUEST_THREADS",
-    "METRICS_INTERVAL",
-    "MONITOR_INTERFACE",
-    "OFFLINE_TIMESTAMPS",
-    "PROCESS_COUNT",
-    "PROXY_ADDRESS",
-    "REMOTE_SEVERITY_REGEX",
-    "REPAIR_TRUNCATED_TRAILS",
-    "SCAN_WINDOW",
-    "SENSOR_NAME",
-    "SESSION_EXPIRATION_HOURS",
-    "SHOW_DEBUG",
-    "SSL_PEM",
-    "STATS_ADDRESS",
-    "SYSLOG_SERVER",
-    "TRAILS_FILE",
-    "TRAIL_RELOAD_MIN_RATIO",
-    "TRAIL_STORE_CACHE",
-    "UDP_ADDRESS",
-    "UDP_PORT",
-    "UPDATE_PERIOD",
-    "UPDATE_SERVER",
-    "USERS",
-    "USER_IGNORELIST",
-    "USER_WHITELIST",
-    "USE_CAPTURE_AFFINITY",
-    "USE_CONDENSED_STORAGE",
-    "USE_FEED_UPDATES",
-    "USE_HEURISTICS",
-    "USE_MULTIPROCESSING",
-    "USE_SERVER_UPDATE_TRAILS",
-    "USE_SSL",
-))
+KNOWN_CONFIG_OPTIONS = frozenset(set(options.BY_NAME) | set(options.DEPRECATED) | {"USERS"})
 
 config = AttribDict({"TRAILS_FILE": DEFAULT_TRAILS_FILE})
 trails = TrailsDict()
@@ -444,6 +351,43 @@ def _get_total_physmem():
 
     return retval
 
+def coerce_option(name, value):
+    """The value the code works with, from the text (or lines) an option is written as."""
+
+    if isinstance(value, list):
+        if name != "IP_ALIASES":
+            return list(value)
+        retval = []
+        for line in value:
+            if any(_ in line.split(':')[0] for _ in ('/', '-')):
+                for addr in expand_range(line.split(':')[0]):
+                    retval.append("%s:%s" % (addr, line.split(':', 1)[-1]))
+            else:
+                retval.append(line)
+        return retval
+
+    if name.startswith(options.BOOL_PREFIXES):
+        if value and value.lower() not in ("0", "1", "false", "true"):
+            # NOTE: surface non-boolean switch values (e.g. 'USE_SSL yes') instead of silently treating them as
+            # false - a silent USE_SSL=off is exactly the kind of misconfig that goes unnoticed
+            print("[!] configuration switch '%s' expects a boolean (0/1/true/false), got '%s' (treated as false)" % (name, value))
+        return value.lower() in ("1", "true")
+
+    # a name, path, address or secret stays text: 'LOG_SERVER_SECRET 123456' as an int broke every signed
+    # datagram, 'SSL_PEM 8' and 'TRAILS_FILE 8' raised out of here, 'SENSOR_NAME 01' became 1
+    if is_decimal(value) and not re.search(r"(_FILE|_PEM|_DIR|LIST|_URL|_NAME|_SECRET|_KEY|_ADDRESS|_SERVER|_INTERFACE|_FILTER|_FORMAT|_OUT)\Z", name):
+        return int(value)
+
+    for match in re.finditer(r"\$([A-Z0-9_]+)", value):
+        if match.group(1) in globals():
+            value = value.replace(match.group(0), str(globals()[match.group(1)]))
+        else:
+            value = value.replace(match.group(0), os.environ.get(match.group(1), match.group(0)))
+    if name.endswith("_DIR"):
+        value = os.path.realpath(os.path.join(ROOT_DIR, os.path.expanduser(value)))
+
+    return value
+
 def read_config(config_file):
     global config
 
@@ -455,75 +399,16 @@ def read_config(config_file):
     config.clear()
 
     try:
-        array = None
-        with open(config_file, "r") as f:
-            content = f.read()
-
-        for line in content.split("\n"):
-            line = line.strip('\r')
-            line = re.sub(r"\s*#.*", "", line)
-            if not line.strip():
-                continue
-
-            if line.count(' ') == 0:
-                if re.search(r"[^\w]", line):
-                    if array == "USERS":
-                        sys.exit("[!] invalid USERS entry '%s'\n[?] (hint: add whitespace at start of line)" % line)
-                    else:
-                        sys.exit("[!] invalid configuration (line: '%s')" % line)
-                array = line.upper()
-                config[array] = []
-                continue
-
-            if array and line.startswith(' '):
-                line = line.strip()
-                if array == "IP_ALIASES" and any(_ in line.split(':')[0] for _ in ('/', '-')):
-                    for addr in expand_range(line.split(':')[0]):
-                        config[array].append("%s:%s" % (addr, line.split(':', 1)[-1]))
-                else:
-                    config[array].append(line)
-
-                continue
-            else:
-                array = None
-                try:
-                    name, value = line.strip().split(' ', 1)
-                except ValueError:
-                    name = line
-                    value = ""
-                finally:
-                    name = name.strip().upper()
-                    value = value.strip("'\"").strip()
-
-            _ = os.environ.get("%s_%s" % (NAME.upper(), name))
-            if _:
-                value = _
-
-            if any(name.startswith(_) for _ in ("USE_", "SET_", "CHECK_", "ENABLE_", "SHOW_", "DISABLE_")):
-                if value and value.lower() not in ("0", "1", "false", "true"):
-                    # NOTE: surface non-boolean switch values (e.g. 'USE_SSL yes') instead of silently treating them as
-                    # false - a silent USE_SSL=off is exactly the kind of misconfig that goes unnoticed
-                    print("[!] configuration switch '%s' expects a boolean (0/1/true/false), got '%s' (treated as false)" % (name, value))
-                value = value.lower() in ("1", "true")
-            # a name, path, address or secret stays text: 'LOG_SERVER_SECRET 123456' as an int broke every signed
-            # datagram, 'SSL_PEM 8' and 'TRAILS_FILE 8' raised out of here, 'SENSOR_NAME 01' became 1
-            elif is_decimal(value) and not re.search(r"(_FILE|_PEM|_DIR|LIST|_URL|_NAME|_SECRET|_KEY|_ADDRESS|_SERVER|_INTERFACE|_FILTER|_FORMAT|_OUT)\Z", name):
-                value = int(value)
-            else:
-                for match in re.finditer(r"\$([A-Z0-9_]+)", value):
-                    if match.group(1) in globals():
-                        value = value.replace(match.group(0), str(globals()[match.group(1)]))
-                    else:
-                        value = value.replace(match.group(0), os.environ.get(match.group(1), match.group(0)))
-                if name.endswith("_DIR"):
-                    value = os.path.realpath(os.path.join(ROOT_DIR, os.path.expanduser(value)))
-
-            config[name] = value
-
+        raw = store.read(config_file)
     except (IOError, OSError) as ex:
         # NOTE: the only I/O here is the file read above; surface it clearly instead of silently proceeding with a
         # half/empty config (which would otherwise fail later with a misleading "missing mandatory option")
         sys.exit("[!] unable to read configuration file '%s' (%s)" % (config_file, ex))
+    except ValueError as ex:
+        sys.exit("[!] %s" % ex)
+
+    for name, value in raw.items():
+        config[name] = coerce_option(name, value)
 
     for option in ("MONITOR_INTERFACE", "LOG_DIR"):
         if option not in config:
@@ -666,7 +551,7 @@ def read_config(config_file):
         _urllib.request.install_opener(opener)
 
     if not config.TRAILS_FILE:
-        config.TRAILS_FILE = DEFAULT_TRAILS_FILE
+        config.TRAILS_FILE = os.path.join(store.state_dir(), "trails.csv") if store.is_settings(config_file) else DEFAULT_TRAILS_FILE
     else:
         config.TRAILS_FILE = os.path.abspath(os.path.expanduser(config.TRAILS_FILE))
 

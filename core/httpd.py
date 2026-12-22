@@ -574,21 +574,6 @@ _login_failures = {}            # client IP -> [consecutive failures, epoch the 
 _login_failures_lock = threading.Lock()
 MAX_LOGIN_FAILURE_ENTRIES = 4096
 
-# sha256("changeme!"), the password the shipped maltrail.conf gives `admin`.
-PUBLISHED_PASSWORD_HASH = "9ab3cd9d67bf49d01f6a2e33d0bd9bc804ddbe6ce1ff5d219c42624851db5dbc"  # nosec B105
-
-
-def is_published_password(field):
-    """Is this USERS password field, in either form, the shipped 'changeme!'? Memoised: in the new
-    form answering it costs a PBKDF2, and the same few fields are asked about on every login."""
-
-    field = (field or "").strip()
-    if field not in _published_answers:
-        _published_answers[field] = field.lower() == PUBLISHED_PASSWORD_HASH or (bool(password.parse(field)) and password.is_password(field, "changeme!"))
-    return _published_answers[field]
-
-_published_answers = {}
-
 # Nonces this server handed out with a login's parameters. The old protocol let the CLIENT pick
 # the nonce and only remembered spent ones in memory, so a login captured off the wire could be
 # replayed once the server had restarted. A proof is now only accepted against a nonce issued
@@ -1957,7 +1942,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                                 if config.SHOW_DEBUG:
                                     traceback.print_exc()
 
-            if valid and is_published_password(stored_hash) and not _is_loopback(self.client_address[0]):
+            if valid and password.is_published(stored_hash) and not _is_loopback(self.client_address[0]):
                 # The password maltrail.conf ships with is public. It is still accepted from this
                 # machine (first run, an SSH tunnel), but not over the network, where the shipped
                 # HTTP_ADDRESS 0.0.0.0 used to make every fresh install open to anyone who had read

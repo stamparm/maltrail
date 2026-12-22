@@ -162,6 +162,21 @@ def is_password(field, password):
     return hmac.compare_digest(_stored_key(legacy_hash(password), salt, iterations), stored)
 
 
+# sha256("changeme!"), the password every maltrail.conf used to ship with for `admin`.
+PUBLISHED_PASSWORD_HASH = "9ab3cd9d67bf49d01f6a2e33d0bd9bc804ddbe6ce1ff5d219c42624851db5dbc"  # nosec B105
+_published_answers = {}
+
+
+def is_published(field):
+    """Is this password field, in either form, the shipped 'changeme!'? Memoised: in the new form
+    answering it costs a PBKDF2, and the same few fields are asked about on every login."""
+
+    field = (field or "").strip()
+    if field not in _published_answers:
+        _published_answers[field] = field.lower() == PUBLISHED_PASSWORD_HASH or (bool(parse(field)) and is_password(field, "changeme!"))
+    return _published_answers[field]
+
+
 def main():
     if sys.stdin.isatty():
         password = getpass.getpass("Password: ")

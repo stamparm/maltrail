@@ -14,8 +14,17 @@
 
 
 
-- Version 3.7 -> 3.8 (unreleased)
+- Version 3.7 -> 4.0 (unreleased)
 
+[=] maltrail.conf is retired. The first start takes it over, passwords included, and keeps the settings
+    in settings.json in the state directory. The old file stays where it is and is no longer read;
+    Maltrail says so when somebody edits it later. A file given with '-c' works as before.
+[+] New command 'maltrail': lists, changes, resets and checks every setting, keeps the last ten versions
+    ('maltrail undo'), saves and restores a whole setup, and works when the server does not.
+[+] Server and sensor take over changed settings by themselves. New ones are tried first: a taken port
+    or a capture filter that does not compile leaves the old settings running and is written to error.log.
+[!] Values that maltrail.conf only had because an older version shipped them get today's default when the
+    file is taken over, first of all the CAPTURE_FILTER of 3.5 to 3.7 that hid answers from the sensor.
 [!] Sensor: the shipped CAPTURE_FILTER dropped SYN-ACK and RST on most ports, so on a live sensor
     '(connected)', '(refused)' and '(no answer)' were wrong ('no connection' for a TLS session on
     443), and stealth scans (NULL, FIN, XMAS) and IPv6 echo requests were never seen. 1 to 4% more

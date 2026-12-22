@@ -138,7 +138,7 @@ class TestOptionCoverage(unittest.TestCase):
         sys.path.insert(0, REPO)
         from core.settings import KNOWN_CONFIG_OPTIONS
 
-        undocumented = sorted(KNOWN_CONFIG_OPTIONS - documented() - read_by_python() - DEPRECATED)
+        undocumented = sorted(KNOWN_CONFIG_OPTIONS - documented() - read_by_python() - DEPRECATED - {"BLACKLIST"})   # shown there as an example only
         self.assertEqual(undocumented, [], "accepted by KNOWN_CONFIG_OPTIONS but neither documented nor read: %s" % ", ".join(undocumented))
 
         unwarned = sorted(documented() - KNOWN_CONFIG_OPTIONS)

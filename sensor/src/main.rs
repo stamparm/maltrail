@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use maltrail_sensor::capture::{fanout, CaptureError, Handle};
 use maltrail_sensor::colorized;
-use maltrail_sensor::config::{Config, FanoutMode, TimestampSource};
+use maltrail_sensor::config::{self, Config, FanoutMode, TimestampSource};
 use maltrail_sensor::ignore::IgnoreRules;
 use maltrail_sensor::metrics::Registry;
 use maltrail_sensor::output::{self, OutputConfig};
@@ -22,6 +22,8 @@ use maltrail_sensor::worker::{self, WorkerContext};
 use maltrail_sensor::{ceprintln, cprintln};
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+/// Set when the settings changed: stop as for a SIGTERM, then start over in the same process.
+static RESTART: AtomicBool = AtomicBool::new(false);
 /// Set by SIGHUP: reload the trails now instead of waiting for the next poll.
 static RELOAD_REQUESTED: AtomicBool = AtomicBool::new(false);
 
@@ -154,9 +156,84 @@ fn main() {
     use std::io::Write;
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
+    if RESTART.load(Ordering::Relaxed) {
+        start_over();
+    }
     // SAFETY: _exit() terminates the process immediately without running atexit handlers or
     // destructors, which is precisely the intent.
     unsafe { libc::_exit(code) }
+}
+
+/// This program's own file, also after an upgrade replaced it (Linux then calls it "... (deleted)").
+fn own_binary() -> Option<PathBuf> {
+    let path = std::env::current_exe().ok()?;
+    let text = path.to_str()?;
+    Some(PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(text)))
+}
+
+/// The same process, privileges and arguments with the new settings: nothing outside notices, whatever
+/// started the sensor. Returns only when that is not possible, and then the sensor just ends.
+fn start_over() {
+    #[cfg(unix)]
+    if let Some(exe) = own_binary() {
+        use std::os::unix::process::CommandExt;
+        let error = std::process::Command::new(exe).args(std::env::args_os().skip(1)).exec();
+        ceprintln!("[!] cannot start over with the new settings ({error})");
+    }
+}
+
+/// Restart when the settings change. The new ones are tried first with '-T' in a process of its own:
+/// a capture filter that does not compile must not cost the detection that is running.
+fn watch_settings(cfg: Arc<Config>, given: Option<PathBuf>, usual: Option<PathBuf>, shutdown: Arc<AtomicBool>) {
+    let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let mut seen = (cfg.config_file.clone(), modified(&cfg.config_file));
+    let check = move || loop {
+        std::thread::sleep(Duration::from_secs(1));
+        if shutdown.load(Ordering::Relaxed) {
+            break;
+        }
+        let path = config::choose_file(given.clone(), usual.clone());
+        let now = (path.clone(), modified(&path));
+        if now == seen || now.1.is_none() {
+            continue;
+        }
+        seen = now;
+        let problem = match config::read_settings(&path) {
+            None => continue,
+            Some(Err(e)) => e.to_string(),
+            Some(Ok(raw)) if config::same_for_the_sensor(&raw, &cfg.raw) => continue,
+            Some(Ok(_)) => {
+                let tried = own_binary().map(|exe| {
+                    std::process::Command::new(exe)
+                        .args(["-T".as_ref(), "-c".as_ref(), path.as_os_str()])
+                        .stdin(std::process::Stdio::null())
+                        .output()
+                });
+                match tried {
+                    Some(Ok(result)) if result.status.success() => {
+                        cprintln!("[i] the settings changed, starting over with them");
+                        RESTART.store(true, Ordering::Relaxed);
+                        SHUTDOWN.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    Some(Ok(result)) => {
+                        let mut text = String::from_utf8_lossy(&result.stdout).into_owned();
+                        text.push_str(&String::from_utf8_lossy(&result.stderr));
+                        let failed: Vec<&str> = text
+                            .lines()
+                            .map(str::trim)
+                            .filter(|l| l.starts_with("[!]") || l.starts_with("[x]"))
+                            .collect();
+                        failed.join(" ")
+                    }
+                    Some(Err(e)) => e.to_string(),
+                    None => "the sensor's own file is gone".to_string(),
+                }
+            }
+        };
+        output::log_error(&format!("new settings NOT used, detecting with the previous ones: {problem}"), true);
+    };
+    std::thread::Builder::new().name("settings".into()).spawn(check).ok();
 }
 
 fn run() -> i32 {
@@ -201,8 +278,11 @@ fn run() -> i32 {
         cprintln!("[*] starting @ {}\n", now_clock());
     }
 
-    let config_file =
-        if args.config_file.as_os_str().is_empty() { default_config_file() } else { args.config_file.clone() };
+    let given = Some(args.config_file.clone())
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| std::env::var_os("MALTRAIL_CONFIG").filter(|p| !p.is_empty()).map(PathBuf::from));
+    let usual_file = installed_config_file();
+    let config_file = config::choose_file(given.clone(), usual_file.clone());
 
     let mut cfg = match Config::load(&config_file) {
         Ok(c) => c,
@@ -569,6 +649,10 @@ fn run() -> i32 {
     registry.trail_generation.store(store.generation(), Ordering::Relaxed);
 
     let shutdown = Arc::new(AtomicBool::new(false));
+
+    if !cfg.is_offline_replay() && cfg!(unix) {
+        watch_settings(cfg.clone(), given, usual_file, shutdown.clone());
+    }
 
     // --- trail reload thread ---------------------------------------------------
     if !cfg.is_offline_replay() {
@@ -1172,25 +1256,10 @@ fn non_empty(value: &str) -> Option<String> {
     }
 }
 
-fn default_config_file() -> PathBuf {
-    if let Ok(env) = std::env::var("MALTRAIL_CONFIG") {
-        if !env.is_empty() {
-            return PathBuf::from(env);
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        let mut cur = exe.parent().map(|p| p.to_path_buf());
-        while let Some(dir) = cur {
-            let candidate = dir.join("maltrail.conf");
-            if candidate.is_file() {
-                return candidate;
-            }
-            cur = dir.parent().map(|p| p.to_path_buf());
-        }
-    }
-    // Relative on purpose only as a last resort: settings::resolve_root makes it absolute, and
-    // the message printed at startup shows which file was actually used.
-    PathBuf::from("maltrail.conf")
+/// The maltrail.conf above the binary: the one in the installation.
+fn installed_config_file() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    exe.ancestors().skip(1).map(|dir| dir.join("maltrail.conf")).find(|path| path.is_file())
 }
 
 /// Can this process actually capture packets?

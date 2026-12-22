@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+# coding: utf-8
+"""The settings: one table (core/options.py), one file (core/store.py), one command (maltrail)."""
+
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+sys.path.insert(0, os.path.join(REPO, "tests"))
+
+from core import options  # noqa: E402
+from core import password  # noqa: E402
+from core import settings  # noqa: E402
+from core import store  # noqa: E402
+import test_options  # noqa: E402
+
+SHIPPED = os.path.join(REPO, "maltrail.conf")
+
+# Everything an old file may hold that is easy to change by accident on the way
+ODD = r"""
+HTTP_ADDRESS ::
+HTTP_PORT 08443
+USE_SSL FALSE
+USERS
+    bob:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:0:0.0.0.0/0
+    eve:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:1000:10.0.0.0/8,::1
+IP_ALIASES
+    10.0.0.0/30:lan
+    8.8.8.8:google
+BLACKLIST
+    src_ip !~ ^192\.168\. and dst_port ~ ^22$
+BLACKLIST_OUT
+    src_ip ~ ^10\. and filter ~ malware
+UPDATE_PERIOD 3600
+MONITOR_INTERFACE eth0,eth1
+SENSOR_NAME "01"
+LOG_DIR ./logs
+CUSTOM_TRAILS_DIR ~/trails
+CAPTURE_BUFFER 10%
+USE_MULTIPROCESSING 1
+LOG_SERVER_SECRET 123456
+UDP_ADDRESS 0.0.0.0
+UDP_PORT 8337
+CHECK_TLS_CERTIFICATES 0
+HEADER_LOGO
+"""
+
+
+class _Case(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.environ = dict(os.environ)
+        for name in list(os.environ):
+            if name.startswith("MALTRAIL_"):
+                del os.environ[name]
+        os.environ["MALTRAIL_STATE_DIR"] = self.dir
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.environ)
+        shutil.rmtree(self.dir)
+
+    def write(self, name, content):
+        path = os.path.join(self.dir, name)
+        with open(path, "w") as f:
+            f.write(content)
+        return path
+
+    def config(self, path):
+        """(what the code sees, what was printed)"""
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            settings.read_config(path)
+        return dict((k, v) for k, v in settings.config.items() if v or v is False or v == 0), out.getvalue()
+
+    def run_cli(self, *arguments):
+        p = subprocess.run([sys.executable, os.path.join(REPO, "maltrail")] + list(arguments), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return p.returncode, p.stdout.decode("utf8")
+
+
+class TestTheTable(unittest.TestCase):
+    def test_it_has_exactly_the_options_the_code_reads(self):
+        read = test_options.read_by_python() | test_options.read_by_sensor() | test_options.DYNAMIC
+        self.assertEqual(sorted(read - set(options.DEPRECATED) - {"USERS"} - set(options.BY_NAME)), [])
+        self.assertEqual(sorted(set(options.BY_NAME) - read - {"BLACKLIST"}), [])
+
+    def test_it_knows_who_reads_what(self):
+        # wrong here means a change that is saved and never takes effect
+        sensor = test_options.read_by_sensor() - set(options.DEPRECATED)
+        self.assertEqual(sorted(_.name for _ in options.OPTIONS if _.sensor), sorted(sensor))
+        python = test_options.read_by_python() | test_options.DYNAMIC
+        self.assertEqual(sorted(options.SHARED), sorted((python | {"TRAIL_RELOAD_MIN_RATIO"}) & sensor))
+
+    def test_its_defaults_are_the_ones_maltrail_conf_shipped(self):
+        with open(SHIPPED) as f:
+            raw = store.parse_conf(f.read())
+        raw.pop("USERS")
+        self.assertEqual(dict((_.name, _.default) for _ in options.OPTIONS if _.default is not None), dict(raw))
+
+    def test_a_default_is_a_value_it_accepts(self):
+        for option in options.OPTIONS:
+            self.assertIn(option.group, dict(options.GROUPS))
+            self.assertTrue(option.help.strip().endswith((".", "^22$. More lists: BLACKLIST_NAME is served at /blacklist/name.")), option.name)
+            if option.default is None:
+                self.assertTrue(option.unset, "%s does not say what applies without it" % option.name)
+            else:
+                self.assertIsNone(options.check(option.name, options.clean(option.name, option.default)), option.name)
+
+    def test_what_it_says_about_an_absent_option_is_what_maltrail_conf_said(self):
+        with open(SHIPPED) as f:
+            commented = dict(re.findall(r"^#([A-Z][A-Z0-9_]+) (\S+)$", f.read(), re.M))
+        compared = 0
+        for option in options.OPTIONS:
+            if option.name in commented and option.kind in ("int", "float", "bool", "choice") and re.match(r"\A([\d.]+|true|false|[a-z]+)\Z", option.unset) and option.unset not in ("off", "none", "automatic"):
+                said = commented[option.name]
+                if option.name == "STATIC_TRAILS_PROVENANCE":       # the file showed how to turn it off
+                    said = "true"
+                if option.name == "DISABLE_CHECK_SUDO":             # and this one how to turn it on
+                    said = "false"
+                compared += 1
+                self.assertEqual(re.sub(r"\.0\Z", "", said), option.unset, option.name)
+        self.assertGreater(compared, 20)
+
+
+    def test_the_reference_in_docs_is_current(self):
+        with open(os.path.join(REPO, "docs", "settings.md"), encoding="utf8") as f:
+            self.assertEqual(f.read(), options.markdown(), "run: python3 core/options.py > docs/settings.md")
+
+
+class TestTheDocumentation(unittest.TestCase):
+    def test_every_command_is_explained(self):
+        from core import cli
+        with open(os.path.join(REPO, "docs", "command-line.md"), encoding="utf8") as f:
+            text = f.read()
+        for command in list(cli.COMMANDS) + ["backup"]:
+            self.assertIn("maltrail %s" % command, cli.USAGE)
+            self.assertIn("maltrail %s" % command, text)
+
+
+class TestImport(_Case):
+    def same(self, conf, but=()):
+        before, _ = self.config(conf)
+        stored, notes = store.import_conf(conf, "test", password.is_published, settings.DEFAULT_TRAILS_FILE)
+        after, _ = self.config(store.settings_path())
+        differing = sorted(_ for _ in set(before) | set(after) if before.get(_) != after.get(_))
+        self.assertEqual(differing, sorted(but), "changed by the import")
+        return stored, notes
+
+    def test_the_shipped_file_changes_nothing_but_the_published_user(self):
+        stored, notes = self.same(SHIPPED, but=["USERS"])
+        self.assertEqual(list(stored), ["TRAILS_FILE"])     # only because this test has a state directory of its own
+        self.assertIn("changeme!", notes[0])
+
+    def test_a_file_with_everything_odd_means_the_same(self):
+        stored, notes = self.same(self.write("odd.conf", ODD))
+        self.assertEqual(notes, [])
+        # the file never mentioned the heuristics, which meant "off"; the default is "on"
+        self.assertIsNone(stored["USE_HEURISTICS"])
+        self.assertIs(settings.config.USE_HEURISTICS, None)
+        self.assertEqual(len(settings.config.USERS), 2)
+        self.assertEqual(settings.config.IP_ALIASES[-1], "8.8.8.8:google")
+
+    def test_an_untouched_old_default_becomes_todays(self):
+        stored, notes = store.import_conf(self.write("old.conf", "ALERT_THROTTLE 300\nCHECK_HOST_DOMAINS false\n"), "test")
+        self.assertNotIn("ALERT_THROTTLE", stored)
+        self.assertNotIn("CHECK_HOST_DOMAINS", stored)
+        self.assertEqual(len([_ for _ in notes if "older version" in _]), 2)
+        self.assertGreater(len(options.FORMER_DEFAULTS["CAPTURE_FILTER"]), 4)
+
+    def test_a_filter_somebody_wrote_stays(self):
+        stored, _ = store.import_conf(self.write("own.conf", "CAPTURE_FILTER udp port 53\n"), "test")
+        self.assertEqual(stored["CAPTURE_FILTER"], "udp port 53")
+
+    def test_a_typo_is_reported(self):
+        _, notes = store.import_conf(self.write("typo.conf", "USE_CONDESND_STORAGE true\n"), "test")
+        self.assertTrue([_ for _ in notes if "USE_CONDESND_STORAGE" in _])
+
+    def test_start_takes_the_file_over_once_and_says_when_it_is_edited_later(self):
+        conf = self.write("maltrail.conf", "HTTP_PORT 8111\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(store.choose(None, conf), store.settings_path())
+            self.assertNotIn("no longer used. The settings", out.getvalue())
+            with open(conf, "a") as f:
+                f.write("HTTP_PORT 8222\n")
+            self.assertEqual(store.choose(None, conf), store.settings_path())
+        self.assertEqual(store.load()["HTTP_PORT"], "8111")
+        self.assertIn("was changed, but it is no longer used", out.getvalue())
+
+    def test_a_file_somebody_chose_is_used_as_it_is(self):
+        conf = self.write("mine.conf", "HTTP_PORT 8111\n")
+        self.assertEqual(store.choose(conf, SHIPPED), conf)
+        self.assertFalse(os.path.exists(store.settings_path()))
+
+
+class TestTheFile(_Case):
+    def test_it_holds_only_what_differs_and_is_private(self):
+        store.change({"HTTP_PORT": "8111", "USE_HEURISTICS": "true"}, "test")
+        self.assertEqual(dict(store.load()), {"HTTP_PORT": "8111"})
+        self.assertEqual(os.stat(store.settings_path()).st_mode & 0o777, 0o600)
+        store.change({"HTTP_PORT": None}, "test")
+        self.assertEqual(dict(store.load()), {})
+
+    def test_a_wrong_value_saves_nothing_at_all(self):
+        store.change({"HTTP_PORT": "8111"}, "test")
+        for changes in ({"HTTP_PORT": "99999"}, {"HTTP_PORT": ""}, {"USE_SSL": "true"}, {"SCAN_WINDOW": "soon"}, {"NO_SUCH": "1"}, {"SENSOR_NAME": "a\nHTTP_PORT 1"}):
+            changes = dict(changes, HEADER_LOGO="x")
+            with self.assertRaises(store.Refused):
+                store.change(changes, "test")
+            self.assertEqual(dict(store.load()), {"HTTP_PORT": "8111"})
+
+    def test_a_value_may_hold_what_a_maltrail_conf_could_not(self):
+        store.change({"ALERT_WEBHOOK_URL": "https://example.com/#channel 'x'"}, "test")
+        config, _ = self.config(store.settings_path())
+        self.assertEqual(config["ALERT_WEBHOOK_URL"], "https://example.com/#channel 'x'")
+
+    def test_the_environment_wins_and_locks(self):
+        store.change({"HTTP_PORT": "8111"}, "test")
+        os.environ["MALTRAIL_HTTP_PORT"] = "8222"
+        self.assertEqual(self.config(store.settings_path())[0]["HTTP_PORT"], 8222)
+        with self.assertRaises(store.Refused):
+            store.change({"HTTP_PORT": "8333"}, "test")
+
+    def test_one_wrong_value_does_not_keep_the_server_down(self):
+        path = self.write(store.SETTINGS_NAME, json.dumps({"HTTP_PORT": "lots", "SCAN_WINDOW": 45, "USE_HEURISTICS": False}))
+        config, printed = self.config(path)
+        self.assertEqual((config["HTTP_PORT"], config["SCAN_WINDOW"], config["USE_HEURISTICS"]), (8338, 45, False))
+        self.assertIn("'HTTP_PORT' is ignored", printed)
+
+    def test_a_broken_file_falls_back_to_the_last_good_copy(self):
+        store.change({"HTTP_PORT": "8111"}, "test")
+        store.change({"HEADER_LOGO": "x"}, "test")
+        path = self.write(store.SETTINGS_NAME, "{ broken")
+        self.assertEqual(self.config(path)[0]["HTTP_PORT"], 8111)
+
+    def test_history_is_kept_short(self):
+        for port in range(8100, 8100 + store.HISTORY_KEEP + 5):
+            store.change({"HTTP_PORT": str(port)}, "test")
+        self.assertLessEqual(len(store.history()), store.HISTORY_KEEP)
+
+    def test_a_secret_is_not_written_to_the_log_of_changes(self):
+        store.change({"LOG_SERVER_SECRET": "topsecret", "HTTP_PORT": "8111"}, "test")
+        with open(os.path.join(self.dir, store.CHANGES_NAME)) as f:
+            text = f.read()
+        self.assertNotIn("topsecret", text)
+        self.assertIn('HTTP_PORT = "8111"', text)
+
+
+class TestTheCommand(_Case):
+    def test_set_get_undo_reset(self):
+        self.assertEqual(self.run_cli("set", "http_port", "8111")[0], 0)
+        self.assertEqual(self.run_cli("get", "HTTP_PORT"), (0, "8111\n"))
+        self.assertIn("HTTP_PORT", self.run_cli("settings", "--changed")[1])
+        self.run_cli("set", "HTTP_PORT", "8222")
+        self.run_cli("undo")
+        self.assertEqual(self.run_cli("get", "HTTP_PORT"), (0, "8111\n"))
+        self.run_cli("reset", "HTTP_PORT")
+        self.assertEqual(self.run_cli("get", "HTTP_PORT"), (0, "8338\n"))
+
+    def test_it_says_what_is_wrong(self):
+        code, text = self.run_cli("set", "HTTPPORT", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("Did you mean HTTP_PORT", text)
+        self.assertEqual(self.run_cli("set", "HTTP_PORT", "x")[0], 1)
+        self.assertEqual(self.run_cli("reset", "--all")[0], 1)       # asks, and nobody is there to answer
+
+    def test_backup_and_restore(self):
+        self.run_cli("set", "IP_ALIASES", "10.0.0.1:nas", "10.0.0.2:tv")
+        backup = os.path.join(self.dir, "backup.json")
+        self.run_cli("backup", backup)
+        self.assertEqual(os.stat(backup).st_mode & 0o777, 0o600)
+        self.run_cli("reset", "--all", "--yes")
+        self.assertEqual(self.run_cli("get", "IP_ALIASES"), (0, "\n"))
+        self.run_cli("restore", backup)
+        self.assertEqual(self.run_cli("get", "IP_ALIASES"), (0, "10.0.0.1:nas\n10.0.0.2:tv\n"))
+
+    def test_it_repairs_a_broken_file(self):
+        self.run_cli("set", "HTTP_PORT", "8111")
+        self.run_cli("set", "HTTP_PORT", "8222")
+        self.write(store.SETTINGS_NAME, "{ broken")
+        self.assertEqual(self.run_cli("undo")[0], 0)
+        self.assertEqual(self.run_cli("get", "HTTP_PORT"), (0, "8111\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()

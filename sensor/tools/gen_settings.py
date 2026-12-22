@@ -24,6 +24,7 @@ OUT = os.path.join(ROOT, "sensor", "src", "settings_gen.rs")
 
 sys.path.insert(0, ROOT)
 
+from core import options as option_table  # noqa: E402
 from core import settings as S  # noqa: E402
 
 
@@ -164,6 +165,12 @@ def main(out_path=None):
         "",
         emit_str_slice("KNOWN_CONFIG_OPTIONS", sorted(S.KNOWN_CONFIG_OPTIONS),
                        comment="Every option name any parser accepts; an unlisted name in maltrail.conf is a typo"),
+        "",
+        emit_str_slice("SENSOR_OPTIONS", sorted([_.name for _ in option_table.OPTIONS if _.sensor] + list(option_table.DEPRECATED)),
+                       comment="The options this sensor reads (core/options.py): a change of one restarts it"),
+        "",
+        emit_pairs("SETTING_DEFAULTS", [(_.name, _.default) for _ in option_table.OPTIONS if _.default is not None],
+                   "(option, default) as text - what settings.json leaves out"),
         "",
         emit_pairs("SUSPICIOUS_HTTP_REQUEST_REGEXES", list(S.SUSPICIOUS_HTTP_REQUEST_REGEXES),
                    "(description, regex) - scanned in order; the FIRST match wins"),

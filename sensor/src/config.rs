@@ -441,6 +441,148 @@ fn unknown_heuristics(disabled: &[String]) -> Vec<String> {
     out
 }
 
+/// An option's text as the value the sensor works with. The one place both kinds of file go through,
+/// so an imported maltrail.conf means what it always did.
+fn typed_value(name: &str, value: &str, root: &Path) -> Value {
+    const BOOL_PREFIXES: [&str; 6] = ["USE_", "SET_", "CHECK_", "ENABLE_", "SHOW_", "DISABLE_"];
+    if BOOL_PREFIXES.iter().any(|p| name.starts_with(p)) {
+        let lower = value.to_ascii_lowercase();
+        if !value.is_empty() && !matches!(lower.as_str(), "0" | "1" | "false" | "true") {
+            crate::cprintln!(
+                "[!] configuration switch '{name}' expects a boolean (0/1/true/false), got '{value}' (treated as false)"
+            );
+        }
+        Value::Bool(matches!(lower.as_str(), "1" | "true"))
+    } else if !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit()) {
+        Value::Int(value.parse::<i64>().unwrap_or(0))
+    } else {
+        let mut expanded = value.to_string();
+        // re.finditer(r"\$([A-Z0-9_]+)", value)
+        let mut replacements: Vec<(String, String)> = Vec::new();
+        let bytes = expanded.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'$' {
+                let start = i + 1;
+                let mut end = start;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_uppercase() || bytes[end].is_ascii_digit() || bytes[end] == b'_')
+                {
+                    end += 1;
+                }
+                if end > start {
+                    let var = &expanded[start..end];
+                    let whole = format!("${var}");
+                    let sub =
+                        settings_global(var, root).or_else(|| std::env::var(var).ok()).unwrap_or_else(|| whole.clone());
+                    replacements.push((whole, sub));
+                    i = end;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        for (from, to) in replacements {
+            expanded = expanded.replace(&from, &to);
+        }
+        if name.ends_with("_DIR") {
+            expanded = normalize_path(root, &expanded).display().to_string();
+        }
+        Value::Str(expanded)
+    }
+}
+
+/// The content of settings.json (core/store.py writes it) over the defaults, the environment over both.
+///
+/// Values are the same text maltrail.conf held, a list is an option with several lines and null means
+/// "leave it out". Read with SQLite's JSON functions, which are compiled in anyway.
+pub fn parse_settings(content: &str, root: &Path) -> Result<HashMap<String, Value>, ConfigError> {
+    let mut text: HashMap<String, Option<String>> =
+        settings::SETTING_DEFAULTS.iter().map(|(name, value)| (name.to_string(), Some(value.to_string()))).collect();
+
+    let read = || -> rusqlite::Result<Vec<(String, String, Option<String>)>> {
+        let db = rusqlite::Connection::open_in_memory()?;
+        if db.query_row("SELECT json_type(?1)", [content], |row| row.get::<_, String>(0))? != "object" {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let mut statement = db.prepare("SELECT upper(key), type, CAST(atom AS TEXT) FROM json_each(?1)")?;
+        let rows = statement.query_map([content], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        rows.collect()
+    };
+    for (name, kind, value) in read().map_err(|e| ConfigError(format!("the settings are not valid JSON ({e})")))? {
+        match kind.as_str() {
+            "null" => text.insert(name, None),
+            "true" | "false" => text.insert(name, Some(kind)),
+            // USERS, IP_ALIASES and the blacklists: the server's
+            "array" | "object" => None,
+            _ => text.insert(name, value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())),
+        };
+    }
+    for name in settings::KNOWN_CONFIG_OPTIONS {
+        if let Ok(value) = std::env::var(format!("MALTRAIL_{name}")) {
+            if !value.is_empty() {
+                text.insert(name.to_string(), Some(value));
+            }
+        }
+    }
+
+    Ok(text
+        .into_iter()
+        .filter_map(|(name, value)| {
+            let typed = typed_value(&name, &value?, root);
+            Some((name, typed))
+        })
+        .collect())
+}
+
+/// The state directory core/store.py uses: the service's if this process may write it, else the user's own.
+pub fn state_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("MALTRAIL_STATE_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    #[cfg(unix)]
+    {
+        const SERVICE: &str = "/var/lib/maltrail\0";
+        // SAFETY: a NUL-terminated literal, and access(2) only reads it.
+        let usable =
+            unsafe { libc::access(SERVICE.as_ptr() as *const libc::c_char, libc::R_OK | libc::W_OK | libc::X_OK) == 0 };
+        let service = Path::new(SERVICE.trim_end_matches('\0'));
+        if usable && service.is_dir() {
+            return service.to_path_buf();
+        }
+    }
+    Path::new(&home_dir()).join(".maltrail")
+}
+
+/// The file to run with, `given` being what '-c' or MALTRAIL_CONFIG names. The installer's
+/// /etc/maltrail.conf is retired once the server took it over; any other file is somebody's choice.
+pub fn choose_file(given: Option<PathBuf>, usual: Option<PathBuf>) -> PathBuf {
+    let settings = state_dir().join("settings.json");
+    match given {
+        Some(path) if path != Path::new("/etc/maltrail.conf") => path,
+        _ if settings.is_file() => settings,
+        Some(path) => path,
+        None => usual.unwrap_or(settings),
+    }
+}
+
+/// Do two sets of options mean the same to the sensor? The server's own do not count.
+pub fn same_for_the_sensor(a: &HashMap<String, Value>, b: &HashMap<String, Value>) -> bool {
+    settings::SENSOR_OPTIONS.iter().all(|name| a.get(*name) == b.get(*name))
+}
+
+/// The options in a settings.json as it is now; None for any other file, which is only read at start.
+pub fn read_settings(path: &Path) -> Option<Result<HashMap<String, Value>, ConfigError>> {
+    is_settings(path).then(|| {
+        let content = std::fs::read_to_string(path).map_err(|e| ConfigError(format!("cannot be read ({e})")))?;
+        parse_settings(&content, &settings::resolve_root(path))
+    })
+}
+
+fn is_settings(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "json")
+}
+
 pub fn parse_raw(content: &str, root: &Path) -> Result<HashMap<String, Value>, ConfigError> {
     let mut out: HashMap<String, Value> = HashMap::new();
     let mut array: Option<String> = None;
@@ -510,53 +652,8 @@ pub fn parse_raw(content: &str, root: &Path) -> Result<HashMap<String, Value>, C
             _ => value,
         };
 
-        const BOOL_PREFIXES: [&str; 6] = ["USE_", "SET_", "CHECK_", "ENABLE_", "SHOW_", "DISABLE_"];
-        if BOOL_PREFIXES.iter().any(|p| name.starts_with(p)) {
-            let lower = value.to_ascii_lowercase();
-            if !value.is_empty() && !matches!(lower.as_str(), "0" | "1" | "false" | "true") {
-                crate::cprintln!(
-                    "[!] configuration switch '{name}' expects a boolean (0/1/true/false), got '{value}' (treated as false)"
-                );
-            }
-            out.insert(name, Value::Bool(matches!(lower.as_str(), "1" | "true")));
-        } else if !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit()) {
-            out.insert(name, Value::Int(value.parse::<i64>().unwrap_or(0)));
-        } else {
-            let mut expanded = value.clone();
-            // re.finditer(r"\$([A-Z0-9_]+)", value)
-            let mut replacements: Vec<(String, String)> = Vec::new();
-            let bytes = expanded.as_bytes();
-            let mut i = 0;
-            while i < bytes.len() {
-                if bytes[i] == b'$' {
-                    let start = i + 1;
-                    let mut end = start;
-                    while end < bytes.len()
-                        && (bytes[end].is_ascii_uppercase() || bytes[end].is_ascii_digit() || bytes[end] == b'_')
-                    {
-                        end += 1;
-                    }
-                    if end > start {
-                        let var = &expanded[start..end];
-                        let whole = format!("${var}");
-                        let sub = settings_global(var, root)
-                            .or_else(|| std::env::var(var).ok())
-                            .unwrap_or_else(|| whole.clone());
-                        replacements.push((whole, sub));
-                        i = end;
-                        continue;
-                    }
-                }
-                i += 1;
-            }
-            for (from, to) in replacements {
-                expanded = expanded.replace(&from, &to);
-            }
-            if name.ends_with("_DIR") {
-                expanded = normalize_path(root, &expanded).display().to_string();
-            }
-            out.insert(name, Value::Str(expanded));
-        }
+        let typed = typed_value(&name, &value, root);
+        out.insert(name, typed);
     }
 
     Ok(out)
@@ -821,15 +918,22 @@ pub fn cfg_bool(value: Option<&Value>) -> bool {
 
 impl Config {
     pub fn load(config_file: &Path) -> Result<Config, ConfigError> {
-        if !config_file.is_file() {
+        let first_start = is_settings(config_file) && !config_file.exists();
+        if !config_file.is_file() && !first_start {
             bail!("missing configuration file '{}'", config_file.display());
         }
-        crate::cprintln!("[i] using configuration file '{}'", config_file.display());
-        let content = std::fs::read_to_string(config_file)
-            .map_err(|e| ConfigError(format!("unable to read configuration file '{}' ({e})", config_file.display())))?;
+        let content = if first_start {
+            crate::cprintln!("[i] no settings in '{}' yet, using the defaults", config_file.display());
+            "{}".to_string()
+        } else {
+            crate::cprintln!("[i] using configuration file '{}'", config_file.display());
+            std::fs::read_to_string(config_file).map_err(|e| {
+                ConfigError(format!("unable to read configuration file '{}' ({e})", config_file.display()))
+            })?
+        };
 
         let root = settings::resolve_root(config_file);
-        let raw = parse_raw(&content, &root)?;
+        let raw = if is_settings(config_file) { parse_settings(&content, &root)? } else { parse_raw(&content, &root)? };
 
         for option in ["MONITOR_INTERFACE", "LOG_DIR"] {
             if !raw.contains_key(option) {
@@ -925,8 +1029,12 @@ impl Config {
         let trails_file = {
             let v = get_str(&raw, "TRAILS_FILE");
             if v.is_empty() {
-                let home = std::env::var("HOME").unwrap_or_default();
-                PathBuf::from(format!("{home}/.maltrail/trails.csv"))
+                match config_file.parent().filter(|_| is_settings(config_file)) {
+                    Some(dir) => normalize_path(&root, &dir.join("trails.csv").display().to_string()),
+                    None => {
+                        PathBuf::from(format!("{}/.maltrail/trails.csv", std::env::var("HOME").unwrap_or_default()))
+                    }
+                }
             } else {
                 normalize_path(&std::env::current_dir().unwrap_or_else(|_| root.clone()), &v)
             }
@@ -1303,6 +1411,50 @@ mod tests {
             assert!(!file_backed_for(true, physmem), "with a store, never: {physmem}");
         }
         assert!(file_backed_for(false, FALLBACK_PHYSMEM), "an unknown size counts as small");
+    }
+
+    /// The defaults in settings.json's place mean what the shipped maltrail.conf means.
+    #[test]
+    fn no_settings_are_the_shipped_maltrail_conf() {
+        let root = root();
+        let conf = std::fs::read_to_string(root.join("maltrail.conf")).unwrap();
+        let mut shipped = parse_raw(&conf, &root).unwrap();
+        shipped.remove("USERS");
+        let defaults = parse_settings("{}", &root).unwrap();
+        assert!(defaults.len() > 20);
+        for name in shipped.keys().chain(defaults.keys()) {
+            assert_eq!(shipped.get(name), defaults.get(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn settings_are_read_like_the_same_text_in_a_maltrail_conf() {
+        let root = root();
+        let raw = parse_settings(
+            r#"{"SCAN_WINDOW": "45", "scan_window": 46, "USE_HEURISTICS": null, "CHECK_MISSING_HOST": true,
+                "SENSOR_NAME": "a # b \u00e9", "USERS": ["a:b:0:"], "LOG_DIR": "/tmp/../var"}"#,
+            &root,
+        )
+        .unwrap();
+        assert_eq!(raw["SCAN_WINDOW"], Value::Int(46));
+        assert_eq!(raw["CHECK_MISSING_HOST"], Value::Bool(true));
+        assert_eq!(raw["SENSOR_NAME"], Value::Str("a # b \u{e9}".into()));
+        assert_eq!(raw["LOG_DIR"], Value::Str("/var".into()));
+        assert!(!raw.contains_key("USE_HEURISTICS"), "null leaves an option out, its default included");
+        assert!(!raw.contains_key("USERS"));
+        for broken in ["{ broken", "[1]", "", "3"] {
+            assert!(parse_settings(broken, &root).is_err(), "{broken}");
+        }
+    }
+
+    #[test]
+    fn only_a_change_of_the_sensors_own_options_counts() {
+        let root = root();
+        let base = parse_settings("{}", &root).unwrap();
+        let server = parse_settings(r#"{"HTTP_PORT": 1234, "HEADER_LOGO": "x"}"#, &root).unwrap();
+        let sensor = parse_settings(r#"{"SCAN_WINDOW": 31}"#, &root).unwrap();
+        assert!(same_for_the_sensor(&base, &server));
+        assert!(!same_for_the_sensor(&base, &sensor));
     }
 
     #[test]

@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+# coding: utf-8
+"""Maltrail's settings and users from the command line. 'maltrail help' lists the commands."""
+
+import os
+import sys
+
+sys.dont_write_bytecode = True      # run as root it would leave files the service cannot replace
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+from core.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
