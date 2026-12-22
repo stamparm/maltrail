@@ -107,11 +107,12 @@ install_in() {
     fi
 
     # openSUSE's redirector now and then picks a mirror that is stale ("not found on medium") or crawls
-    # (140 KB/s), and the run failed or hung on it: 4 times on 2026-12-22. Asking again gets another one.
-    # Whatever is still broken after that fails the install below, as it should.
+    # (140 KB/s), and the run failed or hung on it. Asking again gets another one, so what install.sh will
+    # want is fetched here first, each try bounded (KILL, for the whole group: Tumbleweed's zypper ignores TERM and keeps its lock). Only fetched:
+    # whatever is still broken after that fails the install below, as it should.
     local warm=:
     case $env in opensuse|tumbleweed)
-        warm='for _ in 1 2 3 4 5; do timeout 90 zypper --quiet --non-interactive refresh >/dev/null 2>&1 && break; sleep 15; done' ;;
+        warm='for _ in 1 2 3 4 5; do timeout -s KILL 120 sh -c "zypper --quiet --non-interactive refresh && zypper --quiet --non-interactive install --download-only --no-recommends git-core ca-certificates tar python3 libpcap1 libcap-progs" >/dev/null 2>&1 && break; sleep 10; done' ;;
     esac
 
     # The two capabilities install.sh puts on the sensor. A binary carrying file capabilities the
