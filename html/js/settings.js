@@ -165,6 +165,7 @@
       if (!me.has_admin) return noAdminGate();
       if (!me.user) return loginGate();
       if (!me.admin) return paint();
+      if (location.hash === "#moved") history.replaceState(null, "", "/settings#server");
       var mute = /[#&]mute=([^&]+)/.exec(location.hash);
       return load().then(function () { if (me.unconfirmed !== null) stillThere(); else if (mute) try { muteDialog(decodeURIComponent(mute[1])); } catch (e) { } });
     }).catch(function (e) { show(h("p", { "class": "loading" }, e.message + ", trying again…")); setTimeout(start, 3000); });
@@ -213,7 +214,7 @@
       ctl = h("div", { "class": "ctl" }, h("textarea", { id: id, disabled: off, rows: isLines(o) ? 4 : 3, spellcheck: "false", placeholder: isLines(o) ? "one per line" : "", value: Array.isArray(value) ? value.join("\n") : value || "",
         oninput: function () { set(isLines(o) ? this.value.split("\n").map(function (x) { return x.trim(); }).filter(Boolean) : this.value.replace(/\n/g, "")); } }));
     } else {
-      var input = h("input", { type: "text", id: id, disabled: off, spellcheck: "false", autocomplete: "off", inputmode: o.kind === "int" ? "numeric" : o.kind === "float" ? "decimal" : null, value: value || "", placeholder: o.default === null ? o.unset : "", oninput: function () { set(this.value.trim()); } });
+      var input = h("input", { type: "text", id: id, disabled: off, spellcheck: "false", autocomplete: "off", inputmode: o.kind === "int" ? "numeric" : o.kind === "float" ? "decimal" : null, value: value || "", placeholder: o.default === null ? o.unset : "not set", oninput: function () { set(this.value.trim()); } });
       ctl = h("div", { "class": "ctl" }, o.unit ? h("div", { "class": "unit" }, input, o.unit) : input);
     }
     row = h("div", { "class": "row" + (wide ? " wide" : "") + (o.kind === "bool" ? " switchrow" : "") + (changes.hasOwnProperty(o.name) ? " dirty" : "") + (wrong[o.name] ? " bad" : ""), "data-name": o.name },
@@ -304,7 +305,6 @@
     }
     var t = setInterval(tick, 500); tick();
     document.body.appendChild(o); o.querySelector("button").focus();
-    if (location.hash === "#moved") history.replaceState(null, "", "/settings#server");
   }
 
   // ---- the sections ----
@@ -382,7 +382,7 @@
         box("Save and load", null, h("div", { "class": "pad" }, h("div", { "class": "btns" }, h("a", { "class": "btn-primary btnlink", href: "/config/backup", download: "maltrail-setup-" + new Date().toISOString().slice(0, 10) + ".json" }, "Download"), button("Load a file", function () { file.click(); }), file),
           h("p", { "class": "d", style: "color:var(--muted);margin:12px 0 0" }, "The file holds keys and password fields, so keep it private."))),
         box("Go back", "Each change keeps the version before it, the last ten are here. Users, the address, the port and HTTPS stay as they are now.", data.history.length ? h("table", { "class": "list" }, data.history.map(function (v) {
-          return h("tr", null, h("td", null, when(v.id)), h("td", { "class": "sub" }, v.differs.length ? "differs in " + v.differs.map(function (n) { var o = option(n); return o ? o.label : n; }).join(", ") : "the same settings as now"),
+          return h("tr", null, h("td", null, when(v.id)), h("td", { "class": "sub" }, v.differs.length ? "differs in " + v.differs.map(function (n) { var o = option(n); return o ? o.label : n === "ALERT_CHANNELS" ? "Alert channels" : n; }).join(", ") : "the same settings as now"),
             h("td", { "class": "act" }, v.differs.length ? button("Go back to this", function () { replaced("go-back", { id: v.id }, "Back to " + when(v.id)); }) : null));
         })) : h("p", null, "Nothing was changed yet.")),
         box("Start over", null, h("div", { "class": "pad" }, button("Reset every setting", function () { ask("Reset every setting?", "Users, the address, the port, HTTPS, events and trails stay.", "Reset").then(function (y) { if (y) replaced("reset", {}, "Everything has its default again"); }); }, "ghost-btn danger"))),
@@ -508,7 +508,7 @@
       var rows = kind.fields.map(function (f) {
         var v = c.settings[f.key], id = "c_" + f.key;
         inputs[f.key] = f.choices ? h("select", { id: id }, f.choices.map(function (x) { return h("option", { value: x, selected: x === (v || f.default) }, x); }))
-          : h("input", { type: f.secret ? "password" : "text", id: id, autocomplete: "off", spellcheck: "false", value: v === true ? "" : v !== undefined ? v : f.default, placeholder: v === true ? "set, leave empty to keep it" : f.required ? "" : "not needed" });
+          : h("input", { type: f.secret && f.key !== "url" ? "password" : "text", id: id, autocomplete: "off", spellcheck: "false", value: v === true ? "" : v !== undefined ? v : f.default, placeholder: v === true ? "set, leave empty to keep it" : f.required ? "" : "not needed" });
         return field(f.key, f.label, f.help, inputs[f.key]);
       });
       inputs.name = h("input", { type: "text", id: "c_name", value: c.name || kind.label, maxlength: 40 });
@@ -554,7 +554,7 @@
   // The "don't tell me again" link of an alert.
   function muteDialog(what) {
     var at = what.indexOf(";"), src = what.slice(0, at), trail = what.slice(at + 1), all = h("input", { type: "checkbox", "class": "switch" });
-    history.replaceState(null, "", "/settings#alerts");
+    history.replaceState(null, "", "/settings#alerts"); paint();
     ask("Don't tell me again?", "No more alerts when " + src + " meets " + trail + ". The dashboard still shows it, and you can undo this under Alerts.", "Don't tell me again",
       h("label", { style: "display:flex;gap:10px;align-items:center;margin-top:10px;text-transform:none;letter-spacing:0;font-size:13px" }, all, "whatever device it is")).then(function (y) {
       if (y) api("alert/mute", { source: all.checked ? "*" : src, trail: trail }).then(function () { return load(); }).then(function () { toast("No more alerts on it"); }).catch(failed);

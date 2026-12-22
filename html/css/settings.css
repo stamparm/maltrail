@@ -23,7 +23,7 @@ body.settings::after{display:none}     /* the dashboard's moving scan line: a fo
 .menu a{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:8px;color:var(--muted);text-decoration:none;white-space:nowrap}
 .menu a:hover{color:var(--text);background:var(--surface)}
 .menu a.on{color:var(--text);background:var(--surface-2);font-weight:600}
-.menu .n{font-family:var(--mono);font-size:11px;color:var(--accent)}
+body.light .menu a.on{background:var(--surface);box-shadow:inset 0 0 0 1px var(--line-solid)}
 .pane h1{font-size:20px;font-weight:600;margin:2px 0 4px}
 .pane>.lead{color:var(--muted);margin:0 0 18px;max-width:70ch}
 .box{background:var(--surface);border:1px solid var(--line-solid);border-radius:12px;margin:0 0 18px;overflow:hidden}
@@ -67,7 +67,7 @@ body.light .switch:checked{background:#0a6aa0}
 .settings .switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .ctl.sw{display:flex;justify-content:flex-end}
 .btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.settings .ghost-btn,.settings .btn-primary{font-size:13px}
+.settings .ghost-btn,.settings .btn-primary{font-size:13px;white-space:nowrap}
 .settings .ghost-btn.danger:hover{border-color:var(--sev-high);color:var(--sev-high)}
 
 table.list{width:100%;border-collapse:collapse;font-size:13px}
@@ -93,6 +93,7 @@ pre.out{white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--mono);font
 .filter input[type=search]{flex:1}
 .filter label{display:flex;gap:8px;align-items:center;white-space:nowrap;color:var(--muted);cursor:pointer}
 .err{color:var(--sev-high);min-height:20px;margin-top:10px;font-size:13px}
+.pad>.err:empty{min-height:10px;margin-top:0}
 
 .savebar{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--surface-2);border-top:1px solid var(--accent);padding:12px 20px;display:flex;gap:14px;align-items:center;justify-content:center;flex-wrap:wrap}
 .savebar[hidden],.toast[hidden]{display:none}
@@ -109,6 +110,7 @@ pre.out{white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--mono);font
   .row.switchrow{grid-template-columns:minmax(0,1fr) auto}
   .settings header{padding:0 12px;height:56px;flex-wrap:nowrap}
   .crumb{display:none}
+  table.list th{display:none}
   table.list th,table.list td{padding:9px 12px}
 }
 .modal .switch{width:38px;padding:0}
