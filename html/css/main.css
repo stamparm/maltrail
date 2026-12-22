@@ -552,7 +552,7 @@ body.light{--wm-ocean1:#eaf2fc;--wm-ocean2:#d3e3f5;--wm-land:#ffffff;--wm-lbd:#9
 .wm-row:hover .wm-cc,.wm-row:focus-visible .wm-cc{color:var(--accent)}
 .wm-dotlayer [data-cc]{cursor:pointer}
 .wm-row:first-child{margin-top:0}
-.wm-cc{width:26px;color:var(--text)}
+.wm-cc{flex:none;width:26px;color:var(--text)}
 .wm-bar{height:8px;border-radius:3px;min-width:6px}
 .wm-vn{margin-left:auto;color:var(--muted);font-size:11px}
 .wm-empty{color:var(--faint);font-size:11px;padding:8px 2px}
