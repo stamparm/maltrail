@@ -6,7 +6,7 @@
   var app = document.getElementById("app"), bar = document.getElementById("savebar"), toastBox = document.getElementById("toast");
   var me = null, data = null, sensors = null;
   var changes = {}, wrong = {};            // {option: value} not saved yet, {option: what is wrong}
-  var search = "", onlyChanged = false, showAdvanced = false, timer = null;
+  var search = "", onlyChanged = false, showAdvanced = false, showCommands = false, jump = null, timer = null;
 
   // ---- small things ----
   function h(tag, attrs) {
@@ -299,15 +299,14 @@
   // A row whose control is not one of the usual ones.
   function frame(o, ctl, help) {
     return h("div", { "class": "row" + (changes.hasOwnProperty(o.name) ? " dirty" : "") + (wrong[o.name] ? " bad" : ""), "data-name": o.name },
-      h("div", null, h("div", { "class": "t" }, h("label", { "for": "o_" + o.name }, o.label)), h("div", { "class": "d" }, help), command(o),
+      h("div", null, h("div", { "class": "t" }, h("label", { "for": "o_" + o.name }, o.label)), h("div", { "class": "d" }, help), showCommands && h("div", { "class": "meta" }, command(o)),
         o.environment && h("div", { "class": "meta" }, "Set by the environment variable MALTRAIL_" + o.name),
         wrong[o.name] && h("div", { "class": "wrong", role: "alert" }, "This value " + wrong[o.name])), ctl);
   }
   // The same setting on the command line, on the page that lists them all. A click copies it.
   function command(o) {
-    if (location.hash !== "#all" || o.environment) return null;
-    var v = !o.secret && typeof o.value === "string" && o.value.length < 60 && !/\n/.test(o.value) && o.value || o.example || (o.secret ? "" : o.default || (/^([\d.]+|true|false)$/.test(o.unset) ? o.unset : ""));
-    if (o.name === "HEADER_LOGO") v = o.example;
+    if (!showCommands || location.hash !== "#all" || o.environment) return null;
+    var v = !o.secret && typeof o.value === "string" && o.value.length < 60 && !/\n/.test(o.value) && o.value || (!o.secret && !o.value && /^([\d.]+|true|false)$/.test(o.unset) ? o.unset : "");     // what is so now, never an example: it is pasted into a shell
     v = !v || v.length > 80 ? "VALUE" : /^[\w@%+=:,.\/-]+$/.test(v) ? v : "'" + v.replace(/'/g, "'\\''") + "'";
     var text = "maltrail set " + o.name + " " + v, said = h("span", { "class": "said" });
     function icon() { said.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>'; }
@@ -352,7 +351,7 @@
       ctl = h("div", { "class": "ctl" }, o.unit ? h("div", { "class": "unit" }, input, o.unit) : input);
     }
     row = h("div", { "class": "row" + (wide ? " wide" : "") + (o.kind === "bool" ? " switchrow" : "") + (changes.hasOwnProperty(o.name) ? " dirty" : "") + (wrong[o.name] ? " bad" : ""), "data-name": o.name },
-      h("div", null, h("div", { "class": "t" }, ticked ? h("span", null, o.label.replace("Disabled b", "B")) : h("label", { "for": id, title: "maltrail set " + o.name }, o.label)), o.help && h("div", { "class": "d" }, o.help), command(o),
+      h("div", null, h("div", { "class": "t" }, ticked ? h("span", null, o.label.replace("Disabled b", "B")) : h("label", { "for": id, title: "maltrail set " + o.name }, o.label)), o.help && h("div", { "class": "d" }, o.help), showCommands && h("div", { "class": "meta" }, command(o)),
         h("div", { "class": "meta" }, off ? h("span", null, "Set by the environment variable MALTRAIL_" + o.name) : o.changed && !o.secret ? h("span", null, "Default: " + shownDefault(o) + ". ", h("button", { type: "button", "class": "linkbtn", onclick: function () { change(o, null); paint(); } }, "Reset to default")) : null),
         wrong[o.name] && h("div", { "class": "wrong", role: "alert" }, "This value " + wrong[o.name])), ctl);
     if (changes[o.name] === null && !o.secret) row.querySelector(".meta").appendChild(document.createTextNode("Changes to the default when you save"));
@@ -511,6 +510,15 @@
       return [h("p", { "class": "lead" }, "Connect Maltrail to your SIEM, firewall and monitoring."),
         box("Log forwarding", "Sends every event to other log systems.", group("forwarding"), moreHint("forwarding")),
         box("Firewall blocklists", "Lists of attackers' IP addresses that fail2ban or a firewall can download from /fail2ban and /blacklist.", group("blocking"), moreHint("blocking")),
+        box("Add another blocklist", "It gets its own rules and is available at /blacklist/name.", h("div", { "class": "pad" }, (function () {
+          var i = h("input", { type: "text", placeholder: "e.g. ssh", "aria-label": "Name of the blocklist", spellcheck: "false" });
+          return h("div", { "class": "btns" }, h("div", { style: "width:200px" }, i), button("Add", function () {
+            var n = "BLACKLIST_" + i.value.trim().toUpperCase();
+            if (!/^BLACKLIST_[A-Z0-9_]+$/.test(n)) return toast("Use only letters, digits and _ in the name", true);
+            if (!option(n)) data.options.push({ name: n, group: "blocking", kind: "lines", label: "Which events fill /blacklist/" + n.slice(10).toLowerCase(), help: option("BLACKLIST").help, example: option("BLACKLIST").example, default: null, unset: "not set", value: [], unit: "", restarts: true });
+            search = n; location.hash = "#all";
+          }));
+        })())),
         box("Monitoring", null, rows(["STATS_ADDRESS"]))];
     }],
     backup: ["Backup", function () {
@@ -538,28 +546,21 @@
       var out = h("div"), q = h("input", { type: "search", value: search, placeholder: "Search " + data.options.length + " settings", "aria-label": "Search settings", oninput: function () { search = q.value; fill(); } });
       function toggle(text, get, set) { return h("label", null, h("input", { type: "checkbox", "class": "switch", checked: get(), onchange: function () { set(this.checked); fill(); } }), text); }
       function fill() {
-        var words = search.toLowerCase().split(/\s+/).filter(Boolean), n = 0; out.textContent = "";
+        var words = search.toLowerCase().split(/\s+/).filter(Boolean), n = 0; out.textContent = jump.textContent = "";
         data.groups.concat([["old", "Former names"]]).forEach(function (g) {
           var l = data.options.filter(function (o) {
             var text = [o.name, o.label, o.help, g[1]].join(" ").toLowerCase();
             return o.group === g[0] && (!onlyChanged || o.changed || o.environment || changes.hasOwnProperty(o.name)) && (showAdvanced || !o.advanced || words.length || onlyChanged || wrong[o.name] || changes.hasOwnProperty(o.name)) && words.every(function (w) { return text.indexOf(w) > -1; });
           });
-          n += l.length; if (l.length) add(out, box(g[1], null, l.map(settingRow)));
+          n += l.length; if (!l.length) return;
+          var b = box(g[1], null, l.map(settingRow)); add(out, b);
+          add(jump, button(g[1], function () { b.scrollIntoView({ block: "start" }); }, "jumpto"));
         });
         if (!n) add(out, h("p", { "class": "loading" }, onlyChanged ? "All settings have their default values." : "No settings found."));
       }
       fill();
-      return [h("p", { "class": "lead" }, "Everything can also be changed on the command line. The command is below each setting, click it to copy it."),
-        h("div", { "class": "filter" }, q, toggle("Changed only", function () { return onlyChanged; }, function (v) { onlyChanged = v; }), toggle("Show advanced", function () { return showAdvanced; }, function (v) { showAdvanced = v; })), out,
-        box("Add another blocklist", "It gets its own rules and is available at /blacklist/name.", h("div", { "class": "pad" }, (function () {
-          var i = h("input", { type: "text", placeholder: "e.g. ssh", "aria-label": "Name of the blocklist", spellcheck: "false" });
-          return h("div", { "class": "btns" }, h("div", { style: "width:200px" }, i), button("Add", function () {
-            var n = "BLACKLIST_" + i.value.trim().toUpperCase();
-            if (!/^BLACKLIST_[A-Z0-9_]+$/.test(n)) return toast("Use only letters, digits and _ in the name", true);
-            if (!option(n)) data.options.push({ name: n, group: "blocking", kind: "lines", label: "Which events fill /blacklist/" + n.slice(10).toLowerCase(), help: option("BLACKLIST").help, example: option("BLACKLIST").example, default: null, unset: "not set", value: [], unit: "", restarts: true });
-            search = n; paint();
-          }));
-        })()))];
+      return [h("p", { "class": "lead" }, "Every setting in one place."),
+        h("div", { "class": "filter" }, q, toggle("Changed only", function () { return onlyChanged; }, function (v) { onlyChanged = v; }), toggle("Show advanced", function () { return showAdvanced; }, function (v) { showAdvanced = v; }), toggle("Show commands", function () { return showCommands; }, function (v) { showCommands = v; })), out];
     }],
     me: ["My account", function () { return [ownPassword()]; }]
   };
@@ -713,9 +714,10 @@
     var ids = me.admin ? Object.keys(SECTIONS).filter(function (id) { return id !== "me"; }) : ["me"], id = location.hash.slice(1);
     if (ids.indexOf(id) < 0) id = ids[0];
     var y = window.scrollY, kept = app.querySelector(".pane") && app.querySelector(".pane").id === "s_" + id;
+    jump = h("div", { "class": "jump" });       // the groups of the one long page
     var menu = h("nav", { "class": "menu", "aria-label": "Settings" }, ids.map(function (i) {
       return h("a", { href: "#" + i, "class": i === id ? "on" : null, "aria-current": i === id ? "page" : null }, SECTIONS[i][0]);
-    }));
+    }), id === "all" && jump);
     show(h("div", { "class": "shell" }, menu, h("main", { "class": "pane", id: "s_" + id, style: "padding:0" }, h("h1", null, SECTIONS[id][0]),
       me.admin && data.refused.map(function (r) { return h("div", { "class": "note bad" }, "The " + r[0] + " could not start with the current settings and still uses the previous ones. Correct them, or restore an earlier version under Backup.", h("pre", null, r[1])); }),
       SECTIONS[id][1]())));

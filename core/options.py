@@ -321,7 +321,7 @@ OPTIONS = (
       "IP addresses and networks that can download these lists. Leave it empty to use the same as for /fail2ban.",
       unset="same as /fail2ban", live=True, example="127.0.0.1, 192.168.0.0/16"),
     _("BLACKLIST", "blocking", "lines", "Which events fill /blacklist",
-      "The source addresses of matching events are on the list. One rule per line, as FIELD ~ REGEX or FIELD !~ REGEX, joined with 'and'. The fields are src_ip, src_port, dst_ip, dst_port, protocol, type, trail and filter. More lists can be added under All settings, or as BLACKLIST_NAME, which is served at /blacklist/name.",
+      "The source addresses of matching events are on the list. One rule per line, as FIELD ~ REGEX or FIELD !~ REGEX, joined with 'and'. The fields are src_ip, src_port, dst_ip, dst_port, protocol, type, trail and filter. More lists can be added under Integrations, or as BLACKLIST_NAME, which is served at /blacklist/name.",
       unset="not set", live=True, example="src_ip !~ ^192\\.168\\. and dst_port ~ ^22$"),
     _("MAX_REQUEST_THREADS", "limits", "int", "Requests handled at the same time",
       "Further requests are told that the server is busy. Each request needs about 1 MB of memory.",

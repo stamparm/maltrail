@@ -134,7 +134,7 @@ This page is written by `python3 core/options.py > docs/settings.md`, do not edi
 | `FAIL2BAN_ALLOWLIST` | **Who can read /fail2ban.** IP addresses and networks that can download this list. If it is empty, nobody can. Example: `127.0.0.1, 192.168.0.0/16` | `127.0.0.1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16` |
 | `FAIL2BAN_REGEX` | **Which events fill /fail2ban.** The source addresses of events that match this regular expression are on the list. | `maltrail get FAIL2BAN_REGEX` |
 | `BLACKLIST_ALLOWLIST` | **Who can read /blacklist.** IP addresses and networks that can download these lists. Leave it empty to use the same as for /fail2ban. Example: `127.0.0.1, 192.168.0.0/16` | same as /fail2ban |
-| `BLACKLIST` | **Which events fill /blacklist.** The source addresses of matching events are on the list. One rule per line, as FIELD ~ REGEX or FIELD !~ REGEX, joined with 'and'. The fields are src_ip, src_port, dst_ip, dst_port, protocol, type, trail and filter. More lists can be added under All settings, or as BLACKLIST_NAME, which is served at /blacklist/name. Example: `src_ip !~ ^192\.168\. and dst_port ~ ^22$` | not set |
+| `BLACKLIST` | **Which events fill /blacklist.** The source addresses of matching events are on the list. One rule per line, as FIELD ~ REGEX or FIELD !~ REGEX, joined with 'and'. The fields are src_ip, src_port, dst_ip, dst_port, protocol, type, trail and filter. More lists can be added under Integrations, or as BLACKLIST_NAME, which is served at /blacklist/name. Example: `src_ip !~ ^192\.168\. and dst_port ~ ^22$` | not set |
 
 ## Limits
 
