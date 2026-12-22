@@ -29,6 +29,19 @@
     maltrail.conf in there and the files it names are brought along.
 [!] Server and sensor: logs are not opened through a link, a nested JSON line does not end the server. A
     sensor that runs as root updates the trails as the service's user.
+[!] Installer: on a system without gzip (a minimal openSUSE) it said 'Maltrail installed' with no sensor and no
+    trails. gzip is installed now, and an installation without a sensor is called that.
+[!] Trails: an update without a network dropped every feed trail for a day, two at once could mix one trails.csv,
+    and with UPDATE_SERVER a login page or half a file replaced the trails. Downloads have a size and time limit.
+[!] Trails: networks, ranges and '*.name' among the own trails matched nothing, and neither did whitelist entries
+    with capitals, a dot or star in front, a comment behind, or an IPv6 network.
+[!] Server: with JSON logs, a crafted request could show a restricted account events outside its networks. Alerts
+    are not sent again after a restart. An unreadable or cut day costs only itself, not the whole range.
+[!] Sensor: with LOCAL_LOG_FORMAT json all events of a day were on one line, and the dashboard showed none.
+[!] Dashboard: a large day shows the same threats however it arrives (one flood had been counted as thousands).
+    The IOC export lists the attackers, and no longer DNS servers or the attacked host. 'Whitelist trail' is not
+    offered for 'com', which hid that kind of detection for every device. Live events leave typing, selections
+    and the scroll position alone. Charts, calendar and details fit a phone.
 [+] Users: invite somebody with a link where they choose a password, limit them to networks, log them out at
     once. The first admin is created with a one-time link that the installer and the server print.
 [+] Alerts: email, Slack, Teams, Telegram, Discord and webhooks, each with its own severity and a test button.
