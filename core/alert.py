@@ -223,6 +223,10 @@ def body(event):
 
     template = config.ALERT_FORMAT or ""
     fields = dict(event)
+    if template.lstrip()[:1] in ("{", "["):
+        # A value inside a JSON template is escaped like any JSON string. The sensor writes a POST as
+        # "\\(POST ...\\)", which is not a legal JSON escape, so a malware check-in was an invalid body.
+        fields = dict((key, json.dumps(value)[1:-1] if isinstance(value, str) else value) for key, value in fields.items())
     fields["json"] = json_line(event)
     fields["threat"] = threat_uid(event)
     try:
@@ -250,6 +254,9 @@ _delivery = {"sent": 0, "dropped": 0, "failures": 0, "last_error": None, "last_s
 
 # How long a failing webhook waits before the next attempt, doubling up to the cap.
 RETRY_MIN, RETRY_MAX = 1, 60
+# The answers that are about this one body, not about the webhook. Such an alert is given up after
+# REFUSED_TRIES: kept at the head of the queue, it held back every later one, across restarts too.
+REFUSED, REFUSED_TRIES = ("HTTP 400", "HTTP 413", "HTTP 422"), 3
 # A webhook that keeps failing is reported at most this often, not once per attempt.
 FAILURE_REPORT_PERIOD = 3600
 
@@ -329,7 +336,7 @@ def _recovered():
 def _deliver():
     """Send queued alerts in order; on failure keep the alert and retry with a growing delay."""
 
-    delay = RETRY_MIN
+    delay, refused = RETRY_MIN, 0
     while True:
         with _queue_cond:
             while not _queue:
@@ -345,10 +352,19 @@ def _deliver():
                 _delivery["sent"] += 1
                 _delivery["last_sent"] = now
             _recovered()
-            delay = RETRY_MIN
+            delay, refused = RETRY_MIN, 0
             continue
 
         _failed(error, now)
+        refused = refused + 1 if error in REFUSED else 0
+        if refused >= REFUSED_TRIES:
+            with _queue_cond:
+                if _queue and _queue[0] is payload:
+                    _queue.popleft()
+                    _delivery["dropped"] += 1
+            log_error("alert webhook refused an alert %d times (%s), given up: %s" % (refused, error, payload[:500]))
+            delay, refused = RETRY_MIN, 0
+            continue
         time.sleep(delay)
         delay = min(delay * 2, RETRY_MAX)
 
@@ -374,10 +390,28 @@ def _log_path(sec=None):
     return os.path.join(config.LOG_DIR, "%d-%02d-%02d.log" % (localtime.tm_year, localtime.tm_mon, localtime.tm_mday))
 
 
-def _tail_once(state):
-    """Read whatever is new in today's log. `state` is a dict of {path, offset}."""
+def _tail_once(state, now=None):
+    """Read whatever is new in today's log. `state` is a dict of {path, offset}.
 
-    path = _log_path()
+    After midnight yesterday's log is read to its end first, and for PREVIOUS_LOG_PERIOD more: the
+    last second of a day, and an event that arrives late, are written to it after the day changed."""
+
+    now = time.time() if now is None else now
+    path = _log_path(now)
+    if state.get("path") not in (None, path):
+        state["previous"] = dict((key, state.get(key)) for key in ("path", "inode", "offset"))
+        state["previous"]["until"] = now + PREVIOUS_LOG_PERIOD
+
+    sent, previous = 0, state.get("previous")
+    if previous:
+        before = previous["offset"]
+        sent = _read_new(previous, previous["path"])
+        if now > previous["until"] and previous["offset"] == before:
+            del state["previous"]
+    return sent + _read_new(state, path)
+
+
+def _read_new(state, path):
     if path != state.get("path"):
         # A new day, or the first pass. Start at the END on the first pass: a restart must not
         # replay a day's worth of events as a day's worth of pages.
@@ -450,6 +484,9 @@ def _tail_once(state):
 TAIL_STATE_FILE = "alerts.json"
 TAIL_SAVE_PERIOD = 5
 MAX_TAIL_READ = 16 * 1024 * 1024
+PREVIOUS_LOG_PERIOD = 3600
+# ponytail: the newest threats only, so a scan storm does not rewrite 10,000 keys every 5 s on an SD card
+MAX_SAVED_THROTTLE = 1000
 _tail_saved = {"at": 0, "sig": None}
 
 
@@ -457,13 +494,15 @@ def _save_tail(state, now=None):
     now = time.time() if now is None else now
     with _queue_cond:
         queue = list(_queue)
-    sig = (state.get("path"), state.get("inode"), state.get("offset"), _delivery["sent"], _delivery["dropped"], len(queue))
+    sig = (state.get("path"), state.get("inode"), state.get("offset"), (state.get("previous") or {}).get("offset"), _delivery["sent"], _delivery["dropped"], len(queue))
     if sig == _tail_saved["sig"] or now - _tail_saved["at"] < TAIL_SAVE_PERIOD:
         return False
     path = os.path.join(config.LOG_DIR, TAIL_STATE_FILE)
+    with _throttle_lock:
+        throttle = sorted(((when, day, key) for (day, key), when in _throttle.items()), reverse=True)[:MAX_SAVED_THROTTLE]
     try:
         with open(path + ".tmp", "w") as f:
-            json.dump({"path": state.get("path"), "inode": state.get("inode"), "offset": state.get("offset"), "queue": queue}, f)
+            json.dump({"path": state.get("path"), "inode": state.get("inode"), "offset": state.get("offset"), "previous": state.get("previous"), "throttle": throttle, "queue": queue}, f)
         os.replace(path + ".tmp", path)
     except (IOError, OSError) as ex:
         log_error("unable to write '%s' (%s)" % (path, ex), single=True)
@@ -472,9 +511,10 @@ def _save_tail(state, now=None):
 
 
 def _load_tail():
-    """The tailer's starting state: resume today's log where the last run stopped, if it is still the
-    same file; anything else (first start, another day, a rotated file) starts at its end as before.
-    The saved queue is put back either way."""
+    """The tailer's starting state: resume the log where the last run stopped, if it is still the same
+    file. Stopped on an earlier day, today's log is read from its start, after the rest of
+    yesterday's. A first start or a rotated file starts at its end. The saved queue is put back
+    either way, and so is what ALERT_THROTTLE holds back."""
 
     state = {"path": None, "offset": 0}
     try:
@@ -482,8 +522,13 @@ def _load_tail():
             saved = json.load(f)
         queue = [_ for _ in saved.get("queue") or [] if isinstance(_, str)][-MAX_ALERT_QUEUE:]
         path, inode, offset = saved.get("path"), saved.get("inode"), saved.get("offset")
+        previous = saved.get("previous")
+        throttle = dict(((str(day), str(key)), float(when)) for when, day, key in saved.get("throttle") or [])
     except Exception:
         return state
+
+    with _throttle_lock:
+        _throttle.update(throttle)
 
     if queue:
         with _queue_cond:
@@ -491,15 +536,30 @@ def _load_tail():
             _queue_cond.notify()
             _start_deliverer()
 
-    try:
-        stat = os.stat(path) if path == _log_path() else None
-    except (OSError, TypeError):
-        stat = None
-    if stat is not None and stat.st_ino == inode and isinstance(offset, int) and 0 <= offset <= stat.st_size:
-        # A resume alerts on at most one queue's worth (MAX_ALERT_QUEUE) of today's backlog.
-        state.update(path=path, inode=inode, offset=offset, resume=MAX_ALERT_QUEUE)
+    def resume(path, inode, offset):
+        try:
+            stat = os.stat(path)
+        except (OSError, TypeError):
+            return None
+        if stat.st_ino != inode or not isinstance(offset, int) or not 0 <= offset <= stat.st_size:
+            return None
         if offset < stat.st_size:
             log_error("alert tailer resuming '%s': %d byte(s) written while the server was down" % (path, stat.st_size - offset))
+        # A resume alerts on at most one queue's worth (MAX_ALERT_QUEUE) of each log's backlog.
+        return {"path": path, "inode": inode, "offset": offset, "resume": MAX_ALERT_QUEUE}
+
+    now = time.time()
+    today, yesterday = _log_path(now), _log_path(now - 86400)
+    if path == today:
+        state.update(resume(path, inode, offset) or {})
+        if isinstance(previous, dict) and previous.get("path") == yesterday:
+            state["previous"] = resume(yesterday, previous.get("inode"), previous.get("offset"))
+    elif isinstance(path, str) and os.path.basename(path) < os.path.basename(today):
+        state.update(path=today, inode=None, offset=0, resume=MAX_ALERT_QUEUE)
+        if path == yesterday:
+            state["previous"] = resume(path, inode, offset)
+    if state.get("previous"):
+        state["previous"]["until"] = now + PREVIOUS_LOG_PERIOD
     return state
 
 

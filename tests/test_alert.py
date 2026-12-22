@@ -192,6 +192,14 @@ class BodyTest(unittest.TestCase):
                                          "dst_ip", "dst_port", "proto", "type", "trail", "info", "reference"])
         self.assertEqual(payload["trail"], "evil.biz")
 
+    def test_a_json_template_stays_json_whatever_the_event_holds(self):
+        import json as _json
+        event = {"severity": "high", "src_ip": "10.0.0.5", "trail": r'1.2.3.4(/gate \(POST id="1"\))', "info": "x (malware)", "type": "HTTP", "reference": "", "time": ""}
+        config.ALERT_FORMAT = '{"text": "%(trail)s"}'
+        self.assertEqual(_json.loads(alert.body(event))["text"], event["trail"])
+        config.ALERT_FORMAT = "%(trail)s"
+        self.assertEqual(alert.body(event), event["trail"], "plain text is not escaped")
+
     def test_threat_is_the_id_the_dashboard_shows(self):
         # expected values computed by html/js/engine.js:threatUID, not by the code under test
         config.ALERT_FORMAT = "%(threat)s"
@@ -330,6 +338,16 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(alert.delivery_status()["queued"], 0, "the alert was never delivered")
         self.assertEqual(len(self.received), 3, "two refusals and one delivery, not one silent loss")
         self.assertIn(b"retried.biz", self.received[-1])
+
+    def test_a_refused_alert_does_not_hold_back_the_next(self):
+        config.ALERT_FORMAT = "%(json)s"
+        self.answers = [400] * alert.REFUSED_TRIES
+        for trail in ("refused.biz", "next.biz"):
+            alert.send(alert.parse_event_line(event_line(trail, "apt r (malware)")))
+        deadline = time.time() + 10
+        while time.time() < deadline and alert.delivery_status()["queued"]:
+            time.sleep(0.05)
+        self.assertEqual([b"next.biz" in _ for _ in self.received], [False] * alert.REFUSED_TRIES + [True])
 
 
 class SensorSilenceTest(unittest.TestCase):
@@ -651,17 +669,47 @@ class ResumeTest(_QueueIsolation):
         alert._tail_once(state)
         self.assertEqual(self.sent, [], "a rotated file was replayed")
 
-    def test_another_day_is_not_resumed(self):
+    def _stopped_on(self, days):
+        """The server stopped `days` ago after before.biz; late.biz went to that day's log after it."""
         state = self._run_then_stop()
-        yesterday = alert._log_path(time.time() - 86400)
-        os.rename(self.path, yesterday)
+        self._append("late.biz")
+        path = alert._log_path(time.time() - days * 86400)
+        os.rename(self.path, path)
         import json as _json
         with open(os.path.join(self.tmp, alert.TAIL_STATE_FILE), "w") as f:
-            _json.dump({"path": yesterday, "inode": state["inode"], "offset": 0, "queue": []}, f)
+            _json.dump({"path": path, "inode": state["inode"], "offset": state["offset"], "queue": []}, f)
         self._append("today.biz")
         state = alert._load_tail()
         alert._tail_once(state)
-        self.assertEqual(self.sent, [], "a resume replayed another day")
+        return self.sent
+
+    def test_a_restart_across_midnight_loses_nothing(self):
+        self.assertEqual(self._stopped_on(1), ["late.biz", "today.biz"])
+
+    def test_an_older_day_is_not_replayed(self):
+        self.assertEqual(self._stopped_on(3), ["today.biz"])
+
+    def test_the_end_of_a_day_is_read_after_midnight(self):
+        state, now = alert._load_tail(), time.time()
+        alert._tail_once(state, now)
+        self._append("last-second.biz")
+        tomorrow = alert._log_path(now + 86400)
+        with open(tomorrow, "w") as f:
+            f.write(event_line("new-day.biz", "apt r (malware)") + "\n")
+        alert._tail_once(state, now + 86400)
+        self._append("late.biz")
+        alert._tail_once(state, now + 86401)
+        self.assertEqual(self.sent, ["last-second.biz", "new-day.biz", "late.biz"])
+        alert._tail_once(state, now + 86400 + alert.PREVIOUS_LOG_PERIOD + 1)
+        self.assertNotIn("previous", state, "yesterday's log is let go after an hour")
+
+    def test_a_restart_does_not_send_a_throttled_alert_again(self):
+        config.ALERT_THROTTLE = 86400
+        self._run_then_stop()
+        alert._throttle.clear()
+        self._append("before.biz", "other.biz")
+        alert._tail_once(alert._load_tail())
+        self.assertEqual(self.sent, ["other.biz"])
 
     def test_the_resume_is_capped(self):
         self._run_then_stop()
