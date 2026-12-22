@@ -904,7 +904,7 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
 
 /* keep the drawer's raw-events as a real (h-scroll) table on mobile, not stacked cards */
 @media (max-width:999px){
-  .dwr-events table{display:table;width:100%} .dwr-events thead{display:table-header-group}
+  .dwr-events table{display:table;width:100%} .dwr-events thead{display:table-header-group} .dwr-events tbody{display:table-row-group}
   .dwr-events tr{display:table-row;padding:0;border:0;background:none} .dwr-events th,.dwr-events td{display:table-cell;width:auto;padding:3px 8px}
   .dwr-events td::before{content:none}
 }
