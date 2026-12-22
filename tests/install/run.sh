@@ -106,10 +106,18 @@ install_in() {
         args+=(--sensor-bin /sensor-under-test)
     fi
 
+    # openSUSE's redirector now and then picks a mirror that is stale ("not found on medium") or crawls
+    # (140 KB/s), and the run failed or hung on it: 4 times on 2026-12-22. Asking again gets another one.
+    # Whatever is still broken after that fails the install below, as it should.
+    local warm=:
+    case $env in opensuse|tumbleweed)
+        warm='for _ in 1 2 3 4 5; do timeout 90 zypper --quiet --non-interactive refresh >/dev/null 2>&1 && break; sleep 15; done' ;;
+    esac
+
     # The two capabilities install.sh puts on the sensor. A binary carrying file capabilities the
     # bounding set lacks cannot even be exec'd ("Operation not permitted"), and Docker's default
     # set has no NET_ADMIN - a real host's root has both.
-    docker run --rm --cap-add NET_RAW --cap-add NET_ADMIN "${mounts[@]}" "$image" sh /src/tests/install/assert.sh "${args[@]}" 2>&1
+    docker run --rm --cap-add NET_RAW --cap-add NET_ADMIN "${mounts[@]}" "$image" sh -c "$warm"'; exec sh /src/tests/install/assert.sh "$@"' sh "${args[@]}" 2>&1
 }
 
 judge() {
