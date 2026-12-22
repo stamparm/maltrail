@@ -14,6 +14,7 @@ import datetime
 import io
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -447,6 +448,21 @@ class PublicSuffixTest(unittest.TestCase):
         self.assertEqual(C.classify("com.np", None, "", "com.np", self.SUF)[0], "overbroad")
         self.assertIsNone(C.classify("evil.com.np", None, "", "evil.com.np", self.SUF))
         self.assertEqual(C.base_domain("a.evil.com.np", self.SUF | {"np"}), "evil.com.np")
+
+    def test_a_shared_tunnel_host_is_no_trail(self):
+        for name in ("tcp.ngrok.io", "0.tcp.eu.ngrok.io", "7.tcp.cpolar.top", "1.tcp.vip.cpolar.cn", "4.tcp.eu.ngrok.io:12345"):
+            self.assertEqual(C.classify(name, None, "", name, self.SUF)[0], "overbroad", name)
+        for name in ("a1b2.ngrok.io", "tcp.example.biz"):
+            self.assertIsNone(C.classify(name, None, "", name, self.SUF), name)
+
+    def test_a_file_name_that_is_never_read(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        os.mkdir(os.path.join(root, "malware"))
+        for name in ("icarus%20ransomware.txt", "good_name-1.txt", "a b.txt", "x.TXT"):
+            with io.open(os.path.join(root, "malware", name), "w", encoding="utf8") as handle:
+                handle.write(u"%s\n" % C.COPYRIGHT)
+        self.assertEqual(sorted(_[2] for _ in C.header_problems(root)), ["a b.txt", "icarus%20ransomware.txt", "x.TXT"])
 
     def test_a_host_under_a_suffix_is_fine(self):
         self.assertIsNone(C.classify("evil.com.cn", None, "", "evil.com.cn", self.SUF))

@@ -470,6 +470,9 @@ def _classify_key(key, whitelist=None, info="", raw=None, suffixes=None, known_t
         # registrable gTLD in 2019.
         return ("inert", "last label '%s' is in IGNORE_DNS_QUERY_SUFFIXES: the query is dropped before lookup" % last)
 
+    if SHARED_TUNNEL.match(wire):
+        return ("overbroad", "'%s' is a tunnel host shared by all customers of that provider, and a port in the entry is not looked at" % wire)
+
     if suffixes and is_suffix(wire, suffixes) and not (raw or "").startswith("."):
         # WRITTEN BARE. suspicious/domain.txt lists whole namespaces on purpose and marks them with a
         # leading dot - `.tk`, `.xyz`, `.cf` - which the loader strips and which this reads as "yes,
@@ -592,15 +595,24 @@ def header_problem(raw):
     return "malformed header"
 
 
+FILE_NAME = re.compile(r"\A[a-z0-9]+([_-][a-z0-9]+)*\.txt\Z")     # name_subname-number.txt
+
+# TCP tunnels: the provider's few hosts are shared by all customers, only the port tells them apart (#19680)
+SHARED_TUNNEL = re.compile(r"\A(\d+\.)?tcp\.(([a-z0-9-]+\.)?ngrok\.io|cpolar\.(top|xyz)|vip\.cpolar\.cn)\Z")
+
+
 def header_problems(root):
-    """[(path, line, text, reason)] for every malformed Reference/Aliases header under `root`, and every file
-    that does not open with the Maltrail copyright line (a headerless file passed the gate, #19665)."""
+    """[(path, line, text, reason)] for every malformed Reference/Aliases header under `root`, every file
+    that does not open with the Maltrail copyright line (a headerless file passed the gate, #19665), and every
+    wrong file name ('icarus%20ransomware.txt' never worked, #19681)."""
     found = []
     for base, _, files in os.walk(root):
         for name in sorted(files):
+            path = os.path.join(base, name)
+            if os.path.relpath(path, root).split(os.sep)[0] in ("malware", "malicious", "suspicious") and not FILE_NAME.match(name):
+                found.append((path, 1, name, "the file name has to be like name_subname-number.txt, in lower case"))
             if not name.endswith(".txt"):
                 continue
-            path = os.path.join(base, name)
             with io.open(path, encoding="utf8", errors="replace") as handle:
                 for number, line in enumerate(handle, 1):
                     if number == 1 and not line.startswith(COPYRIGHT):
