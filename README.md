@@ -70,7 +70,6 @@ prevention system.
   - [Maintainers](#maintainers)
   - [Sponsors](#sponsors)
   - [Presentations and publications](#presentations-and-publications)
-  - [Derived blacklist](#derived-blacklist)
   - [Third-party integrations](#third-party-integrations)
   - [Acknowledgements](#acknowledgements)
 

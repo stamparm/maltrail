@@ -96,6 +96,9 @@ libc_name() {
 echo "P libc $(libc_name)"
 
 [ -f "$PREFIX/server.py" ] && echo "A tree"
+# The sensor comes in here as a file, so its download is never unpacked in this test. What unpacks it has to
+# be there all the same: a minimal openSUSE has no gzip and ended up without a sensor.
+command -v tar >/dev/null && command -v gzip >/dev/null && echo "A unpacker"
 # No maltrail.conf on a new install: the settings are in the state directory, readable by the service only.
 SETTINGS=/var/lib/maltrail/settings.json
 [ ! -e "$CONF" ] && as_user maltrail "test -r $SETTINGS -a -w $SETTINGS" && case $(ls -l "$SETTINGS") in -rw-------*) echo "A settings" ;; esac

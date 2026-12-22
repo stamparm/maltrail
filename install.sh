@@ -232,13 +232,13 @@ ensure_deps() {
     have curl || _curl="curl"
 
     case $PKG in
-        apt-get) pkg_install git ca-certificates $_curl tar python3 libpcap0.8 libcap2-bin ;;
+        apt-get) pkg_install git ca-certificates $_curl tar gzip python3 libpcap0.8 libcap2-bin ;;
         # util-linux: su, which as_user() needs. Fedora 45's image ships without it, and the
         # in-place readability check then warned that the service account could not read the tree.
-        dnf|yum) pkg_install git ca-certificates $_curl tar python3 libpcap libcap util-linux ;;
-        zypper)  pkg_install git-core ca-certificates $_curl tar python3 libpcap1 libcap-progs ;;
-        apk)     pkg_install git ca-certificates $_curl tar python3 libpcap libcap ;;
-        pacman)  pkg_install git ca-certificates $_curl tar python libpcap libcap ;;
+        dnf|yum) pkg_install git ca-certificates $_curl tar gzip python3 libpcap libcap util-linux ;;
+        zypper)  pkg_install git-core ca-certificates $_curl tar gzip python3 libpcap1 libcap-progs ;;
+        apk)     pkg_install git ca-certificates $_curl tar gzip python3 libpcap libcap ;;
+        pacman)  pkg_install git ca-certificates $_curl tar gzip python libpcap libcap ;;
         # The BSDs ship libpcap in base, and there is no setcap - privilege for capture is a BPF
         # device permission, not a file capability.
         # FreeBSD's python3 does NOT include the sqlite3 module - it is a separate port, and
@@ -602,8 +602,13 @@ install_sensor_binary() {
         else
             warn "no published checksum for $name.tar.gz; not verified"
         fi
-        run tar -C "$tmp" -xzf "$tmp/s.tar.gz"
-        run install -m 0755 "$tmp/$name/maltrail-sensor" "$dest"
+        # Checked here: 'set -e' does not reach into this function, and without gzip (a minimal
+        # openSUSE) this went on to "Maltrail installed" with no sensor on the disk.
+        if ! { run tar -C "$tmp" -xzf "$tmp/s.tar.gz" && run install -m 0755 "$tmp/$name/maltrail-sensor" "$dest"; }; then
+            rm -rf "$tmp"
+            warn "the sensor could not be unpacked; run this again, or build it with 'cd $PREFIX/sensor && cargo build --release'"
+            return 1
+        fi
         rm -rf "$tmp"
     fi
 
@@ -1100,7 +1105,14 @@ dashboard_info() {
 summary() {
     roles=$1
     printf '\n'
-    say "Maltrail installed"
+    case $roles in *sensor*)
+        if [ "$DRY" = 0 ] && [ ! -x "$PREFIX/sensor/target/release/maltrail-sensor" ]; then
+            warn "Maltrail is installed WITHOUT a sensor: nothing is detected on this machine until there is one"
+        else
+            say "Maltrail installed"
+        fi ;;
+    *) say "Maltrail installed" ;;
+    esac
     info "tree     $PREFIX  ($(cd "$PREFIX" 2>/dev/null && git rev-parse --short HEAD 2>/dev/null || echo "$REF")$([ "$IN_PLACE" = 1 ] && printf ', your checkout, left as it is'))"
 
     if has_settings; then info "settings $STATE_DIR/settings.json, change them in the dashboard or with 'maltrail'"; else info "config   $CONF"; fi
