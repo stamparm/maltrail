@@ -324,6 +324,19 @@ def _hunt_needle(query):
     return max(re.split(r"[^\w-]+", _unbracket(query)), key=len)
 
 
+def _hunt_sample(line):
+    """A log line for display: a long one loses its middle, as the end says what it was and how it was answered.
+
+    >>> _hunt_sample(" short ") == "short"
+    True
+    >>> _ = _hunt_sample("a" * 900 + ' (HTTP 404)"'); len(_) == 500 and _.endswith('(HTTP 404)"')
+    True
+    """
+
+    line = line.strip()
+    return line if len(line) <= 500 else line[:300] + "..." + line[-197:]
+
+
 def _hunt_candidates(f, needle):
     """The raw lines of `f` that can contain `needle` once lower-cased, in file order."""
 
@@ -3803,7 +3816,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                                 if hit:
                                     hits += 1
                                     if len(samples) < max_samples:
-                                        samples.append({"date": daystr, "line": line.strip()[:500]})
+                                        samples.append({"date": daystr, "line": _hunt_sample(line)})
                     else:
                         with open(filepath, "rb") as f:
                             for line in self._filter_events(f, session, addresses, netmasks, regex):  # scope-enforced, same as /events
@@ -3820,7 +3833,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                                 if hit:
                                     hits += 1
                                     if len(samples) < max_samples:
-                                        samples.append({"date": daystr, "line": line.strip()[:500]})
+                                        samples.append({"date": daystr, "line": _hunt_sample(line)})
                 except Exception:
                     if config.SHOW_DEBUG:
                         traceback.print_exc()

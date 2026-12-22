@@ -1283,7 +1283,7 @@
           : ["ok", "Your server turned it away: " + c, /^3/.test(codes[codes.length - 1]) ? "It was sent elsewhere (a redirect), not served." : "What was asked for was not served."];
       }
       if (isNoise(t)) return ["unk", "A listed address came to you", "Its bad reputation is the whole finding. No request was flagged."];
-      return ["unk", "How it ended was not seen", "The sensor saw it come in, but no answer to it."];
+      return ["unk", "How it ended was not seen", _answers[answerKey(t)] || "The sensor saw it come in, but no answer to it."];
     }
     if (hit) return ["bad", hit.src + " connected to it", "Your DNS resolver looked the name up, and that host opened " + hostText(hit.dst, hit.dport) + " " + hit.dt.toFixed(2) + " s later under the same name."];
     if (o.indexOf("connected") > -1) {
@@ -1365,6 +1365,34 @@
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) { if (j && j.truncated && j.scanned < 7) _histSlow = true;
           if (j && !j.error && last !== todayStr()) { if (++_histN > 300) { _hist = {}; _histN = 0; } _hist[key] = j; } show(j); }).catch(function () {});
+    }, 250);
+  }
+  // An unanswered request from outside: how the same one ended when its answer was seen, on any day. Asked only for
+  // those (most carry their status), a second of the server's time at most, remembered for the page's life.
+  var _answers = {};
+  function answerKey(t) {   // the request without a bare address in front: that is the network's own, and it changes
+    return t.trail.replace(HTTP_CODE_RE, "").replace(/^\(?\d+\.\d+\.\d+\.\d+\)?(?=\(?\/)/, "");
+  }
+  function answersText(t, j) {
+    var bare = /^\(?\//.test(answerKey(t)), dst = setList(t.dstS), codes = {}, n = 0, days = [];
+    j.samples.forEach(function (s) {
+      var m = /\(HTTP (\d{3})\)"? /.exec(s.line.slice(-200)), f = /^"[^"]*" \S+ \S+ \S+ (\S+) \S+ \S+ \S+ "?\(?([^(\/ ]*)/.exec(s.line);
+      if (!m || !f || dst.indexOf(f[1]) < 0 || (bare && f[2] && !/^[\d.]+\)?$/.test(f[2]))) return;   // another server, or another site on it
+      codes[m[1]] = (codes[m[1]] || 0) + 1; n++; days.push(s.date);
+    });
+    if (!n) return "";
+    var c = Object.keys(codes).sort(), more = j.capped_samples || j.truncated; days.sort();
+    return "The same request was answered " + (c.length === 1 ? c[0] : c.map(function (x) { return x + " (" + codes[x] + "\u00d7)"; }).join(", ")) +
+      (n === 1 ? " the one time its answer was seen, on " + days[0] : (more ? " at least " : " each of the ") + n + " times its answer was seen, " + (days[0] === days[n - 1] ? "on " + days[0] : days[0] + " to " + days[n - 1])) + ".";
+  }
+  function drawerAnswers(d, t) {
+    var k = answerKey(t), el = d.querySelector(".dwr-verdict span");
+    if (DEMO || !el || _answers[k] != null || t.type === "IP" || t.type === "IPORT" || !fromOutside(t) || httpCodes(t).length || setList(t.protoS).indexOf("TCP") < 0 || k.length < 5 || k.length > 1500) return;
+    setTimeout(function () {   // not for every threat stepped over with the arrow keys
+      if (!el.isConnected || !d.classList.contains("open")) return;
+      fetch("/hunt?budget=1&q=" + encodeURIComponent(k.replace(/"/g, '""') + " (HTTP"), { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (j) { if (!j || j.error) return; _answers[k] = answersText(t, j); if (_answers[k] && el.isConnected) el.textContent = _answers[k]; }).catch(function () {});
     }, 250);
   }
   // The case as text, for a ticket or a chat: defanged, so nothing in it can be clicked.
@@ -1576,6 +1604,7 @@
       // a heuristic's trail is often your own host: its history is the source's, a listed trail's is its own
       var heur = /heuristic/i.test(t.ref), out = fromOutside(t);
       if (!heur && _nt !== t.src) drawerHistory(d, _huntObservable(_obs) || _obs, "dwr_hist", "this trail");
+      drawerAnswers(d, t);
       if (heur || out) drawerHistory(d, t.src, "dwr_hist2", out ? "this source" : "this host");
       // move focus into the dialog; after a mouse click Firefox still drew the keyboard ring on it (programmatic
       // focus counted as :focus-visible), so say which one this is

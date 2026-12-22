@@ -1075,6 +1075,25 @@ class TestLanded(unittest.TestCase):
                                True, None, None, None, True])       # TLS SNI over TCP is a connection; DNS over TCP, QUIC and a bare SYN are not
 
 
+    @unittest.skipUnless(shutil.which("node") or shutil.which("nodejs"), "node not available")
+    def test_how_the_same_request_was_answered(self):
+        # Our bare address changes, so a request to it matches under any other; a named site is its own case,
+        # and so is another server. A hit without a status says nothing.
+        js = _read(MAIN_JS)
+        fns = "\n".join(re.search(r"\n  function %s\(.*?\n  \}\n" % _, js, re.S).group(0) for _ in ("answerKey", "answersText"))
+        script = 'function setList(x) { return x; }' + re.search(r"\n  var HTTP_CODE_RE = .*\n", js).group(0) + fns + """
+          function L(day, dst, trail) { return { date: day, line: '"' + day + ' 01:02:03.000001" s1 198.51.100.7 4000 ' + dst + ' 80 TCP URL ' + trail + ' "x (suspicious)" (heuristic)' }; }
+          var A = "10.0.0.2", s = [L("2026-12-07", A, '"203.0.113.9(/a.php) (HTTP 404)"'), L("2026-12-03", A, '"203.0.113.8(/a.php) (HTTP 404)"'),
+            L("2026-12-02", "10.0.0.3", '"203.0.113.8(/a.php) (HTTP 200)"'), L("2026-12-02", A, '"shop.example.com(/a.php) (HTTP 200)"'), L("2026-12-01", A, "203.0.113.8(/a.php)")];
+          var t = { trail: "192.0.2.1(/a.php)", dstS: [A] }, r = function (l, more) { return answersText(t, { samples: l, capped_samples: more }); };
+          console.log(JSON.stringify([answerKey(t), answerKey({ trail: "shop.example.com(/a.php) (HTTP 404)" }), r(s), r(s.slice(0, 1)), r(s.slice(0, 2), true), r(s.slice(2))]));"""
+        got = json.loads(_run_node(shutil.which("node") or shutil.which("nodejs"), script).decode("utf8"))
+        self.assertEqual(got, ["(/a.php)", "shop.example.com(/a.php)",
+                               "The same request was answered 404 each of the 2 times its answer was seen, 2026-12-03 to 2026-12-07.",
+                               "The same request was answered 404 the one time its answer was seen, on 2026-12-07.",
+                               "The same request was answered 404 at least 2 times its answer was seen, 2026-12-03 to 2026-12-07.", ""])
+
+
 class TestDrawerOpensPromptly(unittest.TestCase):
     """What makes the detail panel feel slow is the gap before it starts moving, not its frame rate.
 
