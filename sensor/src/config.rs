@@ -1099,7 +1099,7 @@ impl Config {
             disabled_heuristics,
             scan_window,
             check_missing_host: get_bool(&raw, "CHECK_MISSING_HOST"),
-            check_host_domains: get_bool(&raw, "CHECK_HOST_DOMAINS"),
+            check_host_domains: get_bool_opt(&raw, "CHECK_HOST_DOMAINS").unwrap_or(true),
             disable_local_log_storage: get_bool(&raw, "DISABLE_LOCAL_LOG_STORAGE"),
             local_log_json,
             disable_check_sudo: get_bool(&raw, "DISABLE_CHECK_SUDO"),
@@ -1469,7 +1469,7 @@ SENSOR_NAME box   # trailing comment
         assert_eq!(cfg.capture_buffer % BLOCK_LENGTH, 0);
         let tenth = physmem_for_sizing().0 / 10 / BLOCK_LENGTH * BLOCK_LENGTH;
         assert_eq!(cfg.capture_buffer_size, inferred_capture_ring(tenth, Some(physmem_for_sizing().0)));
-        assert!(cfg.check_tls_sni && cfg.check_tls_fingerprints);
+        assert!(cfg.check_host_domains && cfg.check_tls_sni && cfg.check_tls_fingerprints);
         assert!(cfg.log_dir.ends_with("maltrail"));
         assert!(!cfg.capture_filter.is_empty());
         assert!(!cfg.remote_severity_regex.is_empty());

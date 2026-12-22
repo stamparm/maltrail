@@ -110,7 +110,7 @@ Every run prints what it actually decided, so a misconfiguration is visible imme
 [i] trails: ipv4=144,758 ipv4:port=253,517 ipv6=2,014 wildcard-regex=27 whitelisted=2 malformed=0 memory=68.5 MB
 [i] whitelist: 3,440 entries, 18 CIDR range(s)
 [i] heuristics: on (disabled: none)
-[i] features: scan_window=30s check_host_domains=false check_missing_host=false user_agent_patterns=loaded sni_extraction=off
+[i] features: scan_window=30s check_host_domains=true check_missing_host=false user_agent_patterns=loaded sni_extraction=off
 [i] event sinks: file:/var/log/maltrail
 ```
 

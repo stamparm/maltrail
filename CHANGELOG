@@ -24,6 +24,8 @@
     trail (340,000 of them) was not matched over UDP; more than 1,000 random names in a zone hid a
     listed name of the same zone for a minute; DNSSEC flags (AD, CD) in an answer hid sinkhole and
     'no such domain' findings; an HTTP Host is in network memory whatever CHECK_HOST_DOMAINS says.
+[=] Sensor: CHECK_HOST_DOMAINS is on by default. An HTTP request to a listed name is reported when its
+    DNS query was not seen (DNS over HTTPS). 4 more log lines in three hours of a home network.
 [!] Trails: IP_MINIMUM_FEEDS dropped 98% of the Tor relays and every address of a C2 tracker, since no
     other feed lists them. Both are kept now (200 -> 10,683 Tor addresses).
 [+] Trails: a feed that is suddenly empty, unreachable or a fraction of its size is replaced by its
