@@ -9,6 +9,7 @@ import glob
 import os
 import re
 
+from core.addr import expand_range
 from core.settings import config
 from core.settings import ROOT_DIR
 from core.settings import UNICODE_ENCODING
@@ -54,15 +55,26 @@ def fetch():
     for filename in sorted(glob.glob(os.path.join(directory, "*.txt"))):
         info = os.path.splitext(os.path.basename(filename))[0].replace('_', " ")
         with open(filename, "rb") as f:
-            for line in f:
-                line = line.decode(UNICODE_ENCODING)
+            content = f.read()
+            # What Windows editors write: UTF-16, a BOM, or a Latin-1 letter in a comment. One such file
+            # used to stop every trail update.
+            content = content.decode("utf-16" if content[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace")
+            for line in content.split('\n'):
                 line = line.strip()
                 if not line or line.startswith('#'):
                     continue
                 line = re.sub(r"\s*#.*", "", line)
                 if '://' in line:
                     line = re.search(r"://(.*)", line).group(1)
-                line = line.rstrip('/')
+                line = re.sub(r"\A\*\.", "", line.rstrip('/'))      # a domain covers what is below it
+                if re.search(r"\A[\d.]+/\d+\Z|\A[\d.]+-[\d.]+\Z|\A[0-9A-Fa-f:]*:[0-9A-Fa-f:]*/\d+\Z", line):
+                    # A trail is matched as text, so a network counts only as its addresses. The entry
+                    # itself stays too: '1.2.3.4/24' is also a URL.
+                    addresses = expand_range(line) if ':' not in line else []
+                    if not addresses:
+                        print("[!] '%s' in '%s' matches nothing: only an IPv4 network of at most 65536 addresses (/16) can be a trail" % (line, filename))
+                    for address in addresses:
+                        retval[address] = (info, __reference__)
                 if '/' in line:
                     retval[line] = (info, __reference__)
                 elif re.search(r"\A\d+\.\d+\.\d+\.\d+\Z", line):

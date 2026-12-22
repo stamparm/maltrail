@@ -149,5 +149,28 @@ class CheckFeedsTest(unittest.TestCase):
         self.assertTrue(all(key == "" and "<" not in url for _, url, key in others))
 
 
+class WhatAFeedReallySaysTest(unittest.TestCase):
+    def _fetch(self, name, body):
+        import importlib
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "feeds"))
+        self.addCleanup(sys.path.pop, 0)
+        module = importlib.import_module(name)
+        self.addCleanup(sys.modules.pop, name)
+        module.retrieve_content = lambda *_, **__: body
+        return module.fetch()
+
+    def test_an_ipset_writes_neighbours_as_a_network(self):
+        # 97 such lines were trails that match no address
+        for name, mark in (("botscout", "botscout_1d"), ("socksproxy", "socks_proxy_7d"), ("sslproxies", "sslproxies_1d"), ("gpfcomics", "gpf_comics")):
+            self.assertEqual(sorted(self._fetch(name, "# %s\n31.170.19.4/31\n5.6.7.8\n" % mark)), ["31.170.19.4", "31.170.19.5", "5.6.7.8"])
+
+    def test_online_long_ago_is_not_online(self):
+        import time
+        row = '"2025-12-30 13:56:31","%s","443","%s","%s","QakBot"\n'
+        today = time.strftime("%Y-%m-%d")
+        found = self._fetch("feodotrackerip", '"first_seen_utc","dst_ip","dst_port","c2_status","last_online","malware"\n' + row % ("50.16.16.211", "online", "2026-03-12") + row % ("5.6.7.8", "online", today) + row % ("5.6.7.9", "offline", today))
+        self.assertEqual(found, {"5.6.7.8": ("qakbot (malware)", "abuse.ch")})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::addr::{addr_to_int, make_mask, parse_canonical_ip, Ip};
+use crate::addr::{addr_to_int, make_mask, parse_canonical_ip, parse_ipv6, Ip};
 use crate::settings;
 
 #[derive(Default, Debug)]
@@ -17,6 +17,8 @@ pub struct Whitelist {
     exact_filter: Vec<u64>,
     /// `WHITELIST_RANGES` — (masked prefix, mask) pairs.
     ranges: Vec<(u32, u32)>,
+    /// `WHITELIST6_RANGES` — (first, last) address of each IPv6 network.
+    ranges6: Vec<(u128, u128)>,
     /// Native mirrors of the exact set, so an IP check needs no text rendering. Only
     /// entries whose canonical Maltrail rendering equals the configured text are
     /// mirrored, which makes the native check exactly equivalent to comparing the
@@ -46,6 +48,13 @@ impl Whitelist {
     }
 
     fn add(&mut self, line: &str) {
+        // 'Example.COM', '*.example.com', '.example.com' and 'example.com # ours' all mean
+        // example.com. `read_whitelist()` does the same.
+        let line = line.split('#').next().unwrap_or_default().trim().to_lowercase();
+        let line = line.strip_prefix("*.").or_else(|| line.strip_prefix('.')).unwrap_or(&line).trim_end_matches('.');
+        if line.is_empty() {
+            return;
+        }
         // An IPv6 entry is compared - natively and as text - in the renderer's spelling, which is
         // what trail keys and events carry; written any other way it whitelisted nothing.
         // `read_whitelist()` does the same.
@@ -53,6 +62,10 @@ impl Whitelist {
         if let Some((prefix, mask)) = parse_cidr4(line) {
             let m = make_mask(mask);
             self.ranges.push((prefix & m, m));
+            return;
+        }
+        if let Some(range) = parse_cidr6(line) {
+            self.ranges6.push(range);
             return;
         }
         if let Some(ip) = parse_canonical_ip(line) {
@@ -77,7 +90,7 @@ impl Whitelist {
     }
 
     pub fn range_count(&self) -> usize {
-        self.ranges.len()
+        self.ranges.len() + self.ranges6.len()
     }
 
     /// `core/common.py:check_whitelisted()` for arbitrary trail text.
@@ -94,6 +107,9 @@ impl Whitelist {
                 return self.match_ranges(v);
             }
         }
+        if !self.ranges6.is_empty() && trail.contains(':') {
+            return parse_ipv6(trail).is_some_and(|v| self.match_ranges6(v));
+        }
         false
     }
 
@@ -101,12 +117,16 @@ impl Whitelist {
     pub fn check_whitelisted_ip(&self, ip: Ip) -> bool {
         match ip {
             Ip::V4(v) => self.ip4.contains(&v) || self.match_ranges(v),
-            Ip::V6(v) => self.ip6.contains(&v),
+            Ip::V6(v) => self.ip6.contains(&v) || self.match_ranges6(v),
         }
     }
 
     fn match_ranges(&self, value: u32) -> bool {
         self.ranges.iter().any(|(prefix, mask)| value & mask == *prefix)
+    }
+
+    fn match_ranges6(&self, value: u128) -> bool {
+        self.ranges6.iter().any(|(first, last)| (*first..=*last).contains(&value))
     }
 
     /// Is the query, or any of its parent domains, whitelisted?
@@ -241,6 +261,15 @@ fn is_dotted_quad(value: &str) -> bool {
         parts += 1;
     }
     parts == 4
+}
+
+/// First and last address of an IPv6 network.
+fn parse_cidr6(line: &str) -> Option<(u128, u128)> {
+    let (addr, bits) = line.split_once('/')?;
+    let addr = parse_ipv6(addr)?;
+    let bits: u32 = bits.parse().ok().filter(|b| *b <= 128)?;
+    let host = u128::MAX.checked_shr(bits).unwrap_or(0);
+    Some((addr & !host, addr | host))
 }
 
 /// `re.search(r"\A\d+\.\d+\.\d+\.\d+/\d+\Z", line)` + split
@@ -393,6 +422,29 @@ mod tests {
         wl.insert_for_test("::1");
         assert!(wl.check_whitelisted("::1"));
         assert!(wl.check_whitelisted_ip(Ip::V6(1)));
+    }
+
+    /// The same cases as `tests/test_common.py:TestWhitelistRangeCidr`.
+    #[test]
+    fn every_way_of_writing_an_entry_counts() {
+        let path = std::env::temp_dir().join(format!("maltrail-whitelist-{}", std::process::id()));
+        std::fs::write(
+            &path,
+            b"\xef\xbb\xbffirst.example\r\nUpper.Example\n*.star.example\n.dot.example\nend.example.\nnote.example # ours\n2A01:4F8:7::/64\n",
+        )
+        .unwrap();
+        let wl = Whitelist::load(&root(), Some(&path));
+        std::fs::remove_file(&path).unwrap();
+        for name in ["first.example", "a.upper.example", "a.star.example", "dot.example", "end.example", "note.example"]
+        {
+            assert!(wl.check_domain_member(name), "{name}");
+        }
+        assert!(!wl.check_domain_member("other.example"));
+        let ip = |text: &str| Ip::V6(parse_ipv6(text).unwrap());
+        assert!(
+            wl.check_whitelisted("2a01:4f8:7::9") && wl.check_whitelisted_ip(ip("2a01:4f8:7:0:ffff:ffff:ffff:ffff"))
+        );
+        assert!(!wl.check_whitelisted("2a01:4f8:8::") && !wl.check_whitelisted_ip(ip("2a01:4f8:6:ffff::1")));
     }
 
     #[test]

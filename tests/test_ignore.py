@@ -124,6 +124,25 @@ class TestIgnoreRanges(unittest.TestCase):
         self.assertFalse(I.ignore_event(self.ev(src="192.168.1.5")), "stale compiled rules survived a reload")
         self.assertTrue(I.ignore_event(self.ev(src="10.1.2.3")))
 
+    def test_the_file_as_people_write_it(self):
+        import core.settings as S
+        import tempfile
+        saved = set(S.IGNORE_EVENTS)
+        fd, p = tempfile.mkstemp(suffix=".txt")
+        os.write(fd, b"\xef\xbb\xbf*;*;1.2.3.4;*\r\n*;*;2.3.4.5;22 # ssh\n2001:DB8:0:0::5;*;*;*\n"); os.close(fd)
+        try:
+            S.IGNORE_EVENTS.clear()
+            S.add_ignorelist(p)
+            I.IGNORE_EVENTS = S.IGNORE_EVENTS
+            self.assertTrue(I.ignore_event(self.ev(dst="1.2.3.4")), "a BOM hid the first rule")
+            self.assertTrue(I.ignore_event(self.ev(dst="2.3.4.5", dport=22)))
+            self.assertTrue(I.ignore_event(self.ev(src="2001:db8::5")))
+            self.assertFalse(I.ignore_event(self.ev(dst="1.2.3.5")))
+        finally:
+            os.unlink(p)
+            S.IGNORE_EVENTS.clear()
+            S.IGNORE_EVENTS.update(saved)
+
 
 if __name__ == "__main__":
     unittest.main()

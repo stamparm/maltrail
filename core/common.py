@@ -41,6 +41,7 @@ from core.settings import TIMEOUT
 from core.settings import UNICODE_ENCODING
 from core.settings import USER_AGENT
 from core.settings import WHITELIST
+from core.settings import WHITELIST6_RANGES
 from core.settings import WHITELIST_RANGES
 from core.settings import DROP6_RANGES
 from core.settings import DROP_RANGES
@@ -69,6 +70,32 @@ USE_MMAP_TRAILS = bool(fcntl) and not IS_WIN
 
 _WILDCARD_TRAIL_REGEX = re.compile(r"[\].][*+]|\[[a-z0-9_.\-]+\]", re.I)
 
+MAX_DOWNLOAD = 256 * 1024 * 1024        # bytes, packed and unpacked. The largest thing downloaded is ~25 MB
+MAX_DOWNLOAD_TIME = 15 * 60             # seconds. TIMEOUT is for one read, so a drip-fed reply never ended
+
+last_retrieve_error = None              # why the last retrieve_content()/retrieve_to_file() failed, or None
+
+def _body(resp):
+    """The reply piece by piece. Raises when it is cut short, too big or takes too long."""
+
+    expected = resp.headers.get("Content-Length")
+    expected = int(expected) if (expected or "").isdigit() else None
+    read = getattr(resp, "read1", resp.read)
+    deadline = time.monotonic() + MAX_DOWNLOAD_TIME
+    size = 0
+    while expected is None or size < expected:
+        chunk = read(1 << 16)
+        if not chunk:
+            break
+        size += len(chunk)
+        if size > MAX_DOWNLOAD:
+            raise IOError("the reply is over %d bytes" % MAX_DOWNLOAD)
+        if time.monotonic() > deadline:
+            raise IOError("the reply was not complete after %d seconds" % MAX_DOWNLOAD_TIME)
+        yield chunk
+    if expected is not None and size < expected:
+        raise IOError("the reply was cut short (%d of %d bytes)" % (size, expected))
+
 def retrieve_content(url, data=None, headers=None, binary=False, response=None):
     """
     Retrieves page content from given URL
@@ -89,6 +116,9 @@ def retrieve_content(url, data=None, headers=None, binary=False, response=None):
         response["code"] = code
         response["headers"] = dict((k.lower(), v) for k, v in dict(hdrs or {}).items())
 
+    global last_retrieve_error
+    last_retrieve_error = None
+
     # Cookies, kept for the duration of this one call. urlopen() has no cookie support, so a site
     # that answers the first request with "307 + Set-Cookie -> same URL with a token" is
     # unreachable: the redirect is followed WITHOUT the cookie, the challenge is re-issued, and
@@ -104,20 +134,22 @@ def retrieve_content(url, data=None, headers=None, binary=False, response=None):
         req = _urllib.request.Request(url, data, headers or {"User-agent": USER_AGENT, "Accept-encoding": "gzip, deflate"})
         opener = _urllib.request.build_opener(_urllib.request.HTTPCookieProcessor(_cookiejar.CookieJar()))
         resp = opener.open(req, timeout=TIMEOUT)
-        retval = resp.read()
+        retval = b"".join(_body(resp))
         encoding = resp.headers.get("Content-Encoding")
         _record(resp.getcode(), resp.headers)
         resp.close()
 
         if encoding:
             if encoding.lower() == "deflate":
-                data = io.BytesIO(zlib.decompress(retval, -15))
-                retval = data.read()
+                retval = zlib.decompressobj(-15).decompress(retval, MAX_DOWNLOAD + 1)
             elif encoding.lower() == "gzip":
                 data = gzip.GzipFile("", "rb", 9, io.BytesIO(retval))
-                retval = data.read()
+                retval = data.read(MAX_DOWNLOAD + 1)
+            if len(retval) > MAX_DOWNLOAD:
+                raise IOError("the reply unpacks to over %d bytes" % MAX_DOWNLOAD)
             # NOTE: any other Content-Encoding (e.g. "identity") leaves retval as the raw response body
     except Exception as ex:
+        last_retrieve_error = " ".join((str(ex) or repr(ex)).split())
         _record(getattr(ex, "code", None), getattr(ex, "headers", None))
 
         # There used to be a retry over plain HTTP here on a TLS "handshake failure", for every
@@ -156,6 +188,9 @@ def retrieve_to_file(url, path, headers=None, response=None):
             response["code"] = code
             response["headers"] = dict((k.lower(), v) for k, v in dict(hdrs or {}).items())
 
+    global last_retrieve_error
+    last_retrieve_error = None
+
     written = 0
     try:
         req = _urllib.request.Request(url, None, headers or {"User-agent": USER_AGENT, "Accept-encoding": "gzip, deflate"})
@@ -165,7 +200,7 @@ def retrieve_to_file(url, path, headers=None, response=None):
         encoding = (resp.headers.get("Content-Encoding") or "").lower()
         decoder = zlib.decompressobj(16 + zlib.MAX_WBITS) if encoding == "gzip" else zlib.decompressobj(-15) if encoding == "deflate" else None
         with open(path, "wb") as f:
-            for chunk in iter(lambda: resp.read(1 << 16), b""):
+            for chunk in _body(resp):
                 chunk = decoder.decompress(chunk) if decoder else chunk
                 f.write(chunk)
                 written += len(chunk)
@@ -173,8 +208,11 @@ def retrieve_to_file(url, path, headers=None, response=None):
                 chunk = decoder.flush()
                 f.write(chunk)
                 written += len(chunk)
+                if not decoder.eof:
+                    raise IOError("the compressed reply was cut short")
         resp.close()
     except Exception as ex:
+        last_retrieve_error = " ".join((str(ex) or repr(ex)).split())
         _record(getattr(ex, "code", None), getattr(ex, "headers", None))
         written = 0
 
@@ -536,6 +574,13 @@ def check_whitelisted(trail):
                 if _ & mask == prefix:
                     return True
         except (IndexError, ValueError):
+            pass
+
+    elif WHITELIST6_RANGES and trail and ':' in trail:
+        try:
+            _ = int.from_bytes(socket.inet_pton(socket.AF_INET6, trail), "big")
+            return any(first <= _ <= last for first, last in WHITELIST6_RANGES)
+        except (OSError, ValueError, AttributeError):     # 'host:port', a URL
             pass
 
     return False

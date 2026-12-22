@@ -443,6 +443,11 @@ class PublicSuffixTest(unittest.TestCase):
         # written as ".tk" in suspicious/domain.txt: the whole namespace, on purpose
         self.assertIsNone(C.classify("tk", None, "", ".tk", self.SUF))
 
+    def test_so_is_one_under_a_wildcard_rule(self):
+        self.assertEqual(C.classify("com.np", None, "", "com.np", self.SUF)[0], "overbroad")
+        self.assertIsNone(C.classify("evil.com.np", None, "", "evil.com.np", self.SUF))
+        self.assertEqual(C.base_domain("a.evil.com.np", self.SUF | {"np"}), "evil.com.np")
+
     def test_a_host_under_a_suffix_is_fine(self):
         self.assertIsNone(C.classify("evil.com.cn", None, "", "evil.com.cn", self.SUF))
         self.assertIsNone(C.classify("shop.co.uk", None, "", "shop.co.uk", self.SUF))

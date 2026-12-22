@@ -478,5 +478,193 @@ runpy.run_path("server.py", run_name="__main__")
         self.assertEqual([_ for _ in out.split() if _ in ("TRAILS", "IPCAT", "GEO", "DROP")], ["IPCAT", "GEO", "DROP"], out)
 
 
+class _Quiet(unittest.TestCase):
+    """A TRAILS_FILE of its own, no output, and everything set through `put()` is put back."""
+
+    def put(self, owner, name, value):
+        self.addCleanup(setattr, owner, name, getattr(owner, name, None))
+        setattr(owner, name, value)
+
+    def setUp(self):
+        import core.log
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.trails = os.path.join(self.tmp, "trails.csv")
+        self.put(sys, "stdout", open(os.devnull, "w"))
+        self.addCleanup(sys.stdout.close)
+        self.put(core.log, "log_error", lambda *_, **__: None)
+        self.put(U, "last_refusal", None)
+        for name, value in (("TRAILS_FILE", self.trails), ("UPDATE_SERVER", None), ("UPDATE_PERIOD", 86400), ("CUSTOM_TRAILS_DIR", None),
+                            ("CUSTOM_TRAILS_URL", None), ("STATIC_TRAILS_URL", None), ("TRAIL_RELOAD_MIN_RATIO", 0.5), ("offline", False)):
+            self.put(config, name, value)
+
+    def write(self, rows=100, age=0):
+        with open(self.trails, "w") as f:
+            f.write("".join("old%d.example,malware,(static)\n" % _ for _ in range(rows)))
+        os.utime(self.trails, (time.time() - age,) * 2)
+
+    def read(self):
+        with open(self.trails) as f:
+            return f.read()
+
+
+class UpdateServerRepliesTest(_Quiet):
+    """A login page, or half of a set, replaced the trails of every sensor with an UPDATE_SERVER, and the
+    update was reported as a success."""
+
+    def _update(self, body, length=None, encoding=None):
+        class Handler(_BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body) if length is None else length))
+                if encoding:
+                    self.send_header("Content-Encoding", encoding)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = _HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.handle_request)
+        thread.start()
+        U.config.UPDATE_SERVER = "http://127.0.0.1:%d/trails" % server.server_port
+        U.update_trails()
+        thread.join()
+        server.server_close()
+
+    def test_only_a_whole_trail_set_replaces_the_present_one(self):
+        import gzip
+        good = "".join("new%d.example,malware,(static)\n" % _ for _ in range(120)).encode()
+        for name, args in (("a login page", (b"<html>\n<body>Please log in, now, ok\n</body>",)), ("cut short", (good[:3000], len(good))),
+                           ("gzip cut short", (gzip.compress(good)[:-30], None, "gzip")), ("a few rows", (good[:300].rsplit(b"\n", 1)[0] + b"\n",))):
+            self.write()
+            old = self.read()
+            self._update(*args)
+            self.assertEqual(self.read(), old, name)
+            self.assertTrue(U.last_refusal, "%s: not reported" % name)
+        for args in ((good,), (gzip.compress(good), None, "gzip")):
+            self.write()
+            self._update(*args)
+            self.assertEqual(self.read().encode(), good)
+            self.assertIsNone(U.last_refusal)
+
+    def test_a_reply_without_end_is_given_up(self):
+        import core.common
+        self.put(core.common, "MAX_DOWNLOAD", 10000)
+        self.write()
+        self._update(b"new.example,malware,(static)\n" * 1000)
+        self.assertIn("over 10000 bytes", U.last_refusal)
+
+
+class UpdateFailureTest(_Quiet):
+    def test_a_full_disk_is_a_failed_update(self):
+        self.write(age=2 * 86400)
+        old = self.read()
+        os.mkdir(os.path.join(self.tmp, "own"))
+        with open(os.path.join(self.tmp, "own", "a.txt"), "w") as f:
+            f.write("evil.example.com\n")
+        config.CUSTOM_TRAILS_DIR = os.path.join(self.tmp, "own")
+
+        def full(*_):
+            raise OSError(28, "No space left on device")
+        self.put(U, "_atomic_replace", full)
+        U.update_trails(offline=True)
+        self.assertEqual(self.read(), old)
+        self.assertIn("No space left", U.last_refusal or "", "said nothing, and the updater exited with 0")
+
+    def test_a_lost_connection_does_not_lose_the_feeds(self):
+        self.put(config, "USE_FEED_UPDATES", True)
+        self.put(config, "DISABLED_FEEDS", None)
+        U._or_last_good("openphish", {"evil.example.com": ("malware", "x")})
+        self.write(age=2 * 86400)
+        U.update_trails(offline=True)
+        self.assertIn("evil.example.com,malware,x", self.read())
+
+    def test_the_exit_code_of_update_py_says_it_failed(self):
+        self.put(sys, "argv", ["update.py", "--offline"])
+        for refusal, code in (("no static trails", 1), (None, 0)):
+            self.put(U, "update_trails", lambda refusal=refusal, **_: setattr(U, "last_refusal", refusal))
+            self.assertEqual(U.main(), code)
+
+    def test_one_endless_line_is_not_a_trail_list(self):
+        path = os.path.join(self.tmp, "x")
+        with open(path, "w") as f:
+            f.write("a" * 200000)
+        self.assertIn("not a trail list", U._rejected(path, self.trails))
+
+
+class OneUpdateAtATimeTest(_Quiet):
+    @unittest.skipIf(os.name == "nt", "no fcntl")
+    def test_a_second_update_waits_for_the_first(self):
+        # both wrote into trails.csv.new: the first one published the half the second had written
+        with U._one_update_at_a_time() as first:
+            self.assertTrue(first)
+            self.put(U, "UPDATE_LOCK_WAIT", 0)
+            U.update_trails(offline=True)
+            self.assertIn("another trail update", U.last_refusal)
+        with U._one_update_at_a_time() as after:
+            self.assertTrue(after)
+
+
+class ScheduleTest(_Quiet):
+    def test_the_next_update_is_when_the_file_is_a_day_old(self):
+        for age, wait in ((180, 86400 - 180), (23 * 3600, 3600), (2 * 86400, 86400), (-10 * 365 * 86400, 86400)):
+            self.write(age=age)
+            self.assertAlmostEqual(U.until_next_update(), wait, delta=5)
+
+    def test_a_file_from_the_future_is_due(self):
+        # written while the clock was wrong: no update until the clock got there
+        self.write(age=-10 * 365 * 86400)
+        self.assertGreater(U._age(self.trails), config.UPDATE_PERIOD)
+
+    def test_the_server_goes_by_it(self):
+        import subprocess
+        self.write(age=23 * 3600)
+        with open(os.path.join(self.tmp, "c.conf"), "w") as f:
+            f.write("HTTP_ADDRESS 127.0.0.1\nHTTP_PORT 18340\nUSE_SERVER_UPDATE_TRAILS true\nUPDATE_PERIOD 86400\nTRAILS_FILE %s\nLOG_DIR %s\nMONITOR_INTERFACE any\nCAPTURE_BUFFER 10MB\n" % (self.trails, self.tmp))
+        script = """
+import os, runpy, sys, threading, time
+sys.path.insert(0, os.getcwd()); sys.argv = ["server.py", "-c", sys.argv[1]]
+import core.common, core.httpd, core.update as U
+core.common.check_connection = lambda: True
+U.update_trails = U.fetch_provenance = U.update_ipcat = U.update_geo = U.update_drop = lambda *a, **k: None
+real = threading.Timer
+def timer(delay, function, *args):
+    if function.__name__ == "update_timer":
+        print("NEXT %d" % delay, flush=True); os._exit(0)
+    return real(delay, function, *args)
+threading.Timer = timer
+core.httpd.start_httpd = lambda **k: time.sleep(20)
+runpy.run_path("server.py", run_name="__main__")
+"""
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        out = subprocess.run([sys.executable, "-B", "-c", script, os.path.join(self.tmp, "c.conf")], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode()
+        self.assertIn("NEXT", out)
+        self.assertLess(int(out.split("NEXT ")[1].split()[0]), 3700, "a file 23 hours old was left to get 47 hours old")
+
+
+class CustomTrailsFormatsTest(_Quiet):
+    def fetch(self, content):
+        from core import custom_trails
+        with open(os.path.join(self.tmp, "mine.txt"), "wb") as f:
+            f.write(content)
+        config.CUSTOM_TRAILS_DIR = self.tmp
+        return custom_trails.fetch()
+
+    def test_a_network_is_its_addresses(self):
+        # '203.0.113.0/24' is an example the dashboard gives, and it matched nothing
+        found = self.fetch(b"203.0.113.0/24\n198.51.100.1-198.51.100.3\n*.evil.example\n8.8.0.0/8\n")
+        self.assertEqual(sum(_.startswith("203.0.113.") and "/" not in _ for _ in found), 256)
+        self.assertIn("198.51.100.2", found)
+        self.assertIn("evil.example", found)
+        self.assertNotIn("8.8.0.1", found)
+
+    def test_what_windows_editors_write(self):
+        # one such file stopped every trail update
+        for content in (b"\xef\xbb\xbfa.example\r\nb.example\r\n", "a.example\r\nb.example\r\n".encode("utf-16"), b"# caf\xe9\na.example\nb.example\n", b"\xef\xbb\xbf# x\na.example\nb.example\n"):
+            self.assertEqual(sorted(self.fetch(content)), ["a.example", "b.example"], content)
+
+
 if __name__ == "__main__":
     unittest.main()

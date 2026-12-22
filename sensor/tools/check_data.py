@@ -52,8 +52,7 @@ def _scanner(line):
 
 
 def _whitelist(line):
-    # read_whitelist() keeps the whole line, so an inline comment becomes part of the entry
-    return "whitespace or an inline comment (the loader keeps the whole line)" if re.search(r"\s|#", line) else None
+    return "whitespace or an inline comment (a note goes on a line of its own)" if re.search(r"\s|#", line) else None
 
 
 def _suffix(line):

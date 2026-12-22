@@ -153,6 +153,23 @@ LOOKALIKES = {
 }
 
 
+# The Public Suffix List has only `*.np` for these: which names under them are registries is not said, and the
+# data file has just the parent. So `com.np`, all of Nepal's companies, was shipped as an AsyncRAT domain. Only the
+# labels registries use, because `egov.bd` and `judicical.mm` are look-alikes somebody did register.
+WILDCARD_TLDS = frozenset("bd ck er fk jm kh mm np pg".split())
+REGISTRY_LABELS = frozenset("ac biz co com edu gen gov ind info mil mobi name net org per sch tv".split())
+
+
+def is_suffix(name, suffixes):
+    """
+    >>> [is_suffix(_, {"np", "com"}) for _ in ("com", "com.np", "evil.com.np", "egov.bd", "evil.com")]
+    [True, True, False, False, False]
+    """
+
+    label, _, parent = name.partition(".")
+    return name in suffixes or parent in WILDCARD_TLDS and label in REGISTRY_LABELS
+
+
 def public_suffixes():
     """Every ICANN public suffix, from data/public_suffix_icann.txt. Empty set if the file is missing.
 
@@ -453,7 +470,7 @@ def _classify_key(key, whitelist=None, info="", raw=None, suffixes=None, known_t
         # registrable gTLD in 2019.
         return ("inert", "last label '%s' is in IGNORE_DNS_QUERY_SUFFIXES: the query is dropped before lookup" % last)
 
-    if suffixes and wire in suffixes and not (raw or "").startswith("."):
+    if suffixes and is_suffix(wire, suffixes) and not (raw or "").startswith("."):
         # WRITTEN BARE. suspicious/domain.txt lists whole namespaces on purpose and marks them with a
         # leading dot - `.tk`, `.xyz`, `.cf` - which the loader strips and which this reads as "yes,
         # the entire namespace, deliberately". Without the dot it is an ordinary trail that nobody
@@ -702,7 +719,7 @@ def base_domain(name, suffixes):
 
     labels = name.split(".")
     for i in range(1, len(labels)):
-        if ".".join(labels[i:]) in suffixes:
+        if is_suffix(".".join(labels[i:]), suffixes):
             return ".".join(labels[i - 1:])
     return None
 

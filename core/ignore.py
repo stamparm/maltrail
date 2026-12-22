@@ -22,6 +22,7 @@ import socket
 import struct
 
 from core.addr import addr_to_int
+from core.addr import canonical_ip_trail
 from core.addr import make_mask
 from core.settings import config
 from core.settings import IGNORE_EVENTS
@@ -101,7 +102,7 @@ def _compile_host(token):
             return (6, start, end)
         return ("exact", token, None)
 
-    return ("exact", token, None)
+    return ("exact", canonical_ip_trail(token), None)     # events carry an IPv6 address in one spelling
 
 def _compile_port(token):
     if token == ANY:

@@ -46,8 +46,8 @@ def entry_problem(kind, entry):
     """
     >>> entry_problem("whitelist", "10.0.0.0/8"), entry_problem("trails", "http://evil.example/a.php"), entry_problem("ignore", "*;*;*;22")
     (None, None, None)
-    >>> [bool(entry_problem(*_)) for _ in (("whitelist", "root:x:0:0:root:/root:/bin/bash"), ("ignore", "10.0.0.0/33;*;*;*"), ("trails", "PasswordAuthentication no"), ("trails", "com"), ("whitelist", "0.0.0.0/0"))]
-    [True, True, True, True, True]
+    >>> [bool(entry_problem(*_)) for _ in (("whitelist", "root:x:0:0:root:/root:/bin/bash"), ("ignore", "10.0.0.0/33;*;*;*"), ("trails", "PasswordAuthentication no"), ("trails", "10.0.0.0/8"), ("trails", "2001:db8::/64"), ("whitelist", "1.2.3.4-1.2.3.9"), ("whitelist", "*example.com"), ("trails", "com"), ("whitelist", "0.0.0.0/0"))]
+    [True, True, True, True, True, True, True, True, True]
     """
 
     entry = entry.strip()
@@ -68,7 +68,12 @@ def entry_problem(kind, entry):
             return "would ignore every event"
         return None
     if _is_network(entry):
-        return "would match every address" if entry.endswith("/0") else None
+        if entry.endswith("/0"):
+            return "would match every address"
+        # own trails are matched one address at a time, see core/custom_trails.py
+        if kind == "trails" and ipaddress.ip_network(entry, strict=False).num_addresses > (65536 if ":" not in entry else 1):
+            return "is too big a network for a trail, an IPv4 network from /16 to /32 is possible"
+        return None
     if kind == "trails":
         entry = re.sub(r"\A\w+://", "", entry)
         if not re.match(r"\A[^\s;,#'\"\x00-\x20]+\Z", entry):
@@ -81,7 +86,7 @@ def entry_problem(kind, entry):
         host = entry
         if re.match(r"\A[a-z0-9_-]+\Z", host, re.I):
             return None         # 'lan', 'corp'
-    if not re.match(r"\A[*.]?([a-z0-9_-]{1,63}\.)+[a-z0-9-]{2,63}\.?\Z", host, re.I) or re.match(r"\A[0-9.]+\Z", host):
+    if not re.match(r"\A(\*?\.)?([a-z0-9_-]{1,63}\.)+[a-z0-9-]{2,63}\.?\Z", host, re.I) or re.match(r"\A[0-9.-]+\Z", host):
         return "is not a domain, an address%s" % (" or a network" if kind == "whitelist" else ", a network or a URL")
 
 

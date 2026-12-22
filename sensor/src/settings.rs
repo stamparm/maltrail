@@ -85,6 +85,8 @@ pub fn iter_file_lines(path: &Path) -> Vec<String> {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&data);
+    // Windows editors put a BOM before the first entry
+    let text = text.trim_start_matches('\u{feff}');
     text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()
 }
 

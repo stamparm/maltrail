@@ -131,6 +131,20 @@ class TestWhitelistRangeCidr(unittest.TestCase):
         finally:
             os.unlink(p)
 
+    def test_every_way_of_writing_an_entry_counts(self):
+        import tempfile
+        fd, p = tempfile.mkstemp(suffix=".txt")
+        os.write(fd, b"\xef\xbb\xbffirst.example\r\n# caf\xe9\nUpper.Example\n*.star.example\n.dot.example\nend.example.\nnote.example # ours\n2A01:4F8:7::/64\n"); os.close(fd)
+        try:
+            self.settings.config.USER_WHITELIST = p
+            self.settings.read_whitelist()
+            for trail in ("first.example", "upper.example", "star.example", "dot.example", "end.example", "note.example", "2a01:4f8:7::9"):
+                self.assertTrue(C.check_whitelisted(trail), trail)
+            for trail in ("other.example", "2a01:4f8:8::9", "2a01:4f8:7::9.example", ""):
+                self.assertFalse(C.check_whitelisted(trail), trail)
+        finally:
+            os.unlink(p)
+
     def test_an_ipv6_entry_whitelists_its_address_however_it_is_spelled(self):
         # compared as text, an entry not in the renderer's spelling whitelisted nothing - not the
         # trail the build checks (core/update.py writes the rendered form) nor the event address
@@ -405,6 +419,7 @@ class TestPortHolder(unittest.TestCase):
         finally:
             s.close()
         self.assertIsNone(port_holder(port), "nothing holds it once closed")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,7 @@ See the file 'LICENSE' for copying permission
 
 import atexit
 import codecs
+import contextlib
 from array import array
 import csv
 import glob
@@ -33,6 +34,7 @@ from core.addr import leading_ipv4
 from core.addr import make_mask
 from core import assemble
 from core import custom_trails
+from core import common
 from core import listing
 from core.common import bogon_ip
 from core.common import cdn_ip
@@ -127,6 +129,58 @@ def _fetch_feed(function, filename):
 
 LAST_GOOD_PERIOD = 7 * 86400
 
+def _age(path):
+    """Seconds since `path` was written, infinite when it is missing or dated in the future: a file
+    written while the clock was wrong counted as fresh until the clock got there."""
+
+    try:
+        age = time.time() - os.path.getmtime(path)
+    except OSError:
+        return float("inf")
+    return age if age >= 0 else float("inf")
+
+def until_next_update():
+    """Seconds until TRAILS_FILE is UPDATE_PERIOD old, the rule of sensor/src/trailupdate.rs. Counted
+    from the start of the server, a file already 23 hours old was not due and got 47 hours old."""
+
+    age = _age(config.TRAILS_FILE)
+    return config.UPDATE_PERIOD - age + 1 if age < config.UPDATE_PERIOD else config.UPDATE_PERIOD
+
+UPDATE_LOCK_WAIT = 1800
+
+@contextlib.contextmanager
+def _one_update_at_a_time():
+    """The sensor, the server and 'Update now' can all update the same TRAILS_FILE. Two at once wrote
+    into one temporary file, and trails.csv was a mix of both or half of one."""
+
+    try:
+        import fcntl
+        handle = os.open("%s.lock" % config.TRAILS_FILE, os.O_RDONLY | os.O_CREAT, 0o644)
+    except (ImportError, OSError):      # Windows. Or an unwritable directory, which the update itself reports
+        yield True
+        return
+
+    try:
+        deadline = time.monotonic() + UPDATE_LOCK_WAIT
+        waiting = locked = False
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+            except BlockingIOError:
+                if not waiting:
+                    waiting = True
+                    print("[i] waiting for another trail update to finish...")
+                if time.monotonic() < deadline:
+                    time.sleep(0.5)
+                    continue
+            except OSError:             # a file system without locks
+                locked = True
+            break
+        yield locked
+    finally:
+        os.close(handle)
+
 def _reload_min_ratio():
     """TRAIL_RELOAD_MIN_RATIO: under this share of its old size a set is a broken one, not a change."""
 
@@ -135,6 +189,16 @@ def _reload_min_ratio():
         return ratio if 0 <= ratio <= 1 else 0.5
     except (TypeError, ValueError):
         return 0.5
+
+def _last_good(name):
+    """(what the feed held at its last good fetch, how many seconds ago)"""
+
+    path = os.path.join("%s.feeds" % config.TRAILS_FILE, "%s.json.gz" % name)
+    try:
+        with gzip.open(path, "rb") as f:
+            return dict((key, tuple(value)) for key, value in json.loads(f.read().decode(UNICODE_ENCODING)).items()), _age(path)
+    except Exception:       # none yet, or damaged
+        return {}, 0
 
 def _or_last_good(name, results):
     """`results`, or what the feed held at its last good fetch when it is now empty, unreachable or lost
@@ -145,12 +209,7 @@ def _or_last_good(name, results):
 
     from core.log import log_error
     path = os.path.join("%s.feeds" % config.TRAILS_FILE, "%s.json.gz" % name)
-    try:
-        with gzip.open(path, "rb") as f:
-            last = dict((key, tuple(value)) for key, value in json.loads(f.read().decode(UNICODE_ENCODING)).items())
-        age = time.time() - os.path.getmtime(path)
-    except Exception:       # none yet, or damaged
-        last, age = {}, 0
+    last, age = _last_good(name)
 
     if last and age < LAST_GOOD_PERIOD and len(results or ()) < max(1, len(last) * _reload_min_ratio()):
         message = "feed '%s' returned %d indicators; using the %d it had %.1f day(s) ago" % (name, len(results or ()), len(last), age / 86400.0)
@@ -280,6 +339,40 @@ def _write_scores(scores):
             pass
         return False
 
+def _lines(path):
+    try:
+        with open(path, "rb") as f:
+            return sum(chunk.count(b"\n") for chunk in iter(lambda: f.read(1 << 20), b""))
+    except (OSError, IOError):
+        return 0
+
+def _rejected(path, current):
+    # Why a downloaded trail set must not replace `current`, or None. A captive portal or a WAF answers 200
+    # with an HTML page, which has the commas _usable() asks for: sample the first rows and
+    # require the trail CSV the loader reads (csv dialect, three fields, '#' header lines).
+    rows = 0
+    try:
+        with io.open(path, "r", encoding=UNICODE_ENCODING, errors="replace", newline="") as f:
+            for row in csv.reader(f):
+                if not row or row[0].startswith('#'):
+                    continue
+                if len(row) != 3 or row[0].lstrip().startswith('<'):
+                    return "it is not a trail list (%r...)" % ",".join(row)[:40]
+                rows += 1
+                if rows >= 100:
+                    break
+    except csv.Error as ex:     # one endless line
+        return "it is not a trail list (%s)" % ex
+    if not rows:
+        return "it holds no trails"
+    # The sensor's floor for a reload (TRAIL_RELOAD_MIN_RATIO, default 0.5, 0 disables) applied
+    # here too: a set that lost most of its rows is a truncated or wrong file, not a change.
+    ratio = _reload_min_ratio()
+    old, new = _lines(current), _lines(path)
+    if ratio and old and new < old * ratio:
+        return "it has %d lines against %d of the present one (under TRAIL_RELOAD_MIN_RATIO %s)" % (new, old, ratio)
+    return None
+
 def fetch_static_trails(offline=False):
     """The static trail aggregate: fetched from STATIC_TRAILS_URL, cached next to TRAILS_FILE.
 
@@ -341,37 +434,6 @@ def fetch_static_trails(offline=False):
             pass
         return False
 
-    def _lines(path):
-        try:
-            with open(path, "rb") as f:
-                return sum(chunk.count(b"\n") for chunk in iter(lambda: f.read(1 << 20), b""))
-        except (OSError, IOError):
-            return 0
-
-    def _rejected(path):
-        # Why a download must not replace the cache, or None. A captive portal or a WAF answers 200
-        # with an HTML page, which has the commas _usable() asks for: sample the first rows and
-        # require the trail CSV the loader reads (csv dialect, three fields, '#' header lines).
-        rows = 0
-        with io.open(path, "r", encoding=UNICODE_ENCODING, errors="replace", newline="") as f:
-            for row in csv.reader(f):
-                if not row or row[0].startswith('#'):
-                    continue
-                if len(row) != 3 or row[0].lstrip().startswith('<'):
-                    return "it is not a trail list (%r...)" % ",".join(row)[:40]
-                rows += 1
-                if rows >= 100:
-                    break
-        if not rows:
-            return "it holds no trails"
-        # The sensor's floor for a reload (TRAIL_RELOAD_MIN_RATIO, default 0.5, 0 disables) applied
-        # here too: a set that lost most of its rows is a truncated or wrong file, not a change.
-        ratio = _reload_min_ratio()
-        old, new = _lines(cache), _lines(path)
-        if ratio and old and new < old * ratio:
-            return "it has %d lines against %d cached (under TRAIL_RELOAD_MIN_RATIO %s)" % (new, old, ratio)
-        return None
-
     usable = False
     refreshed = False
 
@@ -401,6 +463,7 @@ def fetch_static_trails(offline=False):
         else:
             print(" [o] '%s'" % url)
             raw = retrieve_content(url, binary=True)
+            failure = common.last_retrieve_error
 
             # Decompressed straight to disk and hashed on the way. The payload is ~87 MB unpacked,
             # and holding it (plus a decoded copy, plus the dict built from it) is what used to put
@@ -425,7 +488,7 @@ def fetch_static_trails(offline=False):
                 size = 0
 
             digest = sha.hexdigest() if size else None
-            rejected = _rejected(tmp) if size else None
+            rejected = _rejected(tmp, cache) if size else None
 
             if bogus_digest:
                 print("[x] '%s' is not a sha256 digest (%r...) - keeping the cache" % (sha_url, published_text[:40]))
@@ -446,7 +509,7 @@ def fetch_static_trails(offline=False):
                 except (OSError, IOError) as ex:
                     print("[x] unable to cache the static trails ('%s')" % ex)
             else:
-                print("[x] unable to retrieve the static trails from '%s'" % url)
+                print("[x] unable to retrieve the static trails from '%s'%s" % (url, " (%s)" % failure if failure else ""))
 
             try:
                 if os.path.exists(tmp):
@@ -1135,6 +1198,16 @@ def update_trails(force=False, offline=False):
     """
 
     global last_refusal
+
+    with _one_update_at_a_time() as mine:
+        if mine:
+            return _update_trails(force, offline)
+        last_refusal = "another trail update has been running for over %d minutes" % (UPDATE_LOCK_WAIT // 60)
+        print("[x] %s" % last_refusal)
+        return TrailsDict()
+
+def _update_trails(force, offline):
+    global last_refusal
     last_refusal = None
     success = False
     trails = TrailsDict()
@@ -1164,27 +1237,15 @@ def update_trails(force=False, offline=False):
         # that pulls it from a server instead of building it.
         size = retrieve_to_file(config.UPDATE_SERVER, tmp_trails_file, headers=headers, response=response)
 
-        def _usable(path):
-            try:
-                with open(path, "rb") as f:
-                    commas = 0
-                    for chunk in iter(lambda: f.read(1 << 16), b""):
-                        commas += chunk.count(b',')
-                        if commas >= 2:
-                            return True
-            except (OSError, IOError):
-                pass
-            return False
-
         if response.get("code") == NOT_MODIFIED:
             # The server says the set we already hold is current, so the ~84 MB is not sent and
             # not rebuilt. _stored_etag() only offers a validator while that set is still on disk,
             # so this branch cannot leave us with nothing.
             print("[i] trails from '%s' are unchanged" % config.UPDATE_SERVER)
-        elif not size or not _usable(tmp_trails_file):
+        elif not size or _rejected(tmp_trails_file, config.TRAILS_FILE):
             # The current file stays, untouched and with its old mtime (the age every health check
             # reports), and the updater exits non-zero.
-            last_refusal = "unable to retrieve data from '%s'; keeping '%s'" % (config.UPDATE_SERVER, config.TRAILS_FILE)
+            last_refusal = "no trails from '%s' (%s); keeping '%s'" % (config.UPDATE_SERVER, _rejected(tmp_trails_file, config.TRAILS_FILE) if size else common.last_retrieve_error or "empty response", config.TRAILS_FILE)
             print("[x] %s" % last_refusal)
         else:
             _atomic_replace(tmp_trails_file, config.TRAILS_FILE)
@@ -1224,7 +1285,7 @@ def update_trails(force=False, offline=False):
                 for filename in filenames:
                     trail_files.add(os.path.abspath(os.path.join(dirpath, filename)))
 
-        if not trails and (force or not os.path.isfile(config.TRAILS_FILE) or (time.time() - os.stat(config.TRAILS_FILE).st_mtime) >= config.UPDATE_PERIOD or os.stat(config.TRAILS_FILE).st_size == 0 or any(os.stat(_).st_mtime > os.stat(config.TRAILS_FILE).st_mtime for _ in trail_files)):
+        if not trails and (force or not os.path.isfile(config.TRAILS_FILE) or _age(config.TRAILS_FILE) >= config.UPDATE_PERIOD or os.stat(config.TRAILS_FILE).st_size == 0 or any(os.stat(_).st_mtime > os.stat(config.TRAILS_FILE).st_mtime for _ in trail_files)):
             if not config.offline:
                 print("[i] updating trails (this might take a while)...")
             else:
@@ -1237,7 +1298,7 @@ def update_trails(force=False, offline=False):
                 build = _TrailBuild()
             _merge = build.merge
 
-            if not offline and (force or config.USE_FEED_UPDATES):
+            if force or config.USE_FEED_UPDATES:
                 _ = os.path.abspath(os.path.join(ROOT_DIR, "feeds"))
                 if _ not in sys.path:
                     sys.path.append(_)
@@ -1284,6 +1345,14 @@ def update_trails(force=False, offline=False):
                             print("[i] feed skipped: '%s' is not set (%s)" % (required, getattr(module, "__requires_hint__", "see 'maltrail.conf'")))
                             continue
 
+                        # Without a network the feeds are what they were: a build of only the static and
+                        # custom trails threw every feed trail away for a day, over one lost connection.
+                        if offline:
+                            last, age = _last_good(os.path.splitext(os.path.basename(filename))[0])
+                            if last and age < LAST_GOOD_PERIOD:
+                                _merge(last)
+                            continue
+
                         fetched = _fetch_feed(function, filename)
                         results = _or_last_good(os.path.splitext(os.path.basename(filename))[0], fetched)
                         if results is not None:
@@ -1298,7 +1367,7 @@ def update_trails(force=False, offline=False):
                             # being told about one that is permanently dead.
                             if not fetched:
                                 empty_feeds.append(url)
-                                print("[!] no indicators from '%s' (empty response, or the feed's format changed)" % url)
+                                print("[!] no indicators from '%s' (%s)" % (url, common.last_retrieve_error or "empty response, or the feed's format changed"))
 
                 try:
                     sys.modules.pop(module.__name__)
@@ -1379,6 +1448,8 @@ def update_trails(force=False, offline=False):
                                 while start_int <= address <= end_int:
                                     build.set(int_to_addr(address), (__info__, __reference__))
                                     address += 1
+                            else:
+                                print("[!] '%s/%d' from '%s' matches nothing: a network can have at most 1024 addresses (/22) there" % (prefix, mask, url))
 
             print("[i] post-processing trails (this might take a while)...")
 
@@ -1419,7 +1490,8 @@ def update_trails(force=False, offline=False):
                         _write_scores(scores)
                         success = True
             except Exception as ex:
-                print("[x] something went wrong during trails file write '%s' ('%s')" % (config.TRAILS_FILE, ex))
+                last_refusal = "something went wrong during trails file write '%s' ('%s')" % (config.TRAILS_FILE, ex)
+                print("[x] %s" % last_refusal)
             finally:
                 # NOTE: a write that failed mid-way leaves a partial temp file behind; the original TRAILS_FILE is
                 # left untouched (and keeps its old mtime, so the next update cycle retries instead of being suppressed)
@@ -1465,7 +1537,7 @@ def update_drop(force=False):
     _chown(USERS_DIR)
 
     if not (force or not os.path.isfile(DROP_FILE)
-            or (time.time() - os.stat(DROP_FILE).st_mtime) >= FRESH_DROP_DELTA_DAYS * 24 * 3600):
+            or _age(DROP_FILE) >= FRESH_DROP_DELTA_DAYS * 24 * 3600):
         return
 
     print("[i] updating Spamhaus DROP list...")
@@ -1527,7 +1599,7 @@ def update_ipcat(force=False):
 
     _chown(USERS_DIR)
 
-    if force or not os.path.isfile(IPCAT_CSV_FILE) or not os.path.isfile(IPCAT_SQLITE_FILE) or (time.time() - os.stat(IPCAT_CSV_FILE).st_mtime) >= FRESH_IPCAT_DELTA_DAYS * 24 * 3600 or os.stat(IPCAT_SQLITE_FILE).st_size == 0:
+    if force or not os.path.isfile(IPCAT_CSV_FILE) or not os.path.isfile(IPCAT_SQLITE_FILE) or _age(IPCAT_CSV_FILE) >= FRESH_IPCAT_DELTA_DAYS * 24 * 3600 or os.stat(IPCAT_SQLITE_FILE).st_size == 0:
         print("[i] updating ipcat database...")
 
         # Download to a temporary file and swap it in, rather than truncating the cached copy and
@@ -1645,7 +1717,7 @@ def update_geo(force=False):
 
     _chown(USERS_DIR)
 
-    if not (force or not os.path.isfile(GEO_IP2CC_FILE) or (time.time() - os.stat(GEO_IP2CC_FILE).st_mtime) >= FRESH_GEO_DELTA_DAYS * 24 * 3600):
+    if not (force or not os.path.isfile(GEO_IP2CC_FILE) or _age(GEO_IP2CC_FILE) >= FRESH_GEO_DELTA_DAYS * 24 * 3600):
         _chown(GEO_IP2CC_FILE)
         return
 
@@ -1692,7 +1764,7 @@ def main():
         read_config(sys.argv[sys.argv.index("-c") + 1])
 
     try:
-        offline = "--offline" in sys.argv
+        offline = config.offline = "--offline" in sys.argv
         update_trails(force=True, offline=offline)
         if not offline:
             update_ipcat()
@@ -1700,6 +1772,7 @@ def main():
             update_drop()
     except KeyboardInterrupt:
         print("\r[x] Ctrl-C pressed")
+        return 1
     else:
         if "-r" in sys.argv:
             results = []
@@ -1731,5 +1804,8 @@ def main():
                 for line in f:
                     sys.stdout.write(line)
 
+    # 'Update now' in the dashboard and 'maltrail trails update' go by this
+    return 1 if last_refusal else 0
+
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

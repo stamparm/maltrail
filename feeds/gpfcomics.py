@@ -5,6 +5,7 @@ Copyright (c) 2014-present Maltrail developers (https://github.com/stamparm/malt
 See the file 'LICENSE' for copying permission
 """
 
+from core.addr import expand_range
 from core.common import retrieve_content
 
 __url__ = "https://iplists.firehol.org/files/gpf_comics.ipset"
@@ -21,6 +22,7 @@ def fetch():
             line = line.strip()
             if not line or line.startswith('#') or '.' not in line:
                 continue
-            retval[line] = (__info__, __reference__)
+            for address in expand_range(line):      # the list writes neighbours as one network
+                retval[address] = (__info__, __reference__)
 
     return retval

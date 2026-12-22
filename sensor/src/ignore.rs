@@ -68,7 +68,8 @@ fn parse_host(token: &str) -> HostRule {
             return rule;
         }
     }
-    HostRule::Exact(token.to_string())
+    // events carry an IPv6 address in one spelling
+    HostRule::Exact(crate::addr::canonical_ip_text(token).into_owned())
 }
 
 fn cidr(addr: &str, bits: &str) -> Option<HostRule> {
@@ -182,10 +183,11 @@ impl IgnoreRules {
 
     fn add_file(&mut self, path: &Path) {
         let Ok(data) = std::fs::read(path) else { return };
-        for line in String::from_utf8_lossy(&data).lines() {
+        for line in String::from_utf8_lossy(&data).trim_start_matches('\u{feff}').lines() {
             // re.sub(r"\s+", "", line) — all whitespace removed, not just the ends
+            let line = line.split('#').next().unwrap_or_default();
             let line: String = line.chars().filter(|c| !c.is_whitespace()).collect();
-            if line.is_empty() || line.starts_with('#') {
+            if line.is_empty() {
                 continue;
             }
             if line.matches(';').count() == 3 {
@@ -292,6 +294,20 @@ mod tests {
             "known attacker",
             "(static)",
         )
+    }
+
+    /// The same cases as `tests/test_ignore.py:TestIgnoreRanges`.
+    #[test]
+    fn the_file_as_people_write_it() {
+        let path = std::env::temp_dir().join(format!("maltrail-ignore-{}", std::process::id()));
+        for rule in ["\u{feff}*;*;1.2.3.4;*\r\n", "*;*;1.2.3.4;22 # ssh\n"] {
+            std::fs::write(&path, rule).unwrap();
+            let mut r = IgnoreRules::default();
+            r.add_file(&path);
+            assert!(r.ignore_event(&sample()), "{rule:?}");
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(parse_host("2001:DB8:0:0::5"), HostRule::Exact("2001:db8::5".to_string()));
     }
 
     #[test]
