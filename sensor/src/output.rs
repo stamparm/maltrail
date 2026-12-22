@@ -368,7 +368,13 @@ impl EventSink {
             // .mode() is a Unix extension; on Windows the file inherits the directory's ACL and
             // there is no mode to request.
             #[cfg(unix)]
-            let opened = OpenOptions::new().append(true).create(true).mode(0o644).open(&path);
+            let opened = OpenOptions::new()
+                .append(true)
+                .create(true)
+                .mode(0o644)
+                // Whoever owns LOG_DIR could point a root sensor at any file.
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&path);
             #[cfg(not(unix))]
             let opened = OpenOptions::new().append(true).create(true).open(&path);
             match opened {
@@ -919,7 +925,11 @@ fn write_heartbeat(cfg: &OutputConfig, uptime: u64, capture: (u64, u64)) {
     let payload = heartbeat_payload(&cfg.sensor_name, now, uptime, 0, capture);
     let path = cfg.log_dir.join(format!("{}.heartbeat", heartbeat_name(&cfg.sensor_name)));
     let tmp = path.with_extension("heartbeat.tmp");
-    if std::fs::write(&tmp, &payload).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+    // create_new, and what is there goes first: a link left under this name is not followed.
+    let _ = std::fs::remove_file(&tmp);
+    let written =
+        OpenOptions::new().write(true).create_new(true).open(&tmp).and_then(|mut f| f.write_all(payload.as_ref()));
+    if written.is_ok() && std::fs::rename(&tmp, &path).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
 }
@@ -1053,6 +1063,12 @@ mod heartbeat_tests {
                 show_debug: false,
             })
         };
+        // a link under the name it writes first, as whoever owns LOG_DIR could leave for a root sensor
+        #[cfg(unix)]
+        {
+            std::fs::write(dir.join("victim"), "untouched").unwrap();
+            let _ = std::os::unix::fs::symlink(dir.join("victim"), dir.join("localbox.heartbeat.tmp"));
+        }
         let shutdown = Arc::new(AtomicBool::new(false));
         super::spawn_heartbeat(cfg(false, "local box"), 3600, shutdown.clone(), || (9, 2));
         super::spawn_heartbeat(cfg(true, "nowhere"), 3600, shutdown.clone(), || (9, 2));
@@ -1067,6 +1083,8 @@ mod heartbeat_tests {
         let fields: Vec<&str> = text.split(' ').collect();
         assert_eq!((fields.len(), fields[1], fields[2]), (8, "!HB", "localbox"), "unexpected heartbeat: {text}");
         assert_eq!(&fields[6..], ["9", "2"]);
+        #[cfg(unix)]
+        assert_eq!(std::fs::read_to_string(dir.join("victim")).unwrap(), "untouched");
         assert!(!dir.join("nowhere.heartbeat").exists(), "no local storage, no LOG_DIR to write to");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1235,8 +1253,12 @@ pub fn init_error_log(log_dir: &Path, show_debug: bool) {
     let path = log_dir.join("error.log");
     #[cfg(unix)]
     let file = {
-        let file = OpenOptions::new().append(true).create(true).mode(0o644).open(&path).ok();
-        share_error_log(&path, log_dir);
+        // Never through a link: the folder belongs to the service's user, and this may run as root.
+        let file =
+            OpenOptions::new().append(true).create(true).mode(0o644).custom_flags(libc::O_NOFOLLOW).open(&path).ok();
+        if let Some(file) = &file {
+            share_error_log(file, log_dir);
+        }
         file
     };
     #[cfg(not(unix))]
@@ -1250,17 +1272,17 @@ pub fn init_error_log(log_dir: &Path, show_debug: bool) {
 /// run as); a root process hands its file over instead of leaving the other one locked out. An
 /// existing world-writable file is tightened the same way. `core/log.py` does the same.
 #[cfg(unix)]
-fn share_error_log(path: &Path, log_dir: &Path) {
+fn share_error_log(file: &File, log_dir: &Path) {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: geteuid() has no preconditions and cannot fail.
     if unsafe { libc::geteuid() } == 0 {
         if let Ok(dir) = std::fs::metadata(log_dir) {
-            let _ = std::os::unix::fs::chown(path, Some(dir.uid()), Some(dir.gid()));
+            let _ = std::os::unix::fs::fchown(file, Some(dir.uid()), Some(dir.gid()));
         }
     }
-    if let Ok(meta) = std::fs::metadata(path) {
+    if let Ok(meta) = file.metadata() {
         if meta.mode() & 0o002 != 0 {
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(meta.mode() & 0o755));
+            let _ = file.set_permissions(std::fs::Permissions::from_mode(meta.mode() & 0o755));
         }
     }
 }

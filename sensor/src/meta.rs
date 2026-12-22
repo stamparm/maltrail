@@ -713,10 +713,19 @@ impl PackedIp {
 
 /// Open the store for writing, creating and initialising it if needed. `core/meta.py:_connect()`.
 fn open_rw(path: &Path) -> rusqlite::Result<Connection> {
-    let con = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut path = path.to_path_buf();
+    // Whoever owns LOG_DIR could point a root sensor at any file. SQLite refuses a link anywhere in
+    // the path, and LOG_DIR may well be reached through one (/var on macOS), so that is resolved first.
+    #[cfg(unix)]
+    if let (Some(Ok(folder)), Some(file)) = (path.parent().map(Path::canonicalize), path.file_name()) {
+        path = folder.join(file);
+        flags |= OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    }
+    let path = path.as_path();
+    let con = Connection::open_with_flags(path, flags)?;
     // See the module header: DELETE (rollback journal), never WAL.
     con.pragma_update(None, "journal_mode", "DELETE")?;
     con.pragma_update(None, "synchronous", "NORMAL")?;
@@ -789,13 +798,11 @@ fn install_schema(con: &Connection) -> rusqlite::Result<()> {
 fn make_readable(path: &Path) {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = std::fs::metadata(path) {
-            let mut perms = meta.permissions();
-            if perms.mode() & 0o777 != 0o644 {
-                perms.set_mode(0o644);
-                let _ = std::fs::set_permissions(path, perms);
-            }
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        // On an open file, not by name: a link put there meanwhile would have its target opened up.
+        let Ok(file) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path) else { return };
+        if file.metadata().is_ok_and(|meta| meta.permissions().mode() & 0o777 != 0o644) {
+            let _ = file.set_permissions(std::fs::Permissions::from_mode(0o644));
         }
     }
     #[cfg(not(unix))]
@@ -1026,6 +1033,22 @@ mod tests {
 
     fn rows_in(db: &Path, table: &str) -> i64 {
         Connection::open(db).unwrap().query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_the_store_is_not_followed_but_one_to_its_folder_is() {
+        let db = scratch_db("link");
+        let dir = db.parent().unwrap();
+        std::os::unix::fs::symlink(dir.join("victim"), &db).unwrap();
+        assert!(open_rw(&db).is_err());
+        assert!(!dir.join("victim").exists());
+        std::fs::remove_file(&db).unwrap();
+        std::fs::create_dir(dir.join("real")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("logs")).unwrap();
+        open_rw(&dir.join("logs").join("meta.sqlite")).unwrap();
+        assert!(dir.join("real").join("meta.sqlite").exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

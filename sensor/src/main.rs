@@ -154,7 +154,6 @@ fn main() {
     // the process would never terminate - even after the shutdown grace period expired and the
     // final metrics were printed. Our own buffers are flushed here, explicitly, because _exit()
     // skips all of that.
-    use std::io::Write;
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     if RESTART.load(Ordering::Relaxed) {
@@ -202,8 +201,11 @@ fn note_refusal(settings: &Path, problem: Option<&str>) {
 /// a capture filter that does not compile must not cost the detection that is running.
 fn watch_settings(cfg: Arc<Config>, given: Option<PathBuf>, usual: Option<PathBuf>, shutdown: Arc<AtomicBool>) {
     let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    let mut seen = (cfg.config_file.clone(), modified(&cfg.config_file));
-    note_refusal(&cfg.config_file, None);
+    // No time at first, so the first round compares what runs with what the file says now: building the
+    // first trails takes minutes, and somebody who just installed this is changing settings meanwhile.
+    let mut seen = (cfg.config_file.clone(), None);
+    // Refused ones are tried again: what was wrong can also be put right outside of the settings.
+    let mut refused: Option<(String, Instant)> = None;
     let check = move || loop {
         std::thread::sleep(Duration::from_secs(1));
         if shutdown.load(Ordering::Relaxed) {
@@ -211,7 +213,8 @@ fn watch_settings(cfg: Arc<Config>, given: Option<PathBuf>, usual: Option<PathBu
         }
         let path = config::choose_file(given.clone(), usual.clone());
         let now = (path.clone(), modified(&path));
-        if now == seen || now.1.is_none() {
+        let again = refused.as_ref().is_some_and(|(_, when)| when.elapsed() > Duration::from_secs(120));
+        if now.1.is_none() || (now == seen && !again) {
             continue;
         }
         seen = now;
@@ -220,6 +223,7 @@ fn watch_settings(cfg: Arc<Config>, given: Option<PathBuf>, usual: Option<PathBu
             Some(Err(e)) => e.to_string(),
             Some(Ok(raw)) if config::same_for_the_sensor(&raw, &cfg.raw) => {
                 note_refusal(&path, None);
+                refused = None;
                 continue;
             }
             Some(Ok(_)) => {
@@ -252,7 +256,10 @@ fn watch_settings(cfg: Arc<Config>, given: Option<PathBuf>, usual: Option<PathBu
             }
         };
         note_refusal(&path, Some(&problem));
-        output::log_error(&format!("new settings NOT used, detecting with the previous ones: {problem}"), true);
+        if refused.as_ref().map(|(said, _)| said) != Some(&problem) {
+            output::log_error(&format!("new settings NOT used, detecting with the previous ones: {problem}"), true);
+        }
+        refused = Some((problem, Instant::now()));
     };
     std::thread::Builder::new().name("settings".into()).spawn(check).ok();
 }

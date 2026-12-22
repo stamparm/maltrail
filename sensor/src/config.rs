@@ -443,7 +443,9 @@ fn unknown_heuristics(disabled: &[String]) -> Vec<String> {
 
 /// An option's text as the value the sensor works with. The one place both kinds of file go through,
 /// so an imported maltrail.conf means what it always did.
-fn typed_value(name: &str, value: &str, root: &Path) -> Value {
+/// `environment`: $NAME is any variable only in a maltrail.conf, which root wrote. In the settings, which a
+/// web admin changes, it could show what a container has in its environment. core/options.py: VARIABLES
+fn typed_value(name: &str, value: &str, root: &Path, environment: bool) -> Value {
     const BOOL_PREFIXES: [&str; 6] = ["USE_", "SET_", "CHECK_", "ENABLE_", "SHOW_", "DISABLE_"];
     if BOOL_PREFIXES.iter().any(|p| name.starts_with(p)) {
         let lower = value.to_ascii_lowercase();
@@ -473,8 +475,11 @@ fn typed_value(name: &str, value: &str, root: &Path) -> Value {
                 if end > start {
                     let var = &expanded[start..end];
                     let whole = format!("${var}");
-                    let sub =
-                        settings_global(var, root).or_else(|| std::env::var(var).ok()).unwrap_or_else(|| whole.clone());
+                    let sub = settings_global(var, root)
+                        .or_else(|| {
+                            (environment || matches!(var, "HOSTNAME" | "HOME")).then(|| std::env::var(var).ok())?
+                        })
+                        .unwrap_or_else(|| whole.clone());
                     replacements.push((whole, sub));
                     i = end;
                     continue;
@@ -529,7 +534,7 @@ pub fn parse_settings(content: &str, root: &Path) -> Result<HashMap<String, Valu
     Ok(text
         .into_iter()
         .filter_map(|(name, value)| {
-            let typed = typed_value(&name, &value?, root);
+            let typed = typed_value(&name, &value?, root, false);
             Some((name, typed))
         })
         .collect())
@@ -652,7 +657,7 @@ pub fn parse_raw(content: &str, root: &Path) -> Result<HashMap<String, Value>, C
             _ => value,
         };
 
-        let typed = typed_value(&name, &value, root);
+        let typed = typed_value(&name, &value, root, true);
         out.insert(name, typed);
     }
 
@@ -1440,7 +1445,9 @@ mod tests {
         assert_eq!(raw["SCAN_WINDOW"], Value::Int(46));
         assert_eq!(raw["CHECK_MISSING_HOST"], Value::Bool(true));
         assert_eq!(raw["SENSOR_NAME"], Value::Str("a # b \u{e9}".into()));
-        assert_eq!(raw["LOG_DIR"], Value::Str("/var".into()));
+        // A path in the platform's own form: "\\var" on Windows.
+        assert_eq!(raw["LOG_DIR"], parse_raw("LOG_DIR /tmp/../var", &root).unwrap()["LOG_DIR"]);
+        assert!(!format!("{:?}", raw["LOG_DIR"]).contains("tmp"), "{:?}", raw["LOG_DIR"]);
         assert!(!raw.contains_key("USE_HEURISTICS"), "null leaves an option out, its default included");
         assert!(!raw.contains_key("USERS"));
         for broken in ["{ broken", "[1]", "", "3"] {
