@@ -1,7 +1,7 @@
 # Maltrail sensor — architecture
 
 The sensor captures packets, matches them against the trail set and the heuristics, and writes
-events to `LOG_DIR` and the configured remote sinks. It reads `maltrail.conf` and `trails.csv` and
+events to `LOG_DIR` and the configured remote sinks. It reads the settings and `trails.csv` and
 writes the formats the Maltrail server reads; [`BEHAVIOUR.md`](BEHAVIOUR.md) describes those and
 every detection. This page is how it is built.
 
@@ -39,7 +39,7 @@ One **thread** per capture handle does capture *and* detection. There is no ring
 them, no packet copy and no IPC.
 
 * **Live:** `CAPTURE_WORKERS` sockets per interface, all joined to one `PACKET_FANOUT` group.
-  Each socket is read by its own thread. The shipped `maltrail.conf` leaves `CAPTURE_WORKERS`
+  Each socket is read by its own thread. The default leaves `CAPTURE_WORKERS`
   commented out, so a stock install runs **one** worker, and fanout is skipped entirely. It is
   deliberately *not* derived from `PROCESS_COUNT`, so scaling out is an explicit opt-in. Above one
   worker the default `CAPTURE_FANOUT_MODE source` distributes by source address, so the
@@ -75,7 +75,7 @@ Caveats, both surfaced in the startup diagnostics:
 | module | responsibility |
 | --- | --- |
 | `main.rs` | CLI, startup, diagnostics, worker spawn, reload/metrics threads, signals |
-| `config.rs` | `maltrail.conf` parser (the server's `read_config()` rules) and the capture options |
+| `config.rs` | `settings.json` and `maltrail.conf` parser (the server's `read_config()` rules) and the capture options |
 | `settings.rs` + `settings_gen.rs` | constants and compiled regexes; `settings_gen.rs` is **generated** from `core/settings.py` by `tools/gen_settings.py` |
 | `pyre.rs` | Python-`re` compatibility: `re.escape`, `\Z`→`\z`, literal-brace rewriting, CPython's group-syntax rules |
 | `addr.rs` | native `Ip`, Maltrail's non-RFC-5952 IPv6 rendering, `addr_port`, `parse_host_port` |

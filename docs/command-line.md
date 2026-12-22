@@ -86,6 +86,17 @@ maltrail confirm                   keeps an address that was changed in the brow
 
 A new address set in the browser goes back by itself when nobody confirms it. One set here stays.
 
+## I locked myself out
+
+You need to be on the machine Maltrail runs on. In Docker, put `docker exec -it maltrail-server` in front.
+
+* **The password is gone:** `sudo maltrail user password ana` sets a new one.
+* **No admin is left:** `sudo maltrail setup` prints a link for a new one.
+* **The dashboard is at an address nobody reaches:** `sudo maltrail set HTTP_ADDRESS 0.0.0.0` and
+  `sudo maltrail reset HTTP_PORT`. `maltrail url` prints where it is.
+* **HTTPS does not work:** `sudo maltrail set USE_SSL false`.
+* **You do not know what is wrong:** `sudo maltrail undo`, or `sudo maltrail reset --all`. Users stay.
+
 ## Something went wrong
 
 ```

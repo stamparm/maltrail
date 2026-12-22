@@ -12,10 +12,10 @@ cp maltrail_rules.xml /var/ossec/etc/rules/
 systemctl restart wazuh-manager
 ```
 
-Point the sensor at the manager's syslog listener in `maltrail.conf`:
+Point the sensor at the manager's syslog listener, under Settings, Alerts, To a log collector, or with:
 
-```text
-SYSLOG_SERVER 192.0.2.10:514
+```sh
+sudo maltrail set SYSLOG_SERVER 192.0.2.10:514
 ```
 
 The manager needs a `<remote>` block accepting syslog from the sensor (`<connection>syslog</connection>`,

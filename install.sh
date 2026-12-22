@@ -797,6 +797,7 @@ install_settings() {
 
 install_conf() {
     if has_settings; then install_settings; return; fi
+    run rm -f "$COMMAND_LINK"       # back to a version before 4.0, which has no such command
     if [ -f "$CONF" ]; then
         say "keeping the existing $CONF"
         return 0

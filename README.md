@@ -183,7 +183,7 @@ kernel, which only lowers the load. The commands to reproduce it are below.
 
 Performance depends on processor, traffic composition, trail-set size, capture driver, and network
 interface. Every figure below was measured on one AMD Ryzen 9 5900X (12 cores) with the release
-binary, the shipped `maltrail.conf` (capture filter, heuristics and condensed store as shipped) and
+binary, the default settings (capture filter, heuristics and condensed store as shipped) and
 refnet's 1.6 million-row trail set. Refnet is the synthetic reference network the detection figures
 come from (`sensor/tools/refnet.py`): DNS, TCP handshakes, TLS ClientHellos, ICMP and planted
 malicious traffic, 85 bytes per packet on average.
@@ -197,7 +197,7 @@ packets, in the kernel before a worker sees it. To find that rate on your own li
 the shipped filter for a minute and divide its `packets received by filter` count by 60:
 
 ```bash
-sudo timeout 60 tcpdump -i eth0 -w /dev/null "$(sed -n 's/^CAPTURE_FILTER //p' maltrail.conf)"
+sudo timeout 60 tcpdump -i eth0 -w /dev/null "$(maltrail get CAPTURE_FILTER)"
 ```
 
 Then compare it with what the workers took in the [live measurements](#live-capture) below: 3.6
@@ -352,21 +352,12 @@ sh install.sh --dry-run          # Print commands without applying them
 sh install.sh --uninstall        # Remove the managed installation; keep logs and state
 ```
 
-The dashboard is available at <http://127.0.0.1:8338> after installation; the installer prints
-the `admin` password it generated, once. Note that the shipped `HTTP_ADDRESS` is `0.0.0.0`, so the
-dashboard is reachable on **every** interface. The `admin` / `changeme!` login in the shipped
-`maltrail.conf` (a manual or Docker setup) is accepted only from the server itself; set your own
-in `USERS` to sign in over the network, and put the server behind TLS (`USE_SSL`, or a reverse
-proxy) before the host is on an untrusted network.
+It ends with a link. Open it, choose a name and a password, and you are the admin. The link works
+once, for 7 days, and `sudo maltrail setup` prints another one. The dashboard answers on every
+interface (`HTTP_ADDRESS 0.0.0.0`), and nothing in it can be read or changed before an admin exists.
+Switch HTTPS on under Settings, Server before the host is on an untrusted network.
 
-The settings live in `/etc/maltrail.conf`. The sensor listens on every interface (`MONITOR_INTERFACE
-any`); on a box fed by a mirror port, name that port instead. After a change, check it and restart:
-
-```bash
-sudo sed -i 's/^MONITOR_INTERFACE .*/MONITOR_INTERFACE eth1/' /etc/maltrail.conf
-sudo maltrail-sensor -T                 # validates /etc/maltrail.conf, as the service will run it
-sudo systemctl restart maltrail-sensor
-```
+Coming from 3.7? Run the same command. [Upgrading to 4.0](docs/upgrading.md) says what happens.
 
 The services start at boot, so an unattended-upgrades reboot does not leave the sensor down.
 
@@ -491,41 +482,43 @@ Start the supplied Compose deployment with:
 docker compose -f docker/docker-compose.yml up -d
 ```
 
-Container configuration, storage, privileges, and health checks are documented in
+`docker logs maltrail-server` then shows the link for creating the first admin. Storage, privileges, and health checks are documented in
 [`docker/README.md`](docker/README.md).
 
 ## Configuration
 
-Maltrail reads `maltrail.conf`, which contains separate `[Sensor]` and `[Server]` settings. The
-installer places the managed configuration at `/etc/maltrail.conf`.
+Everything is set in the dashboard, behind the gear: users, alerts, sensors, trails, the server, backup.
+A change is checked before it is saved, and the server and the sensor on that machine take it over by
+themselves. When the dashboard gets a new address, the old one comes back unless you confirm it from there.
 
-Frequently used sensor options include:
+Changing something always needs an admin, also where everybody may look without a login.
 
-| Option | Purpose |
-| --- | --- |
-| `MONITOR_INTERFACE` | Capture interface or interfaces; `any` selects all supported interfaces |
-| `CAPTURE_FILTER` | BPF capture filter |
-| `CAPTURE_WORKERS` | Capture workers, one socket each; defaults to one |
-| `LOG_DIR` | Local event-log directory |
-| `TRAILS_FILE` | Generated trail database |
-| `LOG_SERVER` | Remote Maltrail event server |
-| `SYSLOG_SERVER` | CEF syslog destination or destinations |
-| `LOGSTASH_SERVER` | Logstash JSON destination or destinations |
-| `STATS_ADDRESS` | Prometheus metrics listener; disabled unless configured |
-| `UPDATE_PERIOD` | Trail refresh interval |
-| `STATIC_TRAILS_URL` | Where the assembled static trail set is fetched from; pin it to a dated release to control when new content lands |
-| `USER_WHITELIST` | Operator-managed indicators that should not alert |
-| `CUSTOM_TRAILS_DIR` | Operator-managed trail directory |
-| `STATIC_TRAILS_DIR` | Optional checkout of the trails repository; only used to show a trail's source citation in the UI |
+![Settings](docs/settings.png)
 
-Run the deployment check after changing configuration, then restart the service:
+The command `maltrail` does the same without a browser, for scripts and for the day somebody is locked out:
 
 ```bash
-sudo maltrail-sensor -T                       # installed: checks /etc/maltrail.conf
-sensor/target/release/maltrail-sensor -T      # source checkout: checks ./maltrail.conf
+sudo maltrail settings                        # every setting with its value
+sudo maltrail set MONITOR_INTERFACE eth1      # on a box fed by a mirror port
+sudo maltrail user invite ana                 # prints a link where ana chooses a password
+sudo maltrail undo                            # the settings before the last change
 ```
 
-The check validates configuration, trails, whitelist entries, capture filter, privileges, log
+* [All settings](docs/settings.md)
+* [The command line](docs/command-line.md), and [I locked myself out](docs/command-line.md#i-locked-myself-out)
+* [Alerts](docs/alerts.md) to email, Slack, Teams, Telegram, Discord or a webhook
+* [Upgrading to 4.0](docs/upgrading.md)
+
+A sensor on another machine has settings of its own. There `sudo maltrail set LOG_SERVER 192.0.2.10:8337`
+sends its events to the server.
+
+To check a sensor:
+
+```bash
+sudo maltrail-sensor -T
+```
+
+This validates the settings, trails, whitelist entries, capture filter, privileges, log
 storage, update support, and worker settings. A successful check includes positive trail and
 whitelist counts rather than only confirming that files exist.
 
@@ -679,7 +672,7 @@ the sensor.
 The condensed observable store (`USE_CONDENSED_STORAGE`, `meta.sqlite`) supports the server's
 novelty and retro-hunt views. It also powers retro events. When a trail update lists a domain or
 address that this network had already contacted, an ordinary event is written for it, with
-`(retro, seen since <date>)` in its info. It reaches the dashboard, the alert webhook and every
+`(retro, seen since <date>)` in its info. It reaches the dashboard, the alerts and every
 remote sink like any other detection. Low severity trails (scanners, reputation lists) are left out. What the sensor reads and writes, every detection, and its design
 decisions and limitations are documented in [`sensor/docs/BEHAVIOUR.md`](sensor/docs/BEHAVIOUR.md).
 

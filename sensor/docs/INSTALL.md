@@ -1,6 +1,6 @@
 # Installing the sensor
 
-The sensor reads `maltrail.conf` and `trails.csv` and writes the event log the Maltrail server
+The sensor reads the settings (`settings.json`, or a `maltrail.conf`) and `trails.csv` and writes the event log the Maltrail server
 reads; what each of those contains is in [`BEHAVIOUR.md`](BEHAVIOUR.md).
 
 If you just want a working deployment rather than a build, `install.sh` does everything in this
@@ -62,7 +62,10 @@ binary cannot be built once for both.
 
 ## 3. Run
 
-The sensor finds `maltrail.conf` by walking up from the executable, so from the repository root:
+The sensor uses the settings it shares with the server: `settings.json` in `/var/lib/maltrail`, or in
+`~/.maltrail` for a copy you start by hand. Change them in the dashboard or with `maltrail set`, and a running
+sensor takes them over. Without that file it reads the `maltrail.conf` found by walking up from the executable.
+From the repository root:
 
 ```bash
 sudo ./sensor/target/release/maltrail-sensor
@@ -71,7 +74,7 @@ sudo ./sensor/target/release/maltrail-sensor
 Explicit forms:
 
 ```bash
-# specific configuration file
+# a configuration file of its own, instead of the settings
 sudo ./sensor/target/release/maltrail-sensor -c /etc/maltrail/maltrail.conf
 
 # offline replay of one or more pcaps
@@ -224,7 +227,7 @@ packet-facing process cannot become root on the host.
 ## 7. Testing a configuration before you trust it
 
 ```bash
-sensor/target/release/maltrail-sensor -T -c /etc/maltrail.conf
+sensor/target/release/maltrail-sensor -T
 ```
 
 Like `suricata -T` or `nginx -t`: validates everything that can be validated without capturing a

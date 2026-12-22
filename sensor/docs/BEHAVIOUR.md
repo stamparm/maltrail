@@ -17,7 +17,12 @@ The sensor shares its files with the Maltrail server, so the formats below are a
 
 ### Configuration
 
-* `maltrail.conf` is the only configuration source, parsed by the same rules as the server's
+* The settings come from `settings.json` in the state directory (`MALTRAIL_STATE_DIR`, `/var/lib/maltrail`,
+  or `~/.maltrail`). It holds only what differs from the defaults, as the same text a `maltrail.conf` would.
+  When it changes, the sensor tries the new settings with `-T` in another process and starts over with
+  them. If they do not pass, it goes on with the old ones and writes why to `error.log` and to `refused.sensor`
+  beside the settings, where the dashboard shows it.
+* A file given with `-c` is used as it is. A `maltrail.conf` is parsed by the same rules as the server's
   `core/settings.py:read_config()`: comments are stripped before quotes are handled, indented
   lines form array blocks, digit strings become integers, `$VAR` expands from the settings
   globals and then the environment, `_DIR` values resolve against the repository root, and

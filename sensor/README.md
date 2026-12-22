@@ -1,6 +1,6 @@
 # Maltrail sensor
 
-Maltrail's sensor: packet capture and trail detection, in Rust. It reads `maltrail.conf` and
+Maltrail's sensor: packet capture and trail detection, in Rust. It reads the settings (or a `maltrail.conf`) and
 `trails.csv`, and writes the event log the Maltrail server and web interface read.
 
 It needs no root: `CAP_NET_RAW` (plus `CAP_NET_ADMIN` for promiscuous mode and `PACKET_FANOUT`)
@@ -11,13 +11,13 @@ is enough, and `-T` validates a deployment before you trust it.
 cd sensor && cargo build --release
 
 # validate the configuration, trails, log directory and capture filter
-./target/release/maltrail-sensor -c ../maltrail.conf -T
+./target/release/maltrail-sensor -T
 
 # run (live capture; grant the capabilities once instead of running as root - docs/INSTALL.md §6)
-./target/release/maltrail-sensor -c ../maltrail.conf
+./target/release/maltrail-sensor
 
 # run (offline replay)
-./target/release/maltrail-sensor -c ../maltrail.conf --offline -r capture.pcap
+./target/release/maltrail-sensor --offline -r capture.pcap
 ```
 
 ## Documentation
@@ -34,7 +34,7 @@ cd sensor && cargo build --release
 sensor/
   src/
     main.rs          CLI, startup, diagnostics, worker spawn, reload + metrics threads
-    config.rs        maltrail.conf parser
+    config.rs        settings.json and maltrail.conf parser
     settings.rs      compiled regexes and matchers
     settings_gen.rs  GENERATED from core/settings.py by tools/gen_settings.py
     pyre.rs          Python `re` syntax compatibility for trail and config patterns

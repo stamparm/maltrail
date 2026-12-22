@@ -26,17 +26,34 @@ capabilities and it gets exactly those two.
 
 ## Configuration and data
 
-`maltrail.conf` is bind-mounted read-only from the repository root — edit it there and restart.
-Set your own password in `USERS` first: the shipped `admin` / `changeme!` is accepted only from the
-server's own loopback, and a browser reaching the container through the published port is not
-that. `python3 server.py --hash-password` gives the value to put there.
-Two named volumes hold state that must survive a rebuild:
+The first start prints a link for creating the admin:
+
+```bash
+docker logs maltrail-server
+```
+
+Open it, choose a password, and set everything else in the dashboard. In a script, set
+`MALTRAIL_ADMIN_PASSWORD` instead (or `MALTRAIL_ADMIN_PASSWORD_FILE` for a Docker secret), and the user
+`admin` has that password.
+
+The command line does all of it too:
+
+```bash
+docker exec -it maltrail-server maltrail setup          # another link
+docker exec -it maltrail-server maltrail settings
+```
+
+An environment variable `MALTRAIL_<NAME>` decides a setting for good, for example `MALTRAIL_SCAN_WINDOW`.
+The dashboard then shows it and does not change it. Leave `HTTP_PORT` as it is and publish another port instead
+(`-p 443:8338`). Set `MALTRAIL_DASHBOARD_URL` to the address people use, so links in alerts work.
+
+Two named volumes hold what must survive a rebuild:
 
 * `maltrail-logs` → `/var/log/maltrail` (events)
-* `maltrail-state` → `/var/lib/maltrail` (the trail set)
+* `maltrail-state` → `/var/lib/maltrail` (settings, users and the trail set)
 
-Point `TRAILS_FILE` at `/var/lib/maltrail/trails.csv` so the trail set is not rebuilt on every
-container start.
+**From an older version:** keep your `maltrail.conf` mounted for the first start. It is taken over into the
+state volume, users and passwords included, and you can remove the mount after that.
 
 ### Bind mounts and the unprivileged user
 
@@ -84,27 +101,27 @@ sensor refresh trails themselves at startup and every `UPDATE_PERIOD`.
 ```bash
 docker run -d --name maltrail-server \
   -p 8338:8338/tcp -p 8337:8337/udp \
-  -v /etc/maltrail.conf:/opt/maltrail/maltrail.conf:ro \
   -v maltrail-logs:/var/log/maltrail \
   -v maltrail-state:/var/lib/maltrail \
   maltrail:latest
 ```
 
 That is the image's default command, so nothing needs overriding — and no capabilities: a server
-captures nothing, so it needs neither `NET_RAW` nor `NET_ADMIN`. The built-in healthcheck asks the
-server's own `/ping`, so it passes without them.
+captures nothing, so it needs neither `NET_RAW` nor `NET_ADMIN`. The built-in healthcheck is `maltrail ping`,
+which asks the dashboard and needs none of them.
 
 ## Sensor only, against an existing server
 
 ```bash
 docker run -d --name maltrail-sensor \
   --network host --cap-add NET_RAW --cap-add NET_ADMIN \
-  -v /etc/maltrail.conf:/opt/maltrail/maltrail.conf:ro \
+  -e MALTRAIL_LOG_SERVER=192.0.2.10:8337 \
   -v maltrail-state:/var/lib/maltrail \
   maltrail:latest maltrail-sensor
 ```
 
-Set `LOG_SERVER` in that config to the address of the server's 8337/udp port.
+`MALTRAIL_LOG_SERVER` is the address of the server's 8337/udp port. Open that port on the server with
+`maltrail set UDP_ADDRESS 0.0.0.0`.
 
 ## Checking a deployment
 
