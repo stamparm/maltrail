@@ -309,10 +309,14 @@
     var v = !o.secret && typeof o.value === "string" && o.value.length < 60 && !/\n/.test(o.value) && o.value || o.example || (o.secret ? "" : o.default || (/^([\d.]+|true|false)$/.test(o.unset) ? o.unset : ""));
     if (o.name === "HEADER_LOGO") v = o.example;
     v = !v || v.length > 80 ? "VALUE" : /^[\w@%+=:,.\/-]+$/.test(v) ? v : "'" + v.replace(/'/g, "'\\''") + "'";
-    var text = "maltrail set " + o.name + " " + v, said = h("span", { "class": "said" }, "Copy");
-    return h("button", { type: "button", "class": "cmdline", title: "Copy this command", onclick: function () {
-      var t = h("textarea", { value: text }); document.body.appendChild(t); copy(t, said); t.remove();
-    } }, h("span", null, "maltrail set ", h("b", null, o.name), " " + v), said);
+    var text = "maltrail set " + o.name + " " + v, said = h("span", { "class": "said" });
+    function icon() { said.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>'; }
+    icon();
+    return h("button", { type: "button", "class": "cmdline", title: "Copy this command", "aria-label": "Copy: " + text, onclick: function () {
+      var t = h("textarea", { value: text }); document.body.appendChild(t); t.select();
+      var ok = false; try { ok = document.execCommand("copy"); } catch (e) { }
+      t.remove(); said.textContent = ok ? "Copied" : "Could not copy"; setTimeout(icon, 1500);
+    } }, h("span", { "class": "cmd" }, "maltrail set ", h("b", null, o.name), " " + v), said);
   }
   function settingRow(o) {
     if (o.name === "HEADER_LOGO") return logoRow(o);
