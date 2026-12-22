@@ -373,7 +373,7 @@ def alert(arguments):
             for field in kind["fields"]:
                 print("  %-14s %s %s%s" % (field["key"], field["label"] + ".", field["help"], " Needed" if field["required"] else " Usually %s" % field["default"] if field["default"] else ""))
             print("\nfor every kind:\n  name           What to call it\n  severity       high, medium, low or none, the lowest one that is sent\n  landed         true or false, also what is new and got through\n"
-                  "  sensors        true or false, sensors that are silent or drop packets\n  summary        time of a daily summary, e.g. 08:00\n  on             true or false")
+                  "  sensors        true or false, sensors that go offline or drop packets\n  summary        time of a daily summary, e.g. 08:00\n  on             true or false")
             return
         given = {"kind": rest[0], "settings": {}}
     elif command in ("change", "test", "remove") and rest:

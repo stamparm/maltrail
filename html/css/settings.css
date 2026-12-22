@@ -4,14 +4,13 @@ body.settings::after{display:none}     /* the dashboard's moving scan line: a fo
 .settings header{gap:12px}
 .settings header .spacer{flex:1}
 .settings a.brand{text-decoration:none}
-.settings header a.ghost-btn,.settings .btnlink{text-decoration:none}
+.settings .btnlink{text-decoration:none}
 .crumb{color:var(--muted);font-size:13px;border-left:1px solid var(--line-solid);padding-left:12px}
-.settings #theme{display:inline-flex}
 .loading{color:var(--muted);text-align:center;padding:60px 16px}
 
 /* login, first run, choosing a password */
 .gate{max-width:400px;margin:8vh auto 0;padding:26px;background:var(--surface);border:1px solid var(--line-solid);border-radius:14px}
-.gate h1{font-size:19px;margin:0 0 6px;font-weight:600}
+.gate h1{font-size:16px;margin:0 0 6px;font-weight:600}
 .gate p{color:var(--muted);margin:0 0 14px;line-height:1.5}
 .gate label{display:block;margin:14px 0 5px;color:var(--text);font-size:13px}
 .gate .actions{margin-top:20px;display:flex;gap:10px;align-items:center;justify-content:space-between}
@@ -93,7 +92,6 @@ body.light .switch:checked{background:#0a6aa0}
 .settings .switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .ctl.sw{display:flex;justify-content:flex-end}
 .btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.settings .ghost-btn,.settings .btn-primary{font-size:13px;white-space:nowrap}
 .settings .ghost-btn.danger:hover{border-color:var(--sev-high);color:var(--sev-high)}
 
 table.list{width:100%;border-collapse:collapse;font-size:13px}
@@ -105,9 +103,6 @@ table.list td.act{text-align:right}
 table.list td.act .btns{justify-content:flex-end;flex-wrap:nowrap}
 table.list .sub{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .scroll{overflow-x:auto}
-.badge{display:inline-block;border:1px solid var(--line-solid);border-radius:6px;padding:1px 7px;font-size:11.5px;color:var(--muted);white-space:nowrap}
-.badge.ok{color:#34D399;border-color:#34D39966} body.light .badge.ok{color:#0f7a52;border-color:#0f7a5266}
-.badge.warn{color:var(--sev-med);border-color:var(--sev-med)} .badge.bad{color:var(--sev-high);border-color:var(--sev-high)}
 .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;align-items:end}
 .fields label{display:block;font-size:12.5px;color:var(--muted)}
 .fields label>*{margin-top:5px}
@@ -127,7 +122,6 @@ pre.out{white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--mono);font
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;z-index:40;background:var(--surface-2);border:1px solid var(--line-solid);border-radius:10px;padding:10px 16px;max-width:92vw;box-shadow:0 10px 30px -12px #000}
 .toast.bad{border-color:var(--sev-high)}
 .settings .modal{width:420px}
-.settings .modal-h{font-family:var(--sans);font-size:16px;font-weight:600}
 .settings .modal p{color:var(--muted);line-height:1.5;margin:0 0 6px}
 
 @media (max-width:760px){

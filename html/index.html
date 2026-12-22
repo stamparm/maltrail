@@ -14,30 +14,30 @@
 </head>
 <body data-tz="<!TZOFFSET!>">
 <header>
-  <button class="hamburger" id="nav_menu" title="menu" aria-label="menu" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
+  <button class="hamburger" id="nav_menu" title="Menu" aria-label="Menu" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
   <div class="brand"><span class="brandlogo" aria-label="Maltrail"><!LOGO!></span></div>
   <div class="period-nav">
-    <button class="navbtn" id="prev_day" title="previous day" aria-label="previous day" data-ico="prev" data-px="16"></button>
-    <span class="dateface" id="dateface" title="pick a day">
+    <button class="navbtn" id="prev_day" title="Previous day" aria-label="Previous day" data-ico="prev" data-px="16"></button>
+    <span class="dateface" id="dateface" title="Pick a day">
       <span class="df-top" id="df_top"></span>
       <span class="df-bot" id="df_bot"></span>
-      <input type="date" id="date_input" aria-label="select day">
+      <input type="date" id="date_input" aria-label="Select day">
     </span>
-    <button class="navbtn" id="next_day" title="next day" aria-label="next day" data-ico="next" data-px="16"></button>
+    <button class="navbtn" id="next_day" title="Next day" aria-label="Next day" data-ico="next" data-px="16"></button>
   </div>
-  <div class="search" data-ico="search"><input id="filter" placeholder="search…  type:dns  port:443  src:10.0.0.0/8  sev:high" autocomplete="off"><button class="search-clear" id="search_clear" title="clear search" aria-label="clear search" style="display:none" data-ico="close" data-px="11"></button><button class="qhelp-btn" id="qhelp" title="search syntax help" aria-label="search syntax help">?</button></div><button class="hunt-btn" id="hunt_btn" title="retro-hunt: was this IOC ever seen on my network? searches ALL history and network memory (h)" aria-label="retro-hunt across history"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/><path d="M12 7v5l3 2"/></svg><span>Retro-hunt</span></button>
+  <div class="search" data-ico="search"><input id="filter" placeholder="Search…  type:dns  port:443  src:10.0.0.0/8  sev:high" autocomplete="off"><button class="search-clear" id="search_clear" title="Clear search" aria-label="Clear search" style="display:none" data-ico="close" data-px="11"></button><button class="qhelp-btn" id="qhelp" title="Search syntax help" aria-label="Search syntax help">?</button></div><button class="hunt-btn" id="hunt_btn" title="Retro-hunt: was this IOC ever seen on my network? searches ALL history and network memory (h)" aria-label="Retro-hunt across history"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/><path d="M12 7v5l3 2"/></svg><span>Retro-hunt</span></button>
   <div class="spacer"></div>
   <span class="vsep" aria-hidden="true"></span>
-  <div class="viewtools" role="group" aria-label="appearance">
+  <div class="viewtools" role="group" aria-label="Appearance">
     <div class="textsize">
-      <button class="ghost-btn icon" id="fz_dec" title="decrease text size" aria-label="decrease text size">A−</button>
-      <button class="ghost-btn icon" id="fz_inc" title="increase text size" aria-label="increase text size">A+</button>
+      <button class="ghost-btn icon" id="fz_dec" title="Decrease text size" aria-label="Decrease text size">A−</button>
+      <button class="ghost-btn icon" id="fz_inc" title="Increase text size" aria-label="Increase text size">A+</button>
     </div>
-    <button class="ghost-btn icon" id="theme_toggle" title="toggle light / dark" aria-label="toggle light or dark theme"></button>
-    <button class="ghost-btn icon dash-toggle" id="view_toggle" aria-controls="stats worldmap" title="show attack map" aria-label="show attack map"><svg class="ic-dash" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg><svg class="ic-map" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.5 3.8 5.7 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.7-3.8-9s1.3-6.5 3.8-9z"/></svg></button>
-    <button class="ghost-btn icon dash-toggle" id="collapse_toggle" aria-controls="stats worldmap" aria-expanded="true" title="hide panel" aria-label="hide panel"><svg class="ic-chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+    <button class="ghost-btn icon" id="theme_toggle" title="Switch between light and dark" aria-label="Switch between light and dark"></button>
+    <button class="ghost-btn icon dash-toggle" id="view_toggle" aria-controls="stats worldmap" title="Show the attack map" aria-label="Show the attack map"><svg class="ic-dash" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg><svg class="ic-map" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.5 3.8 5.7 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.7-3.8-9s1.3-6.5 3.8-9z"/></svg></button>
+    <button class="ghost-btn icon dash-toggle" id="collapse_toggle" aria-controls="stats worldmap" aria-expanded="true" title="Hide this panel" aria-label="Hide this panel"><svg class="ic-chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
   </div>
-  <a class="ghost-btn icon" id="settings_link" href="/settings" title="settings" aria-label="settings"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.8 1.17V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-2.8-1.17l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.09 14H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.17-2.8l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 2.8-1.17V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 2.8 1.17l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.91 10H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
+  <a class="ghost-btn icon" id="settings_link" href="/settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.8 1.17V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-2.8-1.17l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.09 14H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.17-2.8l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 2.8-1.17V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 2.8 1.17l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.91 10H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
   <button class="ghost-btn" id="login_link">Log in</button>
 </header>
 
@@ -46,7 +46,7 @@
 
   <div id="chart_area"></div>
 
-  <section class="worldmap" id="worldmap" aria-label="attack origins map" hidden></section>
+  <section class="worldmap" id="worldmap" aria-label="Attack origins map" hidden></section>
 
   <div class="toolbar">
     <span id="sevfilter" class="sevfilter"></span>
@@ -56,11 +56,11 @@
     <div class="spacer"></div>
     <div class="tbr">
       <div class="seg" id="seg-size"><button data-size="25" class="on">25</button><button data-size="50">50</button><button data-size="100">100</button></div>
-      <button class="ghost-btn xport" id="console_btn" title="raw events: every line of the day's event log, as it arrives (`)" aria-label="toggle the raw event view" aria-pressed="false" aria-controls="console" data-ico="term" data-px="12">raw</button>
-      <button class="ghost-btn xport live" id="live_btn" title="live auto-refresh + alerts on new high-severity" aria-label="toggle live auto-refresh" aria-pressed="false" data-ico="dot" data-px="9">live</button>
-      <button class="ghost-btn xport mute-btn" id="mute_btn" title="mute new-threat beeps" aria-label="mute new-threat beeps" aria-pressed="false"></button>
-      <button class="ghost-btn xport" id="views_btn" title="saved views / presets" aria-label="saved views" data-ico="star" data-px="12">views</button>
-      <button class="ghost-btn xport" id="export_btn" title="export current view (CSV / JSON / IOCs)" aria-label="export current view" data-ico="down" data-px="12">export</button>
+      <button class="ghost-btn xport" id="console_btn" title="Raw events: every line of the day's event log, as it arrives (`)" aria-label="Toggle the raw event view" aria-pressed="false" aria-controls="console" data-ico="term" data-px="12">Raw</button>
+      <button class="ghost-btn xport live" id="live_btn" title="Live auto-refresh + alerts on new high-severity" aria-label="Toggle live auto-refresh" aria-pressed="false" data-ico="dot" data-px="9">Live</button>
+      <button class="ghost-btn xport mute-btn" id="mute_btn" title="Mute new-threat beeps" aria-label="Mute new-threat beeps" aria-pressed="false"></button>
+      <button class="ghost-btn xport" id="views_btn" title="Saved views / presets" aria-label="Saved views" data-ico="star" data-px="12">Views</button>
+      <button class="ghost-btn xport" id="export_btn" title="Export current view (CSV / JSON / IOCs)" aria-label="Export current view" data-ico="down" data-px="12">Export</button>
     </div>
   </div>
 
@@ -68,22 +68,22 @@
   <div class="grid-wrap">
     <table id="grid">
       <thead><tr>
-        <th data-key="sev">severity</th><th data-key="sensor">sensor</th><th data-key="count">events</th><th class="sparkcol">sparkline</th><th data-key="src">source</th><th data-key="dst">destination</th>
-        <th data-key="type">type</th><th data-key="trail" title="the matched indicator in full colour, what was seen around it dimmed">trail</th><th data-key="info">info</th><th data-key="first">first seen</th><th class="tagcol">tags</th>
+        <th data-key="sev">Severity</th><th data-key="sensor">Sensor</th><th data-key="count">Events</th><th class="sparkcol">Sparkline</th><th data-key="src">Source</th><th data-key="dst">Destination</th>
+        <th data-key="type">Type</th><th data-key="trail" title="The matched indicator in full colour, what was seen around it dimmed">Trail</th><th data-key="info">Info</th><th data-key="first">First seen</th><th class="tagcol">Tags</th>
       </tr></thead>
       <tbody id="rows"></tbody>
     </table>
   </div>
   </div>
-  <div id="pager" class="pager" role="navigation" aria-label="threat pages"></div>
+  <div id="pager" class="pager" role="navigation" aria-label="Threat pages"></div>
 
-  <section id="console" class="console" aria-label="raw events" hidden>
+  <section id="console" class="console" aria-label="Raw events" hidden>
     <div class="con-bar">
-      <span class="con-cmd"><b>$</b> tail -n <select id="con_n" class="con-n" title="lines of history to show" aria-label="lines of history to show"><option>100</option><option>500</option><option selected>1000</option><option>2000</option></select><span id="con_f"> -f</span> <span id="con_file" class="con-file"></span> <span class="con-pipe">| grep</span></span>
-      <input id="con_q" class="con-q" placeholder="words  -exclude" autocomplete="off" spellcheck="false" aria-label="grep the raw events: every word must appear, -word must not">
+      <span class="con-cmd"><b>$</b> tail -n <select id="con_n" class="con-n" title="Lines of history to show" aria-label="Lines of history to show"><option>100</option><option>500</option><option selected>1000</option><option>2000</option></select><span id="con_f"> -f</span> <span id="con_file" class="con-file"></span> <span class="con-pipe">| grep</span></span>
+      <input id="con_q" class="con-q" placeholder="Words  -exclude" autocomplete="off" spellcheck="false" aria-label="Grep the raw events: every word must appear, -word must not">
       <span id="con_stat" class="con-stat" role="status"></span>
-      <button class="ghost-btn xport" id="con_pause" aria-pressed="false">pause</button>
-      <button class="ghost-btn xport" id="con_clear">clear</button>
+      <button class="ghost-btn xport" id="con_pause" aria-pressed="false">Pause</button>
+      <button class="ghost-btn xport" id="con_clear">Clear</button>
     </div>
     <div id="con_view" class="con-view"><div id="con_out" class="con-out" role="log" aria-live="off" tabindex="-1"></div>
       <div id="con_sb" class="con-sb idle" aria-hidden="true"><div class="con-thumb"></div></div>
@@ -92,9 +92,9 @@
 </main>
 
 <div id="drawer_scrim" class="drawer-scrim"></div>
-<aside id="drawer" class="drawer" role="dialog" aria-label="threat detail"></aside>
+<aside id="drawer" class="drawer" role="dialog" aria-label="Threat detail"></aside>
 <div id="ctxmenu" class="ctxmenu" role="menu" aria-hidden="true"></div>
-<footer>Powered by <b>maltrail</b> · <span class="ver"><!VERSION!></span> · <a href="#" id="shortcuts_link" class="foot-link">⌨ shortcuts</a></footer>
+<footer>Powered by <b>Maltrail</b> · <span class="ver"><!VERSION!></span> · <a href="#" id="shortcuts_link" class="foot-link">⌨ Shortcuts</a></footer>
 
 <script src="js/demo.js"></script>
 <script src="js/thirdparty.min.js"></script>

@@ -53,14 +53,14 @@
         var e = new Error(a.error || "HTTP " + r.status); e.answer = a; e.status = r.status; throw e;
       });
     }, function () {
-      if (PATIENT.indexOf(action) < 0 || Date.now() > until) throw new Error("Cannot connect to the server");
+      if (PATIENT.indexOf(action) < 0 || Date.now() > until) throw new Error("Cannot reach the server");
       return wait(700).then(function () { return api(action, body, until); });
     });
   }
   function failed(e) { toast(e.message, true); }
   function ago(then, now) {
     var s = Math.max(0, now - then);
-    return s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " minutes ago" : s < 129600 ? Math.round(s / 3600) + " hours ago" : Math.round(s / 86400) + " days ago";
+    return s < 90 ? "just now" : s < 7200 ? Math.floor(s / 60) + " minutes ago" : s < 172800 ? Math.floor(s / 3600) + " hours ago" : Math.floor(s / 86400) + " days ago";
   }
   function copy(input, btn) {
     input.select();
@@ -69,7 +69,7 @@
     setTimeout(function () { btn.textContent = "Copy"; }, 2500);
   }
   function oneTimeLink(code, text) {
-    var i = h("input", { type: "text", readonly: true, value: location.origin + "/settings#code=" + code, "aria-label": "link" }), b = button("Copy", function () { copy(i, b); });
+    var i = h("input", { type: "text", readonly: true, value: location.origin + "/settings#code=" + code, "aria-label": "Link" }), b = button("Copy", function () { copy(i, b); });
     return h("div", null, h("p", null, text), h("div", { "class": "onelink" }, i, b));
   }
   // Resolves to true or false.
@@ -120,7 +120,7 @@
       if (!user.value || !pass.value) { err.textContent = "Enter your username and password."; return; }
       err.textContent = "";
       busy(go, MTAuth.login(user.value, pass.value)).then(function (problem) { if (problem) { err.textContent = problem; pass.select(); } else start(); })
-        .catch(function () { err.textContent = "Cannot connect to the server."; });
+        .catch(function () { err.textContent = "Cannot reach the server."; });
     };
     show(g); user.focus();
   }
@@ -164,7 +164,7 @@
     return api("me").then(function (m) {
       me = m; data = null; changes = {}; wrong = {}; paintBar();
       var code = /[#&](?:code|setup)=([\w-]+)/.exec(location.hash);
-      document.getElementById("logout").hidden = !me.user;
+      var out = document.getElementById("logout"); out.hidden = !me.user; out.textContent = "Log out (" + me.user + ")";
       document.getElementById("back").hidden = !me.user && !me.open;
       if (!me.managed) return show(h("div", { "class": "gate" }, h("h1", null, "Settings are managed in a file"),
         h("p", null, "This server was started with '-c' and its own configuration file. Edit that file to change the settings, or start the server without '-c' to manage them here.")));
@@ -314,7 +314,7 @@
     return h("button", { type: "button", "class": "cmdline", title: "Copy this command", "aria-label": "Copy: " + text, onclick: function () {
       var t = h("textarea", { value: text }); document.body.appendChild(t); t.select();
       var ok = false; try { ok = document.execCommand("copy"); } catch (e) { }
-      t.remove(); said.textContent = ok ? "Copied" : "Could not copy"; setTimeout(icon, 1500);
+      t.remove(); said.textContent = ok ? "Copied" : "Cannot copy"; setTimeout(icon, 1500);
     } }, h("span", { "class": "cmd" }, "maltrail set ", h("b", null, o.name), " " + v), said);
   }
   function settingRow(o) {
@@ -573,7 +573,7 @@
           go.disabled = true;
           setTimeout(function () {
             busy(go, MTAuth.prove(me.user, old.value).then(function (p) { return api("password", { nonce: p.nonce, proof: p.proof, field: MTAuth.passwordField(a.value, me.iterations) }); }))
-              .then(function () { old.value = a.value = b.value = ""; toast("Password changed. You were logged out on all other devices"); }, function (e) { err.textContent = e.message || "Cannot connect to the server"; });
+              .then(function () { old.value = a.value = b.value = ""; toast("Password changed. You were logged out on all other devices"); }, function (e) { err.textContent = e.message || "Cannot reach the server"; });
           }, 20);
         });
     return box("Change your password", null, h("div", { "class": "pad" }, h("div", { "class": "fields" }, h("label", null, "Current password", old), h("label", null, "New password", a), h("label", null, "Confirm new password", b), h("div", null, go)), err));
@@ -630,7 +630,7 @@
             }, function (e) { err.textContent = e.message; });
           });
       area.oninput = function () { go.textContent = "Save list"; };
-      if (kind === "trails") add(body, h("div", { "class": "btns", style: "margin-bottom:10px" }, h("div", { style: "width:220px" }, h("select", { "aria-label": "list", onchange: function () { paintList(this.value); } }, names.map(function (n) { return h("option", { value: n, selected: n === name }, (n === "own" ? "Default list" : n) + " (" + (l.lists[n] || []).length + ")"); }))),
+      if (kind === "trails") add(body, h("div", { "class": "btns", style: "margin-bottom:10px" }, h("div", { style: "width:220px" }, h("select", { "aria-label": "List", onchange: function () { paintList(this.value); } }, names.map(function (n) { return h("option", { value: n, selected: n === name }, (n === "own" ? "Default list" : n) + " (" + (l.lists[n] || []).length + ")"); }))),
         button("New list", function () { var i = h("input", { type: "text", spellcheck: "false" }); ask("Create a list", "Events show the name of the list, so choose one that describes its content, for example phishing.", "Create", i).then(function (y) {
           if (!y) return; var n = i.value.trim().replace(/\s+/g, "_"); if (!/^\w[\w-]{0,39}$/.test(n)) return toast("Use 1 to 40 letters, digits, _ or - in the name", true);
           if (names.indexOf(n) < 0) names.push(n); paintList(n);

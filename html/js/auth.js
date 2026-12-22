@@ -93,7 +93,7 @@
       return fetch("/login", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: "username=" + encodeURIComponent(user) + "&nonce=" + p.nonce + "&proof=" + p.proof });
     }).then(function (r) {
-      return r.status === 200 ? "" : r.status === 401 ? "Wrong username and/or password." : r.status === 403 ? r.text() : "Login failed (HTTP " + r.status + ").";
+      return r.status === 200 ? "" : r.status === 401 ? "Wrong username or password." : r.status === 403 ? r.text() : "Login failed (HTTP " + r.status + ").";
     });
   }
   window.MTAuth = { login: login, prove: prove, passwordField: passwordField };

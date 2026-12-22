@@ -122,10 +122,10 @@
   // vs custom" cue in the table. static=curated list (database), heuristic=behavioural (activity/pulse),
   // feed=external subscription (rss), custom=operator-defined (wrench). Colour-coded + titled, small & muted.
   var ORIGIN = {
-    heuristic: { t: "heuristic (behavioural detection)", p: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>' },
-    custom: { t: "custom (your own trail)", p: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>' },
-    static: { t: "static (bundled trail list)", p: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>' },
-    feed: { t: "feed (external subscription)", p: '<path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/>' }
+    heuristic: { t: "Heuristic (behavioural detection)", p: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>' },
+    custom: { t: "Custom (your own trail)", p: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>' },
+    static: { t: "Static (bundled trail list)", p: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>' },
+    feed: { t: "Feed (external subscription)", p: '<path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/>' }
   };
   function originClass(ref) {
     var r = ("" + (ref || "")).toLowerCase();
@@ -136,7 +136,7 @@
   }
   function originGlyph(ref) {
     var c = originClass(ref); if (!c) return "";
-    return '<span class="origin origin-' + c + '" title="source: ' + ORIGIN[c].t + '">' + _lu(ORIGIN[c].p, 12) + "</span>";
+    return '<span class="origin origin-' + c + '" title="Source: ' + ORIGIN[c].t + '">' + _lu(ORIGIN[c].p, 12) + "</span>";
   }
   var sevColor = function (s) { return s === 3 ? "#F43F5E" : s === 2 ? "#F59E0B" : "#64748B"; };
 
@@ -199,7 +199,7 @@
       bars += '<rect x="' + x + '" y="' + y + '" width="' + bw + '" height="' + bh.toFixed(2) + '"' + (hours[i] === max ? ' class="pk"' : '') + '/>';
     }
     var hh = (peakHr < 10 ? "0" : "") + peakHr;
-    return '<svg class="rowspark" viewBox="0 0 ' + W.toFixed(1) + ' ' + H + '" width="' + Math.round(W) + '" height="' + H + '" aria-hidden="true"><title>24h activity — peak ' + peakH + '/h at ' + hh + ':00</title>' + bars + '</svg>';
+    return '<svg class="rowspark" viewBox="0 0 ' + W.toFixed(1) + ' ' + H + '" width="' + Math.round(W) + '" height="' + H + '" aria-hidden="true"><title>Activity over 24 hours, peak ' + peakH + '/h at ' + hh + ':00</title>' + bars + '</svg>';
   }
 
   function spark(cv, data, color) {
@@ -343,8 +343,8 @@
     // no threats -> "none": the >= ladder alone named an empty day (or a filter matching nothing) "high"
     // the WORST present, not the most common: a day with one high and twenty lows said "low" in 30px
     var worst = d.sevCount[3] ? 3 : d.sevCount[2] ? 2 : d.sevCount[1] ? 1 : 0;
-    var worstTxt = worst ? fmtN(d.sevCount[worst]) + "\u00a0" + ["", "low", "med", "high"][worst] : "none";
-    var restTxt = [3, 2, 1].filter(function (k) { return k !== worst; }).map(function (k) { return d.sevCount[k] + "\u00a0" + ["", "lo", "md", "hi"][k]; }).join(" · ");
+    var worstTxt = worst ? fmtN(d.sevCount[worst]) + "\u00a0" + ["", "low", "medium", "high"][worst] : "None";
+    var restTxt = [3, 2, 1].filter(function (k) { return k !== worst; }).map(function (k) { return d.sevCount[k] + "\u00a0" + ["", "low", "medium", "high"][k]; }).join(" · ");
     // each mini previews the chart its card opens: Threats/Sources/Trails => top-N magnitude bars
     // (the same data the big donut/bars chart draws), Events => 24h volume, Severity => hi/md/lo split.
     var vals = function (obj, n) { return topN(obj, n, d.events).items.map(function (x) { return x[1]; }); };
@@ -358,13 +358,13 @@
     var etypes = Object.keys(d.typeHours).sort(function (a, b) { return d.typeCounts[b] - d.typeCounts[a]; }).slice(0, 5);
     var eseries = etypes.map(function (t, i) { return { data: d.typeHours[t], c: TYPE_COLORS[t] || PALETTE[i] }; });
     var cards = [
-      { lbl: "Threats", num: fmtN(d.threats.length), sub: "distinct threats", donut: threatSlices.length ? threatSlices : null, color: "#38BDF8", data: vals(d.srcCounts, 18) },
-      { lbl: "Events", num: fmtN(d.events), sub: "across 24h", lines: eseries.length ? eseries : null, color: "#6366F1", data: d.hours },
+      { lbl: "Threats", num: fmtN(d.threats.length), sub: "Distinct threats", donut: threatSlices.length ? threatSlices : null, color: "#38BDF8", data: vals(d.srcCounts, 18) },
+      { lbl: "Events", num: fmtN(d.events), sub: "Across 24 hours", lines: eseries.length ? eseries : null, color: "#6366F1", data: d.hours },
       // hi/md/lo, not high/med/low: spelled out, this line wraps on a 1024px window (measured 2026-11-20)
       { lbl: "Severity", num: worstTxt, numCls: worst ? sevClass(worst) : "", sub: restTxt,   // nbsp: a wrap (phone) never strands a label away from its number
         sev: [d.sevCount[3], d.sevCount[2], d.sevCount[1]] },
-      { lbl: "Sources", num: fmtN(d.sources), sub: "distinct src IPs", multi: true, color: "#34D399", data: vals(d.srcCounts, 18) },
-      { lbl: "Trails", num: fmtN(d.trailsN), sub: "distinct indicators", donut: trailSlices.length ? trailSlices : null, color: "#A78BFA", data: vals(d.trailCounts, 18) }
+      { lbl: "Sources", num: fmtN(d.sources), sub: "Distinct addresses", multi: true, color: "#34D399", data: vals(d.srcCounts, 18) },
+      { lbl: "Trails", num: fmtN(d.trailsN), sub: "Distinct indicators", donut: trailSlices.length ? trailSlices : null, color: "#A78BFA", data: vals(d.trailCounts, 18) }
     ];
     // a partial paint (only the first load gets here: later loads keep the old cards) must not show a
     // count that is about to jump (13,762 -> 53,000 in Firefox): the shapes yes, the numbers no
@@ -739,9 +739,9 @@
     // overlay transparent clickable buttons on the painted legend (canvas text isn't clickable) -> apply that filter
     var ov = area.querySelector(".chart-cv");
     hits.forEach(function (hit) {
-      var bt = document.createElement("button"); bt.className = "chart-hit"; bt.title = "filter: " + hit.token;
+      var bt = document.createElement("button"); bt.className = "chart-hit"; bt.title = "Filter: " + hit.token;
       bt.style.left = hit.x + "px"; bt.style.top = hit.y + "px"; bt.style.width = hit.w + "px"; bt.style.height = hit.h + "px";
-      bt.setAttribute("aria-label", "filter by " + hit.label);
+      bt.setAttribute("aria-label", "Filter by " + hit.label);
       bt.onclick = function () { hideChart(); addFilter(hit.token); };
       ov.appendChild(bt);
     });
@@ -1028,8 +1028,8 @@
     if (document.getElementById("al_overlay")) return;
     var cur = (state.aliases && state.aliases[ip]) || "";
     var o = document.createElement("div"); o.id = "al_overlay"; o.className = "modal-overlay";
-    o.innerHTML = '<div class="modal"><div class="modal-h">Alias for ' + esc(ip) + '</div>' +
-      '<label for="al_name">Label (empty to clear)</label><input id="al_name" autocomplete="off" maxlength="40" placeholder="e.g. corp-proxy">' +
+    o.innerHTML = '<div class="modal"><div class="modal-h">Name for ' + esc(ip) + '</div>' +
+      '<label for="al_name">Name (empty to remove)</label><input id="al_name" autocomplete="off" maxlength="40" placeholder="e.g. corp-proxy">' +
       '<div class="modal-actions"><button class="btn-ghost" id="al_cancel">Cancel</button><button class="btn-primary" id="al_save">Save</button></div></div>';
     document.body.appendChild(o);
     var inp = o.querySelector("#al_name"); inp.value = cur; inp.focus(); inp.select();
@@ -1050,7 +1050,7 @@
       var row = document.createElement("div"); row.className = "ctxview";
       var ap = document.createElement("button"); ap.type = "button"; ap.className = "ctxitem viewapply"; ap.textContent = "\u25B8 " + v.name;
       ap.onclick = function (e) { e.stopPropagation(); closeCtx(); applySavedView(v); };
-      var del = document.createElement("button"); del.type = "button"; del.className = "viewdel"; del.title = "delete view"; del.innerHTML = icon("close", 11);
+      var del = document.createElement("button"); del.type = "button"; del.className = "viewdel"; del.title = "Delete view"; del.innerHTML = icon("close", 11);
       del.onclick = function (e) { e.stopPropagation(); deleteView(i); openViewsMenu(btn); };
       row.appendChild(ap); row.appendChild(del); m.appendChild(row);
     });
@@ -1147,7 +1147,7 @@
   function paintLive() {
     var btn = document.getElementById("live_btn"), on = liveNow(); if (!btn) return;
     btn.classList.toggle("on", on); btn.setAttribute("aria-pressed", on ? "true" : "false");
-    btn.title = state._connected === false ? "server unreachable, trying again\u2026" : on ? "live: following new events, alerting on new high-severity" : "go live: today's events as they arrive, alerts on new high-severity";
+    btn.title = state._connected === false ? "Cannot reach the server, trying again\u2026" : on ? "Following new events, with a notification for each new high severity threat" : "Follow today's events as they arrive, with a notification for each new high severity threat";
   }
   function setLive(on) { state.live = on; stopLive(); follow(); }
   function follow() {   // stream today's log from the bytes the table already holds; any other view is static
@@ -1173,9 +1173,9 @@
   function openQueryHelp(btn) {
     var m = document.getElementById("ctxmenu"); if (!m) return; m.innerHTML = "";
     var h = document.createElement("div"); h.className = "ctxnote qhelp-h"; h.textContent = "Search syntax \u00b7 space = AND \u00b7 click to try"; m.appendChild(h);
-    [["sev:high", "high severity"], ["type:dns,http", "type (OR-list)"], ["port:443,8080", "port list"], ["port:1000-2000", "port range"], ["port:>1024", "port compare"],
-     ["count:>=100", "noisy threats"], ["src:10.0.0.0/8", "source subnet (CIDR)"], ["dst:8.8.8.8", "destination"], ["country:de", "where the outside party is, as the map counts it"], ["dir:out", "flagged reply (→ out)"], ["dir:in", "flagged request (← in)"], ["trail:*.ru", "trail wildcard"], ["sensor:r2d2", "by sensor"], ["class:malware", "threat class"], ["family:interlock", "campaign, all shards"], ["alias:lazarus", "another name of the family"], ["tag:apt", "your tag"], ["http:200", "server answered (status)"], ["outcome:connected", "outbound hit reached its target"],
-     ["type:dns sev:high", "both (AND)"], ["sev:high,med OR type:http", "OR / lists"], ["NOT type:dns", "negate (or -)"], ["(sev:high OR sev:med) type:http", "group ( )"], ['info:"cobalt strike"', "quoted phrase"]].forEach(function (e) {
+    [["sev:high", "High severity"], ["type:dns,http", "Type (OR-list)"], ["port:443,8080", "Port list"], ["port:1000-2000", "Port range"], ["port:>1024", "Port compare"],
+     ["count:>=100", "Noisy threats"], ["src:10.0.0.0/8", "Source subnet (CIDR)"], ["dst:8.8.8.8", "Destination"], ["country:de", "Where the outside party is, as the map counts it"], ["dir:out", "Flagged reply (→ out)"], ["dir:in", "Flagged request (← in)"], ["trail:*.ru", "Trail wildcard"], ["sensor:r2d2", "By sensor"], ["class:malware", "Threat class"], ["family:interlock", "Campaign, all shards"], ["alias:lazarus", "Another name of the family"], ["tag:apt", "Your tag"], ["http:200", "Server answered (status)"], ["outcome:connected", "Outbound hit reached its target"],
+     ["type:dns sev:high", "Both (AND)"], ["sev:high,med OR type:http", "OR / lists"], ["NOT type:dns", "Negate (or -)"], ["(sev:high OR sev:med) type:http", "Group ( )"], ['info:"cobalt strike"', "Quoted phrase"]].forEach(function (e) {
       var b = document.createElement("button"); b.type = "button"; b.className = "ctxitem qhelp-i";
       b.innerHTML = '<span class="qk">' + e[0] + '</span><span class="qd">' + e[1] + '</span>';
       b.onclick = function (ev) { ev.stopPropagation(); closeCtx(); var f = document.getElementById("filter"); if (f) { f.value = e[0]; state.input = e[0]; state.page = 0; refresh(); f.focus(); } };
@@ -1221,7 +1221,7 @@
   function openNavMenu(btn) {
     var m = document.getElementById("ctxmenu"); if (!m) return; m.innerHTML = "";
     var sb = document.createElement("button"); sb.type = "button"; sb.className = "ctxitem navitem";
-    sb.innerHTML = _strokeIcon('<rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 12h.01"/><path d="M10 12h8"/>') + '<span class="navlabel">Sensors</span>' + (_staleSensors ? '<span class="sens-badge">' + _staleSensors + ' silent</span>' : "");
+    sb.innerHTML = _strokeIcon('<rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 12h.01"/><path d="M10 12h8"/>') + '<span class="navlabel">Sensors</span>' + (_staleSensors ? '<span class="sens-badge">' + _staleSensors + ' offline</span>' : "");
     sb.onclick = function (e) { e.stopPropagation(); closeCtx(); openSensors(); };
     m.appendChild(sb);
     NAV_LINKS.forEach(function (e) {
@@ -1342,12 +1342,12 @@
       var top = list.slice().sort(function (a, b) { return riskOf(b) - riskOf(a); }).slice(0, LANES_MAX)
                     .sort(function (a, b) { return a.first < b.first ? -1 : 1; });
       return '<div class="lane-h">' + title + '</div>' + top.map(function (x) { return laneHtml(x, x.uidc, label(x)); }).join("") +
-             (list.length > top.length ? '<button class="relbtn" data-rel="' + what + '">all ' + fmtN(list.length + 1) + ' in the table</button>' : '');
+             (list.length > top.length ? '<button class="relbtn" data-rel="' + what + '">All ' + fmtN(list.length + 1) + ' in the table</button>' : '');
     };
-    var bySrc = isResolver(t) || t.kind === "flood" ? "" : group(rel.src.get(t.src), "also from " + esc(aliasOf(t.src) || t.src), "src", function (x) { return plain(x) + " \u00b7 " + readableTrail(x.trail); });
+    var bySrc = isResolver(t) || t.kind === "flood" ? "" : group(rel.src.get(t.src), "Also from " + esc(aliasOf(t.src) || t.src), "src", function (x) { return plain(x) + " \u00b7 " + readableTrail(x.trail); });
     // a heuristic's bare part is often your own server ("www.example.com(/.env)"): everybody who ever scanned it is not "related"
-    var byTrail = nt.length < 3 || /heuristic/i.test(t.ref) ? "" : group(rel.trail.get(nt), "also on " + esc(nt), "trail", function (x) { return aliasOf(x.src) || x.src; });
-    return laneHtml(t, "", "this threat") + '<div class="lane-ax" aria-hidden="true"><span></span><span><i>00</i><i>06</i><i>12</i><i>18</i><i>24</i></span></div>' + bySrc + byTrail;
+    var byTrail = nt.length < 3 || /heuristic/i.test(t.ref) ? "" : group(rel.trail.get(nt), "Also on " + esc(nt), "trail", function (x) { return aliasOf(x.src) || x.src; });
+    return laneHtml(t, "", "This threat") + '<div class="lane-ax" aria-hidden="true"><span></span><span><i>00</i><i>06</i><i>12</i><i>18</i><i>24</i></span></div>' + bySrc + byTrail;
   }
   // ---- history: the last 30 days in one row, a retro-hunt in miniature ----
   // /hunt counts the log lines that hold the indicator, per day. Bounded to 2 s of the server's time: a day it did
@@ -1481,13 +1481,13 @@
     var _nt = normTrail(t.trail), aka = akaOf(t.info), v = verdictOf(t), list = viewList(), pos = list.indexOf(t);
     var _obs = obsOf(t);
     function protoChips(arr) {
-      return arr.map(function (p) { return '<span class="dchip dwr-f" data-f="proto:' + esc(p) + '" title="filter: proto ' + esc(p) + '">' + esc(p) + '</span>'; }).join("");
+      return arr.map(function (p) { return '<span class="dchip dwr-f" data-f="proto:' + esc(p) + '" title="Filter: proto ' + esc(p) + '">' + esc(p) + '</span>'; }).join("");
     }
     // source/dest IPs: data-ip so they get the same RIPE flag + country/ASN tooltip as the table cells
     function ipChips(arr) {
       return arr.map(function (ip) {
         var a = aliasOf(ip);
-        return '<span class="dchip ip" data-ip="' + esc(ip) + '">' + (isPrivIP(ip) ? '<span class="lan" title="local / private network">' + LAN_ICON + '</span>' : '') + (a ? '<span class="ipcat" title="alias">' + esc(a) + '</span>' : '') + esc(ip) + '</span>';
+        return '<span class="dchip ip" data-ip="' + esc(ip) + '">' + (isPrivIP(ip) ? '<span class="lan" title="Local / private network">' + LAN_ICON + '</span>' : '') + (a ? '<span class="ipcat" title="Alias">' + esc(a) + '</span>' : '') + esc(ip) + '</span>';
       }).join("");
     }
     // ports: highlight notable/high-risk ones in the drawer too (consistent with the table)
@@ -1499,16 +1499,16 @@
     }
     // one end of the conversation: its (first) address, how many more, and where that is (dwrGeo fills it in)
     function end(l, own, cls) {
-      return '<div class="fl-end ' + cls + '">' + (l.length ? ipChips(l.slice(0, 1)) : '<span class="dwr-none">none</span>') +
+      return '<div class="fl-end ' + cls + '">' + (l.length ? ipChips(l.slice(0, 1)) : '<span class="dwr-none">None</span>') +
         (l.length > 1 ? '<button class="fl-more" data-more="1">+' + fmtN(l.length - 1) + ' more</button>' : '') +
         '<div class="fl-geo" data-geo="' + esc(l[0] || "") + '">' + esc(own) + '</div></div>';
     }
     // everything a field held, only where there was more than one of it: the flow above names the single ones
     function many(arr, icn, label, html) { return arr.length > 1 ? '<div class="dwr-sec"><h4>' + hdrIcon(icn) + label + fmtN(arr.length) + '</h4><div class="dchips">' + html(arr) + '</div></div>' : ''; }
     var svc = setList(displayPortSet(t)).filter(Boolean), rk = svc.map(riskyPort).filter(Boolean), back = portDir(t) === "out";
-    var role = function (ip) { return isResolver(t) && ip === t.src ? "your DNS resolver" : isPrivIP(ip) ? "your network" : ""; };
+    var role = function (ip) { return isResolver(t) && ip === t.src ? "Your DNS resolver" : isPrivIP(ip) ? "Your network" : ""; };
     // raw events: a column that says the same thing on every line is said above, not repeated on each
-    var evShown = Math.min(200, ev.length), COLS = [["sensor", 1], ["source", 2], ["src port", 3], ["dest", 4], ["dst port", 5], ["proto", 6]].filter(function (c) {
+    var evShown = Math.min(200, ev.length), COLS = [["Sensor", 1], ["Source", 2], ["Source port", 3], ["Destination", 4], ["Destination port", 5], ["Protocol", 6]].filter(function (c) {
       return ev.some(function (r) { return r[c[1]] !== ev[0][c[1]]; });
     });
     var cell = function (v) {   // a throttled line holds a list: the first and how many more, all of them on hover
@@ -1524,14 +1524,14 @@
     if (_dom) ext.push(["vt-dom", _dom, "VirusTotal"]); else if (_ext) ext.push(["vt-ip", _ext, "VirusTotal"]);
     if (_ext) ext.push(["abuse", _ext, "AbuseIPDB"], ["shodan", _ext, "Shodan"]);
     d.innerHTML =
-      '<div class="dwr-head ' + sevClass(t.sev) + '"><span class="sev-tag dwr-f" data-f="sev:' + sevName(t.sev) + '" title="filter: ' + sevName(t.sev) + ' severity">' + sevName(t.sev) + '</span>' +
-        '<span class="type dwr-f lt-w" data-f="type:' + esc(t.type) + '" style="background:' + tcol + ';color:#fff" title="filter: type ' + esc(t.type) + '">' + esc(t.type) + '</span>' +
-        '<span class="uid dwr-f ' + ltClass(hslText(hue, 0.60, 0.48)) + '" data-f="uid:' + t.uidc + '" style="background:hsl(' + hue + ',60%,48%);color:' + hslText(hue, 0.60, 0.48) + '" title="filter: this threat id">' + t.uidc + '</span>' +
+      '<div class="dwr-head ' + sevClass(t.sev) + '"><span class="sev-tag dwr-f" data-f="sev:' + sevName(t.sev) + '" title="Filter: ' + sevName(t.sev) + ' severity">' + sevName(t.sev) + '</span>' +
+        '<span class="type dwr-f lt-w" data-f="type:' + esc(t.type) + '" style="background:' + tcol + ';color:#fff" title="Filter: type ' + esc(t.type) + '">' + esc(t.type) + '</span>' +
+        '<span class="uid dwr-f ' + ltClass(hslText(hue, 0.60, 0.48)) + '" data-f="uid:' + t.uidc + '" style="background:hsl(' + hue + ',60%,48%);color:' + hslText(hue, 0.60, 0.48) + '" title="Filter: this threat id">' + t.uidc + '</span>' +
         '<div class="spacer"></div>' +
-        (pos > -1 ? '<button class="dwr-close" data-step="-1" title="previous threat (\u2191)" aria-label="previous threat"' + (pos ? '' : ' disabled') + '>' + icon("prev", 14) + '</button>' +
+        (pos > -1 ? '<button class="dwr-close" data-step="-1" title="Previous threat (\u2191)" aria-label="Previous threat"' + (pos ? '' : ' disabled') + '>' + icon("prev", 14) + '</button>' +
           '<span class="dwr-pos">' + fmtN(pos + 1) + ' / ' + fmtN(list.length) + '</span>' +
-          '<button class="dwr-close" data-step="1" title="next threat (\u2193)" aria-label="next threat"' + (pos < list.length - 1 ? '' : ' disabled') + '>' + icon("next", 14) + '</button>' : '') +
-        '<button class="dwr-close" id="dwr_close" aria-label="close detail">' + icon("close", 14) + '</button></div>' +
+          '<button class="dwr-close" data-step="1" title="Next threat (\u2193)" aria-label="Next threat"' + (pos < list.length - 1 ? '' : ' disabled') + '>' + icon("next", 14) + '</button>' : '') +
+        '<button class="dwr-close" id="dwr_close" aria-label="Close detail">' + icon("close", 14) + '</button></div>' +
       '<div class="dwr-body">' +
         '<div class="dwr-trail' + (t.trail.length > 160 ? ' long' : '') + '" title="' + esc(t.trail) + '">' + segsHtml(trailSegs(viaResolver(t, t.trail).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, ""), t.ref, t.type)) + '</div>' +
         '<div class="dwr-info">' + esc(("" + t.info).replace(RETRO_RX, "")) + (t.ref ? '  <span class="dwr-ref">' + esc(t.ref) + '</span>' : '') + ' <span class="dwr-source" id="dwr_source"></span></div>' +
@@ -1543,29 +1543,29 @@
           '<div class="fl-mid' + (back ? ' back' : '') + '"' + (back ? ' title="' + REPLY_TIP + '"' : '') + '><b>' + fmtN(t.count) + '\u00d7</b><i></i><span' + (rk.length ? ' class="risky" title="' + esc(rk.join("; ")) + '"' : '') + '>' +
             esc((svc.length ? ":" + svc.slice(0, 2).join(",") + (svc.length > 2 ? "\u2026" : PORT_NAMES[svc[0]] && svc.length === 1 ? " " + PORT_NAMES[svc[0]] : "") + " " : "") + protos.join("/").toLowerCase()) + '</span></div>' +
           end(dsts, role(dsts[0]), "r") + '</div>' +
-        (ext.length ? '<div class="dwr-look">look up ' + ext.map(function (x, i) { return '<button data-x="' + i + '" title="' + esc(x[2] + " \u00b7 " + x[1]) + '">' + x[2] + ' \u2197</button>'; }).join("") + '</div>' : '') +
-        '<div class="dwr-sec dwr-lanes"><h4>' + hdrIcon("events") + (isRange(currentDate()) ? 'time of day' : 'the day') + '<span class="h4r">' + esc(hms(t.first)) + (t.first === t.last ? '' : ' \u2192 ' + esc(hms(t.last)) + ' \u00b7 ' + durationStr(t.first, t.last)) + '</span></h4>' + lanesHtml(t) + '</div>' +
-        (DEMO ? '' : '<div class="dwr-sec dwr-hist"><h4>' + hdrIcon("history") + 'history</h4><div class="hist" id="dwr_hist"></div><div class="hist" id="dwr_hist2"></div>' +
+        (ext.length ? '<div class="dwr-look">Look up ' + ext.map(function (x, i) { return '<button data-x="' + i + '" title="' + esc(x[2] + " \u00b7 " + x[1]) + '">' + x[2] + ' \u2197</button>'; }).join("") + '</div>' : '') +
+        '<div class="dwr-sec dwr-lanes"><h4>' + hdrIcon("events") + (isRange(currentDate()) ? 'Time of day' : 'The day') + '<span class="h4r">' + esc(hms(t.first)) + (t.first === t.last ? '' : ' \u2192 ' + esc(hms(t.last)) + ' \u00b7 ' + durationStr(t.first, t.last)) + '</span></h4>' + lanesHtml(t) + '</div>' +
+        (DEMO ? '' : '<div class="dwr-sec dwr-hist"><h4>' + hdrIcon("history") + 'History</h4><div class="hist" id="dwr_hist"></div><div class="hist" id="dwr_hist2"></div>' +
           '<div class="dwr-netfirst" id="dwr_netfirst"></div><div class="dwr-netfirst" id="dwr_attacker"></div></div>') +
-        '<div class="dwr-sec"><h4>' + hdrIcon("events") + 'raw events \u00b7 ' + ev.length + (ev.length >= 500 ? "+" : "") + (evShown < ev.length ? " (showing " + evShown + ")" : "") + '<span class="h4r">' + esc(setList(t.sensorS).slice(0, 4).join(", ")) + '</span></h4><div class="dwr-events"><table><thead><tr><th>time</th>' + COLS.map(function (c) { return '<th>' + c[0] + '</th>'; }).join("") + '<th>trail</th></tr></thead><tbody>' + evRows + '</tbody></table></div></div>' +
-        many(srcs, "sources", 'sources \u00b7 ', ipChips) +
-        many(dsts, "destinations", 'destinations \u00b7 ', ipChips) +
-        many(ports, "ports", 'destination ports \u00b7 ', portChips) +
-        (ev.length === evShown && COLS.some(function (c) { return c[1] === 3; }) ? '' : many(sports, "ports", 'source ports \u00b7 ', portChips)) +
-        many(protos, "protocols", 'protocols \u00b7 ', protoChips) +
-        '<details class="dwr-fold"' + (getNote(t.uidc) || (state.tags[t.uidc] || []).length ? ' open' : '') + '><summary>tags &amp; note</summary>' +
-          '<div class="dwr-sec"><h4>' + hdrIcon("tags") + '<span id="dwr_tags_h">tags</span></h4><div class="dchips" id="dwr_tags"></div>' +
-            '<input class="taginput dwr-taginput" id="dwr_tagadd" maxlength="24" aria-label="add a tag to this threat" placeholder="add a tag\u2026"></div>' +
-          '<div class="dwr-sec"><h4>' + hdrIcon("note") + 'note</h4><textarea class="dwr-note" id="dwr_note" aria-label="case note for this threat" placeholder="add a case note\u2026">' + esc(getNote(t.uidc)) + '</textarea></div>' +
+        '<div class="dwr-sec"><h4>' + hdrIcon("events") + 'Raw events \u00b7 ' + ev.length + (ev.length >= 500 ? "+" : "") + (evShown < ev.length ? " (showing " + evShown + ")" : "") + '<span class="h4r">' + esc(setList(t.sensorS).slice(0, 4).join(", ")) + '</span></h4><div class="dwr-events"><table><thead><tr><th>Time</th>' + COLS.map(function (c) { return '<th>' + c[0] + '</th>'; }).join("") + '<th>Trail</th></tr></thead><tbody>' + evRows + '</tbody></table></div></div>' +
+        many(srcs, "sources", 'Sources \u00b7 ', ipChips) +
+        many(dsts, "destinations", 'Destinations \u00b7 ', ipChips) +
+        many(ports, "ports", 'Destination ports \u00b7 ', portChips) +
+        (ev.length === evShown && COLS.some(function (c) { return c[1] === 3; }) ? '' : many(sports, "ports", 'Source ports \u00b7 ', portChips)) +
+        many(protos, "protocols", 'Protocols \u00b7 ', protoChips) +
+        '<details class="dwr-fold"' + (getNote(t.uidc) || (state.tags[t.uidc] || []).length ? ' open' : '') + '><summary>Tags &amp; note</summary>' +
+          '<div class="dwr-sec"><h4>' + hdrIcon("tags") + '<span id="dwr_tags_h">Tags</span></h4><div class="dchips" id="dwr_tags"></div>' +
+            '<input class="taginput dwr-taginput" id="dwr_tagadd" maxlength="24" aria-label="Add a tag to this threat" placeholder="Add a tag\u2026"></div>' +
+          '<div class="dwr-sec"><h4>' + hdrIcon("note") + 'Note</h4><textarea class="dwr-note" id="dwr_note" aria-label="Case note for this threat" placeholder="Add a case note\u2026">' + esc(getNote(t.uidc)) + '</textarea></div>' +
         '</details>' +
-        (_sync.on ? '' : '<div class="dwr-local" role="note">⚠ status, whitelist, hide, tags &amp; notes are saved in <b>this browser only</b> — not shared with the sensor or other users</div>') +
+        (_sync.on ? '' : '<div class="dwr-local" role="note">⚠ Status, whitelist, hidden threats, tags and notes are saved in <b>this browser only</b>. Other users do not see them.</div>') +
       '</div>' +
       '<div class="dwr-foot">' +
           '<div class="dwr-status">' + ['investigating', 'resolved', 'fp'].map(function (k) { return '<button data-st="' + k + '" class="trbtn tr-' + k + (trg === k ? ' on' : '') + '" aria-pressed="' + (trg === k) + '">' + TRIAGE_LABEL[k] + '</button>'; }).join('') + '</div>' +
-          '<div class="dwr-actions">' + (DEMO ? '' : '<button data-a="hunt" title="every day this trail appears in the logs, plus when the network first saw it">\u27F2 retro-hunt</button>') +
-            '<span class="bgrp"><i>copy</i><button data-a="copy" title="the whole case as text, for a ticket">report</button><button data-a="ioc" title="the indicators, defanged">IOCs</button></span>' +
-            '<span class="bgrp"><i>whitelist</i><button data-a="wls">source</button>' + (wlTrailable(t) ? '<button data-a="wlt">trail</button>' : '') + '</span>' +
-            '<button data-a="hide">' + (state.hidden[t.uidc] ? "unhide" : "hide") + '</button></div>' +
+          '<div class="dwr-actions">' + (DEMO ? '' : '<button data-a="hunt" title="Every day this trail appears in the logs, plus when the network first saw it">\u27F2 Retro-hunt</button>') +
+            '<span class="bgrp"><i>Copy</i><button data-a="copy" title="The whole case as text, for a ticket">Report</button><button data-a="ioc" title="The indicators, defanged">IOCs</button></span>' +
+            '<span class="bgrp"><i>Whitelist</i><button data-a="wls">Source</button>' + (wlTrailable(t) ? '<button data-a="wlt">Trail</button>' : '') + '</span>' +
+            '<button data-a="hide">' + (state.hidden[t.uidc] ? "Show" : "Hide") + '</button></div>' +
       '</div>';
     d.querySelector("#dwr_close").onclick = closeDrawer;
     d.querySelectorAll("[data-step]").forEach(function (b) { b.onclick = function () { stepDrawer(+b.getAttribute("data-step")); }; });
@@ -1621,9 +1621,9 @@
       if (!d.classList.contains("open")) return;   // closed again before the slide ended
       // a heuristic's trail is often your own host: its history is the source's, a listed trail's is its own
       var heur = /heuristic/i.test(t.ref), out = fromOutside(t);
-      if (!heur && _nt !== t.src) drawerHistory(d, _huntObservable(_obs) || _obs, "dwr_hist", "this trail");
+      if (!heur && _nt !== t.src) drawerHistory(d, _huntObservable(_obs) || _obs, "dwr_hist", "This trail");
       drawerAnswers(d, t);
-      if (heur || out) drawerHistory(d, t.src, "dwr_hist2", out ? "this source" : "this host");
+      if (heur || out) drawerHistory(d, t.src, "dwr_hist2", out ? "This source" : "This host");
       // move focus into the dialog; after a mouse click Firefox still drew the keyboard ring on it (programmatic
       // focus counted as :focus-visible), so say which one this is
       var _cl = d.querySelector("#dwr_close"); if (_cl) _cl.focus({ focusVisible: !!state._drawerKbd });
@@ -1654,7 +1654,7 @@
       "sep",
       ["Investigating", function () { setTriage(t.uidc, "investigating"); }, "tr-investigating", "clock"],
       ["Resolved", function () { setTriage(t.uidc, "resolved"); }, "tr-resolved", "check"],
-      ["False-positive", function () { setTriage(t.uidc, "fp"); }, "tr-fp", "ban"],
+      ["False positive", function () { setTriage(t.uidc, "fp"); }, "tr-fp", "ban"],
       ["Clear status", function () { setTriage(t.uidc, null); }, ""],
       "sep",
       ["Whitelist source  " + src, function () { whitelistSrc(src); }, ""],
@@ -1670,7 +1670,7 @@
     if (fam) items.push(["Filter → this campaign \u201c" + famShort + "\u201d", function () { addFilter("family:" + fam); }, ""]);   // quoted: unquoted, "this campaign generic" read as a broken sentence
     items = items.concat([
       "sep",
-      ["Alias source  " + src, function () { openAlias(src); }, "", "note"],
+      ["Name this device  " + src, function () { openAlias(src); }, "", "note"],
       ["Copy row", function () { copyText([t.uidc, src, setList(t.dstS).join("|"), setList(t.dportS).join("|"), t.type, t.trail, t.info].join("  "), null); }, ""]
     ]);
     // reputation lookups target the external malicious IP (trail-IP / public dst / public src), labelled with the
@@ -1710,7 +1710,7 @@
   }
   function showPTR(ip) {
     var o = document.createElement("div"); o.className = "modal-overlay";
-    o.innerHTML = '<div class="modal"><div class="modal-h">Reverse DNS · ' + esc(ip) + '</div><div class="wllist">resolving…</div>' +
+    o.innerHTML = '<div class="modal"><div class="modal-h">Reverse DNS · ' + esc(ip) + '</div><div class="wllist">Resolving…</div>' +
       '<div class="localwarn" role="note">A PTR name is set by whoever controls the address: a hint, not proof of who runs it.</div>' +
       '<div class="modal-actions"><button class="btn-ghost">Close</button></div></div>';
     document.body.appendChild(o);
@@ -1721,22 +1721,22 @@
     fetch("/ptr?address=" + encodeURIComponent(ip), { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
-        out.innerHTML = !d ? '<div class="wlempty">lookup failed</div>'
-          : !d.names.length ? '<div class="wlempty">no PTR record</div>'
+        out.innerHTML = !d ? '<div class="wlempty">Lookup failed</div>'
+          : !d.names.length ? '<div class="wlempty">No PTR record</div>'
           : d.names.map(function (n) { return '<div class="wlrow"><span class="wlval">' + esc(n) + '</span></div>'; }).join("");
       })
-      .catch(function () { out.innerHTML = '<div class="wlempty">lookup failed</div>'; });
+      .catch(function () { out.innerHTML = '<div class="wlempty">Lookup failed</div>'; });
   }
   function showWLManage() {
     closeCtx();
     if (document.getElementById("wl_overlay")) return;
     var o = document.createElement("div"); o.id = "wl_overlay"; o.className = "modal-overlay";
     var rows = "";
-    Object.keys(state.wl.src).forEach(function (ip) { rows += '<div class="wlrow"><span class="wltag">src</span><span class="wlval">' + esc(ip) + '</span><button class="wlrm" data-k="src" data-v="' + esc(ip) + '">remove</button></div>'; });
-    Object.keys(state.wl.trail).forEach(function (tr) { rows += '<div class="wlrow"><span class="wltag">trail</span><span class="wlval">' + esc(tr) + '</span><button class="wlrm" data-k="trail" data-v="' + esc(tr) + '">remove</button></div>'; });
+    Object.keys(state.wl.src).forEach(function (ip) { rows += '<div class="wlrow"><span class="wltag">Source</span><span class="wlval">' + esc(ip) + '</span><button class="wlrm" data-k="src" data-v="' + esc(ip) + '">Remove</button></div>'; });
+    Object.keys(state.wl.trail).forEach(function (tr) { rows += '<div class="wlrow"><span class="wltag">Trail</span><span class="wlval">' + esc(tr) + '</span><button class="wlrm" data-k="trail" data-v="' + esc(tr) + '">Remove</button></div>'; });
     if (!rows) rows = '<div class="wlempty">No whitelist rules yet. Right-click a threat to add one.</div>';
     o.innerHTML = '<div class="modal"><div class="modal-h">Whitelist rules</div>' +
-      '<div class="localwarn" role="note">⚠ ' + (_sync.on ? '' : '<b>This browser only.</b> ') + 'These rules just hide matching threats in <i>your</i> view — they are <b>not</b> sent to sensors and the sensor keeps detecting &amp; logging them. To suppress at the source, add them to the sensor whitelist (<code>data/whitelist.txt</code> or <code>USER_WHITELIST</code>) instead.</div>' +
+      '<div class="localwarn" role="note">⚠ ' + (_sync.on ? '' : '<b>This browser only.</b> ') + 'These rules only hide threats in <b>your</b> view. Sensors still detect and log them. To stop that for everybody, use the whitelist in <a href="/settings#trails">Settings</a>.</div>' +
       '<div class="wllist">' + rows + '</div>' +
       '<div class="modal-actions"><button class="btn-ghost" id="wl_close">Close</button><button class="btn-primary" id="wl_clear">Clear all</button></div></div>';
     document.body.appendChild(o);
@@ -1750,11 +1750,11 @@
   var LS_TAGS = "mt_tags_v2";
   function loadTags() { var o = lsGet(LS_TAGS, {}); return (o && typeof o === "object") ? o : {}; }
   function saveTags() { lsSet(LS_TAGS, state.tags); }
-  // ---- triage status (New / Investigating / Resolved / False-positive) ----
+  // ---- triage status (New / Investigating / Resolved / False positive) ----
   // "false-pos", not "false-positive": the full word wraps the drawer's status button onto two lines on a
   // phone and, as a row badge, widens the threat column by 29px on every row (measured 2026-11-20).
   // The right-click menu has the room and spells it out.
-  var LS_TRIAGE = "mt_triage_v2", TRIAGE_LABEL = { investigating: "investigating", resolved: "resolved", fp: "false-pos" };
+  var LS_TRIAGE = "mt_triage_v2", TRIAGE_LABEL = { investigating: "Investigating", resolved: "Resolved", fp: "False positive" };
   function loadTriage() { var o = lsGet(LS_TRIAGE, {}); return (o && typeof o === 'object') ? o : {}; }
   function saveTriage() { lsSet(LS_TRIAGE, state.triage); }
   function setTriage(uid, key) { if (!uid) return; if (key) state.triage[uid] = key; else delete state.triage[uid]; saveTriage(); refresh(); }
@@ -2067,22 +2067,22 @@
   // a number there read as "shown" beside the severity counts, and flipped sign when clicked.
   function renderSevFilter() {
     var el = document.getElementById("sevfilter"); if (!el || !state.agg) return;
-    var sc = state._vbSev || state.agg.sevCount, defs = [[3, "high"], [2, "med"], [1, "low"]];
-    var h = '<button class="sevpill' + (state.sev == null ? " on" : "") + '" data-sev="all">all</button>';
+    var sc = state._vbSev || state.agg.sevCount, defs = [[3, "High"], [2, "Medium"], [1, "Low"]];
+    var h = '<button class="sevpill' + (state.sev == null ? " on" : "") + '" data-sev="all">All</button>';
     defs.forEach(function (d) {
-      h += '<button class="sevpill s' + d[0] + (state.sev && state.sev.indexOf(d[0]) > -1 ? " on" : "") + '" data-sev="' + d[0] + '" title="shift+click to combine">' +
+      h += '<button class="sevpill s' + d[0] + (state.sev && state.sev.indexOf(d[0]) > -1 ? " on" : "") + '" data-sev="' + d[0] + '" title="Shift+click to combine">' +
         d[1] + ' <b>' + (sc[d[0]] || 0) + '</b></button>';
     });
     h += '<span class="sevsep" aria-hidden="true"></span>';
     h += '<button class="sevpill tgl' + (state.denoise ? " on" : "") + (state._busy === "dn" ? " busy" : "") + '" data-dn="1" role="switch" aria-checked="' + state.denoise + '" title="' +
       'Hide low threats whose only verdict is a bad-IP list hit on the address that came at you (known attacker, mass scanner) - ' +
-      'the internet\'s background noise">' + '<i class="tgdot"></i>denoise</button>';
+      'the internet\'s background noise">' + '<i class="tgdot"></i>Denoise</button>';
     h += '<button class="sevpill tgl' + (state.newOnly ? " on" : "") + (state._busy === "nw" || (state.newOnly && !state._seen && !state._seenErr) ? " busy" : "") + '" data-nw="1" role="switch" aria-checked="' + state.newOnly + '" title="' +
       'Show only threats not logged on any of the 30 days before this one - same indicator, same verdict, from any host. ' +
-      'Something that has been there for weeks counts as old, so this is a triage view, not a verdict">' + '<i class="tgdot"></i>novel</button>';
+      'Something that has been there for weeks counts as old, so this is a triage view, not a verdict">' + '<i class="tgdot"></i>Novel</button>';
     h += '<button class="sevpill tgl' + (state.landedOnly ? " on" : "") + (state._busy === "ld" ? " busy" : "") + '" data-ld="1" role="switch" aria-checked="' + state.landedOnly + '" title="' +
       'Show only what got through: a listed address or name that was reached, a server outside that answered, a request your own server answered with 2xx. ' +
-      'The rest failed, or how it ended was not seen">' + '<i class="tgdot"></i>landed</button>';
+      'The rest failed, or how it ended was not seen">' + '<i class="tgdot"></i>Landed</button>';
     el.innerHTML = h;
     var nwb = el.querySelector("[data-nw]");
     if (nwb) nwb.onclick = function () { setNovel(!state.newOnly); };
@@ -2132,7 +2132,7 @@
       c.appendChild(s);
     });
     if (state.filters.length + (state.sev != null ? 1 : 0) >= 2 || (state.filters.length && state.input.trim())) {
-      var clr = document.createElement("button"); clr.className = "clearall"; clr.type = "button"; clr.textContent = "clear all";
+      var clr = document.createElement("button"); clr.className = "clearall"; clr.type = "button"; clr.textContent = "Clear all";
       clr.onclick = function () {
         state.filters = []; state.input = ""; state.sev = null; state.page = 0;
         var f = document.getElementById("filter"); if (f) f.value = ""; refresh();
@@ -2167,15 +2167,15 @@
       var active = state.filters.length || state.input.trim() || state.sev != null;
       // ...and so are the switches and the hidden/whitelisted lists: a day they empty is not an empty day
       var why = [];
-      if (state.denoise && state._noiseN) why.push(state._noiseN + " noise (denoise)");
-      if (state.newOnly && state._oldN) why.push(state._oldN + " seen before (novel)");
-      if (state.landedOnly && state._missN) why.push(state._missN + " not known to have got through (landed)");
+      if (state.denoise && state._noiseN) why.push(state._noiseN + " noise (Denoise)");
+      if (state.newOnly && state._oldN) why.push(state._oldN + " seen before (Novel)");
+      if (state.landedOnly && state._missN) why.push(state._missN + " not known to have got through (Landed)");
       if (state._hidN) why.push(state._hidN + " hidden");
       if (state._wlN) why.push(state._wlN + " whitelisted");
       tb.innerHTML = '<tr><td colspan="11" class="emptystate">' +
-        (active ? 'No threats match the current filter. <a href="#" data-clear="1">clear filters</a>'
+        (active ? 'No threats match the current filter. <a href="#" data-clear="1">Clear the filters</a>'
                 : why.length ? 'All of this day\'s threats are hidden: ' + why.join(", ") + ' - see the count line above.'
-                : 'No threats recorded for this day.' + (DEMO ? '' : ' <a href="#" data-prev="1">previous day</a>')) + '</td></tr>';
+                : 'No threats recorded for this day.' + (DEMO ? '' : ' <a href="#" data-prev="1">Previous day</a>')) + '</td></tr>';
       var cl = tb.querySelector("[data-clear]");
       if (cl) cl.onclick = function (e) { e.preventDefault(); state.filters = []; state.input = ""; state.sev = null; var f = document.getElementById("filter"); if (f) f.value = ""; state.page = 0; refresh(); };
       var pv = tb.querySelector("[data-prev]");
@@ -2196,7 +2196,7 @@
       var ftrail = ftrailPH.replace(/\uE000/g, "(").replace(/\uE001/g, ")");   // full value (tooltip + copy)
       var allTags = tagsOf(t.uidc), tagHtml = allTags.slice(0, 2).map(function (tg) {
         return '<span class="tag" data-f="tag:' + esc(tg) + '">' + esc(tg) +
-          '<span class="tx" data-untag="' + t.uidc + '|' + esc(tg) + '" title="remove tag">×</span></span>';
+          '<span class="tx" data-untag="' + t.uidc + '|' + esc(tg) + '" title="Remove tag">×</span></span>';
       }).join("");
       if (allTags.length > 2) tagHtml += '<span class="tagmore" title="' + esc(allTags.join(", ")) + '\u2003open the detail panel to edit all of them">+' + (allTags.length - 2) + '</span>';
       var tr = document.createElement("tr"); tr.className = cls; tr.dataset.ri = i;
@@ -2205,9 +2205,9 @@
         // hide ride along here instead of holding a column of their own
         '<td class="sev" data-l="severity"><div class="threatline"><span class="sev-bar"></span><span class="sev-tag">' + sevName(t.sev) + '</span>' +
           (trg ? '<span class="trbadge tr-' + trg + '">' + TRIAGE_LABEL[trg] + '</span>' : '') +
-          (getNote(t.uidc) ? '<span class="noteind" title="has a note">' + icon("note", 12) + '</span>' : '') +
-          '<button class="rowhide" data-hide="' + t.uidc + '" title="' + (isH ? "restore threat" : "hide threat") +
-          '" aria-label="' + (isH ? "restore threat" : "hide threat") + '">' + icon(isH ? "restore" : "close", 12) + '</button>' +
+          (getNote(t.uidc) ? '<span class="noteind" title="Has a note">' + icon("note", 12) + '</span>' : '') +
+          '<button class="rowhide" data-hide="' + t.uidc + '" title="' + (isH ? "Show this threat again" : "Hide this threat") +
+          '" aria-label="' + (isH ? "Show this threat again" : "Hide this threat") + '">' + icon(isH ? "restore" : "close", 12) + '</button>' +
           '</div></td>' +
         '<td class="mono muted" data-l="sensor">' + sensorCellSet(t.sensorS) + '</td>' +
         '<td data-l="events"><span class="count">' + t.count + '×</span></td>' +
@@ -2227,7 +2227,7 @@
         '<td class="mono muted" data-l="first seen" data-tip="first ' + hms(t.first) + ' → last ' + hms(t.last) +
           '  ·  span ' + durationStr(t.first, t.last) + '  ·  ' + t.count + ' events"><span class="reltime" data-ts="' + esc(t.first) + '">' + esc(relAge(t.first) || hms(t.first)) + '</span></td>' +
         '<td class="tagcol" data-l="tags"><div class="tagcell">' + tagHtml +
-          '<button class="tagadd" data-tag="' + t.uidc + '" title="add tag">+tag</button></div></td>';
+          '<button class="tagadd" data-tag="' + t.uidc + '" title="Add tag">+tag</button></div></td>';
       frag.appendChild(tr);
     }
     tb.appendChild(frag);
@@ -2264,12 +2264,12 @@
   function drawerTags(d, t) {
     var box = d.querySelector("#dwr_tags"); if (!box) return;
     var tags = tagsOf(t.uidc);
-    var h4 = d.querySelector("#dwr_tags_h"); if (h4) h4.textContent = "tags \u00b7 " + tags.length;
+    var h4 = d.querySelector("#dwr_tags_h"); if (h4) h4.textContent = "Tags \u00b7 " + tags.length;
     box.innerHTML = tags.length
       ? tags.map(function (tg) {
-          return '<span class="tag">' + esc(tg) + '<span class="tx" data-rm="' + esc(tg) + '" role="button" tabindex="0" title="remove tag">' + icon("close", 9) + '</span></span>';
+          return '<span class="tag">' + esc(tg) + '<span class="tx" data-rm="' + esc(tg) + '" role="button" tabindex="0" title="Remove tag">' + icon("close", 9) + '</span></span>';
         }).join("")
-      : '<span class="dwr-none">none</span>';
+      : '<span class="dwr-none">None</span>';
     box.querySelectorAll("[data-rm]").forEach(function (el) {
       el.onclick = function () { removeTag(t.uidc, el.getAttribute("data-rm")); drawerTags(d, t); };
     });
@@ -2277,7 +2277,7 @@
   function openTagInput(btn) {
     var uid = btn.getAttribute("data-tag");
     var inp = document.createElement("input");
-    inp.className = "taginput"; inp.maxLength = 24; inp.placeholder = "tag…";
+    inp.className = "taginput"; inp.maxLength = 24; inp.placeholder = "Tag…";
     btn.parentNode.replaceChild(inp, btn); inp.focus();
     function done(commit) { if (inp._done) return; inp._done = true; if (commit && inp.value.trim()) addTag(uid, inp.value); else refresh(); }
     inp.onkeydown = function (e) {
@@ -2317,7 +2317,7 @@
     var h = state._hold; if (!h) return false;
     var wait = state.newOnly && !state._seen && !state._seenErr;
     if (!h.data || wait || (state._partial && !h.slow)) {
-      if (h.data && wait && h.slow) setStatus("checking the 30 days before…");
+      if (h.data && wait && h.slow) setStatus("Checking the 30 days before…");
       return true;
     }
     if (!h.slow && namesPending()) return true;
@@ -2414,12 +2414,12 @@
     pg.style.display = "";
     var cur = Math.min(state.page, pages - 1), end = Math.min(total, startIdx + state.limit);
     var h = '<span class="pginfo">' + (startIdx + 1) + '–' + end + ' of ' + total + ' threats</span><span class="pgbtns">';
-    h += '<button class="pgbtn" data-pg="prev"' + (cur <= 0 ? ' disabled' : '') + ' aria-label="previous page">' + icon("prev", 14) + '</button>';
+    h += '<button class="pgbtn" data-pg="prev"' + (cur <= 0 ? ' disabled' : '') + ' aria-label="Previous page">' + icon("prev", 14) + '</button>';
     pageSeq(cur + 1, pages).forEach(function (p) {
       h += p === "…" ? '<span class="pgdots">…</span>'
                      : '<button class="pgbtn pgnum' + (p - 1 === cur ? ' on' : '') + '" data-pg="' + (p - 1) + '">' + p + '</button>';
     });
-    h += '<button class="pgbtn" data-pg="next"' + (cur >= pages - 1 ? ' disabled' : '') + ' aria-label="next page">' + icon("next", 14) + '</button></span>';
+    h += '<button class="pgbtn" data-pg="next"' + (cur >= pages - 1 ? ' disabled' : '') + ' aria-label="Next page">' + icon("next", 14) + '</button></span>';
     pg.innerHTML = h;
     pg.querySelectorAll("[data-pg]").forEach(function (b) {
       b.onclick = function () { var v = b.getAttribute("data-pg"); gotoPage(v === "prev" ? cur - 1 : v === "next" ? cur + 1 : +v, true); };
@@ -2431,7 +2431,7 @@
   var ipInfo = {};   // ip -> {cat, worst} | "pending"
   function ipSpan(ip) {
     var a = aliasOf(ip);
-    return '<span class="ip" data-ip="' + esc(ip) + '">' + (isPrivIP(ip) ? '<span class="lan" title="local / private network">' + LAN_ICON + '</span>' : '') + (a ? '<span class="ipcat">' + esc(a) + '</span>' : '') + esc(ip) + '</span>';
+    return '<span class="ip" data-ip="' + esc(ip) + '">' + (isPrivIP(ip) ? '<span class="lan" title="Local / private network">' + LAN_ICON + '</span>' : '') + (a ? '<span class="ipcat">' + esc(a) + '</span>' : '') + esc(ip) + '</span>';
   }
   // a threat compacts many events -> multi-value columns collapse to an ellipsis with the full list on hover + copy
   var PORT_NAMES = { "21": "ftp", "22": "ssh", "23": "telnet", "25": "smtp", "53": "dns", "80": "http", "110": "pop3",
@@ -2442,8 +2442,8 @@
     "9200": "elastic", "27017": "mongo" };
   function portLabel(p) { return PORT_NAMES[p] ? p + " (" + PORT_NAMES[p] + ")" : p; }
   // notable destination ports worth an eyeball in a threat alert: C2/RAT defaults + remote-access + cleartext
-  var RISKY_PORTS = { "23": "Telnet — cleartext remote access", "445": "SMB — lateral movement", "1337": "common backdoor",
-    "3389": "RDP — remote access", "4444": "Metasploit / Meterpreter default", "5900": "VNC — remote access",
+  var RISKY_PORTS = { "23": "Telnet, cleartext remote access", "445": "SMB, lateral movement", "1337": "Common backdoor",
+    "3389": "RDP, remote access", "4444": "Metasploit / Meterpreter default", "5900": "VNC, remote access",
     "6666": "IRC botnet", "6667": "IRC C2", "9001": "Tor", "12345": "NetBus backdoor", "31337": "\"elite\" backdoor" };
   function riskyPort(p) { return RISKY_PORTS[p] || ""; }
   // A trail as the thing it names, for reading in the threat drawer: brackets GLUED to a trail mark which part
@@ -2517,7 +2517,7 @@
     }
     if (!n) return "";
     var l = Object.keys(edges);
-    return '<span class="via" data-tip="' + esc("came through a CDN or proxy (" + n + (n === 1 ? " edge" : " edges") + "): " + l.slice(0, 8).join(", ") + (n > 8 ? ", …" : "") +
+    return '<span class="via" data-tip="' + esc("Came through a CDN or proxy (" + n + (n === 1 ? " edge" : " edges") + "): " + l.slice(0, 8).join(", ") + (n > 8 ? ", …" : "") +
            "\nthe source shown is the client its forwarded-for header named") + '">via proxy</span>';
   }
   function protoSuffix(s) {
@@ -2539,7 +2539,7 @@
   }
   function resolverChip(t) {
     var r = state._resolver; if (!r || t.src !== r.ip) return "";
-    return '<span class="via" data-tip="' + esc("looks like your network's DNS resolver (" + r.n + " of " + r.all + " DNS threats come from it)\n" +
+    return '<span class="via" data-tip="' + esc("Looks like your network's DNS resolver (" + r.n + " of " + r.all + " DNS threats come from it)\n" +
            "the device that asked is in the resolver's query log (e.g. Pi-hole: Query Log, search the domain)") + '">DNS resolver</span>';
   }
   function ellSpan(list, titleList) {
@@ -2664,12 +2664,12 @@
   function httpCodes(t) { return facts(t).filter(function (f) { return /^\d{3}$/.test(f); }).sort(); }
   // What came of an outbound hit, the most telling first: one lookup that connected outweighs a day of NXDOMAINs.
   var OUTCOMES = ["connected", "no-connection", "sinkholed", "refused", "no-answer", "nxdomain", "servfail", "dns-refused"];
-  var OUTCOME_TIP = { "connected": "the host reached the listed address (or an address the listed name resolved to)",
-                      "no-connection": "the name resolved, but the host did not contact the address within 10 s",
-                      "sinkholed": "the name resolves to a sinkhole: the infrastructure was taken down",
-                      "refused": "the listed address answered with a reset", "no-answer": "the listed address never answered",
-                      "nxdomain": "the name does not exist", "servfail": "the resolver failed to answer", "dns-refused": "the DNS server refused to answer",
-                      "via-resolver": "your DNS resolver looked the name up for a client. The client connects, not the resolver, so whether it did is not known here: the resolver's query log names the client" };
+  var OUTCOME_TIP = { "connected": "The host reached the listed address (or an address the listed name resolved to)",
+                      "no-connection": "The name resolved, but the host did not contact the address within 10 s",
+                      "sinkholed": "The name resolves to a sinkhole: the infrastructure was taken down",
+                      "refused": "The listed address answered with a reset", "no-answer": "The listed address never answered",
+                      "nxdomain": "The name does not exist", "servfail": "The resolver failed to answer", "dns-refused": "The DNS server refused to answer",
+                      "via-resolver": "Your DNS resolver looked the name up for a client. The client connects, not the resolver, so whether it did is not known here: the resolver's query log names the client" };
   function outcomes(t) { var f = facts(t); return OUTCOMES.filter(function (o) { return f.indexOf(o) > -1; }); }
   function shownOutcomes(t) {
     var l = outcomes(t);
@@ -2734,7 +2734,7 @@
   }
   function httpChip(t) {
     var l = httpCodes(t); if (!l.length) return "";
-    return '<span class="httpcode" data-f="http:' + esc(l[0]) + '" title="the server answered HTTP ' + esc(l.join(", ")) +
+    return '<span class="httpcode" data-f="http:' + esc(l[0]) + '" title="The server answered HTTP ' + esc(l.join(", ")) +
            ' - what it said, not whether the attack worked (many servers answer 200 to anything)">' + esc(l.join("\u00b7")) + '</span>';
   }
   function isPubIP(ip) {
@@ -2748,10 +2748,10 @@
     for (var i = 0; i < sel.length; i++) {
       var c = sel[i]; if (c._enriched) continue; c._enriched = true;
       if (info.cat && !c.querySelector(".ipcat")) { var s = document.createElement("span"); s.className = "ipcat auto"; s.textContent = info.cat; c.insertBefore(s, c.firstChild); }
-      if (info.worst) { var w = document.createElement("span"); w.className = "worstasn"; w.title = "malicious ASN"; c.appendChild(w); }
+      if (info.worst) { var w = document.createElement("span"); w.className = "worstasn"; w.title = "Malicious ASN"; c.appendChild(w); }
       // A second, independent verdict: Spamhaus lists the NETBLOCK, worst_asns the ASN. Two dots
       // rather than one merged badge, so an address in both shows both (#19598).
-      if (info.drop) { var d = document.createElement("span"); d.className = "droplist"; d.title = "rogue network (Spamhaus)"; c.appendChild(d); }
+      if (info.drop) { var d = document.createElement("span"); d.className = "droplist"; d.title = "Rogue network (Spamhaus)"; c.appendChild(d); }
     }
   }
   function enrichIPs(ips) {   // the addresses given, else those in the table
@@ -2952,17 +2952,17 @@
   function ipTipHTML(ip) {
     var rec = ripe[ip], ci = ipInfo[ip], a = IP_ALIASES[ip], pub = isPubIP(ip), L = [];
     var geo = (rec && rec.cc) ? '<span class="tt-flag">' + flagEmoji(rec.cc) + "</span>" + esc(countryName(rec.cc))
-            : ((pub && !DEMO) ? '<span class="tt-dim">locating…</span>' : "");
+            : ((pub && !DEMO) ? '<span class="tt-dim">Locating…</span>' : "");
     L.push('<div class="tt-ip">' + esc(ip) + (geo ? ' <span class="tt-geo">' + geo + "</span>" : "") + "</div>");
-    if (a) L.push('<div class="tt-row"><span>alias</span>' + esc(a) + "</div>");
+    if (a) L.push('<div class="tt-row"><span>Name</span>' + esc(a) + "</div>");
     if (rec && rec.asn) L.push('<div class="tt-row"><span>ASN</span>' + esc(rec.asn) + (rec.holder ? " · " + esc(rec.holder) : "") + "</div>");
-    if (pub && !DEMO) L.push('<div class="tt-row"><span>rDNS</span>' + (!ptrFresh(rec) ? '<span class="tt-dim">resolving…</span>'
+    if (pub && !DEMO) L.push('<div class="tt-row"><span>rDNS</span>' + (!ptrFresh(rec) ? '<span class="tt-dim">Resolving…</span>'
       : rec.ptr.length ? '<span class="tt-ptr">' + esc(rec.ptr[0]) + "</span>" + (rec.ptr.length > 1 ? ' <span class="tt-dim">+' + (rec.ptr.length - 1) + "</span>" : "")
-      : '<span class="tt-dim">no PTR record</span>') + "</div>");
-    if (ci && ci !== "pending" && ci.cat) L.push('<div class="tt-row"><span>category</span>' + esc(ci.cat) + "</div>");
-    if (ci && ci !== "pending" && ci.worst) L.push('<div class="tt-row tt-warn">⚠ malicious ASN</div>');
-    if (ci && ci !== "pending" && ci.drop) L.push('<div class="tt-row tt-warn">⚠ rogue network (Spamhaus)</div>');
-    if (!pub) L.push('<div class="tt-row tt-dim">private / LAN address — no geolocation</div>');
+      : '<span class="tt-dim">No PTR record</span>') + "</div>");
+    if (ci && ci !== "pending" && ci.cat) L.push('<div class="tt-row"><span>Category</span>' + esc(ci.cat) + "</div>");
+    if (ci && ci !== "pending" && ci.worst) L.push('<div class="tt-row tt-warn">⚠ Malicious ASN</div>');
+    if (ci && ci !== "pending" && ci.drop) L.push('<div class="tt-row tt-warn">⚠ Rogue network (Spamhaus)</div>');
+    if (!pub) L.push('<div class="tt-row tt-dim">Private address, no location</div>');
     return L.join("");
   }
   function refreshTipFor(ip) { dwrGeo(ip); if (_tipIP === ip && _tipEl && _tipEl.style.display !== "none") _tipEl.innerHTML = ipTipHTML(ip); }
@@ -2985,14 +2985,14 @@
     }
     if (!hi) return;
     var parts = [];
-    if (state.denoise && state._noiseN) parts.push('<a href="#" data-act="dn" title="hidden by denoise - click to show them">' + state._noiseN + ' noise</a>');
-    if (state.newOnly) parts.push(state._seenErr ? 'history unavailable, nothing hidden by novel \u00b7 <a href="#" data-act="nwretry">retry</a>' : !state._seen ? 'checking history\u2026' : state._oldN ? '<a href="#" data-act="nw" title="hidden by novel: logged on an earlier day - click to show them">' + state._oldN + ' seen before</a>' : '');
-    if (state.landedOnly && state._missN) parts.push('<a href="#" data-act="ld" title="hidden by landed: it failed, or how it ended was not seen - click to show them">' + state._missN + ' did not land</a>');
+    if (state.denoise && state._noiseN) parts.push('<a href="#" data-act="dn" title="Hidden by Denoise. Click to show them">' + state._noiseN + ' noise</a>');
+    if (state.newOnly) parts.push(state._seenErr ? 'history not available, nothing hidden by novel \u00b7 <a href="#" data-act="nwretry">retry</a>' : !state._seen ? 'checking history\u2026' : state._oldN ? '<a href="#" data-act="nw" title="Hidden by Novel: logged on an earlier day. Click to show them">' + state._oldN + ' seen before</a>' : '');
+    if (state.landedOnly && state._missN) parts.push('<a href="#" data-act="ld" title="Hidden by Landed: it failed, or how it ended was not seen. Click to show them">' + state._missN + ' did not land</a>');
     parts = parts.filter(Boolean);
     if (!hc && !wc && !parts.length) { hi.style.display = "none"; hi.innerHTML = ""; return; }
     hi.style.display = "";
-    if (hc) parts.push(hc + ' hidden · <a href="#" data-act="toggle">' + (state.showHidden ? "conceal" : "reveal") + '</a> · <a href="#" data-act="clear">clear</a>');
-    if (wc) parts.push('<a href="#" data-act="wl" title="see and edit the whitelist">' + wc + ' whitelisted</a>');
+    if (hc) parts.push(hc + ' hidden · <a href="#" data-act="toggle">' + (state.showHidden ? "hide" : "show") + '</a> · <a href="#" data-act="clear">clear</a>');
+    if (wc) parts.push('<a href="#" data-act="wl" title="See and edit the whitelist">' + wc + ' whitelisted</a>');
     hi.innerHTML = '· ' + parts.join(' · ');
     var _tg = hi.querySelector('[data-act="toggle"]'); if (_tg) _tg.onclick = function (e) { e.preventDefault(); state.showHidden = !state.showHidden; refresh(); };
     var _cl = hi.querySelector('[data-act="clear"]'); if (_cl) _cl.onclick = function (e) { e.preventDefault(); unhideAll(); };
@@ -3010,7 +3010,7 @@
   function getTheme() { try { return localStorage.getItem("mt_theme") || "dark"; } catch (e) { return "dark"; } }
   function applyTheme(t) {
     document.body.classList.toggle("light", t === "light");
-    var b = document.getElementById("theme_toggle"); if (b) b.innerHTML = icon(t === "light" ? "sun" : "moon", 15);
+    var b = document.getElementById("theme_toggle"); if (b) b.innerHTML = icon(t === "light" ? "moon" : "sun", 15);   // what a click brings, as on the Settings page
   }
   function setTheme(t) {
     try { localStorage.setItem("mt_theme", t); } catch (e) { }
@@ -3044,10 +3044,10 @@
       var icD = vt.querySelector(".ic-dash"), icM = vt.querySelector(".ic-map"), toMap = (view !== "map");   // icon = the view you'll switch TO
       if (icD) icD.style.display = toMap ? "none" : "block";
       if (icM) icM.style.display = toMap ? "block" : "none";
-      vt.title = toMap ? "show attack map" : "show dashboard"; vt.setAttribute("aria-label", vt.title);
+      vt.title = toMap ? "Show the attack map" : "Show the statistics"; vt.setAttribute("aria-label", vt.title);
     }
     var ct = document.getElementById("collapse_toggle");
-    if (ct) { ct.setAttribute("aria-expanded", collapsed ? "false" : "true"); ct.title = collapsed ? "show panel" : "hide panel"; ct.setAttribute("aria-label", ct.title); }
+    if (ct) { ct.setAttribute("aria-expanded", collapsed ? "false" : "true"); ct.title = collapsed ? "Show this panel" : "Hide this panel"; ct.setAttribute("aria-label", ct.title); }
     if (mapShown) renderWorldMap();
   }
   function setView(v) { try { localStorage.setItem("mt_panel", v); } catch (e) { } }
@@ -3099,7 +3099,7 @@
     var top = items.slice().sort(function (a, b) { return b[1] - a[1]; }).slice(0, 100), max = top.length ? top[0][1] : 1;
     var list = host.querySelector(".wm-list");
     if (list) list.innerHTML = top.length
-      ? top.map(function (it) { return '<button type="button" class="wm-row" data-cc="' + esc(it[0]) + '" title="show the threats of ' + esc(it[0]) + '"><span class="wm-cc">' + esc(it[0]) + '</span><span class="wm-bar" style="width:' + (10 + Math.round(86 * it[1] / max)) + '%;background:' + wmColor(it[1]) + '"></span><span class="wm-vn">' + fmtN(it[1]) + '</span></button>'; }).join("")
+      ? top.map(function (it) { return '<button type="button" class="wm-row" data-cc="' + esc(it[0]) + '" title="Show the threats of ' + esc(it[0]) + '"><span class="wm-cc">' + esc(it[0]) + '</span><span class="wm-bar" style="width:' + (10 + Math.round(86 * it[1] / max)) + '%;background:' + wmColor(it[1]) + '"></span><span class="wm-vn">' + fmtN(it[1]) + '</span></button>'; }).join("")
       : '<div class="wm-empty">No geolocatable sources for this day.</div>';
     var sub = host.querySelector(".wm-sub");
     if (sub) sub.textContent = "· " + fmtN((data && data.mapped) || 0) + " mapped · " + fmtN((data && data.unmapped) || 0) + " local/unmapped";
@@ -3145,7 +3145,7 @@
   function getMuted() { try { return localStorage.getItem("mt_mute") === "1"; } catch (e) { return false; } }
   function applyMuted(m) {
     var b = document.getElementById("mute_btn");
-    if (b) { b.innerHTML = m ? _VOL_OFF : _VOL_ON; b.setAttribute("aria-pressed", m ? "true" : "false"); var lbl = (m ? "unmute" : "mute") + " new-threat beeps"; b.title = lbl; b.setAttribute("aria-label", lbl); }
+    if (b) { b.innerHTML = m ? _VOL_OFF : _VOL_ON; b.setAttribute("aria-pressed", m ? "true" : "false"); var lbl = (m ? "Unmute" : "Mute") + " the beep for new threats"; b.title = lbl; b.setAttribute("aria-label", lbl); }
   }
   function setMuted(m) { try { localStorage.setItem("mt_mute", m ? "1" : "0"); } catch (e) { } applyMuted(m); }
   function wire() {
@@ -3261,7 +3261,7 @@
     if (sclr) sclr.onclick = function () { var fi = document.getElementById("filter"); if (fi) { fi.value = ""; fi.focus(); } state.input = ""; state.page = 0; refresh(); };
     document.querySelectorAll("thead th[data-key]").forEach(function (th) {
       th.setAttribute("tabindex", "0"); th.setAttribute("role", "button");
-      th.setAttribute("aria-label", "sort by " + (th.textContent || th.dataset.key).trim());
+      th.setAttribute("aria-label", "Sort by " + (th.textContent || th.dataset.key).trim());
       function sortBy() {
         var k = th.dataset.key;
         if (state.sortKey === k) state.sortDir *= -1;
@@ -3345,25 +3345,25 @@
   function openShortcuts() {
     if (document.getElementById("kbd_overlay")) return;
     var KEYS = [
-      ["←  →", "previous / next page"],
-      ["PgUp  PgDn", "previous / next day"],
-      ["Home  End", "raw: top / bottom"],   // keys are split on spaces: "Page Up / Down" drew four keys, "/" among them (also "focus search")
-      ["↑  ↓", "select a row, or the next threat while one is open"],
-      ["Enter", "open selected threat"],
-      ["/", "focus search (grep in the raw view)"],
-      ["h", "retro-hunt: search all history for an IOC"],
-      ["`", "raw view on / off"],
-      ["?", "this shortcut list"],
-      ["Esc", "close panel / clear search"]
+      ["←  →", "Previous / next page"],
+      ["PgUp  PgDn", "Previous / next day"],
+      ["Home  End", "Raw: top / bottom"],   // keys are split on spaces: "Page Up / Down" drew four keys, "/" among them (also "focus search")
+      ["↑  ↓", "Select a row, or the next threat while one is open"],
+      ["Enter", "Open selected threat"],
+      ["/", "Focus search (grep in the raw view)"],
+      ["h", "Retro-hunt: search all history for an IOC"],
+      ["`", "Raw view on / off"],
+      ["?", "This shortcut list"],
+      ["Esc", "Close panel / clear search"]
     ];
     var rows = KEYS.map(function (k) {
       var keys = k[0].split(/\s+/).map(function (kk) { return '<kbd>' + esc(kk) + '</kbd>'; }).join(" ");
       return '<div class="kbd-row"><span class="kbd-keys">' + keys + '</span><span class="kbd-desc">' + esc(k[1]) + '</span></div>';
     }).join("");
     var o = document.createElement("div"); o.id = "kbd_overlay"; o.className = "modal-overlay";
-    o.innerHTML = '<div class="modal kbd-modal" role="dialog" aria-label="keyboard shortcuts" aria-modal="true">' +
+    o.innerHTML = '<div class="modal kbd-modal" role="dialog" aria-label="Keyboard shortcuts" aria-modal="true">' +
       '<div class="modal-h">Keyboard shortcuts</div><div class="kbd-list">' + rows + '</div>' +
-      '<div class="modal-actions"><button class="btn-primary" id="kbd_close">Got it</button></div></div>';
+      '<div class="modal-actions"><button class="btn-primary" id="kbd_close">Close</button></div></div>';
     document.body.appendChild(o);
     var ret = document.activeElement;
     function close() { o.remove(); if (ret && ret.focus) { try { ret.focus(); } catch (e) {} } }
@@ -3378,26 +3378,26 @@
   function openSensors() {
     if (document.getElementById("sensors_overlay")) return;
     var o = document.createElement("div"); o.id = "sensors_overlay"; o.className = "modal-overlay";
-    o.innerHTML = '<div class="modal hunt-modal" role="dialog" aria-label="sensors" aria-modal="true">' +
-      '<div class="modal-h">Sensors <small>last check-in of every sensor reporting to this server</small></div>' +
-      '<div class="hunt-results" id="sensors_results"><div class="hunt-empty">loading…</div></div></div>';
+    o.innerHTML = '<div class="modal hunt-modal" role="dialog" aria-label="Sensors" aria-modal="true">' +
+      '<div class="modal-h">Sensors <small>Every sensor that reports to this server</small><button class="modal-x" id="sens_x" type="button" aria-label="Close" title="Close (Esc)">' + icon("close", 13) + '</button></div>' +
+      '<div class="hunt-results" id="sensors_results"><div class="hunt-empty">Loading…</div></div></div>';
     document.body.appendChild(o);
     var ret = document.activeElement;
     function close() { o.remove(); if (ret && ret.focus) { try { ret.focus(); } catch (e) {} } }
     o.onclick = function (e) { if (e.target === o) close(); };
     o.onkeydown = function (e) { if (e.key === "Escape") { e.preventDefault(); close(); } };
-    o.tabIndex = -1; o.focus();
+    o.tabIndex = -1; o.focus(); o.querySelector("#sens_x").onclick = close;
     var res = o.querySelector("#sensors_results");
-    if (DEMO) { res.innerHTML = '<div class="hunt-empty">sensor status needs a running server (unavailable in the static demo).</div>'; return; }
+    if (DEMO) { res.innerHTML = '<div class="hunt-empty">Sensor status needs a running server, so it is not available in the demo.</div>'; return; }
     fetch("/sensors", { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         if (d) markSensors(d);
         if (!document.body.contains(o)) return;
-        if (!d) { res.innerHTML = '<div class="hunt-empty">could not read sensor status.</div>'; return; }
+        if (!d) { res.innerHTML = '<div class="hunt-empty">Cannot load the sensors.</div>'; return; }
         paintSensors(res, d);
       })
-      .catch(function () { res.innerHTML = '<div class="hunt-empty">could not read sensor status (network).</div>'; });
+      .catch(function () { res.innerHTML = '<div class="hunt-empty">Cannot reach the server.</div>'; });
   }
   // Without opening anything: a dot on the menu button and a count on its Sensors entry while any
   // sensor is past the server's stale threshold. Read at load and on the 30 s relative-time tick.
@@ -3407,19 +3407,16 @@
     _staleSensors = (d.sensors || []).filter(function (s) { return _isStale(d, s); }).length;
     var nm = document.getElementById("nav_menu"); if (!nm) return;
     nm.classList.toggle("has-stale", _staleSensors > 0);
-    nm.title = _staleSensors ? _staleSensors + " sensor(s) silent - see Sensors" : "menu";
+    nm.title = _staleSensors ? _staleSensors + (_staleSensors === 1 ? " sensor is" : " sensors are") + " offline, see Sensors" : "Menu";
   }
   function checkSensors() {
     if (DEMO) return;
     fetch("/sensors", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) { if (!d) return; if (typeof d.tz === "number") _srvTz = d.tz; markSensors(d); }).catch(function () { });   // tz: a page open across a DST change
   }
-  // Floors rather than rounds, so the label never reads "60m ago" on the way to an hour.
+  // the words of the Settings page (settings.js ago())
   function _sensorAgo(sec) {
-    if (sec < 90) return sec + "s ago";
-    if (sec < 3600) return Math.floor(sec / 60) + "m ago";
-    if (sec < 86400) return Math.floor(sec / 3600) + "h ago";
-    return Math.floor(sec / 86400) + "d ago";
+    return sec < 90 ? "just now" : sec < 7200 ? Math.floor(sec / 60) + " minutes ago" : sec < 172800 ? Math.floor(sec / 3600) + " hours ago" : Math.floor(sec / 86400) + " days ago";
   }
   function paintSensors(res, d) {
     var list = d.sensors || [];
@@ -3428,34 +3425,34 @@
     // clock is wrong has every datagram refused, its heartbeats too, so it is in this list only.
     var refused = "";
     (d.rejected || []).slice().reverse().forEach(function (r) {
-      refused += '<div class="sens-row is-stale"><span class="sens-addr">' + esc(r.address || "") + '</span>' +
+      refused += '<div class="sens-row say is-stale"><span class="sens-addr">' + esc(r.address || "") + '</span>' +
                  '<span class="sens-name">' + fmtN(r.count || 0) + ' datagram(s) refused: ' + esc(r.reason || "") + '</span>' +
                  '<span class="sens-ago">' + _sensorAgo(Math.max(0, now - (r.last_seen || 0))) + '</span></div>';
     });
-    if (refused) refused = '<div class="hunt-sum">refused senders</div><div class="sens-rows">' + refused + '</div>';
+    if (refused) refused = '<div class="hunt-sum">Refused senders</div><div class="sens-rows">' + refused + '</div>';
     // Accepted, but dated outside the skew window: filed under another day, so absent from today's
     // view and from alerting. "clock" = its heartbeat is off too, i.e. a wrong clock, not a replay.
     var names = {}, skew = "";
     list.forEach(function (s) { if (s.address) names[s.address] = s.sensor; });
     (d.skewed || []).slice().reverse().forEach(function (r) {
-      skew += '<div class="sens-row is-stale"><span class="sens-addr">' + esc((names[r.address] ? names[r.address] + " " : "") + (r.address || "")) + '</span>' +
+      skew += '<div class="sens-row say is-stale"><span class="sens-addr">' + esc((names[r.address] ? names[r.address] + " " : "") + (r.address || "")) + '</span>' +
               '<span class="sens-name">' + fmtN(r.count || 0) + ' datagram(s) dated ' + ((r.offset || 0) / 3600).toFixed(1) + ' h off the server clock' + (r.clock ? ', heartbeats too (wrong clock)' : '') + '; filed under those days</span>' +
               '<span class="sens-ago">' + _sensorAgo(Math.max(0, now - (r.last_seen || 0))) + '</span></div>';
     });
-    if (skew) refused += '<div class="hunt-sum">senders off the server clock</div><div class="sens-rows">' + skew + '</div>';
+    if (skew) refused += '<div class="hunt-sum">Senders off the server clock</div><div class="sens-rows">' + skew + '</div>';
     var a = d.alert || {};
-    if (a.dropped || a.failures) refused = '<div class="hunt-sum">alerts</div><div class="sens-rows"><div class="sens-row is-stale">' +
+    if (a.dropped || a.failures) refused = '<div class="hunt-sum">Alerts</div><div class="sens-rows"><div class="sens-row say is-stale">' +
                                           '<span class="sens-name">' + fmtN(a.dropped || 0) + ' alert(s) dropped, ' + fmtN(a.queued || 0) + ' waiting' + (a.failures ? ': ' + esc(a.last_error || "") : '') + '</span></div></div>' + refused;
     // Events that arrived but could not be written (LOG_DIR unwritable, disk full): lost, while
     // every sensor below still looks healthy. Above everything else for that reason.
     var w = d.write || {};
-    if (w.dropped) refused = '<div class="hunt-sum">event log</div><div class="sens-rows"><div class="sens-row is-stale">' +
+    if (w.dropped) refused = '<div class="hunt-sum">Event log</div><div class="sens-rows"><div class="sens-row say is-stale">' +
                              '<span class="sens-name">' + fmtN(w.dropped) + ' event(s) dropped, not written: ' + esc(w.last_error || "") + '</span>' +
                              '<span class="sens-ago">' + _sensorAgo(Math.max(0, now - (w.last_failed || 0))) + '</span></div></div>' + refused;
     if (!list.length) {
       // Say what to do about it: an empty list is the normal state of every deployment that has
       // not turned heartbeats on yet, and "no sensors" alone reads as an outage.
-      res.innerHTML = refused + '<div class="hunt-empty">No sensor has checked in.<br><br>Sensors report in only when they are configured with both <b>LOG_SERVER</b> (pointing here) and a non-zero <b>HEARTBEAT_PERIOD</b>.</div>';
+      res.innerHTML = refused + '<div class="hunt-empty">No sensors yet.<br><br>Sensors report in only when they are configured with both <b>LOG_SERVER</b> (pointing here) and a non-zero <b>HEARTBEAT_PERIOD</b>.</div>';
       return;
     }
     // Sort by the freshest first, so whatever is wrong is at the bottom where it stands out
@@ -3466,7 +3463,7 @@
       var age = Math.max(0, now - (s.last_seen || 0));
       // stale_after is the server's SENSOR_STALE_AFTER, the same threshold its silence alert uses.
       var cls = _isStale(d, s) ? " is-stale" : "";
-      h += '<div class="sens-row' + cls + '"><span class="sens-name">' + esc(s.sensor) + '</span>' +
+      h += '<div class="sens-row' + cls + '"><span class="sens-name">' + esc(s.sensor) + '</span><span class="badge ' + (cls ? 'bad">Offline' : 'ok">Online') + '</span>' +
            '<span class="sens-ver">' + (s.version ? esc(s.version) : "&mdash;") + '</span>' +
            '<span class="sens-addr">' + esc(s.address || "") + '</span>' +
            '<span class="sens-ago">' + _sensorAgo(age) +
@@ -3482,10 +3479,10 @@
     if (document.getElementById("hunt_overlay")) return;
     var pre = (q || (document.getElementById("filter") || {}).value || "").trim();
     var o = document.createElement("div"); o.id = "hunt_overlay"; o.className = "modal-overlay";
-    o.innerHTML = '<div class="modal hunt-modal" role="dialog" aria-label="retro-hunt" aria-modal="true">' +
-      '<div class="modal-h">Retro-hunt <small>search the entire log history for an IOC</small><button class="modal-x" id="hunt_x" type="button" aria-label="close" title="close (Esc)">' + icon("close", 13) + '</button></div>' +
-      '<div class="hunt-in"><textarea id="hunt_q" rows="1" placeholder="domain, IP, or CIDR — e.g. evil.com · 1.2.3.4 · 5.6.0.0/16 — or paste a list of IOCs" autocomplete="off" spellcheck="false"></textarea><button class="btn-primary" id="hunt_go">Hunt</button></div>' +
-      (DEMO ? '' : '<button class="hunt-newdom" id="hunt_new" type="button" title="registered domains this network had never seen a name under before that day">new domains on ' + esc(currentDate() || todayStr()) + '</button>') +
+    o.innerHTML = '<div class="modal hunt-modal" role="dialog" aria-label="Retro-hunt" aria-modal="true">' +
+      '<div class="modal-h">Retro-hunt <small>Search all logged days for a domain or an address</small><button class="modal-x" id="hunt_x" type="button" aria-label="Close" title="Close (Esc)">' + icon("close", 13) + '</button></div>' +
+      '<div class="hunt-in"><textarea id="hunt_q" rows="1" placeholder="Domain, IP address or network, or a pasted list of them" autocomplete="off" spellcheck="false"></textarea><button class="btn-primary" id="hunt_go">Hunt</button></div>' +
+      (DEMO ? '' : '<button class="hunt-newdom" id="hunt_new" type="button" title="Registered domains this network had never seen a name under before that day">New domains on ' + esc(currentDate() || todayStr()) + '</button>') +
       '<div class="modal-err" id="hunt_err"></div><div class="hunt-results" id="hunt_results"></div></div>';
     document.body.appendChild(o);
     var ret = document.activeElement;
@@ -3519,23 +3516,23 @@
     var q = (o.querySelector("#hunt_q").value || "").trim();
     var err = o.querySelector("#hunt_err"), res = o.querySelector("#hunt_results");
     err.textContent = "";
-    if (DEMO) { err.textContent = "retro-hunt needs a running server (unavailable in the static demo)."; res.innerHTML = ""; return; }
+    if (DEMO) { err.textContent = "Retro-hunt needs a running server, so it is not available in the demo."; res.innerHTML = ""; return; }
     // A pasted list (more than one line), or several tokens that are all IOCs, is checked against network
     // memory in one request; anything else - one IOC, a CIDR, a search with operators - is a log hunt.
     var lines = q.split("\n").filter(function (l) { return l.trim() && l.trim().charAt(0) !== "#"; });
     var tokens = lines.join(" ").split(/[\s,;]+/).filter(Boolean), keys = tokens.map(iocKey);
     if (tokens.length > 1 && (lines.length > 1 || keys.every(Boolean))) { runBatch(o, tokens, keys); return; }
     if (tokens.length === 1 && keys[0]) q = keys[0];
-    if (q.length < 3) { err.textContent = "enter at least 3 characters."; res.innerHTML = ""; return; }
-    res.innerHTML = '<div class="hunt-empty">hunting…</div>';
+    if (q.length < 3) { err.textContent = "Enter at least 3 characters."; res.innerHTML = ""; return; }
+    res.innerHTML = '<div class="hunt-empty">Hunting…</div>';
     fetch("/hunt?q=" + encodeURIComponent(q), { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
-        if (!d) { err.textContent = "hunt failed."; res.innerHTML = ""; return; }
+        if (!d) { err.textContent = "The search failed."; res.innerHTML = ""; return; }
         if (d.error) { err.textContent = d.error; res.innerHTML = ""; return; }
         paintHunt(o, q, d);
       })
-      .catch(function () { err.textContent = "hunt failed (network)."; res.innerHTML = ""; });
+      .catch(function () { err.textContent = "Cannot reach the server."; res.innerHTML = ""; });
   }
   function _huntObservable(q) {
     // a single domain / IP is a valid /meta key; search operators / wildcards / CIDR / grouping are not
@@ -3546,14 +3543,14 @@
     var err = o.querySelector("#hunt_err"), res = o.querySelector("#hunt_results");
     var wanted = [], seenKey = {}, skipped = [];
     keys.forEach(function (k, i) { if (!k) skipped.push(tokens[i]); else if (!seenKey[k]) { seenKey[k] = 1; wanted.push(k); } });
-    if (!wanted.length) { err.textContent = "nothing in the list is a domain or an IP address."; res.innerHTML = ""; return; }
-    if (wanted.length > 1000) { err.textContent = "only the first 1000 indicators are checked."; wanted = wanted.slice(0, 1000); }
-    res.innerHTML = '<div class="hunt-empty">checking ' + fmtN(wanted.length) + ' indicator(s) against network memory…</div>';
+    if (!wanted.length) { err.textContent = "Nothing in the list is a domain or an IP address."; res.innerHTML = ""; return; }
+    if (wanted.length > 1000) { err.textContent = "Only the first 1000 indicators are checked."; wanted = wanted.slice(0, 1000); }
+    res.innerHTML = '<div class="hunt-empty">Checking ' + fmtN(wanted.length) + ' indicator(s) against network memory…</div>';
     fetch("/meta", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/x-www-form-urlencoded" },
                      body: "observables=" + encodeURIComponent(wanted.join("\n")) })
       .then(function (r) { if (r.status === 403) throw 403; return r.ok ? r.json() : null; })
       .then(function (d) {
-        if (!d || d.error) { err.textContent = (d && d.error) || "lookup failed."; res.innerHTML = ""; return; }
+        if (!d || d.error) { err.textContent = (d && d.error) || "The search failed."; res.innerHTML = ""; return; }
         var hits = (d.results || []).filter(function (r) { return r.row; }).sort(function (a, b) { return b.row.last_seen - a.row.last_seen; });
         var misses = (d.results || []).filter(function (r) { return !r.row; });
         var now = Date.now() / 1000, h = "";
@@ -3563,32 +3560,32 @@
         if (hits.length) {
           h += '<div class="hunt-samples ioc-rows">' + hits.map(function (r) {
             var m = r.row;
-            return '<button class="hunt-samp ioc-row" data-k="' + esc(r.key) + '" title="hunt the full log history for ' + esc(r.key) + '">' +
+            return '<button class="hunt-samp ioc-row" data-k="' + esc(r.key) + '" title="Hunt the full log history for ' + esc(r.key) + '">' +
               '<span class="hs-line ioc-key">' + esc(r.key) + '</span>' +
               '<span class="hs-date">first ' + _agoTxt(_daysAgo(m.first_seen)) + ' &middot; last ' + _agoTxt(_daysAgo(m.last_seen)) +
               ' &middot; ' + fmtN(m.count) + ' obs' + (m.days ? ' on ' + fmtN(m.days) + ' day(s)' : '') + (m.peer ? ' &middot; by ' + esc(m.peer) : '') + '</span></button>';
           }).join("") + '</div>';
         }
-        if (misses.length) h += '<div class="hunt-meta"><span class="hm-tag">not seen</span>' + misses.map(function (r) { return esc(r.key || r.observable); }).join(", ") + '</div>';
+        if (misses.length) h += '<div class="hunt-meta"><span class="hm-tag">Not seen</span>' + misses.map(function (r) { return esc(r.key || r.observable); }).join(", ") + '</div>';
         res.innerHTML = h;
         res.querySelectorAll(".ioc-row").forEach(function (b) {
           b.onclick = function () { var inp = o.querySelector("#hunt_q"); inp.value = b.getAttribute("data-k"); inp.rows = 1; runHunt(o); };
         });
       })
-      .catch(function (e) { err.textContent = e === 403 ? "network memory covers the whole network, so it is not available to a scoped account." : "lookup failed (network)."; res.innerHTML = ""; });
+      .catch(function (e) { err.textContent = e === 403 ? "Network memory covers the whole network, so it is not available to a user who sees only a part of it." : "Cannot reach the server."; res.innerHTML = ""; });
   }
   function newDomains(o, date) {
     var err = o.querySelector("#hunt_err"), res = o.querySelector("#hunt_results");
-    err.textContent = ""; res.innerHTML = '<div class="hunt-empty">reading network memory…</div>';
+    err.textContent = ""; res.innerHTML = '<div class="hunt-empty">Reading network memory…</div>';
     fetch("/meta?new=" + encodeURIComponent(date), { credentials: "same-origin" })
       .then(function (r) { if (r.status === 403) throw 403; return r.ok ? r.json() : null; })
       .then(function (d) {
         if (d && d.error) { err.textContent = d.error; res.innerHTML = ""; return; }
-        if (!d || !d.available) { err.textContent = "this server has no network memory (meta.sqlite) to read."; res.innerHTML = ""; return; }
+        if (!d || !d.available) { err.textContent = "This server has no network memory (meta.sqlite) to read."; res.innerHTML = ""; return; }
         var h = '<div class="hunt-sum"><b>' + fmtN(d.total || 0) + '</b> domain(s) first seen on this network on ' + esc(date) +
                 (d.subdomains ? ' &middot; plus ' + fmtN(d.subdomains) + ' new name(s) under known domains' : '') + '</div>';
         if ((d.domains || []).length) h += '<div class="hunt-samples ioc-rows">' + d.domains.map(function (g) {
-          return '<button class="hunt-samp ioc-row" data-k="' + esc(g.domain) + '" title="hunt the logs for ' + esc(g.domain) + '">' +
+          return '<button class="hunt-samp ioc-row" data-k="' + esc(g.domain) + '" title="Hunt the logs for ' + esc(g.domain) + '">' +
             '<span class="hs-line ioc-key">' + esc(g.domain) + '</span><span class="hs-date">' + esc(g.names.slice(0, 3).join(", ")) +
             (g.names.length > 3 ? " +" + (g.names.length - 3) : "") + ' &middot; ' + new Date(g.first_seen * 1000).toTimeString().slice(0, 5) + '</span></button>';
         }).join("") + '</div>';
@@ -3598,7 +3595,7 @@
           b.onclick = function () { var inp = o.querySelector("#hunt_q"); inp.value = b.getAttribute("data-k"); inp.rows = 1; runHunt(o); };
         });
       })
-      .catch(function (e) { err.textContent = e === 403 ? "network memory covers the whole network, so it is not available to a scoped account." : "lookup failed (network)."; res.innerHTML = ""; });
+      .catch(function (e) { err.textContent = e === 403 ? "Network memory covers the whole network, so it is not available to a user who sees only a part of it." : "Cannot reach the server."; res.innerHTML = ""; });
   }
   function _memoryTxt(m) {
     // the schema-2 extras of a /meta row: on how many days, by which local host, resolved to / from what
@@ -3619,7 +3616,7 @@
     var s = "";
     if (m.country) s += " &middot; " + esc(m.country);
     if (m.category) s += " &middot; " + esc(m.category);
-    if (m.reputation === "bad") s += ' <span class="nf-bad">⚠ bad ASN</span>';
+    if (m.reputation === "bad") s += ' <span class="nf-bad">⚠ Malicious ASN</span>';
     return s;
   }
   function _drawerFirstSeen(d, obs, id, label) {
@@ -3657,11 +3654,11 @@
         // entry, 40+15/extra feed up to 4. Absent -> say nothing rather than guess.
         var conf = "";
         if (typeof m.confidence === "number") {
-          if (m.confidence >= 100) conf = ' · <span class="tt-dim" title="curated/static source, or one of your own trails">100% confidence</span>';
+          if (m.confidence >= 100) conf = ' · <span class="tt-dim" title="Curated/static source, or one of your own trails">100% confidence</span>';
           else {
             var extra = Math.min(4, Math.max(0, Math.round((m.confidence - 40) / 15)));
             conf = ' · <span class="' + (extra >= 2 ? "tt-dim" : "nf-new") + '" title="' +
-                   (extra >= 2 ? extra + " feeds beyond the first agree" : "single-source listing - verify before acting") +
+                   (extra >= 2 ? extra + " feeds beyond the first agree" : "Listed by one source only, verify before acting") +
                    '">' + m.confidence + "% confidence</span>";
           }
         }
@@ -3676,7 +3673,7 @@
         } else {                                               // no reference header -> just name the list
           body = '<span class="tt-dim" title="' + esc(m.source) + '">' + esc(list) + "</span>";
         }
-        el.innerHTML = "source: " + body + conf;
+        el.innerHTML = "Source: " + body + conf;
       }).catch(function () {});
   }
   function _huntFirstSeen(o, q) {
@@ -3697,10 +3694,10 @@
         var div = document.createElement("div");
         // the answer to "since when, and who": first, above the per-day hits, as a key/value grid
         div.className = "hunt-meta hm-top" + (isNew ? " is-new" : "");
-        div.innerHTML = '<span class="hm-tag">' + (isNew ? "new to network" : "network memory") + '</span>' +
-          '<div class="hm-grid"><span>first seen</span><span><b>' + srvDateTime(m.first_seen) + '</b> <i>' + _agoTxt(ageD) + '</i></span>' +
-          '<span>last seen</span><span><b>' + srvDateTime(m.last_seen) + '</b> <i>' + _agoTxt(lastD) + '</i></span>' +
-          '<span>seen</span><span>' + fmtN(m.count) + " obs" + _memoryTxt(m) + (m.scope ? " · " + esc(m.scope) : "") + _metaEnrich(m) + '</span></div>';
+        div.innerHTML = '<span class="hm-tag">' + (isNew ? "New to this network" : "Network memory") + '</span>' +
+          '<div class="hm-grid"><span>First seen</span><span><b>' + srvDateTime(m.first_seen) + '</b> <i>' + _agoTxt(ageD) + '</i></span>' +
+          '<span>Last seen</span><span><b>' + srvDateTime(m.last_seen) + '</b> <i>' + _agoTxt(lastD) + '</i></span>' +
+          '<span>Seen</span><span>' + fmtN(m.count) + " obs" + _memoryTxt(m) + (m.scope ? " · " + esc(m.scope) : "") + _metaEnrich(m) + '</span></div>';
         res.insertBefore(div, res.firstChild);
       }).catch(function () {});
   }
@@ -3714,7 +3711,7 @@
     // retro-hunt must not do.
     var partial = d.partial && d.partial.date ? d.partial : null;
     var partialHtml = partial
-      ? '<div class="hunt-trunc">⚠ ' + esc(partial.date) + ' was only scanned in part before the time budget ran out — at least '
+      ? '<div class="hunt-trunc">⚠ ' + esc(partial.date) + ' was searched only in part, because the time ran out. At least '
         + fmtN(partial.hits) + ' hit(s) there, but that is not the day\'s total. Re-run with &from=' + esc(partial.date) + ' for a complete count.</div>'
       : "";
     if (!days.length) {
@@ -3723,7 +3720,7 @@
     }
     var html = '<div class="hunt-sum">' + fmtN(total) + ' hit(s) across ' + days.length + ' day(s) &middot; scanned ' + (d.scanned || 0)
              + (d.selected && d.selected > d.scanned ? ' of ' + fmtN(d.selected) : '') + ' day(s)</div>';
-    if (d.truncated) html += '<div class="hunt-trunc">⚠ partial results — a scan limit was hit. Narrow the IOC or add &from=/&to= for the full picture.</div>';
+    if (d.truncated) html += '<div class="hunt-trunc">⚠ These are partial results, because a limit was reached. Search for something narrower.</div>';
     html += partialHtml;
     html += '<div class="hunt-timeline">' + days.map(function (k) {
       return '<button class="hunt-day" data-d="' + esc(k) + '"><span class="hd-date">' + esc(k) + '</span><span class="hd-track"><span class="hd-bar" style="width:' + (6 + Math.round(94 * counts[k] / max)) + '%"></span></span><span class="hd-n">' + fmtN(counts[k]) + '</span></button>';
@@ -3837,13 +3834,13 @@
         ? MON_ABBR[(+a[2] - 1) % 12] + " " + a[3] + "–" + b[3]
         : MON_ABBR[(+a[2] - 1) % 12] + " " + a[3] + " – " + MON_ABBR[(+b[2] - 1) % 12] + " " + b[3];
       if (bot) bot.textContent = daySpan(r[0], r[1]) + " DAYS";
-      if (face) face.title = r[0] + " to " + r[1] + " — shift-click a day to change the range, click one day for live view";
+      if (face) face.title = r[0] + " to " + r[1] + ". Shift+click a day to change the range, click one day to see only that day";
       return;
     }
     m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cur); if (!m) return;
     if (top) top.textContent = MON_ABBR[(+m[2] - 1) % 12] + " " + m[3];
     if (bot) bot.textContent = m[1];
-    if (face) face.title = "pick a day — shift-click a second day for a range";
+    if (face) face.title = "Pick a day, or Shift+click a second one for a range";
   }
   function setDate(s) {
     var d = document.getElementById("date_input"), r = rangeParts(s);
@@ -3873,14 +3870,14 @@
     var pop = document.getElementById("datepop"); if (pop) return pop;
     pop = document.createElement("div");
     pop.id = "datepop"; pop.className = "datepop"; pop.hidden = true;
-    pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "pick a day");
+    pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Pick a day");
     var leg = ""; for (var q = 0; q <= 5; q++) leg += '<i class="ch-q' + q + '"></i>';
     pop.innerHTML =
-      '<div class="dp-head"><button class="dp-nav" type="button" data-d="-1" aria-label="earlier months">' + icon("prev", 13) + '</button>' +
+      '<div class="dp-head"><button class="dp-nav" type="button" data-d="-1" aria-label="Earlier months">' + icon("prev", 13) + '</button>' +
       '<span class="dp-title"></span>' +
-      '<button class="dp-nav" type="button" data-d="1" aria-label="later months">' + icon("next", 13) + '</button></div>' +
+      '<button class="dp-nav" type="button" data-d="1" aria-label="Later months">' + icon("next", 13) + '</button></div>' +
       '<div class="ch-months"></div>' +
-      '<div class="dp-foot"><span>fewer</span><span class="ch-legend">' + leg + '</span><span>more events</span></div>';
+      '<div class="dp-foot"><span>Fewer</span><span class="ch-legend">' + leg + '</span><span>more events</span></div>';
     document.body.appendChild(pop);
     pop.addEventListener("click", function (e) { e.stopPropagation(); });   // internal clicks never reach the outside-close handler
     pop.querySelectorAll(".dp-nav").forEach(function (b) { b.onclick = function () { shiftMonths(+b.dataset.d); }; });
@@ -3898,7 +3895,7 @@
       var c = document.createElement("span");
       c.className = "ch-d ch-q" + heatBucket(n) + (future ? " ch-fut" : "") + (ds === sel ? " ch-sel" : "");
       c.dataset.date = ds;
-      c.title = MON_SHORT[m] + " " + i + " " + y + (future ? "" : " · " + (n ? (n >= 100 ? "≈ " : "") + fmtN(n) + " events" : "no events"));
+      c.title = MON_SHORT[m] + " " + i + " " + y + (future ? "" : " · " + (n ? (n >= 100 ? "≈ " : "") + fmtN(n) + " events" : "No events"));
       if (!future) c.onclick = function (ev) { pickDay(this.dataset.date, ev && ev.shiftKey); };
       grid.appendChild(c);
     }
@@ -4077,22 +4074,22 @@
   function showLogin() {
     if (document.getElementById("login_overlay")) return;
     var o = document.createElement("div"); o.id = "login_overlay"; o.className = "modal-overlay";
-    o.innerHTML = '<div class="modal"><div class="modal-h">Sign in to Maltrail</div>' +
+    o.innerHTML = '<div class="modal"><div class="modal-h">Log in to Maltrail</div>' +
       '<label for="li_user">Username</label><input id="li_user" autocomplete="username">' +
       '<label for="li_pass">Password</label><input id="li_pass" type="password" autocomplete="current-password">' +
       '<div id="li_err" class="modal-err"></div>' +
-      '<div class="modal-actions"><button class="btn-ghost" id="li_cancel">Cancel</button><button class="btn-primary" id="li_go">Sign in</button></div></div>';
+      '<div class="modal-actions"><button class="btn-ghost" id="li_cancel">Cancel</button><button class="btn-primary" id="li_go">Log in</button></div></div>';
     document.body.appendChild(o);
     var pass = o.querySelector("#li_pass"), go = o.querySelector("#li_go"), err = o.querySelector("#li_err");
     o.querySelector("#li_cancel").onclick = function () { o.remove(); };
     o.onclick = function (e) { if (e.target === o) o.remove(); };
     function submit() {
       var u = o.querySelector("#li_user").value, p = pass.value;
-      if (!u || !p) { err.textContent = "Enter username and password."; return; }
+      if (!u || !p) { err.textContent = "Enter your username and password."; return; }
       go.disabled = true; err.textContent = "";
       MTAuth.login(u, p).then(function (problem) {
         if (!problem) { if (location.hash.length > 1 && location.hash.indexOf("login") < 0) location.reload(); else location.href = "/"; } else { err.textContent = problem; go.disabled = false; }   // an alert's link opens what it points at
-      }).catch(function () { err.textContent = "Network connection issue."; go.disabled = false; });
+      }).catch(function () { err.textContent = "Cannot reach the server."; go.disabled = false; });
     }
     go.onclick = submit; pass.onkeydown = function (e) { if (e.key === "Enter") submit(); };
     o.querySelector("#li_user").focus();
@@ -4117,19 +4114,19 @@
   // the message stays until a load succeeds: a late history answer must not put the old day's rows under the new date
   function loadFailed(msg) { state._hold = { data: false, slow: true }; setStatus(msg); }
   function loadEvents(date, again) {
-    if (!again) holdView("loading events…");
+    if (!again) holdView("Loading events…");
     if (state.newOnly && state._seenFor !== date) loadSeen();   // beside the events, not after them
     var seq = ++state._loadSeq;
     if (state._wload) state._wload.cancel();
     state._wload = null;
-    function fail() { if (seq !== state._loadSeq) return; state.streaming = false; state._wload = null; setConnected(false); loadFailed("no connection to the server, trying again…"); retryLoad(date, seq); }
+    function fail() { if (seq !== state._loadSeq) return; state.streaming = false; state._wload = null; setConnected(false); loadFailed("Cannot reach the server, trying again…"); retryLoad(date, seq); }
     fetch("/events?date=" + encodeURIComponent(date), { credentials: "same-origin" })
       .then(function (r) {
         setConnected(r.status < 500);                                // server responded -> reachable (a proxy's 502 is not the server)
         if (seq !== state._loadSeq) return;                         // superseded by a newer navigation
-        if (r.status >= 500) { loadFailed("could not load events (HTTP " + r.status + "), trying again…"); retryLoad(date, seq); return; }
-        if (r.status === 401) { loadFailed("authentication required — log in to view events"); showLogin(); return; }
-        if (!r.ok) { loadFailed("could not load events (HTTP " + r.status + ")"); return; }
+        if (r.status >= 500) { loadFailed("Cannot load the events (HTTP " + r.status + "), trying again…"); retryLoad(date, seq); return; }
+        if (r.status === 401) { loadFailed("Log in to see the events"); showLogin(); return; }
+        if (!r.ok) { loadFailed("Cannot load the events (HTTP " + r.status + ")"); return; }
         if (!r.body || !r.body.getReader) {                         // no streaming support -> one-shot
           return r.text().then(function (t) {
             if (seq !== state._loadSeq) return;
@@ -4357,7 +4354,7 @@
       .then(function (r) {
         setConnected(r.status < 500);
         if (seq !== state._loadSeq || r.status >= 500) return;   // busy or restarting: the table stays, the next tick asks again
-        if (r.status === 401) { stopLive(); setStatus("authentication required — log in to view events"); showLogin(); return; }
+        if (r.status === 401) { stopLive(); setStatus("Log in to see the events"); showLogin(); return; }
         if (r.status === 416) { state._liveBytes = -1; loadEvents(date); return; }   // range past EOF => log rotated/shrank => rebuild
         if (r.status === 200) {                                                       // server ignored Range (e.g. filtered session) => full reload
           return r.text().then(function (t) {
@@ -4410,7 +4407,7 @@
     // Overriding unconditionally is how the published demo came to announce itself as a
     // "redesign prototype" long after the redesign shipped.
     var ve = document.querySelector(".ver");
-    if (ve && DEMO && !ve.textContent.trim()) ve.textContent = "demo";
+    if (ve && DEMO && !ve.textContent.trim()) ve.textContent = "Demo";
     if (DEMO) {
       document.title = "Maltrail (demo)";
       // No server, so nothing can be signed in to: the button would open a password prompt that

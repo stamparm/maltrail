@@ -80,13 +80,29 @@ def _node_or_skip(test):
     return node
 
 
+class TestOneVoice(unittest.TestCase):
+    """The dashboard and the Settings page are one product: the same words, written the same way."""
+
+    def test_texts_start_with_a_capital(self):
+        for name in ("index.html", "settings.html", "js/main.js", "js/console.js", "js/settings.js"):
+            text = _read(os.path.join(REPO, "html", name))
+            found = re.findall(r"""(?:title|aria-label|placeholder)(?:=|"?: |", )\\?"([a-z][^"]*)""", text)
+            self.assertEqual([_ for _ in found if not _.startswith(("e.g.", "maltrail set "))], [], name)
+
+    def test_the_same_thing_has_one_name(self):
+        text = "".join(_read(os.path.join(REPO, "html", _)) for _ in ("index.html", "settings.html", "js/main.js", "js/console.js", "js/settings.js", "js/auth.js"))
+        for word in ("Sign in", "Sign out", "Cannot connect", "Network connection", "Alias for", " silent<", "False-positive"):
+            self.assertNotIn(word, text)
+        self.assertEqual(text.count('"Log out (" + '), 2)
+
+
 class TestGridColumns(unittest.TestCase):
     def setUp(self):
         self.html = _read(INDEX)
         self.js = _read(MAIN_JS)
         grid = re.search(r"<table id=\"grid\">.*?</thead>", self.html, re.S)
         self.assertTrue(grid, "html/index.html no longer contains the #grid table header")
-        self.headers = re.findall(r"<th[^>]*>([^<]*)</th>", grid.group(0))
+        self.headers = [_.lower() for _ in re.findall(r"<th[^>]*>([^<]*)</th>", grid.group(0))]
 
     def test_every_column_has_a_cell(self):
         # The row template is one long concatenation of '<td ... data-l="name">' fragments.
@@ -751,7 +767,7 @@ class TestDrawerFields(unittest.TestCase):
         self.assertIn("data-rm=", self.js, "drawer tags are no longer removable")
 
     def test_sections_cover_the_event_tuple(self):
-        for section in ("sources", "destinations", "destination ports", "source ports", "protocols", "raw events"):
+        for section in ("Sources", "Destinations", "Destination ports", "Source ports", "Protocols", "Raw events"):
             self.assertIn(section + " \\u00b7 ", self.drawer,
                           "the detail panel no longer has a %r section" % section)
 
@@ -1748,8 +1764,8 @@ class TestThreatGrouping(unittest.TestCase):
                   "\nvar refreshed = 0; function refresh() { refreshed++; }"
                   "\nfunction fetch() { return Promise.resolve({ok: false, status: 500}); }"
                   "\nstate.newOnly = true; loadSeen(); setTimeout(function () { renderHiddenInfo(out);"
-                  "\n  console.log(JSON.stringify([emptied.indexOf('3 noise (denoise)') > -1, empty.indexOf('No threats recorded') > -1,"
-                  "\n    state._seen, state._seenErr, refreshed, out.innerHTML.indexOf('history unavailable') > -1])); }, 10);")
+                  "\n  console.log(JSON.stringify([emptied.indexOf('3 noise (Denoise)') > -1, empty.indexOf('No threats recorded') > -1,"
+                  "\n    state._seen, state._seenErr, refreshed, out.innerHTML.indexOf('history not available') > -1])); }, 10);")
         import subprocess
         self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [True, True, None, True, 1, True])
 
@@ -2123,7 +2139,7 @@ function loadEvents(d, again) { log.push("load " + d + (again ? " again" : ""));
 
     def test_an_error_answer_never_replaces_the_table(self):
         tick = re.search(r"  function liveTick\(date\) \{.*?\n  \}", _read(MAIN_JS), re.S).group(0)
-        self.assertEqual(re.findall(r'setStatus\("([^"]*)', tick), ["authentication required \u2014 log in to view events"])
+        self.assertEqual(re.findall(r'setStatus\("([^"]*)', tick), ["Log in to see the events"])
 
     def test_the_day_is_in_the_url(self):
         js = _read(MAIN_JS)

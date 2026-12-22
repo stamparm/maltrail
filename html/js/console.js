@@ -116,11 +116,11 @@
   function status() {
     edges();
     var n = el.out.querySelectorAll(".cl:not(.mk)").length, txt, cls = "";
-    if (UI.DEMO) { txt = st.paused ? "paused" : "replay · demo data"; cls = st.paused ? "" : "on"; }
-    else if (st.paused) txt = "paused · " + fmt(n) + " lines";
-    else if (live()) { txt = "live · " + fmt(n) + " lines"; cls = "on"; }
-    else txt = st.total != null && st.total > n ? "last " + fmt(n) + " of " + fmt(st.total) : fmt(n) + " lines";
-    if (!n && !st.paused) txt = st.q ? "no line matches" : (live() ? "live · waiting for events" : "no events this day");
+    if (UI.DEMO) { txt = st.paused ? "Paused" : "Replay of demo data"; cls = st.paused ? "" : "on"; }
+    else if (st.paused) txt = "Paused · " + fmt(n) + " lines";
+    else if (live()) { txt = "Live · " + fmt(n) + " lines"; cls = "on"; }
+    else txt = st.total != null && st.total > n ? "Last " + fmt(n) + " of " + fmt(st.total) : fmt(n) + " lines";
+    if (!n && !st.paused) txt = st.q ? "No line matches" : (live() ? "Live · waiting for events" : "No events this day");
     el.stat.textContent = txt; el.stat.className = "con-stat " + cls;
   }
   function note(text) { el.stat.textContent = text; el.stat.className = "con-stat err"; }
@@ -137,8 +137,8 @@
               (st.offset != null ? "&from=" + st.offset : "") + (st.q ? "&q=" + encodeURIComponent(st.q) : "");
     fetch(url, { credentials: "same-origin" }).then(function (r) {
       if (seq !== st.seq) return;
-      if (r.status === 401) { note("log in to view events"); UI.showLogin(); return; }
-      if (!r.ok) { note("tail failed (HTTP " + r.status + ")"); schedule(5000); return; }
+      if (r.status === 401) { note("Log in to see the events"); UI.showLogin(); return; }
+      if (!r.ok) { note("Tail failed (HTTP " + r.status + ")"); schedule(5000); return; }
       return r.json().then(function (d) {
         if (seq !== st.seq) return;
         if (d.reset) { el.out.textContent = ""; marker("— log rotated, reading it again —"); }
@@ -147,7 +147,7 @@
         append(d.lines, !first && d.matched > d.lines.length ? "… " + fmt(d.matched - d.lines.length) + " lines not shown (burst)" : null);
         status(); schedule();
       });
-    }).catch(function () { if (seq === st.seq) { note("no connection — retrying"); schedule(5000); } });
+    }).catch(function () { if (seq === st.seq) { note("Cannot reach the server, trying again…"); schedule(5000); } });
   }
   // The demo has no server: replay its day as if it were arriving, a few lines at a time, looping.
   function demoTick() {
@@ -226,7 +226,7 @@
       var q = e.target.closest && e.target.closest(".c-q");
       if (q && q.dataset.q) { grep((st.q ? st.q + " " : "") + q.dataset.q); return; }
       var line = e.target.closest && e.target.closest(".cl");
-      if (line && line._row && !UI.openThreatFor(line._row)) note("that threat is not in the day on screen");
+      if (line && line._row && !UI.openThreatFor(line._row)) note("That threat is not in the day on screen");
     };
     window.addEventListener("resize", fit);
     // ...and whenever what sits above it changes height: the cards render after this runs, the

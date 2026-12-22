@@ -154,7 +154,7 @@ quiet link can both produce no events. Sensors therefore announce themselves ove
 channel every `HEARTBEAT_PERIOD` seconds. When `LOG_SERVER_SECRET` is configured, heartbeats are
 signed in the same way as events.
 
-Triage status, notes, tags, hidden threats, IP aliases and whitelist rules are kept per account on
+Triage status, notes, tags, hidden threats, device names and whitelist rules are kept per account on
 the server (`LOG_DIR/triage.sqlite`), so they follow an analyst to another browser. Changes merge per
 item, so two open tabs do not undo each other. They are not shared between analysts. Saved views and
 appearance settings stay in the browser.

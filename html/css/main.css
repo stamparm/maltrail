@@ -45,7 +45,7 @@
   /* no tagline here: the README and GitHub carry it ("Malicious traffic detection system"); an app bar is logo only.
      Inside .brandlogo the wordmark sits on the text baseline (its box is cropped to its ink, and "altrail" has no
      descenders), so a text HEADER_LOGO lines up the same way. */
-  .brand{display:flex; align-items:center; gap:10px; font-family:var(--mono); font-weight:600; letter-spacing:.5px}
+  .brand{display:flex; align-items:center; gap:10px; font-family:var(--mono); font-size:13px; font-weight:600; letter-spacing:.5px}
   .brandlogo{display:inline-block; white-space:nowrap; color:var(--text); font-family:var(--mono); font-weight:700; letter-spacing:.4px}
   .brandlogo img{width:24px; height:auto; margin-right:2px; vertical-align:-6px}   /* the de-facto maltrail "M" logo (images/mlogo.svg); -6px puts its centre on the 12px wordmark's */
   .brandlogo img.own{width:auto; max-width:220px; height:28px; object-fit:contain; margin-right:8px; vertical-align:middle}   /* HEADER_LOGO */
@@ -67,7 +67,7 @@
   ::-webkit-scrollbar-thumb{background:var(--line-solid);border-radius:5px}
   ::-webkit-scrollbar-track{background:transparent}
   .ghost-btn{padding:7px 12px;border:1px solid var(--line-solid);border-radius:8px;background:transparent;
-    color:var(--muted);font-family:var(--sans);font-size:12px;cursor:pointer}
+    color:var(--muted);font-family:var(--sans);font-size:13px;white-space:nowrap;cursor:pointer}
   .ghost-btn:hover{color:var(--text);border-color:var(--accent)}
   /* inline SVG icons (main.js icon()): centred by flex/grid, never by a glyph's font metrics */
   .ico{display:block;flex:none}
@@ -88,18 +88,17 @@
   .card{position:relative;background:var(--surface);border:1px solid var(--line-solid);border-radius:var(--r);
     padding:14px 16px;cursor:pointer;overflow:hidden;transition:border-color .15s,transform .15s}
   .card:hover{border-color:#3a4a63;transform:translateY(-1px)}
-  .card .lbl{font-size:10.5px;letter-spacing:1.4px;text-transform:uppercase;color:var(--muted);font-weight:600}
+  .card .lbl{font-size:12px;color:var(--muted);font-weight:600}
   .stats.loading .card{opacity:.5;transition:opacity .15s .12s}   /* delayed: a load done within ~0.1s never visibly dims */
   .card .num{font-family:var(--mono);font-size:30px;font-weight:600;letter-spacing:-1px;margin:4px 0 2px;
     font-variant-numeric:tabular-nums}
-  .card .sub{font-size:11px;color:var(--faint);font-family:var(--mono)}
+  .card .sub{font-size:11px;color:var(--faint);font-family:var(--sans)}
   .card canvas{position:absolute;right:10px;bottom:10px;opacity:.9}
   /* a strip, not five posters: 140px of cards held five numbers, and on a phone they pushed the first
      threat below the fold. Label and number on one line, the mini chart beside them. */
   .stats{gap:10px;margin-bottom:14px}
   .card{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;min-height:0}
   .card .cardtxt{min-width:0;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
-  .card .lbl{font-size:10px;letter-spacing:1.2px}
   .card .num{font-size:19px;margin:0;letter-spacing:-.5px;white-space:nowrap}
   .card .num.h{color:var(--sev-high)} .card .num.m{color:var(--sev-med)}
   .card .sub{display:none}
@@ -123,7 +122,7 @@
      at 820px "export" used to fall alone onto a second row; on a phone the group still wraps inside */
   .tbr{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
   .seg{display:flex;border:1px solid var(--line-solid);border-radius:8px}
-  .seg button{background:transparent;border:none;color:var(--muted);padding:6px 11px;font-size:11.5px;cursor:pointer;font-family:var(--mono)}
+  .seg button{background:transparent;border:none;color:var(--muted);padding:6px 11px;font-size:11.5px;cursor:pointer;font-family:var(--sans)}
   /* the active segment has to read at a glance in BOTH themes: in light mode --surface-2 sits a
      hair away from the surface, so the selected page size was almost invisible (#19575) */
   /* One outline, not two: the accent ring is drawn OVER the container's own 1px border (an outset
@@ -138,7 +137,7 @@
   table{width:100%;border-collapse:collapse;font-size:12.5px}
   /* NOT sticky: a position:sticky thead inside the x-scroll .grid-wrap re-scopes to that container and overlaps rows */
   thead th{background:var(--surface-2);text-align:left;
-    font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:600;
+    font-size:11.5px;color:var(--muted);font-weight:600;
     padding:6px 9px;border-bottom:1px solid var(--line-solid);white-space:nowrap}
   thead th:first-child{border-top-left-radius:var(--r)} thead th:last-child{border-top-right-radius:var(--r)}
   tbody td{padding:4px 9px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
@@ -178,7 +177,7 @@
   tbody tr:hover .rowspark .z{fill-opacity:.3}
   .sev{position:relative}
   .sev-bar{display:inline-block;width:3px;height:26px;border-radius:2px;vertical-align:middle;margin-right:10px}
-  .sev-tag{font-family:var(--mono);font-size:10px;letter-spacing:1px;text-transform:lowercase;font-weight:700}  /* lowercase to match the high/med/low filter pills — no shouting */
+  .sev-tag{font-family:var(--mono);font-size:11px;text-transform:capitalize;font-weight:700}  /* as the High/Medium/Low filter buttons */
   .h .sev-bar{background:var(--sev-high)} .h .sev-tag{color:var(--sev-high)}
   .m .sev-bar{background:var(--sev-med)}  .m .sev-tag{color:var(--sev-med)}
   .l .sev-bar{background:var(--sev-low)}  .l .sev-tag{color:var(--sev-low)}
@@ -230,7 +229,7 @@
     table,tbody,tr,td{display:block;width:100%}
     tbody tr{border:1px solid var(--line-solid);border-radius:10px;margin-bottom:10px;padding:6px 4px;background:var(--surface)}
     tbody td{border:none;padding:5px 12px;white-space:normal;display:flex;justify-content:space-between;gap:12px}
-    tbody td::before{content:attr(data-l);color:var(--muted);font-size:10px;letter-spacing:1px;text-transform:uppercase;
+    tbody td::before{content:attr(data-l);color:var(--muted);font-size:11.5px;text-transform:capitalize;
       font-weight:600;align-self:center}
     /* One label column, the value straight after it. With space-between a cell holding an icon and
        a text threw them to opposite ends of the card, the desktop width:1% columns kept their values
@@ -270,8 +269,8 @@
 
 /* --- interactivity (v2 controller) --- */
 .chiprow{display:inline-flex;gap:8px;flex-wrap:wrap}
-.resultcount{color:var(--muted);font-family:var(--mono);font-size:11.5px;margin-left:4px}
-.hiddeninfo{color:var(--faint);font-family:var(--mono);font-size:11.5px;margin-left:6px}
+.resultcount{color:var(--muted);font-family:var(--sans);font-size:11.5px;margin-left:4px}
+.hiddeninfo{color:var(--faint);font-size:12px;margin-left:6px}
 .hiddeninfo a{color:var(--muted);text-decoration:none;border-bottom:1px dotted var(--faint)}
 .hiddeninfo a:hover{color:var(--accent);border-bottom-color:var(--accent)}
 /* per-row hide / restore — revealed on row hover */
@@ -334,6 +333,7 @@ td[data-l="info"]{width:40%;max-width:0;overflow:hidden}
 @media (min-width:1000px) and (max-width:1279px){
   td .ipcat.auto,td .via,.proto-suf{display:none}
   td[data-l="trail"]{width:68%} td[data-l="info"]{width:32%}   /* the trail is what tells rows apart */
+  .search{min-width:110px}   /* it gives way before the buttons do */
   #fz_dec,#fz_inc{display:none}
   .period-nav,#login_link{white-space:nowrap}
 }
@@ -365,7 +365,7 @@ thead th.sort-desc::after{content:" ▼";color:var(--accent);font-size:8px;verti
 
 /* --- chart panel --- */
 .chart-panel{background:var(--surface);border:1px solid var(--line-solid);border-radius:var(--r);padding:12px 16px;margin-bottom:18px}
-.chart-head{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-family:var(--mono);font-size:11px;letter-spacing:1px;text-transform:uppercase;margin-bottom:8px}
+.chart-head{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:12px;font-weight:600;margin-bottom:8px}
 .chart-x{cursor:pointer;color:var(--faint)} .chart-x:hover{color:var(--text)}
 /* clickable legend hotspots overlaid on the painted-canvas chart legend */
 .chart-cv{position:relative;display:inline-block;line-height:0}
@@ -391,15 +391,15 @@ thead th.sort-desc::after{content:" ▼";color:var(--accent);font-size:8px;verti
 .modal-overlay{position:fixed;inset:0;background:rgba(8,12,20,.78);display:grid;place-items:center;z-index:9997}  /* top interactive layer — above drawer(9991)/ctxmenu(9994)/hovertip(9996) */
 body.light .modal-overlay{background:rgba(120,140,170,.45)}
 .modal{background:var(--surface);border:1px solid var(--line-solid);border-radius:14px;padding:24px;width:340px;max-width:92vw;box-shadow:0 24px 60px -20px #000}
-.modal-h{font-family:var(--mono);font-size:15px;margin-bottom:14px;color:var(--text)}
-.modal label{display:block;font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);margin:12px 0 5px}
+.modal-h{font-size:16px;font-weight:600;margin-bottom:14px;color:var(--text)}
+.modal label{display:block;font-size:13px;color:var(--text);margin:12px 0 5px}
 .modal input{width:100%;background:var(--input-bg);border:1px solid var(--line-solid);border-radius:8px;padding:9px 11px;color:var(--text);font-family:var(--mono);font-size:13px;outline:none}
-.modal input:focus{border-color:var(--accent)}
-.modal-err{color:var(--sev-high);font-size:12px;min-height:16px;margin-top:14px;font-family:var(--mono)}
+.modal input:focus,.modal input:focus-visible{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-dim);outline:none;border-radius:8px}
+.modal-err{color:var(--sev-high);font-size:13px;min-height:16px;margin-top:14px}
 .modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:14px}
 /* retro-hunt modal: IOC input + per-day timeline + sample matches */
 .hunt-modal{width:1040px}   /* raw log lines: at 600px every one wrapped onto a second line */
-.hunt-modal .modal-h small{color:var(--muted);font-weight:400;font-size:11px;margin-left:8px;font-family:var(--sans)}
+.hunt-modal .modal-h small{color:var(--muted);font-weight:400;font-size:12.5px;margin-left:10px}
 .hunt-in{display:flex;gap:8px}
 .hunt-in input,.hunt-in textarea{flex:1;background:var(--input-bg);border:1px solid var(--line-solid);border-radius:8px;padding:9px 11px;color:var(--text);font-family:var(--mono);font-size:13px;outline:none}
 .hunt-in textarea{resize:none;line-height:1.35}
@@ -416,10 +416,10 @@ body.light .modal-overlay{background:rgba(120,140,170,.45)}
 .hunt-modal .modal-h{display:flex;align-items:baseline}
 .modal-x{margin-left:auto;align-self:center;background:none;border:1px solid var(--line-solid);color:var(--muted);width:26px;height:26px;border-radius:7px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex:none}
 .modal-x:hover{color:var(--text);border-color:var(--accent)}
-.hunt-sum{font-size:11px;color:var(--muted);font-family:var(--mono);margin-bottom:8px}
+.hunt-sum{font-size:12px;color:var(--muted);margin-bottom:8px}
 .hunt-trunc{color:var(--sev-med);border:1px solid var(--sev-med);border-radius:6px;padding:5px 8px;font-size:11px;margin-bottom:10px}
 .hunt-meta{margin-top:12px;padding-top:9px;border-top:1px solid var(--line);font-family:var(--mono);font-size:10.5px;color:var(--faint)}
-.hunt-meta .hm-tag{text-transform:uppercase;font-size:9px;letter-spacing:.04em;color:var(--muted);margin-right:8px}
+.hunt-meta .hm-tag{font-family:var(--sans);font-size:12px;font-weight:600;color:var(--muted);margin-right:8px}
 .hunt-meta.is-new .hm-tag{color:var(--accent);font-weight:700}
 .hunt-meta b{color:var(--muted);font-weight:600}
 .hunt-meta.hm-top{margin:0 0 12px;padding:0 0 9px;border-top:0;border-bottom:1px solid var(--line);font-size:11px}
@@ -428,17 +428,23 @@ body.light .modal-overlay{background:rgba(120,140,170,.45)}
 .hm-grid>span:nth-child(even){color:var(--muted)}
 .hm-grid b{color:var(--text)}
 .hm-grid i{font-style:normal;color:var(--faint);margin-left:4px}
-.hunt-empty{color:var(--faint);font-size:12px;padding:10px 2px}
+.hunt-empty{color:var(--muted);font-size:13px;padding:10px 2px}
 /* sensor liveness modal: one row per sensor, stale ones flagged */
 .sens-rows{display:flex;flex-direction:column;gap:2px}
-.sens-row{display:grid;grid-template-columns:1fr auto auto auto;gap:10px;align-items:center;
+.sens-row{display:grid;grid-template-columns:minmax(0,1fr) 62px 44px minmax(130px,max-content) 200px;gap:10px;align-items:center;
   padding:5px 7px;border-radius:6px;font-family:var(--mono);font-size:12px;color:var(--text)}
 .sens-row:nth-child(odd){background:var(--surface-2)}
+.sens-row.say{display:flex} .sens-row.say .sens-name{flex:1;white-space:normal}
+.sens-row .badge{justify-self:start}
+@media (max-width:680px){ .sens-row{display:flex;flex-wrap:wrap;gap:4px 10px} .sens-row .sens-name{flex:1 0 60%} .sens-row.say .sens-name{flex:1 0 100%;order:1} }
 .sens-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sens-ver,.sens-addr{color:var(--muted);font-size:11px}
 .sens-ago{color:var(--muted);font-size:11px;min-width:64px;text-align:right}
 .sens-row.is-stale .sens-ago{color:var(--sev-high);font-weight:700}
-.sens-row.is-stale .sens-name::after{content:"⚠";margin-left:6px;color:var(--sev-high)}
+/* a state in a word: sensors here and on the Settings page */
+.badge{display:inline-block;border:1px solid var(--line-solid);border-radius:6px;padding:1px 7px;font-family:var(--sans);font-size:11.5px;color:var(--muted);white-space:nowrap}
+.badge.ok{color:#34D399;border-color:#34D39966} body.light .badge.ok{color:#0f7a52;border-color:#0f7a5266}
+.badge.warn{color:var(--sev-med);border-color:var(--sev-med)} .badge.bad{color:var(--sev-high);border-color:var(--sev-high)}
 .hunt-timeline{display:flex;flex-direction:column;gap:3px;margin-bottom:12px}
 .hunt-day{display:flex;align-items:center;gap:8px;background:transparent;border:0;width:100%;cursor:pointer;
   padding:3px 6px;border-radius:6px;font-family:var(--mono);color:var(--text);text-align:left}
@@ -451,9 +457,9 @@ body.light .modal-overlay{background:rgba(120,140,170,.45)}
 .hunt-samp{display:flex;gap:8px;padding:2px 0;font-family:var(--mono);font-size:10.5px}
 .hunt-samp .hs-date{color:var(--faint);flex:0 0 auto}
 .hunt-samp .hs-line{color:var(--muted);min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}   /* break at spaces; only a token too long for the line is split */
-.btn-ghost{background:transparent;border:1px solid var(--line-solid);color:var(--muted);padding:8px 14px;border-radius:8px;cursor:pointer;font-size:12px}
-.btn-ghost:hover{color:var(--text)}
-.btn-primary{background:var(--accent-dim);border:1px solid var(--accent);color:var(--accent);font-weight:700;padding:8px 16px;border-radius:8px;cursor:pointer;font-size:12px}   /* the app's accent language (live, Retro-hunt), in both themes: it was a cyan-to-indigo gradient with near-black text */
+.btn-ghost{background:transparent;border:1px solid var(--line-solid);color:var(--muted);padding:8px 14px;border-radius:8px;cursor:pointer;font-family:var(--sans);font-size:13px;white-space:nowrap}
+.btn-ghost:hover{color:var(--text);border-color:var(--accent)}
+.btn-primary{background:var(--accent-dim);border:1px solid var(--accent);color:var(--accent);font-weight:700;padding:8px 16px;border-radius:8px;cursor:pointer;font-family:var(--sans);font-size:13px;white-space:nowrap}   /* the app's accent language (live, Retro-hunt), in both themes: it was a cyan-to-indigo gradient with near-black text */
 .btn-primary:hover:not(:disabled),.hunt-btn:hover{box-shadow:inset 0 0 0 1px var(--accent);background:var(--accent-dim)}
 .btn-primary:disabled{opacity:.6;cursor:default}
 /* footer shortcuts affordance + keyboard-shortcuts overlay */
@@ -470,7 +476,7 @@ kbd{font-family:var(--mono);font-size:11px;color:var(--text);background:var(--in
 
 /* --- date navigation --- */
 .period-nav{display:flex;align-items:center;gap:6px}
-.navbtn{background:var(--surface);border:1px solid var(--line-solid);color:var(--muted);width:28px;height:30px;border-radius:8px;cursor:pointer;font-size:17px;line-height:1;display:grid;place-items:center;padding:0}
+.navbtn{background:var(--surface);border:1px solid var(--line-solid);color:var(--muted);width:30px;height:32px;border-radius:8px;cursor:pointer;font-size:17px;line-height:1;display:grid;place-items:center;padding:0}
 .navbtn:hover:not(:disabled){color:var(--text);border-color:var(--accent)}
 .navbtn:disabled{opacity:.4;cursor:default}
 /* condensed two-row date readout (day/month over year, digital-clock style); a transparent native date input
@@ -549,7 +555,7 @@ body.light{--wm-ocean1:#eaf2fc;--wm-ocean2:#d3e3f5;--wm-land:#ffffff;--wm-lbd:#9
 .wm-leg{position:absolute;bottom:12px;left:16px;display:flex;align-items:center;gap:7px;color:var(--faint);font-size:10px;pointer-events:none}
 .wm-leg i{display:inline-block;border-radius:50%;background:#f0431f}
 .wm-side{width:212px;background:var(--surface);border:1px solid var(--line-solid);border-radius:var(--r);padding:14px 15px;display:flex;flex-direction:column}
-.wm-side h4{margin:0 0 12px;font-size:10.5px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:600}
+.wm-side h4{margin:0 0 12px;font-size:12px;color:var(--muted);font-weight:600}
 .wm-list{flex:1 1 auto;min-height:0;overflow-y:auto}   /* lists all mapped countries; scrolls within the panel (map height) when they overflow */
 .wm-row{display:flex;align-items:center;gap:9px;width:100%;margin:0;padding:4.5px 0;border:0;background:none;color:inherit;text-align:left;cursor:pointer;font:12px var(--mono)}
 .wm-row:hover .wm-cc,.wm-row:focus-visible .wm-cc{color:var(--accent)}
@@ -608,10 +614,10 @@ html{scrollbar-gutter:stable}   /* a short day after a long one must not shift t
 .ell.copied i{color:#34D399}
 
 .pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
-  margin:14px 2px 4px;font-family:var(--mono);font-size:12px;color:var(--muted)}
+  margin:14px 2px 4px;font-family:var(--sans);font-size:12px;color:var(--muted)}
 .pager .pgbtns{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
 .pgbtn{min-width:30px;height:30px;padding:0 9px;border:1px solid var(--line-solid);background:var(--surface);
-  color:var(--muted);border-radius:7px;cursor:pointer;font-family:var(--mono);font-size:12px}
+  color:var(--muted);border-radius:7px;cursor:pointer;font-family:var(--sans);font-size:12px}
 .pgbtn:hover:not(:disabled){color:var(--text);border-color:var(--accent)}
 .pgbtn.on{background:var(--accent);border-color:var(--accent);color:#06121f;font-weight:700}
 .pgbtn:disabled{opacity:.35;cursor:default}
@@ -620,6 +626,10 @@ html{scrollbar-gutter:stable}   /* a short day after a long one must not shift t
 
 /* ===== light theme (toggle in header; persisted) — light forensic console ===== */
 .ghost-btn.icon{padding:7px 9px;font-size:14px;line-height:1}
+header .ghost-btn,header .hunt-btn,header .navbtn{height:32px;padding-top:0;padding-bottom:0;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}   /* one height for everything in the bar, here and on the Settings page */
+header .ghost-btn[hidden]{display:none}
+header #login_link,header #logout{display:block;line-height:30px;max-width:190px;overflow:hidden;text-overflow:ellipsis}   /* it holds the username */
+header #logout[hidden]{display:none}
 /* far-left hamburger: opens the project-links menu (docs/issues/github) */
 .hamburger{background:transparent;border:1px solid var(--line-solid);border-radius:8px;color:var(--muted);
   padding:6px 8px;cursor:pointer;display:inline-flex;align-items:center;line-height:1}
@@ -679,14 +689,14 @@ body.light .ctxmenu .ctxitem.ext,body.light .dwr-actions button.ext,body.light .
 /* "resolved" triage was hardcoded green #34D399 (~1.9:1 on light); darken green text in light */
 body.light .ctxitem.tr-resolved,body.light .trbadge.tr-resolved,body.light .trbtn.tr-resolved.on,body.light .newpill{color:#0f7a52}
 body.light .trbadge.tr-resolved{border-color:rgba(15,122,82,.4);background:rgba(15,122,82,.10)}
-.emptystate{padding:46px 16px;text-align:center;color:var(--muted);font-family:var(--mono);font-size:13px}
+.emptystate{padding:46px 16px;text-align:center;color:var(--muted);font-size:13px}
 .emptystate a{color:var(--accent);text-decoration:none;border-bottom:1px dotted var(--accent)}
 
 /* severity triage pills (one-click filter) */
 .sevfilter{display:inline-flex;gap:6px;align-items:center}
 @media (max-width:999px){ .sevfilter{flex-wrap:wrap;row-gap:6px} }   /* all/high/med/low + denoise + novel ran 8px past a 390px screen */
 .sevpill{border:1px solid var(--line-solid);background:var(--surface);color:var(--muted);border-radius:20px;
-  padding:3px 11px;font-family:var(--mono);font-size:11px;cursor:pointer;transition:border-color .12s,color .12s}
+  padding:3px 11px;font-family:var(--sans);font-size:12px;cursor:pointer;transition:border-color .12s,color .12s}
 .sevpill b{font-weight:700;font-variant-numeric:tabular-nums}
 .sevpill:hover{border-color:var(--accent);color:var(--text)}
 .sevpill.on{background:var(--surface-2);color:var(--text)}
@@ -702,7 +712,7 @@ body.light .trbadge.tr-resolved{border-color:rgba(15,122,82,.4);background:rgba(
 .sevpill.tgl.busy .tgdot{background:none;border-color:var(--accent);border-right-color:transparent;animation:tgspin .7s linear infinite}
 @keyframes tgspin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.sevpill.tgl.busy .tgdot{animation:none;border-style:dotted}}
-.clearall{border:none;background:none;color:var(--faint);font-family:var(--mono);font-size:11px;cursor:pointer;
+.clearall{border:none;background:none;color:var(--faint);font-family:var(--sans);font-size:11px;cursor:pointer;
   text-decoration:underline;text-underline-offset:2px;padding:2px 4px}
 .clearall:hover{color:var(--sev-high)}
 
@@ -791,10 +801,10 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
 /* ===== right-click context menu (triage) ===== */
 .ctxmenu{position:fixed;display:none;z-index:9994;min-width:212px;max-width:min(94vw,380px);
   max-height:calc(100vh - 72px);overflow:auto;background:var(--surface);
-  border:1px solid var(--line-solid);border-radius:10px;padding:5px;font-family:var(--mono);font-size:12px;
+  border:1px solid var(--line-solid);border-radius:10px;padding:5px;font-size:13px;
   box-shadow:0 20px 54px -20px #000, 0 0 0 1px var(--accent-dim)}
 .ctxmenu .ctxitem{display:block;width:100%;text-align:left;background:none;border:none;color:var(--text);
-  padding:7px 10px;border-radius:6px;cursor:pointer;white-space:nowrap;font-family:var(--mono);font-size:12px}
+  padding:7px 10px;border-radius:6px;cursor:pointer;white-space:nowrap;font-family:var(--sans);font-size:13px}
 .ctxmenu .ctxitem:hover,.ctxmenu .ctxitem:focus-visible{background:var(--surface-2);outline:none}
 .ctxmenu .ctxitem.ext{color:var(--accent)}
 .ctxmenu .ctxitem.hasico{display:flex;align-items:center;gap:7px}   /* SVG icon + label, centred by flex (main.js icon()) */
@@ -805,12 +815,12 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
 /* whitelist manage modal (reuses .modal-*) */
 .wllist{max-height:300px;overflow:auto;margin:6px 0 14px}
 .wlrow{display:flex;align-items:center;gap:10px;padding:7px 2px;border-bottom:1px solid var(--line)}
-.wltag{font-family:var(--mono);font-size:9px;text-transform:uppercase;letter-spacing:.5px;color:var(--accent);
+.wltag{font-size:11.5px;color:var(--accent);
   border:1px solid var(--line-solid);border-radius:4px;padding:1px 5px}
 .wlval{flex:1;font-family:var(--mono);font-size:12px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wlrm{background:none;border:1px solid var(--line-solid);color:var(--muted);border-radius:6px;padding:3px 9px;cursor:pointer;font-size:11px;font-family:var(--mono)}
+.wlrm{background:none;border:1px solid var(--line-solid);color:var(--muted);border-radius:6px;padding:3px 9px;cursor:pointer;font-size:12px;font-family:var(--sans)}
 .wlrm:hover{color:var(--sev-high);border-color:var(--sev-high)}
-.wlempty{color:var(--muted);font-family:var(--mono);font-size:12px;padding:16px 4px}
+.wlempty{color:var(--muted);font-size:13px;padding:16px 4px}
 /* "lives in this browser only" warnings on client-side-only state (whitelist / triage / tags / notes) */
 .localwarn{font-size:12px;line-height:1.5;color:var(--text);background:rgba(245,158,11,.10);
   border:1px solid rgba(245,158,11,.35);border-left:3px solid var(--sev-med);border-radius:6px;padding:9px 11px;margin:2px 0 12px}
@@ -881,7 +891,7 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
 .origin-heuristic{color:#d9a441}
 .origin-custom{color:#8f7bd0}
 .dwr-actions{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}
-.dwr-actions button{background:var(--ground);border:1px solid var(--line-solid);color:var(--muted);border-radius:7px;padding:5px 9px;cursor:pointer;font-family:var(--mono);font-size:11px}
+.dwr-actions button{background:var(--ground);border:1px solid var(--line-solid);color:var(--muted);border-radius:7px;padding:5px 9px;cursor:pointer;font-family:var(--sans);font-size:11px}
 .dwr-actions button:hover{color:var(--text);border-color:var(--accent)}
 .dwr-actions button.ext{color:var(--accent);order:2}
 /* local actions on one line, the external lookups on the next: in source order the wrap fell
@@ -894,17 +904,17 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
    They render normally the moment they scroll into view; contain-intrinsic-size gives the
    scrollbar a sane length until they have been measured once. */
 .dwr-sec{margin-bottom:15px;content-visibility:auto;contain-intrinsic-size:auto 120px}
-.dwr-sec h4{margin:0 0 7px;font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:600}
+.dwr-sec h4{margin:0 0 7px;font-size:12px;color:var(--muted);font-weight:600}
 .dchips{display:flex;flex-wrap:wrap;gap:5px;max-height:168px;overflow:auto}
 /* the drawer's tag editor: the row's .tag/.tx chips at their natural size, plus a full-width adder */
 .dwr-taginput{width:100%;margin-top:7px;padding:4px 8px;box-sizing:border-box;border-color:var(--line-solid)}   /* the accent border is the inline editor's "you are typing here"; this field is always present, so it earns it only on focus */
 .dwr-taginput:focus{border-color:var(--accent)}
 #dwr_tags{margin-bottom:2px}
 .dchip{font-family:var(--mono);font-size:11px;background:var(--ground);border:1px solid var(--line-solid);border-radius:5px;padding:2px 7px;color:#cdd9ea}
-.dwr-none{color:var(--faint);font-family:var(--mono);font-size:11px}
+.dwr-none{color:var(--faint);font-size:12px}
 .dwr-events{max-height:300px;overflow:auto;border:1px solid var(--line-solid);border-radius:8px}
 .dwr-events table{width:100%;border-collapse:collapse;font-size:11px}
-.dwr-events th{position:sticky;top:0;background:var(--surface-2);text-align:left;padding:6px 8px;color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.5px;border-bottom:1px solid var(--line-solid)}
+.dwr-events th{position:sticky;top:0;background:var(--surface-2);text-align:left;padding:6px 8px;color:var(--muted);font-size:11px;font-weight:600;white-space:nowrap;border-bottom:1px solid var(--line-solid)}
 .dwr-events td{padding:5px 8px;border-bottom:1px solid var(--line);color:var(--muted);white-space:nowrap;font-family:var(--mono)}
 .dwr-events td{vertical-align:top}
 .dwr-events td.dwr-evtrail{white-space:normal;overflow-wrap:anywhere;min-width:200px;color:var(--text)}
@@ -917,7 +927,7 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
   .dwr-events tr{display:table-row;padding:0;border:0;background:none} .dwr-events th,.dwr-events td{display:table-cell;width:auto;padding:3px 8px}
   .dwr-events td::before{content:none}
 }
-.toolbar .ghost-btn.xport{padding:6px 11px;font-size:11.5px;font-family:var(--mono)}
+.toolbar .ghost-btn.xport{padding:5px 11px;font-size:12px}
 .toolbar .ghost-btn.xport:hover{color:var(--accent);border-color:var(--accent)}
 .mute-btn{padding:5px 9px;display:inline-flex;align-items:center;justify-content:center}
 .mute-btn svg{display:block}
@@ -929,11 +939,11 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
 .ctxview .viewapply{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:230px}
 .viewdel{background:none;border:none;color:var(--faint);cursor:pointer;padding:7px 9px;border-radius:6px;font-size:11px;display:inline-flex;align-items:center}
 .viewdel:hover{color:var(--sev-high);background:var(--surface-2)}
-.ctxnote{color:var(--faint);font-family:var(--mono);font-size:11px;padding:7px 10px}
+.ctxnote{color:var(--muted);font-size:12px;padding:7px 10px}
 /* live mode + new-threat highlight */
 .toolbar .ghost-btn.live.on{color:#34D399;border-color:#34D399;box-shadow:0 0 12px -4px #34D399}
 .newpill{display:inline-flex;align-items:center;gap:5px;background:transparent;border:1px solid rgba(52,211,153,.45);
-  color:#34D399;font-family:var(--mono);font-size:11px;border-radius:20px;padding:3px 10px;cursor:pointer;margin-left:6px}
+  color:#34D399;font-family:var(--sans);font-size:11px;border-radius:20px;padding:3px 10px;cursor:pointer;margin-left:6px}
 .newpill::before{content:"";width:6px;height:6px;border-radius:50%;background:#34D399}   /* a "new data" dot, reads as a notification not a pressed button */
 .newpill:hover{background:rgba(52,211,153,.12)}
 body.light .newpill{color:#0a7a52;border-color:rgba(5,150,105,.5)}
@@ -955,7 +965,7 @@ body.light .newpill::before{background:#059669}
 .hovertip .tt-warn{color:var(--sev-high);font-weight:600}
 .hovertip .tt-dim{color:var(--faint)}
 .hovertip .tt-vals{margin-top:4px;font-family:var(--mono);font-size:11px;color:var(--muted);max-height:220px;overflow:auto;line-height:1.5}
-.hunt-btn{display:inline-flex;align-items:center;gap:6px;flex:none;padding:7px 12px;border:1px solid var(--accent);border-radius:8px;background:none;color:var(--accent);font-family:var(--mono);font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
+.hunt-btn{display:inline-flex;align-items:center;gap:6px;flex:none;padding:7px 12px;border:1px solid var(--accent);border-radius:8px;background:none;color:var(--accent);font-family:var(--sans);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
 
 .retro-chip{margin-right:6px;padding:0 5px;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font-family:var(--mono);font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap}
 .dwr-retro{margin:0 0 10px;padding:8px 10px;border-left:3px solid var(--accent);background:var(--ground);font-size:12px;line-height:1.5}
@@ -969,7 +979,7 @@ body.light .newpill::before{background:#059669}
 .qhelp-i .qd{color:var(--faint);font-size:10.5px;flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* ===== triage status (badges + drawer buttons + ctx items) ===== */
-.trbadge{font-family:var(--mono);font-size:9px;text-transform:uppercase;letter-spacing:.4px;border-radius:4px;padding:1px 5px;border:1px solid;white-space:nowrap}
+.trbadge{font-size:10.5px;border-radius:4px;padding:1px 5px;border:1px solid;white-space:nowrap}
 .trbadge.tr-investigating{color:var(--sev-med);border-color:rgba(245,158,11,.4);background:rgba(245,158,11,.10)}
 .trbadge.tr-resolved{color:#34D399;border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.10)}
 .trbadge.tr-fp{color:var(--faint);border-color:var(--line-solid);background:var(--surface-2)}
@@ -981,9 +991,9 @@ body.light .newpill::before{background:#059669}
 .dwr-foot .dwr-actions{margin-bottom:8px}
 .dwr-foot .dwr-actions::before{display:none}   /* one block of buttons, the lookups last: a row less of footer */
 .dwr-fold{margin-bottom:15px}
-.dwr-fold>summary{cursor:pointer;font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:600;margin-bottom:8px}
+.dwr-fold>summary{cursor:pointer;font-size:12px;color:var(--muted);font-weight:600;margin-bottom:8px}
 .dwr-fold>summary:hover{color:var(--text)}
-.trbtn{flex:1;background:var(--ground);border:1px solid var(--line-solid);color:var(--muted);border-radius:7px;padding:6px;cursor:pointer;font-family:var(--mono);font-size:11px}
+.trbtn{flex:1;background:var(--ground);border:1px solid var(--line-solid);color:var(--muted);border-radius:7px;padding:6px;cursor:pointer;font-family:var(--sans);font-size:12px}
 .trbtn:hover{color:var(--text);border-color:var(--accent)}
 .trbtn.tr-investigating.on{color:var(--sev-med);border-color:var(--sev-med);background:rgba(245,158,11,.12)}
 .trbtn.tr-resolved.on{color:#34D399;border-color:#34D399;background:rgba(52,211,153,.12)}
@@ -1005,7 +1015,7 @@ body.light .newpill::before{background:#059669}
 .fl-end.r{text-align:right}
 .fl-end .dchip{font-size:12.5px;padding:4px 8px;color:var(--text);max-width:100%;display:inline-block;overflow:hidden;text-overflow:ellipsis;vertical-align:top}
 .fl-geo{color:var(--faint);font-size:11px;line-height:1.45;margin-top:4px;min-height:16px;overflow-wrap:anywhere}
-.fl-more{background:none;border:0;padding:0 4px;color:var(--accent);font-family:var(--mono);font-size:11px;cursor:pointer;line-height:26px}
+.fl-more{background:none;border:0;padding:0 4px;color:var(--accent);font-family:var(--sans);font-size:11px;cursor:pointer;line-height:26px}
 .fl-mid{display:flex;flex-direction:column;align-items:center;min-width:92px;font-family:var(--mono);font-size:11px;color:var(--muted)}
 .fl-mid b{color:var(--text);font-size:12px;line-height:14px}
 .fl-mid i{position:relative;align-self:stretch;height:1px;margin:4px 0;background:var(--faint)}
@@ -1045,7 +1055,7 @@ body.light .newpill::before{background:#059669}
 .hd:hover{outline:1px solid var(--text)}
 .hist-n{font-family:var(--mono);font-size:11px}
 /* buttons that share a verb share a frame: "whitelist | source | trail" */
-.bgrp{display:inline-flex;align-items:center;border:1px solid var(--line-solid);border-radius:7px;background:var(--ground);overflow:hidden;font-family:var(--mono);font-size:11px}
+.bgrp{display:inline-flex;align-items:center;border:1px solid var(--line-solid);border-radius:7px;background:var(--ground);overflow:hidden;font-family:var(--sans);font-size:11px}
 .bgrp i{font-style:normal;color:var(--faint);padding:0 2px 0 9px}
 .dwr-actions .bgrp button{border:0;border-radius:0;padding:5px 8px}
 .dwr-actions .bgrp button:hover{background:var(--surface-2)}
@@ -1053,7 +1063,7 @@ body.light .newpill::before{background:#059669}
 @media (max-width:680px){ .lane{grid-template-columns:38px 110px minmax(0,1fr) auto} .lane-svg{width:110px} .lane-ax{grid-template-columns:38px 110px} .fl-mid{min-width:0;width:64px;text-align:center} .dwr-flow{gap:8px} .fl-end .dchip{font-size:11px;padding:4px 5px} .fl-end .lan{display:none} }
 /* related-threats links (drawer) */
 .dwr-related{display:flex;flex-direction:column;gap:6px}
-.relbtn{text-align:left;background:var(--ground);border:1px solid var(--line-solid);color:var(--text);border-radius:8px;padding:8px 10px;cursor:pointer;font-family:var(--mono);font-size:12px}
+.relbtn{text-align:left;background:var(--ground);border:1px solid var(--line-solid);color:var(--text);border-radius:8px;padding:8px 10px;cursor:pointer;font-family:var(--sans);font-size:12px}
 .relbtn:hover{border-color:var(--accent);color:var(--accent)}
 .relbtn b{color:var(--accent);font-variant-numeric:tabular-nums}
 
@@ -1087,7 +1097,7 @@ body.light .console{--c-bg:#ffffff;--c-bar:#f6f8fb;--c-border:#d5dde8;--c-rule:#
 .con-stat.err{color:var(--sev-med)}
 @keyframes conPulse{50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){.con-stat.on::before{animation:none}}
-.console .ghost-btn{padding:4px 10px;font-size:11.5px;font-family:var(--mono);background:var(--c-bar);border-color:var(--c-border);color:var(--c-dim)}
+.console .ghost-btn{padding:4px 10px;font-size:12px;background:var(--c-bar);border-color:var(--c-border);color:var(--c-dim)}
 .console .ghost-btn:hover{color:var(--c-strong);border-color:var(--accent)}
 .toolbar .ghost-btn.xport.on{color:var(--accent);border-color:var(--accent);box-shadow:0 0 12px -4px var(--accent)}
 .con-view{position:relative;flex:1;min-height:0;display:flex}
