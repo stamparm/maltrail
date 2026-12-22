@@ -326,15 +326,45 @@
              _byKey: threats, _trailSrcs: trailSrcs, _flood: flood, _evN: evStored, _dropped: dropped };
   }
   // Incremental merge: fold ONLY the newly-appended rows into an existing aggregate, in O(new rows).
-  // Mirrors aggregateRows' per-event logic exactly so the result matches a full re-aggregate — except a
-  // trail newly crossing the flood threshold reclassifies only NEW events (prior grouping self-corrects on
-  // the next full load). This is what makes live cheap on a 50MB/day log: no full re-parse, no full re-walk.
+  // Mirrors aggregateRows' per-event logic exactly so the result matches a full re-aggregate, also when a
+  // trail crosses the flood threshold half way (foldFlood). This is what makes live cheap on a 50MB/day log: no full re-parse, no full re-walk.
   // `into`, when given, collects the touched threats across calls (the worker's deltas); it is
   // what agg._touched then refers to.
+  // A trail just became a flood: the threats its sources had until now are folded into the one a re-aggregate
+  // would show. Left standing, a day read in chunks showed 5,592 threats or 1,092 depending on where they were cut.
+  // A DGA threat holds several trails of its source and cannot be split without the rows, so it stays.
+  function foldFlood(agg, fk, srcs, nt, ikey, heur, gone, touched) {
+    var parts = [], key = FLOOD_PREFIX + "~>" + fk, i, h, p, t;
+    srcs.forEach(function (src) { p = agg._byKey.get(src + "~>" + nt + (heur ? ikey : "")); if (p && !p.kind) parts.push(p); });
+    if (!parts.length) return;
+    p = parts[0];
+    t = Object.assign({}, p, { key: key, kind: "flood", uidc: threatUID(key, "flood"), count: 0, hours: new Array(24).fill(0), facts: "", _hay: null, _riskT: undefined, _riskN: -1, events: [],
+      srcS: newSet(), sportS: newSet(), dstS: newSet(), dportS: newSet(), protoS: newSet(), sensorS: newSet() });
+    var sets = ["srcS", "sportS", "dstS", "dportS", "protoS", "sensorS"];
+    for (i = 0; i < parts.length; i++) {
+      p = parts[i]; t.count += p.count; agg.sevCount[p.sev]--;
+      for (h = 0; h < 24; h++) { t.hours[h] += p.hours[h]; agg.sevHours[p.sev][h] -= p.hours[h]; agg.sevHours[t.sev][h] += p.hours[h]; }
+      if (p.first < t.first) t.first = p.first;
+      if (p.last > t.last) t.last = p.last;
+      p.facts.split(",").forEach(function (f) { addFact(t, f); });
+      sets.forEach(function (k) {
+        p[k].vals.forEach(function (v) { if (v !== "…") accum(t[k], v); });
+        if (p[k].capped && !t[k].capped) { t[k].vals.add("…"); t[k].capped = true; }
+      });
+      t.events = t.events.concat(p.events); agg._evN -= p.events.length;
+      agg._byKey.delete(p.key); touched.delete(p); gone.add(p);
+    }
+    t.events = t.events.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; }).slice(0, 500); agg._evN += t.events.length;
+    agg._byKey.set(key, t); agg.threats.push(t); agg.sevCount[t.sev]++; touched.add(t);
+  }
+  function drop(list, gone) {   // in place: the page and the worker hold on to the array
+    for (var i = 0, n = 0; i < list.length; i++) if (!gone.has(list[i])) list[n++] = list[i];
+    list.length = n;
+  }
   function mergeRows(agg, rows, into) {
     if (!agg || !agg._byKey) return aggregateRows(rows);   // no baseline -> full
     var threats = agg._byKey, order = agg.threats, trailSrcs = agg._trailSrcs, flood = agg._flood;
-    var touched = into || new Set();
+    var touched = into || new Set(), gone = new Set();
     for (var r = 0; r < rows.length; r++) {
       var row = rows[r];
       if (!row || row.length < 11) continue;
@@ -350,7 +380,7 @@
       agg.typeCounts[type] = (agg.typeCounts[type] || 0) + w;
       (agg.typeHours[type] || (agg.typeHours[type] = new Array(24).fill(0)))[hr] += w;
       var fk0 = floodKey(trail, info, ref), tset = trailSrcs.get(fk0); if (tset === undefined) trailSrcs.set(fk0, tset = new Set());
-      if (!tset.has(src)) { tset.add(src); if (!flood.has(fk0) && tset.size > FLOOD_THRESH) flood.add(fk0); }   // count distinct srcs only when a NEW one appears
+      if (!tset.has(src)) { tset.add(src); if (!flood.has(fk0) && tset.size > FLOOD_THRESH) { flood.add(fk0); foldFlood(agg, fk0, tset, nt, infoKey(info), ref.indexOf(HEUR_INFIX) > -1, gone, touched); } }   // count distinct srcs only when a NEW one appears
       var ikey = infoKey(info), fk = floodKey(trail, info, ref);
       var dnsx = info.indexOf(DNS_EXH_INFIX) > -1, isFlood = flood.has(fk),
           dga = info.indexOf(DGA_INFIX) > -1, heur = ref.indexOf(HEUR_INFIX) > -1;
@@ -383,6 +413,8 @@
       if (time > t.last) t.last = time;
       touched.add(t);
     }
+    if (gone.size) drop(order, gone);
+    agg._gone = gone;   // folded into a flood by these rows: the worker tells the page
     if (!into) touched.forEach(function (t) { t._hay = null; });   // INVALIDATE haystack (cheap); rebuilt lazily in hay() only if a free-text search needs it — avoids rebuilding a long string for every touched threat on every chunk during a 100MB load
     agg._touched = touched;   // what changed (since `into` was last emptied): the worker ships exactly these to the page
     return agg;   // sources / trailsN already maintained as running counters above
@@ -394,6 +426,6 @@
     SEVERITY_FALLBACK: SEVERITY_FALLBACK, setSeverity: setSeverity, severityOf: severityOf,
     EVENT_FIELDS: EVENT_FIELDS, jsonEventRow: jsonEventRow, parseEvents: parseEvents, aggregate: aggregate, aggregateRows: aggregateRows, mergeRows: mergeRows,
     DGA_INFIX: DGA_INFIX, DNS_EXH_INFIX: DNS_EXH_INFIX, HEUR_INFIX: HEUR_INFIX, FLOOD_PREFIX: FLOOD_PREFIX, FLOOD_THRESH: FLOOD_THRESH,
-    MAX_CONDENSED: MAX_CONDENSED, MAX_STORED_EVENTS: MAX_STORED_EVENTS, MAX_THREATS: MAX_THREATS
+    drop: drop, MAX_CONDENSED: MAX_CONDENSED, MAX_STORED_EVENTS: MAX_STORED_EVENTS, MAX_THREATS: MAX_THREATS
   };
 })(typeof self !== "undefined" ? self : this);

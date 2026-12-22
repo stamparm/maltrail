@@ -72,6 +72,14 @@ def _severity_js(js):
     return found.group(0) + meta.group(0) + "setSeverity(SEV_RAW);\n"
 
 
+def _node_or_skip(test):
+    node = next((c for c in ("node", "nodejs") if any(os.access(os.path.join(d, c), os.X_OK)
+                 for d in os.environ.get("PATH", "").split(os.pathsep) if d)), None)
+    if not node:
+        test.skipTest("needs node")
+    return node
+
+
 class TestGridColumns(unittest.TestCase):
     def setUp(self):
         self.html = _read(INDEX)
@@ -1030,7 +1038,7 @@ function reference(s) {
   return ((s || "").match(/\\d+/g) || []).map(function (n) { return ("00" + n).slice(-3); }).join(".");
 }
 var CASES = ["10.0.0.1", "10.0.0.2", "9.9.9.9", "192.168.1.1", "8.8.8.8", "255.255.255.255",
-             "0.0.0.0", "1.2.3.4", "", null, undefined, "not-an-ip", "2001:db8::1",
+             "0.0.0.0", "1.2.3.4", "", null, undefined, "not-an-ip",
              "1.2.3.4/24", "10.0.0.1 (rdns)", "  ", "999.999.999.999"];
 var bad = [];
 CASES.forEach(function (c) {
@@ -1045,6 +1053,10 @@ ips.push("8.8.8.8", "10.0.0.1", "", "x");
 var m = ips.slice().sort(function (x, y) { var p = ipKey(x), q = ipKey(y); return p < q ? -1 : p > q ? 1 : 0; });
 var r = ips.slice().sort(function (x, y) { var p = reference(x), q = reference(y); return p < q ? -1 : p > q ? 1 : 0; });
 for (var i = 0; i < m.length; i++) if (m[i] !== r[i]) { bad.push("order diverges at " + i); break; }
+// IPv6: by value, after every IPv4 (read by its decimal digits alone, ::a and ::b were one address)
+var v6 = ["2001:db8::1:0", "2001:db8::b", "9.9.9.9", "2001:db8::a", "2001:db8:0:0:0:0:0:9", "250.0.0.1", "2001:db7::ffff"];
+v6 = v6.sort(function (x, y) { var p = ipKey(x), q = ipKey(y); return p < q ? -1 : p > q ? 1 : 0; }).join(" ");
+if (v6 !== "9.9.9.9 250.0.0.1 2001:db7::ffff 2001:db8:0:0:0:0:0:9 2001:db8::a 2001:db8::b 2001:db8::1:0") bad.push("IPv6 order: " + v6);
 console.log(bad.length ? bad.slice(0, 4).join(" | ") : "OK");
 """
         import subprocess
@@ -1957,6 +1969,28 @@ setTimeout(function () { console.log(landed); }, 0);
     def test_today_is_always_a_stop(self):
         self.assertEqual(self._step("2026-10-25", 1, {"2026-10-25": 7}), "2026-11-02")
 
+    def test_there_is_no_step_past_today(self):
+        self.assertEqual(self._step("2026-11-02", 1, {}), "null")
+
+    def test_two_quick_clicks_are_two_days(self):
+        # the second came while the counts were being fetched, and started from the same day again
+        js = _read(MAIN_JS)
+        parts = [re.search(r"function %s \{.*?\n  \}" % re.escape(_), js, re.S).group(0) for _ in ("shiftDay(delta)", "addDays(ds, n)")]
+        out = _run_node(_node_or_skip(self), """
+function pad2(n) { return (n < 10 ? "0" : "") + n; }
+var DEMO = false, _counts = {}, cur = "2026-10-28";
+function todayStr() { return "2026-11-02"; }
+function currentDate() { return cur; }
+function rangeParts() { return null; }
+function fetchCounts() { return new Promise(function (r) { setTimeout(function () { r(false); }, 5); }); }
+function setDate(d) { cur = d; }
+function navigate() {}
+%s
+shiftDay(-1); shiftDay(-1);
+setTimeout(function () { console.log(cur); }, 60);
+""" % "\n".join(parts))
+        self.assertEqual("2026-10-26", out.decode().strip())
+
     def test_without_counts_it_is_a_plain_step(self):
         self.assertEqual(self._step("2026-10-28", -1, {}), "2026-10-27")        # nothing known in a year
         self.assertEqual(self._step("2026-10-28", -1, {"2026-10-20": 40}, ok=False), "2026-10-27")
@@ -2521,6 +2555,137 @@ class TestRetro(unittest.TestCase):
         js = _read(os.path.join(REPO, "html", "js", "settings.js"))
         move = js[js.index("function moveTo("):js.index("function stillThere(")]
         self.assertIn("location.href = url; if (same) location.reload();", move, "the same address with another # part loads nothing, so the change could never be confirmed")
+
+
+class TestAnalystWorkflow(unittest.TestCase):
+    """Defects an analyst's day ran into, each found in a browser against a real server."""
+
+    _page_function = TestWorkerParity._page_function
+
+    def setUp(self):
+        self.main_js = _read(MAIN_JS)
+
+    def _eval(self, names, body, engine=False):
+        node = _node_or_skip(self)
+        script = ("var self = globalThis;\n" + PAPA_SHIM + "self.Papa = Papa;\n" + _read(ENGINE_JS) + "\nObject.assign(globalThis, self.MT_ENGINE);\n" if engine else "") + \
+            "\n".join(self._page_function(_) for _ in names) + "\n" + body
+        return _run_node(node, script).decode("utf8", "replace").strip()
+
+    def test_a_flood_is_one_threat_wherever_the_stream_was_cut(self):
+        # 120,000 events showed 5,592 threats in one load and 1,092 in the next
+        out = self._eval((), """
+var rows = [], n = MT_ENGINE.FLOOD_THRESH || 25;
+for (var i = 0; i < 180; i++) rows.push('"2026-10-15 01:' + pad(i % 60) + ':00.000000" s1 10.1.0.' + (i % 60) + ' ' + (2000 + i) + ' 5.5.5.5 80 TCP IP 5.5.5.5 "known attacker" (static)');
+rows.push('"2026-10-15 02:00:00.000000" s1 10.1.0.1 1 6.6.6.6 80 TCP IP 6.6.6.6 "asyncrat (malware)" (static)');
+function pad(x) { return ("0" + x).slice(-2); }
+function sum(a) { return [a.threats.length, a.events, JSON.stringify(a.sevCount), a.threats.map(function (t) { return (t.kind || "-") + ":" + t.count + ":" + t.srcS.n + ":" + t.events.length + ":" + t.first + ":" + t.last; }).sort().join(";")].join(" "); }
+var whole = aggregateRows(parseEvents(rows.join("\\n"))), cut = null;
+for (i = 0; i < rows.length; i += 7) cut = mergeRows(cut, parseEvents(rows.slice(i, i + 7).join("\\n")));
+console.log(whole.threats.length === 2 && sum(whole) === sum(cut) ? "OK" : sum(whole) + " | " + sum(cut));
+""", engine=True)
+        self.assertEqual("OK", out)
+
+    def test_whitelisting_one_host_does_not_hide_a_flood(self):
+        out = self._eval(("isWL",), """
+var state = { wl: { src: { "10.0.0.1": 1 }, trail: {} } };
+function wlAny() { return true; } function normTrail(t) { return t; }
+function t(ips) { return { trail: "x", src: ips[0], srcS: { vals: new Set(ips) } }; }
+console.log([isWL(t(["10.0.0.1"])), isWL(t(["10.0.0.1", "10.0.0.2"])), isWL(t(["10.0.0.3"]))].join());
+""")
+        self.assertEqual("true,false,false", out)
+
+    def test_exported_indicators_are_the_attackers(self):
+        # the export listed the DNS resolvers and the attacked server, and "com" for "(btmaq).com"
+        out = self._eval(("HTTP_CODE_RE", "_pub", "fromOutside", "iocsOf"), """
+function isPrivIP(ip) { return /^(10|192\\.168)\\./.test(ip); } function isPubIP(ip) { return /^\\d+\\./.test(ip) && !isPrivIP(ip); }
+function outcomes() { return []; }
+function t(type, src, dst, trail, ref) { return { type: type, src: src, trail: trail, ref: ref, srcS: { vals: new Set([src]) }, dstS: { vals: new Set([dst]) } }; }
+console.log([iocsOf(t("DNS", "10.0.0.2", "8.8.8.8", "(btmaq).com", "(heuristic)")), iocsOf(t("URL", "91.92.4.1", "10.0.0.5", "10.0.0.5(/.env) (HTTP 404)", "(heuristic)")),
+  iocsOf(t("IP", "10.0.0.2", "2a02:6b8::1", "2a02:6b8::1", "(static)")), iocsOf(t("IPORT", "10.0.0.2", "45.9.148.99", "45.9.148.99:4444", "(static)"))].map(function (x) { return x.join("+"); }).join(" "));
+""", engine=True)
+        self.assertEqual("btmaq.com 91.92.4.1 2a02:6b8::1 45.9.148.99:4444+45.9.148.99", out)
+
+    def test_only_this_trail_on_a_list_of_paths(self):
+        # it made "trail:*", which every threat matches
+        out = self._eval(("HTTP_CODE_RE", "OUTCOME_TRAIL_RE", "readableTrail", "trailTok", "obsOf", "matchToken"), """
+var asked; function matchPos(t, raw, quoted) { return asked = raw + "|" + quoted; }
+var p = { type: "PATH", trail: "/admin, /.env, /wp-login.php" };
+matchToken(p, trailTok(p));
+console.log([asked, trailTok({ type: "DNS", trail: "evil.com" }), obsOf({ type: "DNS", trail: "(encode).su" })].join(" ; "));
+""", engine=True)
+        self.assertEqual("trail:/admin, /.env, /wp-login.php|true ; trail:evil.com ; encode.su", out)
+
+    def test_a_chip_with_a_comma_survives_the_url(self):
+        out = self._eval(("syncHash", "parseHash", "isRange", "normSev"), """
+var state = { filters: ["port:443,4444", "trail:100%25a", "sev:high"], input: "", sev: null, sortKey: "sev", sortDir: -1, limit: 25, page: 0 }, location = { hash: "" };
+function currentDate() { return "x"; } function todayStr() { return "x"; }
+var history = { replaceState: function (a, b, h) { location.hash = h; } };
+syncHash(); state.filters = []; parseHash(); console.log(state.filters.join(" ; "));
+""")
+        self.assertEqual("port:443,4444 ; trail:100%25a ; sev:high", out)
+
+    def test_cards_follow_status_and_tags(self):
+        self.assertIn("_viewVer", self._page_function("statsFilterSig"), "marking a threat changes no filter, but it changes what status: and tag: match")
+
+    def test_live_events_leave_the_reader_alone(self):
+        js = self.main_js
+        self.assertRegex(self._page_function("rowsBusy"), r"taginput[\s\S]*isCollapsed")
+        body = self._page_function("refresh")
+        self.assertIn("state._late = !!live && rowsBusy();", body, "a live event took away the tag being typed and the text selected")
+        self.assertIn("highlightSel();", body)
+        self.assertRegex(self._page_function("highlightSel"), r"if \(scroll && ", "a live event scrolled the page back to the selected row")
+        self.assertIn('if (String(window.getSelection ? getSelection() : "")) return;', js, "selecting text in a row opened the drawer")
+
+    def test_a_deep_page_waits_for_the_rest_of_the_day(self):
+        self.assertIn("state.page >= pages && !state._partial", self._page_function("refresh"), "page 144 of a big day became whatever the first chunk had")
+
+    def test_keys_belong_to_what_has_the_focus(self):
+        body = self.main_js[self.main_js.index('document.addEventListener("keydown"'):]
+        guard = body.index('ae.closest("button, a, summary, th")')
+        self.assertLess(body.index('document.querySelector(".modal-overlay")'), body.index('"PageUp"'))
+        self.assertLess(guard, body.index('"PageUp"'), "Enter on a focused button opened the selected row instead")
+
+    def test_the_calendar_ends_on_the_servers_day(self):
+        for name in ("buildHeatmap", "openDatePicker", "shiftMonths"):
+            body = self._page_function(name)
+            self.assertIn("todayStr()", body, "%s() takes today from the viewer's clock" % name)
+            self.assertNotIn("new Date()", body)
+        self.assertIn("_countsSpans = {}", self._page_function("openDatePicker"), "counts fetched once stayed for as long as the page was open")
+
+    def test_a_link_opens_what_it_points_at(self):
+        self.assertIn("location.reload(); else location.href", self.main_js, "signing in dropped the #date and filter of an alert's link")
+        self.assertRegex(self.main_js, r'addEventListener\("hashchange".{0,80}location\.reload', "a link pasted into the open tab changed the address and nothing else")
+
+    def test_the_sign_in_prompt_stays_closed(self):
+        self.assertRegex(self._page_function("liveTick"), r"401\) \{ stopLive\(\);", "the live poll reopened it every few seconds")
+
+    def test_no_network_memory_is_not_an_answer(self):
+        body = self._page_function("runBatch")
+        self.assertRegex(body, r"if \(!d\.available\) \{[^\n]*return; \}", "indicators that are in the logs were listed as 'not seen'")
+
+    def test_the_whitelist_says_this_browser_only_when_it_is(self):
+        self.assertRegex(self.main_js, r"_sync\.on \? '' : '<b>This browser only")
+
+
+class TestPhoneWidth(unittest.TestCase):
+    """At 360px the calendar and the threat panel were wider than the screen, and the donut's legend lay outside it."""
+
+    def test_what_overlays_the_page_fits(self):
+        css = _read(os.path.join(REPO, "html", "css", "main.css"))
+        self.assertRegex(css, r"max-width:420px\)\{ \.ch-months\{gap:8px\}")
+        self.assertNotRegex(css, r"@keyframes dpIn[^\n]*scale", "it is measured while it grows, and placed too far right")
+        self.assertRegex(css, r"max-width:680px\)\{ \.drawer\{width:100%;max-width:none\}")
+
+    def test_the_donut_legend_is_under_the_disc(self):
+        js = _read(MAIN_JS)
+        fn = re.search(r"function donutPlacement\(.*?\n  \}", js, re.S).group(0)
+        out = _run_node(_node_or_skip(self), fn + """
+var ctx = { measureText: function (s) { return { width: s.length * 7.2 }; } }, cv = { _w: 294, _disc: 240, _h: 400 }, sl = [];
+for (var i = 0; i < 10; i++) sl.push({ k: "a-long-domain-name.example.com", v: 12345 });
+var p = donutPlacement(ctx, cv, sl, 104, 12); console.log(p.lx >= 0 && p.lx + p.colw - 26 <= cv._w);
+""")
+        self.assertEqual("true", out.decode().strip())
+        self.assertIn("cv._disc = 240;", js)
 
 
 if __name__ == "__main__":

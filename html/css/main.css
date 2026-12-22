@@ -499,7 +499,7 @@ body.light{--ch0:#eaeef3;--ch1:#ffffb2;--ch2:#fecc5c;--ch3:#fd8d3c;--ch4:#f03b20
 .datepop{position:fixed;z-index:60;padding:12px 14px 10px;border:1px solid var(--line-solid);border-radius:12px;
   background:var(--surface);box-shadow:0 12px 34px rgba(0,0,0,.42);font-family:var(--sans);color:var(--text);
   -webkit-user-select:none;user-select:none;transform-origin:top left;animation:dpIn .16s ease-out}
-@keyframes dpIn{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
+@keyframes dpIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 .datepop[hidden]{display:none}
 .dp-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
 .dp-title{font-size:12px;font-weight:700;letter-spacing:.4px;flex:1;text-align:center}
@@ -513,6 +513,7 @@ body.light{--ch0:#eaeef3;--ch1:#ffffb2;--ch2:#fecc5c;--ch3:#fd8d3c;--ch4:#f03b20
 .ch-grid{display:grid;grid-template-rows:repeat(7,12px);grid-auto-flow:column;grid-auto-columns:12px;gap:3px}
 .ch-d{width:12px;height:12px;border-radius:2px;background:var(--ch0);cursor:pointer;transition:transform .08s}
 .ch-d.ch-pad,.ch-d.ch-fut{background:transparent;cursor:default}
+@media (max-width:420px){ .ch-months{gap:8px} .ch-grid{grid-template-rows:repeat(7,11px);grid-auto-columns:11px;gap:2px} .ch-d{width:11px;height:11px} }   /* four months at full size are 381px wide */
 .ch-d:not(.ch-pad):not(.ch-fut):hover{transform:scale(1.28);outline:1px solid var(--text);outline-offset:-1px}
 .ch-mlabel{font-size:10px;color:var(--muted);letter-spacing:.3px}
 .ch-q0{background:var(--ch0)} .ch-q1{background:var(--ch1)} .ch-q2{background:var(--ch2)}
@@ -906,7 +907,7 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
 .dwr-events td{padding:5px 8px;border-bottom:1px solid var(--line);color:var(--muted);white-space:nowrap;font-family:var(--mono)}
 .dwr-events td{vertical-align:top}
 .dwr-events td.dwr-evtrail{white-space:normal;overflow-wrap:anywhere;min-width:200px;color:var(--text)}
-@media (max-width:680px){ .drawer{width:100vw} }
+@media (max-width:680px){ .drawer{width:100%;max-width:none} .dwr-head{gap:6px;padding:13px 10px} }   /* the 92vw cap above cut the close button off on a phone */
 @media (prefers-reduced-motion:reduce){ .drawer,.drawer-scrim{transition:none} }
 
 /* keep the drawer's raw-events as a real (h-scroll) table on mobile, not stacked cards */

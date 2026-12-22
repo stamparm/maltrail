@@ -31,7 +31,7 @@ importScripts("thirdparty.min.js" + self.location.search, "engine.js" + self.loc
   "use strict";
   var E = self.MT_ENGINE;
   var TOP_K = 32;         // the page draws at most 18 of the per-source / per-trail counts
-  var agg = null, pending = null, touched = new Set(), sent = new Map(), sentN = 0;
+  var agg = null, pending = null, touched = new Set(), sent = new Map(), sentN = 0, gone = [];
   var pace = { every: 12000, minMs: 220, duty: 4 }, costMs = 0, buildMs = 0, lastDeltaT = 0, lastDeltaEvents = 0;
   var stats = { chunks: 0, bytes: 0, rows: 0, decodeMs: 0, parseMs: 0, mergeMs: 0, deltaMs: 0, deltas: 0, records: 0, updates: 0 };   // where the time went, reported with `done` (diagnostics)
   var dec = new TextDecoder();
@@ -40,7 +40,17 @@ importScripts("thirdparty.min.js" + self.location.search, "engine.js" + self.loc
   // The engine collects what each merge touches straight into `touched`, emptied by each delta.
   // The first chunk is aggregated outright and marks nothing touched: every threat is new then,
   // which the delta covers by position (see below).
-  function merge(rows) { agg = E.mergeRows(agg, rows, touched); }
+  // Threats folded into a flood leave the order; the ones the page has are named by the position it knows them by.
+  function merge(rows) {
+    agg = E.mergeRows(agg, rows, touched);
+    if (!agg._gone || !agg._gone.size) return;
+    var idx = [];
+    agg._gone.forEach(function (t) { var w = sent.get(t); if (w) { idx.push(w.idx); sent.delete(t); } });
+    agg._gone = null;
+    if (!idx.length) return;
+    gone.push(idx); sentN -= idx.length;
+    for (var i = 0; i < sentN; i++) sent.get(agg.threats[i]).idx = i;
+  }
 
   function join(u8) {
     if (!pending) return u8;
@@ -132,9 +142,9 @@ importScripts("thirdparty.min.js" + self.location.search, "engine.js" + self.loc
       }
       if (added) usets.push([i, added, addn, cap(t)]);
     }
-    sentN = order.length; touched = new Set();
+    sentN = order.length; touched = new Set(); var left = gone; gone = [];
     lastDeltaT = now(); lastDeltaEvents = agg.events; buildMs = lastDeltaT - t0;
-    self.postMessage({ op: "delta", seq: seq, recs: recs, uidx: uidx, ucount: ucount, ufirst: ufirst, ulast: ulast, hours: hours, uev: uev, usets: usets, ufacts: ufacts,
+    self.postMessage({ op: "delta", seq: seq, gone: left, recs: recs, uidx: uidx, ucount: ucount, ufirst: ufirst, ulast: ulast, hours: hours, uev: uev, usets: usets, ufacts: ufacts,
                        events: agg.events, sources: agg.sources, trailsN: agg.trailsN, dropped: agg._dropped || 0,
                        hoursAll: agg.hours, sevHours: agg.sevHours, sevCount: agg.sevCount, typeCounts: agg.typeCounts, typeHours: agg.typeHours,
                        srcTop: topK(agg.srcCounts), trailTop: topK(agg.trailCounts) },

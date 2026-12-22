@@ -172,7 +172,11 @@
   function ipKey(s) {
     var c = _ipkCache.get(s);
     if (c !== undefined) return c;
-    c = ((s || "").match(/\d+/g) || []).map(function (n) { return ("00" + n).slice(-3); }).join(".");
+    if (s && s.indexOf(":") > -1) {   // IPv6, after every IPv4: its groups written out, "::" too
+      var h = s.toLowerCase().split("::"), a = h[0] ? h[0].split(":") : [], b = h[1] ? h[1].split(":") : [];
+      while (h.length > 1 && a.length + b.length < 8) a.push("0");
+      c = "~" + a.concat(b).map(function (n) { return ("000" + n).slice(-4); }).join(":");
+    } else c = ((s || "").match(/\d+/g) || []).map(function (n) { return ("00" + n).slice(-3); }).join(".");
     if (_ipkCache.size > 200000) _ipkCache.clear();
     _ipkCache.set(s, c);
     return c;
@@ -402,7 +406,7 @@
   function statsFilterSig() {
     return (state.input || "") + "" + (state.sev == null ? "" : state.sev) + "" +
            (state.filters || []).join("") + "" + (state.showHidden ? "1" : "0") + (state.denoise ? "d" : "") + (state.newOnly ? "n" : "") + (state.landedOnly ? "l" : "") + (state._seen ? state._seenFor : "") + "" +
-           wlCount() + "" + Object.keys(state.hidden || {}).length;
+           _viewVer + "\u0001" + wlCount() + "" + Object.keys(state.hidden || {}).length;
   }
 
   // ---- canvas charts (no D3 / Chart.js) ----
@@ -434,6 +438,7 @@
       colw = Math.max(colw, 16 + ctx.measureText(k + "   " + s.v).width);
     });
     colw += 26;
+    if (cv._disc < cv._h) return { cx: cv._w / 2, lx: Math.max(4, (cv._w - colw + 26) / 2), colw: colw, cols: 1, rows: n };
     // A tall disc next to one thin column of ten rows reads as lopsided. With room, split the legend
     // into two columns: the block gets wider and shorter, which sits better beside the circle.
     var cols = (cv._w >= 1100 && n > 6) ? 2 : 1, rows = Math.ceil(n / cols);
@@ -485,16 +490,18 @@
     var a = -Math.PI / 2;   // slice ANGLES are fixed; hover only changes each slice's radius/offset (s._t: 0→1 eased)
     slices.forEach(function (s) { var ang = s.v / total * Math.PI * 2; s._a0 = a; s._a1 = a + ang; s._mid = a + ang / 2; s._t = 0; a = s._a1; });
     var hovered = -1, legendHits = [], raf = 0, tipEl = null, place = null;
+    cv._disc = cv._h;
+    if (cv._w < 600) { cv._disc = 240; cv._h = 246 + Math.min(slices.length, 11) * 19; }   // a phone has no room beside the disc: legend under it
     // reserve 16px so the hover pop/grow/glow (below) can't spill outside the canvas and get clipped.
     // `place` is filled by the first paint (it needs a context to measure the legend); hit-testing
     // only runs after that, and until then the old left-edge position is the honest fallback.
     function geo() {
-      var h = cv._h, R = h / 2 - 16, T = donutType(R);
+      var h = cv._disc, R = h / 2 - 16, T = donutType(R);
       return { cx: place ? place.cx : h / 2 + 6, cy: h / 2, R: R, r: R * T.hole, T: T };
     }
 
     function paint() {
-      var tc = themeColors(), ctx = cctx(cv), R0 = cv._h / 2 - 16, T = donutType(R0);
+      var tc = themeColors(), ctx = cctx(cv), R0 = cv._disc / 2 - 16, T = donutType(R0);
       place = donutPlacement(ctx, cv, slices, R0, T.fs);
       var G = geo();
       slices.forEach(function (s, i) {
@@ -511,7 +518,7 @@
       // per-slice event count + share lives in the hover tooltip, clearly labelled, instead.
       ctx.fillStyle = tc.text; ctx.font = "600 " + T.num + "px ui-monospace,monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(fmtN(centerNum != null ? centerNum : total), G.cx, G.cy - T.num * 0.3);
       ctx.fillStyle = tc.muted; ctx.font = Math.round(T.num * 0.42) + "px system-ui"; ctx.fillText(centerLabel || "total", G.cx, G.cy + T.num * 0.5);
-      legendHits = paintDonutLegend(ctx, tc, place, T, G.cy, slices, hovered);
+      legendHits = paintDonutLegend(ctx, tc, place, T, cv._disc < cv._h ? (cv._disc + cv._h) / 2 : G.cy, slices, hovered);
     }
     function tick() {
       raf = 0; var moving = false;
@@ -715,7 +722,7 @@
     // 980px cap left the chart marooned in the left third of a wide screen with dead space beside
     // it. Height follows width so a 2560px monitor doesn't get a letterbox strip.
     var cv = document.getElementById("bigchart");
-    cv._w = Math.max(320, (area.clientWidth || 940) - 34);
+    cv._w = Math.max(240, (area.clientWidth || 940) - 34);
     // Height per chart shape, because they want different things from it:
     //   Severity  one horizontal bar + three labels; a tall canvas is just empty space
     //   donuts    the disc is sized off the HEIGHT, so this is what makes the pie big enough to read
@@ -861,13 +868,14 @@
   function isWL(t) {
     if (!wlAny()) return false;
     var w = state.wl;
-    if (w.src[t.src]) return true;
     if (w.trail[normTrail(t.trail)]) return true;
+    // every source, not any: one whitelisted host among sixty hid the whole flood.
     // iterate the Set directly rather than materialising it - setList() is an Array.from, and this
     // runs per threat
     var vals = t.srcS && t.srcS.vals;
-    if (vals) { var it = vals.values(), r; while (!(r = it.next()).done) if (w.src[r.value]) return true; }
-    return false;
+    if (!vals || !vals.size) return !!w.src[t.src];
+    var it = vals.values(), r; while (!(r = it.next()).done) if (!w.src[r.value]) return false;
+    return true;
   }
   function whitelistSrc(ip) { if (ip) { state.wl.src[ip] = 1; saveWL(); state.page = 0; refresh(); } }
   function whitelistTrail(tr) { tr = normTrail(tr); if (tr) { state.wl.trail[tr] = 1; saveWL(); state.page = 0; refresh(); } }
@@ -952,16 +960,22 @@
     }), null, 2);
   }
   function defang(s) { return ("" + s).replace(/http/gi, "hxxp").replace(/:\/\//g, "[://]").replace(/\./g, "[.]"); }
+  // The indicators of one threat, for the export and the drawer's copy: the real domain/IP, and the outside
+  // address - never a DNS threat's resolver, nor the server of yours an attack came at.
+  function iocsOf(t) {
+    var out = [], inbound = fromOutside(t);
+    // Decode escaped parens, drop a TRAILING " (annotation)" (reverse-DNS / UA detail),
+    // then strip the remaining (embedded) paren chars so a heuristic "(sld).tld" yields "sld.tld" — the old
+    // remove-parens-AND-content turned "(btmaq).com" into the useless bare suffix "com".
+    var bare = charTrim(charTrim(("" + t.trail).replace(HTTP_CODE_RE, "").replace(/\\\(/g, "(").replace(/\\\)/g, ")").replace(/\s*\([^()]*\)\s*$/, "").replace(/[()]/g, ""), " "), ".");
+    // a heuristic's trail on a request from outside is your own host and path; the attacker is the source
+    if (bare && !(inbound && t.type !== "UA" && /heuristic/i.test(t.ref))) out.push(bare);
+    if (inbound || t.type !== "DNS") setList(inbound ? t.srcS : t.dstS).forEach(function (ip) { if (_pub(ip) && out.indexOf(ip) < 0) out.push(ip); });
+    return out;
+  }
   function buildIOC() {
     var rows = viewList(), set = {};
-    rows.forEach(function (t) {
-      // IOC = the real domain/IP. Decode escaped parens, drop a TRAILING " (annotation)" (reverse-DNS / UA detail),
-      // then strip the remaining (embedded) paren chars so a heuristic "(sld).tld" yields "sld.tld" — the old
-      // remove-parens-AND-content turned "(btmaq).com" into the useless bare suffix "com".
-      var bare = charTrim(charTrim(("" + t.trail).replace(/\\\(/g, "(").replace(/\\\)/g, ")").replace(/\s*\([^()]*\)\s*$/, "").replace(/[()]/g, ""), " "), ".");
-      if (bare) set[bare] = 1;
-      setList(t.dstS).forEach(function (ip) { if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) set[ip] = 1; });
-    });
+    rows.forEach(function (t) { iocsOf(t).forEach(function (x) { set[x] = 1; }); });
     var list = Object.keys(set).sort();
     return "# Maltrail IOC export · " + list.length + " indicators (defanged) · " + (currentDate() || todayStr()) +
       "\n" + list.map(defang).join("\n");
@@ -1412,7 +1426,7 @@
     var list = viewList(), i = list.indexOf(state._drawerT) + by; if (i < 0 || i >= list.length) return;
     var page = Math.floor(i / state.limit); state.selIdx = i % state.limit;
     if (page !== state.page) gotoPage(page);
-    highlightSel(); openDrawer(list[i]);
+    highlightSel(true); openDrawer(list[i]);
   }
   // What else this source did, and who else hit this trail (the drawer's lanes), used to be answered by
   // walking EVERY threat on each drawer open - one Set probe and one normTrail call per threat, ~120k of
@@ -1450,6 +1464,10 @@
     };
     if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 3000 }); else setTimeout(go, 400);
   }
+  // a listed TLD ("(encode).su") groups on "su": what to look up and hunt is the name that was seen
+  function obsOf(t) { var nt = normTrail(t.trail); return t.type === "DNS" && nt.indexOf(".") < 0 ? readableTrail(("" + t.trail).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, "")) : nt; }
+  // the filter for one trail. "*" (a list of paths) as a pattern matches every threat, so the paths are asked for as they stand
+  function trailTok(t) { var nt = normTrail(t.trail); return "trail:" + (nt === "*" ? '"' + readableTrail(("" + t.trail).replace(HTTP_CODE_RE, "")) + '"' : nt); }
   function openDrawer(t, byKeyboard) {
     state._drawerKbd = !!byKeyboard;   // focus ring on the close button only when opened from the keyboard
     var d = document.getElementById("drawer"), sc = document.getElementById("drawer_scrim"); if (!d || !t) return;
@@ -1458,8 +1476,7 @@
     var srcs = setList(t.srcS), dsts = setList(t.dstS), ports = setList(t.dportS), ev = t.events || [];
     var sports = setList(t.sportS), protos = setList(t.protoS).filter(function (p) { return p && p !== "-"; });
     var _nt = normTrail(t.trail), aka = akaOf(t.info), v = verdictOf(t), list = viewList(), pos = list.indexOf(t);
-    // a listed TLD ("(encode).su") groups on "su": what to look up and hunt is the name that was seen
-    var _obs = t.type === "DNS" && _nt.indexOf(".") < 0 ? readableTrail(("" + t.trail).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, "")) : _nt;
+    var _obs = obsOf(t);
     function protoChips(arr) {
       return arr.map(function (p) { return '<span class="dchip dwr-f" data-f="proto:' + esc(p) + '" title="filter: proto ' + esc(p) + '">' + esc(p) + '</span>'; }).join("");
     }
@@ -1566,7 +1583,7 @@
     d.querySelector('[data-a="wlt"]').onclick = function () { whitelistTrail(t.trail); closeDrawer(); };
     d.querySelector('[data-a="hide"]').onclick = function () { toggleHide(t.uidc); closeDrawer(); };
     d.querySelector('[data-a="copy"]').onclick = function () { copyText(caseText(t), this); };
-    d.querySelector('[data-a="ioc"]').onclick = function () { var b = charTrim(charTrim(("" + t.trail).replace(/\([^)]*\)/g, "").replace(/\\\(/g, "").replace(/\\\)/g, ""), " "), "."); var arr = []; if (b) arr.push(b); setList(t.dstS).forEach(function (ip) { if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) arr.push(ip); }); copyText(arr.map(defang).join("\n"), this); };
+    d.querySelector('[data-a="ioc"]').onclick = function () { copyText(iocsOf(t).map(defang).join("\n"), this); };
     d.querySelectorAll('[data-st]').forEach(function (b) { b.onclick = function () { var k = b.getAttribute('data-st'); setTriage(t.uidc, state.triage[t.uidc] === k ? null : k);   // stays open: mark it, then on to the next
       d.querySelectorAll('[data-st]').forEach(function (x) { var on = state.triage[t.uidc] === x.getAttribute('data-st'); x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); }); }; });
     var _na = d.querySelector('#dwr_note'); if (_na) _na.onblur = function () { setNote(t.uidc, _na.value); };
@@ -1578,7 +1595,7 @@
       if (_ta.value.trim()) { addTag(t.uidc, _ta.value); _ta.value = ""; drawerTags(d, t); _ta.focus(); }
     };
     var _rs = d.querySelector('[data-rel="src"]'); if (_rs) _rs.onclick = function () { closeDrawer(); state.filters = ['src:' + ('' + t.src).toLowerCase()]; state.input = ''; state.sev = null; state.page = 0; var f = document.getElementById('filter'); if (f) f.value = ''; refresh(); };
-    var _rt = d.querySelector('[data-rel="trail"]'); if (_rt) _rt.onclick = function () { closeDrawer(); state.filters = ['trail:' + _nt.toLowerCase()]; state.input = ''; state.sev = null; state.page = 0; var f = document.getElementById('filter'); if (f) f.value = ''; refresh(); };
+    var _rt = d.querySelector('[data-rel="trail"]'); if (_rt) _rt.onclick = function () { closeDrawer(); state.filters = [trailTok(t).toLowerCase()]; state.input = ''; state.sev = null; state.page = 0; var f = document.getElementById('filter'); if (f) f.value = ''; refresh(); };
     if (!wasOpen) state._drawerReturn = document.activeElement;                          // focus origin, captured before we move it
     d.setAttribute("aria-modal", "true");
     try { d.inert = false; } catch (e) {}
@@ -1621,13 +1638,12 @@
   function openCtx(t, x, y) {
     var m = document.getElementById("ctxmenu"); if (!m || !t) return;
     var src = t.src, nt = normTrail(t.trail);
-    var bare = ("" + t.trail).replace(/\([^)]*\)/g, "").replace(/\\\(/g, "").replace(/\\\)/g, "").trim();
-    var domish = (/^[a-z0-9._-]+\.[a-z]{2,}$/i.test(bare)) ? bare : null;   // looks like a hostname
-    var ntShort = nt.length > 26 ? nt.slice(0, 25) + "…" : nt;
+    var obs = obsOf(t), domish = (/^[a-z0-9._-]+\.[a-z]{2,}$/i.test(obs)) ? obs : null;   // looks like a hostname
+    var short = function (x) { return x.length > 26 ? x.slice(0, 25) + "…" : x; }, ntShort = short(nt);
     var fam = familyOf(t.info), famShort = fam.length > 26 ? fam.slice(0, 25) + "…" : fam;
     // retro-hunt first: "was this ever here before, and who?" is the question a detection raises
     var items = (DEMO ? [] : [
-      ["Retro-hunt trail  " + ntShort, function () { openHunt(_huntObservable(nt) || nt); }, "", "clock"],
+      ["Retro-hunt trail  " + short(obs), function () { openHunt(_huntObservable(obs) || obs); }, "", "clock"],
       ["Retro-hunt source  " + src, function () { openHunt(src); }, "", "clock"],
       "sep"
     ]).concat([
@@ -1643,7 +1659,7 @@
       "sep",
       ["Filter → only this source", function () { addFilter("src:" + src); }, ""],
       ["Filter → exclude this source", function () { addFilter("-src:" + src); }, ""],
-      ["Filter → only this trail", function () { addFilter("trail:" + nt); }, ""],
+      ["Filter → only this trail", function () { addFilter(trailTok(t)); }, ""],
       ["Filter → only type " + t.type, function () { addFilter("type:" + t.type); }, ""],
       ["Filter → only " + sevName(t.sev) + " severity", function () { addFilter("sev:" + sevName(t.sev)); }, ""]
     ]);
@@ -1717,7 +1733,7 @@
     Object.keys(state.wl.trail).forEach(function (tr) { rows += '<div class="wlrow"><span class="wltag">trail</span><span class="wlval">' + esc(tr) + '</span><button class="wlrm" data-k="trail" data-v="' + esc(tr) + '">remove</button></div>'; });
     if (!rows) rows = '<div class="wlempty">No whitelist rules yet. Right-click a threat to add one.</div>';
     o.innerHTML = '<div class="modal"><div class="modal-h">Whitelist rules</div>' +
-      '<div class="localwarn" role="note">⚠ <b>This browser only.</b> These rules just hide matching threats in <i>your</i> view — they are <b>not</b> sent to sensors and the sensor keeps detecting &amp; logging them. To suppress at the source, add them to the sensor whitelist (<code>data/whitelist.txt</code> or <code>USER_WHITELIST</code>) instead.</div>' +
+      '<div class="localwarn" role="note">⚠ ' + (_sync.on ? '' : '<b>This browser only.</b> ') + 'These rules just hide matching threats in <i>your</i> view — they are <b>not</b> sent to sensors and the sensor keeps detecting &amp; logging them. To suppress at the source, add them to the sensor whitelist (<code>data/whitelist.txt</code> or <code>USER_WHITELIST</code>) instead.</div>' +
       '<div class="wllist">' + rows + '</div>' +
       '<div class="modal-actions"><button class="btn-ghost" id="wl_close">Close</button><button class="btn-primary" id="wl_clear">Clear all</button></div></div>';
     document.body.appendChild(o);
@@ -1892,6 +1908,7 @@
     return hay(t).indexOf(tok) >= 0;
   }
   function matchToken(t, raw, quoted) {
+    var m = quoted ? null : /^(-?\w+:)"(.*)"$/.exec(raw); if (m) { raw = m[1] + m[2]; quoted = true; }   // a chip of ours (trailTok); typed quotes never reach here
     if (raw.charAt(0) === "-") { var r = raw.slice(1); return r ? !matchPos(t, r, quoted) : true; }
     return matchPos(t, raw, quoted);
   }
@@ -2266,13 +2283,21 @@
     };
     inp.onblur = function () { done(!!inp.value.trim()); };
   }
-  function highlightSel() {
+  // Someone is typing a tag into a row or has text of the table selected: a live event must not take it away.
+  // For a minute after the last sign of it, so a selection left behind cannot stop the table.
+  var _rowsUse = 0;
+  function rowsBusy() {
+    var tb = document.getElementById("rows"), s = window.getSelection && getSelection(), ae = document.activeElement;
+    return !!tb && _now() - _rowsUse < 60000 && ((!!ae && ae.classList.contains("taginput") && tb.contains(ae)) || !!(s && !s.isCollapsed && tb.contains(s.anchorNode)));
+  }
+  function rowsLate() { if (state._late && !rowsBusy()) refresh(); }   // the repaint a busy table put off
+  function highlightSel(scroll) {
     var tb = document.getElementById('rows'); if (!tb) return;
     var rows = state._pageRows || [];
     if (state.selIdx >= rows.length) state.selIdx = rows.length - 1;
     var rs = tb.querySelectorAll('tr');
     for (var i = 0; i < rs.length; i++) rs[i].classList.toggle('selrow', i === state.selIdx);
-    var sel = rs[state.selIdx]; if (sel && sel.scrollIntoView) sel.scrollIntoView({ block: 'nearest' });
+    var sel = rs[state.selIdx]; if (scroll && sel && sel.scrollIntoView) sel.scrollIntoView({ block: 'nearest' });
   }
   // One day change is one repaint. The day on screen stays (inert, dimmed if it lasts) until the new one can be
   // shown as it will remain: every event in, and what 'novel' hides known. Painting each step showed four screens
@@ -2304,7 +2329,7 @@
     enrichIPs(ips);
     return ips.some(function (ip) { return ipInfo[ip] === "pending"; });
   }
-  function refresh() {
+  function refresh(live) {   // live: new events on the day already shown, nobody asked for another view
     if (state.newOnly && state._seenFor !== currentDate()) loadSeen();
     var _was = state._hold;
     if (held()) return;
@@ -2331,9 +2356,9 @@
     }
     var total = list.length, size = state.limit;
     var pages = Math.max(1, Math.ceil(total / size));
-    if (state.page >= pages) state.page = pages - 1;
+    if (state.page >= pages && !state._partial) state.page = pages - 1;   // half a day has fewer pages than the link asks for
     if (state.page < 0) state.page = 0;
-    var startIdx = state.page * size;
+    var startIdx = Math.min(state.page, pages - 1) * size;
     var pageRows = list.slice(startIdx, startIdx + size);
     var cnt = document.getElementById("count");
     var _dropped = state.agg && state.agg._dropped;
@@ -2344,10 +2369,15 @@
     var _tbase = "Maltrail" + (DEMO ? " (demo)" : "");
     document.title = state.all.length ? _tbase + " \u00b7 " + (total === state.all.length ? state.all.length + " threats" : total + "/" + state.all.length) : _tbase;
     renderHiddenInfo(cnt);
-    state._pageRows = pageRows;
-    renderRows(pageRows); scrollHint();
-    renderPager(total, pages, startIdx);
-    highlightSel();
+    state._late = !!live && rowsBusy();
+    if (!state._late) {
+      var selT = (state._pageRows || [])[state.selIdx], selAt = selT ? pageRows.indexOf(selT) : -1;
+      if (selAt > -1) state.selIdx = selAt;   // the selection is a threat, not a line number
+      state._pageRows = pageRows;
+      renderRows(pageRows); scrollHint();
+      renderPager(total, pages, startIdx);
+      highlightSel();
+    }
     document.querySelectorAll("thead th[data-key]").forEach(function (th) {
       var on = th.dataset.key === state.sortKey;
       th.classList.toggle("sort-asc", on && state.sortDir > 0);
@@ -2379,7 +2409,7 @@
     var pg = document.getElementById("pager"); if (!pg) return;
     if (total <= state.limit) { pg.innerHTML = ""; pg.style.display = "none"; return; }
     pg.style.display = "";
-    var cur = state.page, end = Math.min(total, startIdx + state.limit);
+    var cur = Math.min(state.page, pages - 1), end = Math.min(total, startIdx + state.limit);
     var h = '<span class="pginfo">' + (startIdx + 1) + '–' + end + ' of ' + total + ' threats</span><span class="pgbtns">';
     h += '<button class="pgbtn" data-pg="prev"' + (cur <= 0 ? ' disabled' : '') + ' aria-label="previous page">' + icon("prev", 14) + '</button>';
     pageSeq(cur + 1, pages).forEach(function (p) {
@@ -3122,12 +3152,14 @@
       var t = (state._pageRows || [])[+tr.dataset.ri]; if (!t) return;
       e.preventDefault(); hideTip(); openCtx(t, e.clientX, e.clientY);
     });
+    ["selectionchange", "input", "focusout"].forEach(function (n) { document.addEventListener(n, function () { if (n !== "focusout") _rowsUse = _now(); if (state._late) setTimeout(rowsLate, 0); }); });
     document.addEventListener('click', function () { closeCtx(); closeDatePicker(); });   // datepop stops propagation on internal clicks, so this only fires for outside clicks
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeCtx(); closeDrawer(); closeDatePicker(); } });
     window.addEventListener('scroll', function () { closeCtx(); closeDatePicker(); }, true);
     window.addEventListener('resize', function () { if (state._dpOpen) positionDatePop(); });
     if (_rows) _rows.addEventListener('click', function (e) {
       if (e.target.closest && e.target.closest('button, a, input, [data-hunt], [data-untag], .tx, .rowhide, .tagadd')) return;   // the real buttons; everything else in a row opens it
+      if (String(window.getSelection ? getSelection() : "")) return;   // selecting text to copy is not a click
       var tr = e.target.closest ? e.target.closest('tr') : null; if (!tr || tr.dataset.ri == null) return;
       var t = (state._pageRows || [])[+tr.dataset.ri]; if (t) openDrawer(t);
     });
@@ -3279,6 +3311,8 @@
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       var ae = document.activeElement, tag = ae && ae.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (ae && ae.isContentEditable)) return;
+      if (document.querySelector(".modal-overlay")) return;   // a dialog has the keyboard
+      if (e.key === "Enter" && ae && ae.closest && ae.closest("button, a, summary, th")) return;   // Enter presses what has the focus, not the selected row
       var con = document.body.classList.contains("console-on");   // the grid is hidden: Home/End/arrows move the console, "/" is grep; PgUp/PgDn still page days
       if (e.key === "`") { if (window.MT_CONSOLE) { e.preventDefault(); window.MT_CONSOLE.toggle(); } }
       else if (con && e.key === "/") { var cq = document.getElementById("con_q"); if (cq) { e.preventDefault(); cq.focus(); } }
@@ -3292,7 +3326,7 @@
       else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         var rows = state._pageRows || []; if (!rows.length) return; e.preventDefault();
         state.selIdx = e.key === "ArrowDown" ? Math.min(rows.length - 1, state.selIdx + 1) : Math.max(0, state.selIdx - 1);
-        highlightSel();
+        highlightSel(true);
       } else if (e.key === "Enter") {
         var r = (state._pageRows || [])[state.selIdx]; if (r) { e.preventDefault(); openDrawer(r, true); }   // match mouse-click affordance
       } else if (e.key === "/") {
@@ -3520,7 +3554,7 @@
         var hits = (d.results || []).filter(function (r) { return r.row; }).sort(function (a, b) { return b.row.last_seen - a.row.last_seen; });
         var misses = (d.results || []).filter(function (r) { return !r.row; });
         var now = Date.now() / 1000, h = "";
-        if (!d.available) h += '<div class="hunt-trunc">⚠ this server has no network memory (meta.sqlite) to check against: is USE_CONDENSED_STORAGE on, and does the sensor run on this host?</div>';
+        if (!d.available) { res.innerHTML = '<div class="hunt-trunc">⚠ this server has no network memory (meta.sqlite) to check against: is USE_CONDENSED_STORAGE on, and does the sensor run on this host?</div>'; return; }   // no answer is not "not seen"
         h += '<div class="hunt-sum"><b>' + fmtN(hits.length) + '</b> of ' + fmtN(wanted.length) + ' seen on this network' +
              (skipped.length ? ' &middot; ' + fmtN(skipped.length) + ' not a domain or IP, skipped' : '') + '</div>';
         if (hits.length) {
@@ -3710,11 +3744,11 @@
     var f = document.getElementById("filter"); if (f) f.value = state.input;
     setDate(date); navigate(date);
   }
-  // reflect the current view in the URL (shareable/bookmarkable; replaceState => no history spam, no hashchange listener => no loops)
+  // reflect the current view in the URL (shareable/bookmarkable; replaceState => no history spam, no hashchange event => no loops)
   function syncHash() {
     var p = [];
     if (currentDate() !== todayStr()) p.push('date=' + currentDate());   // without it a reload or a shared link landed on today
-    if (state.filters.length) p.push('filter=' + encodeURIComponent(state.filters.join(',')));
+    if (state.filters.length) p.push('filter=' + encodeURIComponent(state.filters.map(function (f) { return f.replace(/[%,]/g, encodeURIComponent); }).join(',')));   // "port:443,8080" is one chip
     if (state.input.trim()) p.push('q=' + encodeURIComponent(state.input.trim()));
     if (state.sev != null) p.push('sev=' + state.sev);
     if (state.sortKey !== 'sev') p.push('sort=' + encodeURIComponent(state.sortKey));
@@ -3733,7 +3767,7 @@
       try { k = decodeURIComponent(kv[0] || ""); v = decodeURIComponent(kv[1] || ""); }
       catch (e) { return; }   // a malformed %-escape (e.g. "#q=%") makes decodeURIComponent throw URIError; unguarded it propagates out of parseHash() and aborts boot() before wire()/applyPrefsUI() -> dead UI from a crafted/shared link. Skip just the bad pair.
       if (k === "date" && (isRange(v) || /^\d{4}-\d{2}-\d{2}$/.test(v))) state._startDate = v;
-      else if (k === "filter" && v) v.split(",").forEach(function (x) { if (x) state.filters.push(x.toLowerCase()); });
+      else if (k === "filter" && v) v.split(",").forEach(function (x) { if (x) state.filters.push(x.replace(/%2C|%25/gi, decodeURIComponent).toLowerCase()); });
       else if (k === "sort" && v) state.sortKey = v;
       else if (k === "dir" && v) state.sortDir = v === "asc" ? 1 : -1;
       else if (k === "limit" && v) state.limit = +v || 25;
@@ -3829,7 +3863,7 @@
     var key = fromStr + ".." + toStr; if (_countsSpans[key]) return _countsSpans[key];
     return (_countsSpans[key] = fetch("/counts?from=" + fromStr + "&to=" + toStr, { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (o) { if (!o) return false; for (var k in o) _counts[k] = o[k]; if (state._dpOpen) buildHeatmap(); return true; })   // repaint once densities arrive
+      .then(function (o) { if (!o) { _countsSpans[key] = null; return false; } for (var k in o) _counts[k] = o[k]; if (state._dpOpen) buildHeatmap(); return true; })   // repaint once densities arrive
       .catch(function () { _countsSpans[key] = null; return false; }));   // let a transient failure retry on next open
   }
   function ensureDatePop() {
@@ -3872,8 +3906,7 @@
   }
   function buildHeatmap() {
     var pop = ensureDatePop();
-    var t = new Date(); t.setHours(0, 0, 0, 0);
-    var todayS = fmtYMD(t), sel = currentDate();
+    var todayS = todayStr(), t = new Date(todayS + "T00:00:00"), sel = currentDate();
     var months = [], yy = state._dpY, mm = state._dpM, k;   // window ENDS at (_dpY,_dpM); walk HM_MONTHS back
     for (k = 0; k < HM_MONTHS; k++) { months.unshift([yy, mm]); mm--; if (mm < 0) { mm = 11; yy--; } }
     var a = months[0], b = months[HM_MONTHS - 1];
@@ -3891,7 +3924,8 @@
     if (DEMO) return;   // one day of data and no /counts to build the heat grid from
     var di = document.getElementById("date_input"); if (di && di.disabled) return;   // offline -> navigation unavailable
     closeCtx();
-    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(currentDate()), now = new Date(), t = new Date();
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(currentDate()), now = new Date(todayStr() + "T00:00:00"), t = now;
+    _countsSpans = {};   // days grow, and new ones begin, while the page stays open
     state._dpOpen = true;
     state._dpY = m ? +m[1] : now.getFullYear();
     state._dpM = m ? (+m[2] - 1) : now.getMonth();   // 0-based; window ends at the selected day's month
@@ -3901,7 +3935,7 @@
   }
   function closeDatePicker() { var pop = document.getElementById("datepop"); if (pop && !pop.hidden) { pop.hidden = true; state._dpOpen = false; } }
   function shiftMonths(delta) {
-    var t = new Date(), y = state._dpY, m = state._dpM + delta;
+    var t = new Date(todayStr() + "T00:00:00"), y = state._dpY, m = state._dpM + delta;
     while (m < 0) { m += 12; y--; } while (m > 11) { m -= 12; y++; }
     if (y > t.getFullYear() || (y === t.getFullYear() && m > t.getMonth())) return;   // window can't end past the current month
     state._dpY = y; state._dpM = m; buildHeatmap(); positionDatePop();
@@ -3959,12 +3993,17 @@
       // Step to the nearest day that HAS events (#19614): an empty day shows nothing, so landing on one is a
       // wasted click. Today is always a stop (live). Without counts it is a plain one-day step, as before.
       var today = todayStr(), next = addDays(cur, delta);
+      if (delta > 0 && next > today) return;   // nothing is logged tomorrow, and leaving today stops the live view
+      if (shiftDay.more) { shiftDay.more.push(delta); return; }   // clicked again while the counts are fetched: one more day
       if (_counts[next] > 0 && next <= today) { setDate(next); navigate(next); return; }   // known to have events: no need to ask
       var lo = delta < 0 ? addDays(cur, -366) : addDays(cur, 1), hi = delta < 0 ? addDays(cur, -1) : today;
+      shiftDay.more = [];
       Promise.resolve(fetchCounts(lo, hi)).then(function (ok) {
+        var more = shiftDay.more; shiftDay.more = null;
+        if (currentDate() !== cur) return;   // another day was picked meanwhile
         var d = addDays(cur, delta);
         if (ok) for (var x = d; x >= lo && x <= hi; x = addDays(x, delta)) if (_counts[x] > 0 || x === today) { d = x; break; }
-        setDate(d); navigate(d);
+        setDate(d); navigate(d); more.forEach(shiftDay);
       });
       return;
     } else {
@@ -3983,7 +4022,8 @@
       if (state.live && newHigh.length) alertNew(newHigh);
     }
     if (state._hold) state._hold.data = true;
-    state._statsSig = null; refresh();   // refresh() owns stats rendering now (full or filtered); null forces a redraw on new data
+    var same = state._rowsOf === currentDate() && !state.streaming; state._rowsOf = currentDate();
+    state._statsSig = null; refresh(same);   // refresh() owns stats rendering now (full or filtered); null forces a redraw on new data
     if (!state._intro) {   // one orchestrated reveal on first paint; removed so later renders/refreshes don't replay
       state._intro = true;
       var st = document.getElementById("stats"), gw = document.querySelector(".grid-wrap");
@@ -4048,7 +4088,7 @@
       if (!u || !p) { err.textContent = "Enter username and password."; return; }
       go.disabled = true; err.textContent = "";
       MTAuth.login(u, p).then(function (problem) {
-        if (!problem) location.href = "/"; else { err.textContent = problem; go.disabled = false; }
+        if (!problem) { if (location.hash.length > 1 && location.hash.indexOf("login") < 0) location.reload(); else location.href = "/"; } else { err.textContent = problem; go.disabled = false; }   // an alert's link opens what it points at
       }).catch(function () { err.textContent = "Network connection issue."; go.disabled = false; });
     }
     go.onclick = submit; pass.onkeydown = function (e) { if (e.key === "Enter") submit(); };
@@ -4253,6 +4293,7 @@
   // hold references), and a new one is built with the engine's literal, field for field.
   function applyDelta(m) {
     var a = state._wagg || (state._wagg = workerAgg()), order = a.threats, recs = m.recs, H = m.hours, n = recs.length, i, j, r, t, ev, o;
+    (m.gone || []).forEach(function (l) { E.drop(order, new Set(l.map(function (x) { return order[x]; }))); });   // folded into a flood
     for (i = 0; i < n; i++) {
       r = recs[i];
       t = { key: r[0], kind: r[1], sensor: r[2], src: r[3], sport: r[4], dst: r[5], dport: r[6], proto: r[7],
@@ -4313,7 +4354,7 @@
       .then(function (r) {
         setConnected(r.status < 500);
         if (seq !== state._loadSeq || r.status >= 500) return;   // busy or restarting: the table stays, the next tick asks again
-        if (r.status === 401) { setStatus("authentication required — log in to view events"); showLogin(); return; }
+        if (r.status === 401) { stopLive(); setStatus("authentication required — log in to view events"); showLogin(); return; }
         if (r.status === 416) { state._liveBytes = -1; loadEvents(date); return; }   // range past EOF => log rotated/shrank => rebuild
         if (r.status === 200) {                                                       // server ignored Range (e.g. filtered session) => full reload
           return r.text().then(function (t) {
@@ -4356,7 +4397,7 @@
     var _bl = document.querySelector(".brandlogo"); if (_bl && !_bl.children.length && !_bl.textContent.trim()) _bl.innerHTML = '<img src="images/mlogo.svg" alt="">' + '<svg class="wordmark" viewBox="5.8 -78.6 410.1 79.6" aria-hidden="true"><path fill="currentColor" d="M23.9 1Q15.5 1 10.7 -3.8Q5.8 -8.5 5.8 -16.2Q5.8 -24.2 11.3 -29Q16.8 -33.7 26.4 -33.7H39.8V-37.6Q39.8 -45.9 30.1 -45.9Q25.7 -45.9 23.1 -44.2Q20.5 -42.5 20.2 -39.4H8.2Q8.6 -46.8 14.4 -51.4Q20.3 -56 30.2 -56Q40.7 -56 46.5 -51.1Q52.3 -46.2 52.3 -37.3V0H40.1V-10.3Q39.4 -5 35.1 -2Q30.8 1 23.9 1ZM27.9 -9.2Q33.4 -9.2 36.6 -11.9Q39.8 -14.6 39.8 -19.1V-25.6H27Q22.9 -25.6 20.5 -23.3Q18.1 -21 18.1 -17.4Q18.1 -13.7 20.7 -11.5Q23.2 -9.2 27.9 -9.2ZM98.9 0Q90.7 0 85.8 -4.9Q80.8 -9.8 80.8 -17.8V-61.7H62.7V-73H93.3V-18.1Q93.3 -15 95.1 -13.2Q96.8 -11.3 99.8 -11.3H115.9V0ZM155.5 0Q147.8 0 143.2 -4.5Q138.7 -8.9 138.7 -16.5V-43.7H123.5V-55H138.7V-70.5H151.3V-55H173.2V-43.7H151.3V-16.8Q151.3 -14.4 152.7 -12.9Q154 -11.3 156.4 -11.3H172.7V0ZM189.7 0V-55H201.9V-44.3Q202.9 -49.7 206.9 -52.9Q210.8 -56 217.1 -56Q225.5 -56 230.2 -50.6Q234.9 -45.2 234.9 -35.5V-30.3H222.4V-34.9Q222.4 -39.9 219.8 -42.6Q217.2 -45.2 212.4 -45.2Q207.4 -45.2 204.8 -42.2Q202.2 -39.2 202.2 -33.7V0ZM263.9 1Q255.5 1 250.7 -3.8Q245.8 -8.5 245.8 -16.2Q245.8 -24.2 251.3 -29Q256.8 -33.7 266.4 -33.7H279.8V-37.6Q279.8 -45.9 270.1 -45.9Q265.7 -45.9 263.1 -44.2Q260.5 -42.5 260.2 -39.4H248.2Q248.6 -46.8 254.4 -51.4Q260.3 -56 270.2 -56Q280.7 -56 286.5 -51.1Q292.3 -46.2 292.3 -37.3V0H280.1V-10.3Q279.4 -5 275.1 -2Q270.8 1 263.9 1ZM267.9 -9.2Q273.4 -9.2 276.6 -11.9Q279.8 -14.6 279.8 -19.1V-25.6H267Q262.9 -25.6 260.5 -23.3Q258.1 -21 258.1 -17.4Q258.1 -13.7 260.6 -11.5Q263.2 -9.2 267.9 -9.2ZM307.6 0V-11.3H326.4V-43.7H309.6V-55H338.9V-11.3H355.8V0ZM331.8 -64.2Q328 -64.2 325.8 -66.2Q323.6 -68.1 323.6 -71.4Q323.6 -74.7 325.8 -76.7Q328 -78.6 331.8 -78.6Q335.6 -78.6 337.8 -76.7Q340 -74.7 340 -71.4Q340 -68.1 337.8 -66.2Q335.6 -64.2 331.8 -64.2ZM398.9 0Q390.7 0 385.8 -4.9Q380.8 -9.8 380.8 -17.8V-61.7H362.7V-73H393.3V-18.1Q393.3 -15 395.1 -13.2Q396.8 -11.3 399.8 -11.3H415.9V0Z"/></svg>';
     loadPrefs(); applyTheme(getTheme()); applyScale(getScaleIdx()); applyView(); applyMuted(getMuted()); migrateLegacy(); parseHash(); wire(); applyPrefsUI();
     checkSensors();
-    setInterval(function () { followToday(); refreshRelTimes(); checkSensors(); }, 30000);   // keep "Xm ago" labels current between renders, and the silent-sensor marker
+    setInterval(function () { followToday(); rowsLate(); refreshRelTimes(); checkSensors(); }, 30000);   // keep "Xm ago" labels current between renders, and the silent-sensor marker
     window.addEventListener("online", applyConn); window.addEventListener("offline", applyConn);
     applyConn();   // initial: an offline-opened page starts with Live + calendar disabled
     var _fi = document.getElementById('filter'); if (_fi && state.input) _fi.value = state.input;
@@ -4397,6 +4438,7 @@
       // the day is loaded when the page is actually shown. Other browsers never set the flag.
       if (document.prerendering) document.addEventListener("prerenderingchange", start, { once: true }); else start();
     }
+    window.addEventListener("hashchange", function () { if (location.hash.length > 1) location.reload(); });   // a link pasted into the open tab; syncHash() itself never fires this
     if (!DEMO && location.hash.indexOf("login") >= 0) showLogin();   // test/deep-link hook (no server to sign in to in a demo)
   }
   // What js/console.js needs from the page; everything else stays private to this file.
