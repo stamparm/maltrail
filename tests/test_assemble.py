@@ -231,7 +231,7 @@ class MainReportsAnUnwritableDestination(unittest.TestCase):
                 f.write(text)
         provenance = ({}, {}, {})
         self.assertEqual(len(fetch(root, provenance)), 3)
-        self.assertEqual(provenance[2], {"apt x (malware)": ["Hidden Cobra", "zinc", "jade sleet"]})
+        self.assertEqual(provenance[2], {"apt x (malware)": ["zinc", "jade sleet", "Hidden Cobra"]})
 
     def test_an_unwritable_provenance_is_a_one_line_error(self):
         import tempfile

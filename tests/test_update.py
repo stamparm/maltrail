@@ -19,6 +19,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 try:
@@ -330,6 +331,44 @@ class FeedRetryTest(unittest.TestCase):
     def test_an_empty_feed_stays_empty_and_a_dead_one_is_none(self):
         self.assertEqual(U._fetch_feed(self._feed({}, {}, {})[0], "f.py"), {})
         self.assertIsNone(U._fetch_feed(self._feed(*[IOError("x")] * 3)[0], "f.py"))
+
+
+class LastGoodFeedTest(unittest.TestCase):
+    """abuseipdb came back with half of its 14,587 rows one day, and the trails of that day had half."""
+
+    def setUp(self):
+        import core.log
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.errors = []
+        for owner, name, value in ((U.config, "TRAILS_FILE", os.path.join(self.tmp, "trails.csv")), (core.log, "log_error", self.errors.append),
+                                   (sys, "stdout", open(os.devnull, "w"))):
+            self.addCleanup(setattr, owner, name, getattr(owner, name))
+            setattr(owner, name, value)
+        self.addCleanup(sys.stdout.close)
+
+    def test_a_feed_that_breaks_keeps_its_last_good_list_for_a_week(self):
+        good = dict(("10.0.%d.%d" % (i // 256, i % 256), ("known attacker", "x")) for i in range(1000))
+        less = dict(list(good.items())[:400])
+        self.assertEqual(U._or_last_good("f", good), good)
+        for broken in (None, {}, less):
+            self.assertEqual(U._or_last_good("f", broken), good)
+        self.assertEqual(len(self.errors), 3, "and it is said each time")
+        most = dict(list(good.items())[:900])
+        self.assertEqual(U._or_last_good("f", most), most, "an ordinary change is taken")
+        os.utime(os.path.join(self.tmp, "trails.csv.feeds", "f.json.gz"), (0, time.time() - U.LAST_GOOD_PERIOD - 1))
+        self.assertEqual(U._or_last_good("f", less), less, "after a week the small list is the list")
+
+
+class CorroborationTest(unittest.TestCase):
+    def test_who_is_believed_without_two_others(self):
+        for build in (U._TrailBuild(), U._StreamBuild(os.path.join(tempfile.mkdtemp(), "b"))):
+            build.merge({"45.1.1.1": ("known attacker", "a.example"), "45.1.1.2": ("bad reputation (tor node)", "torproject.org"), "45.1.1.3": ("qakbot (malware)", "abuse.ch"),
+                         "45.1.1.4": ("bad reputation (tor node)", "torproject.org")})
+            build.merge({"45.1.1.4": ("known attacker", "a.example")})
+            rows, _ = build.build(None, 3)
+            self.assertEqual(sorted(_[1] for _ in rows), ["45.1.1.2", "45.1.1.3", "45.1.1.4"])
+            build.close()
 
 
 class IpcatFetchIsAtomicTest(unittest.TestCase):

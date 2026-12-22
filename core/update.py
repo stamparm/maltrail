@@ -125,6 +125,51 @@ def _fetch_feed(function, filename):
             break
     return results
 
+LAST_GOOD_PERIOD = 7 * 86400
+
+def _reload_min_ratio():
+    """TRAIL_RELOAD_MIN_RATIO: under this share of its old size a set is a broken one, not a change."""
+
+    try:
+        ratio = float(config.get("TRAIL_RELOAD_MIN_RATIO"))
+        return ratio if 0 <= ratio <= 1 else 0.5
+    except (TypeError, ValueError):
+        return 0.5
+
+def _or_last_good(name, results):
+    """`results`, or what the feed held at its last good fetch when it is now empty, unreachable or lost
+    most of its indicators - for LAST_GOOD_PERIOD, after which the new state is taken as the truth.
+
+    One bad hour of a provider used to cost a day of its trails, and nothing said so: a list that comes
+    back at a third of its size is not an error to anybody."""
+
+    from core.log import log_error
+    path = os.path.join("%s.feeds" % config.TRAILS_FILE, "%s.json.gz" % name)
+    try:
+        with gzip.open(path, "rb") as f:
+            last = dict((key, tuple(value)) for key, value in json.loads(f.read().decode(UNICODE_ENCODING)).items())
+        age = time.time() - os.path.getmtime(path)
+    except Exception:       # none yet, or damaged
+        last, age = {}, 0
+
+    if last and age < LAST_GOOD_PERIOD and len(results or ()) < max(1, len(last) * _reload_min_ratio()):
+        message = "feed '%s' returned %d indicators; using the %d it had %.1f day(s) ago" % (name, len(results or ()), len(last), age / 86400.0)
+        print("[!] %s" % message)
+        log_error(message)
+        return last
+
+    if results:
+        try:
+            if not os.path.isdir(os.path.dirname(path)):
+                os.makedirs(os.path.dirname(path), 0o755)
+                _chown(os.path.dirname(path))
+            with gzip.open(path + ".new", "wb") as f:
+                f.write(json.dumps(results).encode(UNICODE_ENCODING))
+            _atomic_replace(path + ".new", path)
+        except Exception as ex:
+            print("[!] unable to keep a copy of feed '%s' ('%s')" % (name, ex))
+    return results
+
 if hasattr(str, "isascii"):
     def _is_ascii(value):
         return value.isascii()
@@ -321,11 +366,7 @@ def fetch_static_trails(offline=False):
             return "it holds no trails"
         # The sensor's floor for a reload (TRAIL_RELOAD_MIN_RATIO, default 0.5, 0 disables) applied
         # here too: a set that lost most of its rows is a truncated or wrong file, not a change.
-        try:
-            ratio = float(config.get("TRAIL_RELOAD_MIN_RATIO"))
-            ratio = ratio if 0 <= ratio <= 1 else 0.5
-        except (TypeError, ValueError):
-            ratio = 0.5
+        ratio = _reload_min_ratio()
         old, new = _lines(cache), _lines(path)
         if ratio and old and new < old * ratio:
             return "it has %d lines against %d cached (under TRAIL_RELOAD_MIN_RATIO %s)" % (new, old, ratio)
@@ -776,7 +817,11 @@ class _Shard(object):
                     put(key, value)
 
                 if ip_minimum_feeds > 1:
-                    if (key not in duplicates or len(duplicates[key]) < ip_minimum_feeds) and _CUSTOM_STATIC_REGEX.search(value[1]) is None:
+                    if (key not in duplicates or len(duplicates[key]) < ip_minimum_feeds) and _CUSTOM_STATIC_REGEX.search(value[1]) is None \
+                            and "(malware)" not in value[0] and "torproject.org" not in duplicates.get(key, (value[1],)):
+                        # Corroboration is for the reputation lists. The Tor project knows its own relays,
+                        # and a tracker that names the family knows its C2; nobody else lists either, so
+                        # asking for three left 200 of 10,000 relays and no C2 at all.
                         delete(key)
                         continue
 
@@ -1239,7 +1284,8 @@ def update_trails(force=False, offline=False):
                             print("[i] feed skipped: '%s' is not set (%s)" % (required, getattr(module, "__requires_hint__", "see 'maltrail.conf'")))
                             continue
 
-                        results = _fetch_feed(function, filename)
+                        fetched = _fetch_feed(function, filename)
+                        results = _or_last_good(os.path.splitext(os.path.basename(filename))[0], fetched)
                         if results is not None:
                             _merge(results)
                             # A feed that yields nothing is reported, whatever the host. This used
@@ -1250,7 +1296,7 @@ def update_trails(force=False, offline=False):
                             # in the tree fetching dead hosts for years with nothing ever saying so.
                             # Being told about a feed that is briefly empty is much cheaper than not
                             # being told about one that is permanently dead.
-                            if not results:
+                            if not fetched:
                                 empty_feeds.append(url)
                                 print("[!] no indicators from '%s' (empty response, or the feed's format changed)" % url)
 
