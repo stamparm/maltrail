@@ -579,7 +579,7 @@ pub fn read_settings(path: &Path) -> Option<Result<HashMap<String, Value>, Confi
     })
 }
 
-fn is_settings(path: &Path) -> bool {
+pub fn is_settings(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "json")
 }
 

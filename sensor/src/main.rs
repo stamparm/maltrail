@@ -3,6 +3,7 @@
 //! Command-line surface: `-c`, `-r`, `-q/--quiet`, `--console`, `--offline`, `--debug`,
 //! `--version`, plus the capture options listed by `--help`.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -182,11 +183,27 @@ fn start_over() {
     }
 }
 
+/// Why the new settings are not used, for the Settings page, where the change was made. A new file every
+/// time and never one that is there: a sensor running as root must not write through somebody's link.
+fn note_refusal(settings: &Path, problem: Option<&str>) {
+    if !config::is_settings(settings) {
+        return;
+    }
+    let note = settings.with_file_name("refused.sensor");
+    std::fs::remove_file(&note).ok();
+    if let Some(problem) = problem {
+        if let Ok(mut file) = std::fs::OpenOptions::new().write(true).create_new(true).open(&note) {
+            file.write_all(problem.as_bytes()).ok();
+        }
+    }
+}
+
 /// Restart when the settings change. The new ones are tried first with '-T' in a process of its own:
 /// a capture filter that does not compile must not cost the detection that is running.
 fn watch_settings(cfg: Arc<Config>, given: Option<PathBuf>, usual: Option<PathBuf>, shutdown: Arc<AtomicBool>) {
     let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
     let mut seen = (cfg.config_file.clone(), modified(&cfg.config_file));
+    note_refusal(&cfg.config_file, None);
     let check = move || loop {
         std::thread::sleep(Duration::from_secs(1));
         if shutdown.load(Ordering::Relaxed) {
@@ -201,7 +218,10 @@ fn watch_settings(cfg: Arc<Config>, given: Option<PathBuf>, usual: Option<PathBu
         let problem = match config::read_settings(&path) {
             None => continue,
             Some(Err(e)) => e.to_string(),
-            Some(Ok(raw)) if config::same_for_the_sensor(&raw, &cfg.raw) => continue,
+            Some(Ok(raw)) if config::same_for_the_sensor(&raw, &cfg.raw) => {
+                note_refusal(&path, None);
+                continue;
+            }
             Some(Ok(_)) => {
                 let tried = own_binary().map(|exe| {
                     std::process::Command::new(exe)
@@ -219,18 +239,19 @@ fn watch_settings(cfg: Arc<Config>, given: Option<PathBuf>, usual: Option<PathBu
                     Some(Ok(result)) => {
                         let mut text = String::from_utf8_lossy(&result.stdout).into_owned();
                         text.push_str(&String::from_utf8_lossy(&result.stderr));
-                        let failed: Vec<&str> = text
-                            .lines()
-                            .map(str::trim)
-                            .filter(|l| l.starts_with("[!]") || l.starts_with("[x]"))
-                            .collect();
-                        failed.join(" ")
+                        // '-T' marks what is wrong with [x]; without one it stopped at an error, a [!]
+                        let said = |mark| -> Vec<&str> {
+                            text.lines().filter_map(|l| l.trim().strip_prefix(mark)).map(str::trim).collect()
+                        };
+                        let failed = Some(said("[x]")).filter(|f| !f.is_empty()).unwrap_or_else(|| said("[!]"));
+                        failed.join("; ")
                     }
                     Some(Err(e)) => e.to_string(),
                     None => "the sensor's own file is gone".to_string(),
                 }
             }
         };
+        note_refusal(&path, Some(&problem));
         output::log_error(&format!("new settings NOT used, detecting with the previous ones: {problem}"), true);
     };
     std::thread::Builder::new().name("settings".into()).spawn(check).ok();
