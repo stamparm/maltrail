@@ -1255,12 +1255,10 @@
 
   // Did it work? true: a connection was made or a request answered; false: it is known not to have;
   // null: the sensor did not see how it ended. Read from the facts it logged (engine.js:addFact), never guessed.
-  function fromOutside(t) { return !!t.src && !isPrivIP(t.src) && !/^(::1$|f[cd]|fe80:)/i.test(t.src); }
-  // A name, URL or user agent is read from what a client says once its TCP connection stands, so such a hit is
-  // itself the proof that the other side was there (TLS SNI, HTTP Host). Not over UDP, nor a DNS question (:53).
-  function spoke(t) {
-    return t.type !== "IP" && t.type !== "IPORT" && !fromOutside(t) && t.events.some(function (r) { return r[6] === "TCP" && r[5] !== "53" && r[3] !== "53"; });
-  }
+  // The sensor logs an outcome (connected, NXDOMAIN...) only of what the source itself reached for, so a public
+  // source with one is a server of ours with a public address, not a visitor.
+  function fromOutside(t) { return !!t.src && !isPrivIP(t.src) && !/^(::1$|f[cd]|fe80:)/i.test(t.src) && !outcomes(t).length; }
+  function spoke(t) { return facts(t).indexOf("spoke") > -1 && !fromOutside(t); }   // engine.js:spokeOf
   function landed(t) {
     var f = facts(t), codes = httpCodes(t);
     if (fromOutside(t)) {   // at your server: 2xx is the only answer that gives something away, 5xx says it got as far as breaking
@@ -1288,11 +1286,11 @@
     if (hit) return ["bad", hit.src + " connected to it", "Your DNS resolver looked the name up, and that host opened " + hostText(hit.dst, hit.dport) + " " + hit.dt.toFixed(2) + " s later under the same name."];
     if (o.indexOf("connected") > -1) {
       t.events.some(function (r) { var m = / \(connected ([^)]+)\)$/.exec(r[8]); if (m) at = m[1]; return !!m; });
-      return ["bad", "The connection was made", who + " reached " + (at || setList(t.dstS)[0] || "it") + "."];
+      return ["bad", "The connection was made", who + " reached " + (at || (t.type !== "DNS" && setList(t.dstS)[0]) || "it") + "."];
     }
     if (!codes.length && spoke(t)) {
-      t.events.some(function (r) { if (r[6] === "TCP" && r[5] !== "53") at = hostText(r[4], r[5]); return !!at; });
-      return ["bad", "The connection was made", who + " opened " + at + " and " + (t.type === "DNS" ? "named it there." : "sent this.")];
+      t.events.some(function (r) { if (r[6] === "TCP" && r[5] !== "53" && r[3] !== "53") at = hostText(r[4], r[5]); return !!at; });
+      return ["bad", "The connection was made", who + " opened " + (at || "a connection") + " and " + (t.type === "DNS" ? "named it there." : "sent this.")];
     }
     if (codes.length) return ["bad", "The other side answered HTTP " + codes.join(", "), who + " sent the request and got a reply."];
     if (o.indexOf("sinkholed") > -1) return ["unk", "Taken down: the name leads to a sinkhole", "Nobody is at the other end any more, but whatever asked is probably still there." + ask];
@@ -2632,12 +2630,12 @@
   function facts(t) { return t.facts ? t.facts.split(",") : []; }   // engine.js:addFact, over every event
   function httpCodes(t) { return facts(t).filter(function (f) { return /^\d{3}$/.test(f); }).sort(); }
   // What came of an outbound hit, the most telling first: one lookup that connected outweighs a day of NXDOMAINs.
-  var OUTCOMES = ["connected", "no-connection", "sinkholed", "refused", "no-answer", "nxdomain", "servfail"];
+  var OUTCOMES = ["connected", "no-connection", "sinkholed", "refused", "no-answer", "nxdomain", "servfail", "dns-refused"];
   var OUTCOME_TIP = { "connected": "the host reached the listed address (or an address the listed name resolved to)",
                       "no-connection": "the name resolved, but the host did not contact the address within 10 s",
                       "sinkholed": "the name resolves to a sinkhole: the infrastructure was taken down",
                       "refused": "the listed address answered with a reset", "no-answer": "the listed address never answered",
-                      "nxdomain": "the name does not exist", "servfail": "the resolver failed to answer",
+                      "nxdomain": "the name does not exist", "servfail": "the resolver failed to answer", "dns-refused": "the DNS server refused to answer",
                       "via-resolver": "your DNS resolver looked the name up for a client. The client connects, not the resolver, so whether it did is not known here: the resolver's query log names the client" };
   function outcomes(t) { var f = facts(t); return OUTCOMES.filter(function (o) { return f.indexOf(o) > -1; }); }
   function shownOutcomes(t) {
@@ -2671,6 +2669,7 @@
       all.forEach(function (u) {
         if (u === t || u.src === r.ip || !isPrivIP(u.src) || normTrail(u.trail) !== nt) return;
         u.events.forEach(function (e) {
+          if (/\b53\b/.test(e[3] + "," + e[5])) return;   // it asked for the name too, which is no connection
           var at = evSec(e[0]), n = name(e[8]);
           looks.forEach(function (l) {
             var dt = at - l[0];

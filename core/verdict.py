@@ -93,7 +93,7 @@ def threat_key(event):
 
 
 def _is_private(ip):
-    # main.js:isPrivIP - IPv4 only, IPv6 is judged in _from_outside
+    # main.js:isPrivIP - IPv4 only, IPv6 is judged in outside()
     return bool(_IPV4_RE.match(ip) and _PRIVATE_RE.match(ip))
 
 
@@ -107,7 +107,8 @@ def _fact(trail):
     match = _OUTCOME_RE.search(trail)
     if not match:
         return ""
-    return "no-connection" if match.group(1) == "resolved" else match.group(1).lower().replace(" ", "-")
+    # REFUSED is a DNS server that will not answer, refused a reset
+    return {"resolved": "no-connection", "REFUSED": "dns-refused"}.get(match.group(1)) or match.group(1).lower().replace(" ", "-")
 
 
 def full_name(trail):
@@ -185,9 +186,9 @@ class Day(object):
                 threat.connected_to = match.group(1) if match else ""
         if not threat.dst:
             threat.dst = next((_ for _ in dst.split(",") if _), "")
-        if tcp and dport != "53":
+        if tcp and dport != "53" and event["src_port"] != "53":
             threat.tcp_to = threat.tcp_to or _host(dst, dport)
-            threat.spoke = threat.spoke or event["src_port"] != "53"
+            threat.spoke = True
         if _is_private(threat.src):
             if not threat.asks and threat.type == "DNS" and "53" in dport.split(","):
                 threat.asks = True
@@ -218,9 +219,10 @@ class Day(object):
 
         name = full_name(event["trail"])
         connection = (at, name, threat.src, event["src_ip"], event["dst_ip"], event["dst_port"])
-        connections.append(connection)
-        for lookup in lookups:
-            _match(lookup, connection)
+        if "53" not in event["src_port"].split(",") + event["dst_port"].split(","):    # else it asked for the name too
+            connections.append(connection)
+            for lookup in lookups:
+                _match(lookup, connection)
         if threat.type == "DNS" and event["trail"].endswith(", no connection)"):
             lookup = (at, name, threat)
             lookups.append(lookup)
@@ -245,8 +247,11 @@ def outside(src):
     return bool(src) and not _is_private(src) and not _LOCAL6_RE.match(src)
 
 
-def _from_outside(threat):
-    return outside(threat.src)
+def from_outside(threat):
+    """Did it come to us? The sensor logs an outcome (connected, NXDOMAIN...) only of what the source itself
+    reached for, so a public source with one is a server of ours with a public address, not a visitor."""
+
+    return outside(threat.src) and all(_.isdigit() for _ in threat.facts)
 
 
 def _is_resolver(threat):
@@ -257,7 +262,7 @@ def _is_resolver(threat):
 
 def _spoke(threat):
     # What a client says once its TCP connection stands (a name, URL, user agent) proves the other side was there
-    return threat.spoke and threat.type not in ("IP", "IPORT") and not _from_outside(threat)
+    return threat.spoke and threat.type not in ("IP", "IPORT") and not from_outside(threat)
 
 
 def _codes(threat):
@@ -268,7 +273,7 @@ def landed(threat):
     """Did it get through? True, False (known not to have), or None: how it ended was not seen."""
 
     codes = _codes(threat)
-    if _from_outside(threat):
+    if from_outside(threat):
         if any(_[0] == "2" for _ in codes):
             return True
         return False if codes and not any(_[0] == "5" for _ in codes) else None
@@ -298,7 +303,7 @@ def _verdict(threat, names):
     who, code = names.get(threat.src) or threat.src, ", ".join(codes)
     ask = " Which device asked is in the resolver's query log (Pi-hole: Query Log, search the name)." if resolver else ""
 
-    if _from_outside(threat):
+    if from_outside(threat):
         if codes:
             through = landed(threat)
             if through:
@@ -316,7 +321,7 @@ def _verdict(threat, names):
         delay = decimal.Decimal(delay).quantize(decimal.Decimal("0.01"), decimal.ROUND_HALF_UP)
         return "%s connected to it" % src, "Your DNS resolver looked the name up, and that host opened %s %s s later under the same name." % (_host(dst, dport), delay)
     if "connected" in facts:
-        return "The connection was made", "%s reached %s." % (who, threat.connected_to or threat.dst or "it")
+        return "The connection was made", "%s reached %s." % (who, threat.connected_to or (threat.type != "DNS" and threat.dst) or "it")
     if not codes and _spoke(threat):
         return "The connection was made", "%s opened %s and %s" % (who, threat.tcp_to, "named it there." if threat.type == "DNS" else "sent this.")
     if codes:

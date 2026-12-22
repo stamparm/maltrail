@@ -34,6 +34,9 @@
 [+] Alerts: email, Slack, Teams, Telegram, Discord and webhooks, each with its own severity and a test button.
     Also what is new and got through, a sensor that is silent or drops packets, a daily summary, and "don't
     tell me again". ALERT_WEBHOOK_URL is taken over as a channel, and its certificate is checked now.
+[!] Dashboard: 'landed' knows a connection made by a server with a public address, and one after a threat's
+    first 500 events. Another host's DNS lookup is no longer taken for the client's connection, and a DNS
+    server that refuses to answer (outcome:dns-refused) not for a reset.
 [=] Installer: no maltrail.conf and no generated password on a new install, a link instead. Docker needs no
     mounted maltrail.conf either.
 [+] Server and sensor take over changed settings by themselves. New ones are tried first: a taken port

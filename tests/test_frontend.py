@@ -1060,21 +1060,24 @@ class TestLanded(unittest.TestCase):
     def test_what_counts_as_through(self):
         js = _read(MAIN_JS)
         fns = "\n".join(re.search(r"\n  function %s\(.*?(?:\}\n(?=\n|  function|  //|  var)|\n  \}\n)" % _, js, re.S).group(0)
-                        for _ in ("isPubIP", "isPrivIP", "fromOutside", "spoke", "landed", "facts", "httpCodes", "isResolver"))
+                        for _ in ("isPubIP", "isPrivIP", "fromOutside", "spoke", "landed", "facts", "httpCodes", "outcomes", "isResolver"))
+        fns += re.search(r"\n  function spokeOf\(.*", _read(ENGINE_JS)).group(0) + re.search(r"\n  var OUTCOMES = .*", js).group(0)
         script = fns + """
           var state = { _resolver: { ip: "10.0.0.53" }, _askedBy: { asked: 1 } };
-          function T(src, type, facts, proto, dport, uid) { return { src: src, type: type, facts: facts, uidc: uid || "", events: [[0, 0, src, "40000", "203.0.113.9", dport || "53", proto || "UDP"]] }; }
+          function T(src, type, facts, proto, dport, uid) { var t = { src: src, type: type, uidc: uid || "" }; t.facts = [facts, spokeOf(t, proto || "UDP", "40000", dport || "53")].filter(Boolean).join(","); return t; }
           console.log(JSON.stringify([
             T("198.51.100.7", "URL", "404,302", "TCP", "80"), T("198.51.100.7", "URL", "404,200", "TCP", "80"),
             T("198.51.100.7", "URL", "404,500", "TCP", "80"), T("198.51.100.7", "URL", "", "TCP", "80"), T("2a06:98c0::1", "URL", "302", "TCP", "80"),
             T("10.0.0.5", "DNS", "nxdomain"), T("10.0.0.5", "DNS", "nxdomain,connected"), T("10.0.0.5", "DNS", "no-connection"),
             T("10.0.0.53", "DNS", "no-connection"), T("10.0.0.53", "DNS", "no-connection", "UDP", "53", "asked"),
             T("10.0.0.5", "DNS", "", "TCP", "443"), T("10.0.0.5", "DNS", "", "TCP", "53"), T("10.0.0.5", "DNS", "", "UDP", "443"),
-            T("10.0.0.5", "IP", "", "TCP", "443"), T("10.0.0.5", "URL", "404", "TCP", "80")].map(landed)));"""
+            T("10.0.0.5", "IP", "", "TCP", "443"), T("10.0.0.5", "URL", "404", "TCP", "80"),
+            T("198.51.100.20", "IP", "connected", "TCP", "443"), T("198.51.100.20", "IP", "refused", "TCP", "443"), T("10.0.0.5", "DNS", "dns-refused")].map(landed)));"""
         got = json.loads(_run_node(shutil.which("node") or shutil.which("nodejs"), script).decode("utf8"))
         self.assertEqual(got, [False, True, None, None, False,      # at our server: 2xx through, 5xx broke something, no answer seen
                                False, True, False, None, True,      # lookups; the resolver never connects itself, its client does
-                               True, None, None, None, True])       # TLS SNI over TCP is a connection; DNS over TCP, QUIC and a bare SYN are not
+                               True, None, None, None, True,        # TLS SNI over TCP is a connection; DNS over TCP, QUIC and a bare SYN are not
+                               True, False, False])                 # a server of ours with a public address reaches out
 
 
     @unittest.skipUnless(shutil.which("node") or shutil.which("nodejs"), "node not available")
@@ -1574,7 +1577,7 @@ class TestThreatGrouping(unittest.TestCase):
     """
 
     NAMES = ("charTrim", "unescParen", "normTrail", "infoKey", "rowWeight", "floodKey", "padz", "murmur3", "threatUID", "hourOf",
-             "newSet", "accum", "fwdClient", "factOf", "addFact", "aggregateRows")
+             "newSet", "accum", "fwdClient", "factOf", "spokeOf", "addFact", "aggregateRows")
 
     def setUp(self):
         self.js = _read(ENGINE_JS)

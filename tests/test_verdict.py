@@ -146,6 +146,10 @@ CASES = [
     row("10.0.0.5", WEB, "8080", "TCP", "URL", "r.example(/gate.php) (HTTP 404)"),
     row("10.0.0.5", WEB, "8080", "TCP", "URL", "r2.example(/a), \\(x\\) y"),
     row("fe80::5", WEB, "443", "TCP", "DNS", "s.example"),
+    # a server of ours with a public address reaches out
+    row("198.51.100.20", WEB, "443", "TCP", "IP", "203.0.113.20 (connected)"),
+    row("198.51.100.20", WEB, "443", "TCP", "IP", "203.0.113.21 (refused)"),
+    row("2001:db8::20", "9.9.9.9", "53", "UDP", "DNS", "u.example (connected %s:443)" % WEB),
     # types: digits belong, a shifted line does not
     row("10.0.0.5", WEB, "443", "TCP", "JA3", "0123456789abcdef"),
     row("10.0.0.5", WEB, "443", "TCP", "nonsense", "t.example"),
@@ -171,6 +175,8 @@ RESOLVER += [
     row("10.0.0.6", WEB, "443", "TCP", "DNS", "x.example", at="10:00:59.000000"),               # before it
     row(DNS, "9.9.9.9", "53", "UDP", "DNS", "(a).y.example (resolved %s, no connection)" % WEB, at="10:02:00.000000"),
     row("10.0.0.6", WEB, "443", "TCP", "DNS", "(b).y.example", at="10:02:01.000000"),           # another name
+    row(DNS, "9.9.9.9", "53", "UDP", "DNS", "aa.example (resolved %s, no connection)" % WEB, at="10:03:00.000000"),
+    row("10.0.0.6", DNS, "53", "UDP", "DNS", "aa.example", at="10:03:01.000000"),               # asked as well, did not connect
     row(OUT, WEB, "443", "TCP", "DNS", "(a).y.example", at="10:02:01.000000"),                  # not a host of ours
 ]
 
@@ -189,9 +195,12 @@ def fuzzed(seed, count):
         kind = rnd.choice(["DNS"] * (12 if src == DNS else 1) + ["URL", "IP", "IPORT", "UA", "JA3"])
         trail = src if rnd.random() < 0.1 else rnd.choice(["", "(www).", "(WWW)."]) + "z%d.example" % rnd.randrange(25) + rnd.choice(["", "", "(/a\\(b\\))", "."])
         info, ref = rnd.choice(infos)
-        lines.append(row(src, rnd.choice([WEB, "9.9.9.9", "9.9.9.9," + WEB]), rnd.choice(["53", "53", "53", "443", "80,53", "8080"]), rnd.choice(["UDP", "TCP"]), kind,
-                         trail + rnd.choice(notes), info, ref, rnd.choice(["40000", "53", "40000,40001"]),
+        lines.append(row(src, rnd.choice([WEB, "9.9.9.9", "9.9.9.9," + WEB]), rnd.choice(["53", "53", "53", "443", "80,53", "8080"] if src == DNS else ["53", "443", "443", "8080"]), rnd.choice(["UDP", "TCP"]), kind,
+                         trail + rnd.choice(notes), info, ref, rnd.choice(["40000", "40000", "53", "40000,40001"]),
                          "10:%02d:%02d.%03d000" % (i // 600, i // 10 % 60, rnd.randrange(8) * 125)))
+        if kind == "DNS" and src == DNS and lines[-1].find("no connection") > -1 and rnd.random() < 0.3:     # the client goes there
+            name = parse_event_line(lines[-1])["trail"].split(" (resolved")[0]
+            lines.append(row("10.0.0.5", WEB, "443", "TCP", "DNS", name, info, ref, at="10:%02d:%02d.900000" % (i // 600, i // 10 % 60)))
     return lines
 
 
@@ -246,8 +255,28 @@ class DayTest(unittest.TestCase):
     def setUpClass(cls):
         read_config(os.path.join(ROOT, "maltrail.conf"))
 
+    def test_who_reached_out(self):
+        threats = []
+        for lines in (CASES, RESOLVER):
+            day = verdict.Day()
+            for event in filter(None, map(parse_event_line, lines)):
+                day.add(event)
+            threats += day.threats.values()
+        found = dict((_.norm, (verdict.landed(_), verdict.sentence(_))) for _ in threats)
+        self.assertEqual(found["203.0.113.20"], (True, "The connection was made. 198.51.100.20 reached 203.0.113.9."))
+        self.assertEqual(found["203.0.113.21"][0], False)
+        self.assertEqual(found["u.example"], (True, "The connection was made. 2001:db8::20 reached 203.0.113.9:443."))
+        self.assertTrue(found["k.example"][1].startswith("The name could not be resolved."))    # REFUSED by a DNS server
+        self.assertIs(found["203.0.113.12"][0], False)
+        lookup = [_ for _ in threats if _.norm == "aa.example" and _.src == DNS][0]
+        self.assertIsNone(verdict.landed(lookup))
+
+    @unittest.skipUnless(NODE, "node not available")
+    def test_the_page_sees_a_connection_after_its_500_rows(self):
+        lines = [row("10.0.0.5", WEB, "443", "UDP", "DNS", "n.example")] * 600 + [row("10.0.0.5", WEB, "443", "TCP", "DNS", "n.example")]
+        self.assertEqual([[None], [True]], [[_[0] for _ in answer.values()] for answer in javascript(["\n".join(lines[:600]), lines[600]])])
+
     def test_a_connection_after_many_events_still_counts(self):
-        # The page looks for one in the first 500 rows it keeps of a threat, which this does not need
         day = verdict.Day()
         for _ in range(600):
             threat = day.add(parse_event_line(row("10.0.0.5", WEB, "443", "UDP", "DNS", "n.example")))

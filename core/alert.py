@@ -193,7 +193,7 @@ def message(event, threat=None):
     """What core/notify.py sends for an event: a sentence, how it ended, the facts, a link."""
 
     src, trail, info = event["src_ip"], event["trail"], event["info"]
-    if verdict.outside(src):
+    if verdict.from_outside(threat) if threat else verdict.outside(src):
         title = "%s reached %s: %s" % (src, event["dst_ip"], info) if threat and verdict.is_noise(threat) else "%s sent %s a suspicious request: %s" % (src, event["dst_ip"], info)
     else:
         # a name as it was asked for: the threat of '(shop).xin' is 'xin', which says nothing
@@ -434,7 +434,7 @@ def summary(date, day):
     through.sort(key=lambda _: -ALERT_SEVERITY_ORDER.index(_[1]))
     silent = sorted(_silent)
     title = "%s: %d threat%s, %d of them new and got through" % (date, len(threats), "" if len(threats) == 1 else "s", len(through)) if threats else "%s: nothing found" % date
-    lines = ["%s: %s %s %s" % (severity, threat.src, "reached" if verdict.outside(threat.src) else "contacted", _shorter("%s (%s)" % (threat.trail, threat.info), 160)) for threat, severity in through[:10]]
+    lines = ["%s: %s %s %s" % (severity, threat.src, "reached" if verdict.from_outside(threat) else "contacted", _shorter("%s (%s)" % (threat.trail, threat.info), 160)) for threat, severity in through[:10]]
     if len(through) > 10:
         lines.append("and %d more" % (len(through) - 10))
     lines += ["Silent sensor: %s" % _ for _ in silent]
