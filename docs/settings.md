@@ -17,9 +17,9 @@ This page is written by `python3 core/options.py > docs/settings.md`, do not edi
 | `SESSION_EXPIRATION_HOURS` | **Session timeout.** Users have to log in again after this time. | 24 hours |
 | `ENABLE_MASK_CUSTOM` | **Hide custom trail names from viewers.** When one of your own trails matches, viewers see '(custom)' instead of its name. Admins always see the name. If no login is required, everyone sees it. | `true` |
 | `IP_ALIASES` | **Device names.** Give IP addresses a name you recognize. The dashboard then shows the name next to the address. A range such as 192.168.1.0/28 or 192.168.1.10-192.168.1.20 gives every address in it the same name. Example: `192.168.1.20:Office printer` | none |
-| `HEADER_LOGO` | **Custom logo.** Shown in the top left corner of the dashboard instead of the Maltrail logo. Enter the name of your company or team, or HTML such as &lt;img src="https://example.com/logo.png" height="24"> for an image. Example: `Example Corp` | the Maltrail logo |
-| `HOME_LAT` | **Your location, latitude.** Marks your network on the attack map and draws a line to it from each attacker. The map needs both latitude and longitude, in decimal degrees. Example: `51.5074` | not set |
-| `HOME_LON` | **Your location, longitude.** East is positive, west is negative. Example: `-0.1278` | not set |
+| `HEADER_LOGO` | **Your name and logo.** Shown in the top left corner of the dashboard instead of the Maltrail logo. On the command line: a name, the web address of an image, or both with a space between them. Example: `Example Corp` | the Maltrail logo |
+| `HOME_LAT` | **Location, latitude.** Marks your network on the attack map and draws a line to it from each attacker. In decimal degrees, HOME_LON is needed too. Example: `51.5074` | not set |
+| `HOME_LON` | **Location, longitude.** In decimal degrees, HOME_LAT is needed too. East is positive, west is negative. Example: `-0.1278` | not set |
 | `DISABLE_RIPE_LOOKUPS` | **Do not look up IP addresses online.** Normally the dashboard asks the public service RIPEstat for the country and owner of an IP address. Turn this on if the server must not contact outside services. | false |
 | `PROXY_ADDRESS` | **HTTP proxy.** Used to download trails and send alerts when this server has no direct internet access. Email alerts do not use it. Example: `http://proxy.example.com:3128` | none |
 | `SHOW_DEBUG` | **Debug messages.** Prints more detail to the console. Useful when you report a problem. | `false` |

@@ -788,6 +788,7 @@ class TestServedAssets(unittest.TestCase):
         "html/css/main.css",
         "html/settings.html",
         "html/js/main.js",
+        "html/js/settings.js",
         "html/js/demo.js",
         "html/js/worldmap.js",
         "html/js/thirdparty.min.js",

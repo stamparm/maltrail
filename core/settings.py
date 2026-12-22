@@ -399,6 +399,13 @@ def coerce_option(name, value, environment=False):
 
     return value
 
+def use_proxy(address):
+    if address:
+        PROXIES.update({"http": address, "https": address})
+        opener = _urllib.request.build_opener(_urllib.request.ProxyHandler(PROXIES))
+        _urllib.request.install_opener(opener)
+
+
 def read_config(config_file):
     global config
 
@@ -556,10 +563,7 @@ def read_config(config_file):
 
         config.CAPTURE_BUFFER = config.CAPTURE_BUFFER // BLOCK_LENGTH * BLOCK_LENGTH
 
-    if config.PROXY_ADDRESS:
-        PROXIES.update({"http": config.PROXY_ADDRESS, "https": config.PROXY_ADDRESS})
-        opener = _urllib.request.build_opener(_urllib.request.ProxyHandler(PROXIES))
-        _urllib.request.install_opener(opener)
+    use_proxy(config.PROXY_ADDRESS)
 
     if not config.TRAILS_FILE:
         config.TRAILS_FILE = os.path.join(store.state_dir(), "trails.csv") if store.is_settings(config_file) else DEFAULT_TRAILS_FILE

@@ -1363,6 +1363,7 @@ class TestHttpd(unittest.TestCase):
         # could load. img-src deliberately stays open: HEADER_LOGO documents a remote <img>.
         self.assertIn("frame-src 'none'", csp[0], "frame-src must not be a wildcard")
         self.assertIn("default-src 'self'", csp[0], "positive control: the policy is still the real one")
+        self.assertIn("form-action 'self'", csp[0], "default-src does not cover where a form is sent")
 
     def test_csp_script_src_allows_no_third_party_origin(self):
         # script-src carried https://stat.ripe.net for as long as the frontend fetched RIPEstat with

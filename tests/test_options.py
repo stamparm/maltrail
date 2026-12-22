@@ -19,6 +19,9 @@ import sys
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+
+from core.options import logo
 
 # Read through a variable rather than a literal (e.g. __is_allowlisted(*options), the geo home
 # coordinates, the feed threshold), so no static scan can attribute them to a call site.
@@ -200,6 +203,30 @@ class TestDisabledHeuristicsIsDocumented(unittest.TestCase):
         unknown = [x for x in used if x not in self._code_names()]
         self.assertEqual(unknown, [], "maltrail.conf's example mutes %s, which the sensor does "
                                       "not know" % unknown)
+
+
+class LogoTest(unittest.TestCase):
+    """HEADER_LOGO was put into the dashboard as HTML up to 3.7."""
+
+    PNG = "data:image/png;base64,iVBORw0KGgo="
+
+    def test_a_name_an_image_or_both(self):
+        for value, expected in (("", ("", "")), (None, ("", "")), ("Example Corp", ("", "Example Corp")), ("a < b", ("", "a < b")),
+                                ("https://example.com/l.png", ("https://example.com/l.png", "")), ("//example.com/l.png  Example Corp", ("//example.com/l.png", "Example Corp")),
+                                (self.PNG + " Tom & <b>Co</b>", (self.PNG, "Tom & <b>Co</b>"))):
+            self.assertEqual(logo(value), expected)
+
+    def test_an_old_one_keeps_its_image_and_text(self):
+        self.assertEqual(logo('<img src="https://i.imgur.com/JxYJ5yX.png" style="width: 26px"> XYZ'), ("https://i.imgur.com/JxYJ5yX.png", "XYZ"))
+        self.assertEqual(logo('<a href="/"><img src=images/own.png> <b>R&amp;D</b></a>'), ("images/own.png", "R&D"))
+
+    def test_nothing_of_an_attack_is_left_but_text(self):
+        for value in ('<script>alert(1)</script>', '<svg onload=alert(1)>', '<style>body{display:none}</style>', '<form action=//evil>', '<img src="javascript:alert(1)">',
+                      '<img src="data:text/html;base64,PHNjcmlwdD4=">', '<img src=\'x" onerror="alert(1)\'>', '<!--', '<iframe src=//evil>', 'javascript:alert(1)//<b>'):
+            image, name = logo(value)
+            self.assertEqual(image, "", value)
+            self.assertIsNone(re.search("<[a-z]", name), value)      # what else is left is escaped
+        self.assertEqual(logo('https://x/"onerror="alert(1) y')[0], "")
 
 
 if __name__ == "__main__":

@@ -25,6 +25,7 @@ from core import password
 from core import store
 from core import users
 from core.common import load_json
+from core.common import own_location
 from core.settings import config
 from core.settings import coerce_option
 from core.settings import VERSION
@@ -188,10 +189,15 @@ def everything(request, _):
                 "value": bool(value) if secret else value, "restarts": options.needs(name) != ("live",)}
         listed.append(item)
     return {
-        "options": listed, "groups": options.GROUPS, "feeds": _feeds(), "state_dir": store.state_dir(), "log": _log(), "history": _history(),
+        "options": listed, "logo": options.logo(raw.get("HEADER_LOGO")), "groups": options.GROUPS, "feeds": _feeds(), "state_dir": store.state_dir(), "log": _log(), "history": _history(),
         "refused": refusals(), "lists": dict((kind, dict(lists.read(kind), title=_.title, hint=_.hint)) for kind, _ in lists.KINDS.items()),
         "alerts": _alerts(), "users": _users(), "trails": trails_status(), "listening": {"address": config.HTTP_ADDRESS, "port": config.HTTP_PORT, "https": bool(config.USE_SSL)},
     }
+
+
+def locate(request, _):
+    latitude, longitude = own_location()
+    return {"lat": "%.2f" % latitude, "lon": "%.2f" % longitude}
 
 
 def _log(count=50):
@@ -590,6 +596,7 @@ ACTIONS = {
     "confirm": Action(confirm, ADMIN, "POST"),
     "go-back": Action(go_back, ADMIN, "POST"),
     "reset": Action(reset_everything, ADMIN, "POST"),
+    "locate": Action(locate, ADMIN, "POST"),
     "backup": Action(backup, ADMIN, "GET"),
     "restore": Action(restore, ADMIN, "POST"),
     "certificate": Action(certificate, ADMIN, "POST"),

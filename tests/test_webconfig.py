@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -214,7 +215,7 @@ class RightsTest(Base):
         client = self.client("ana")
         for body in ("", "[]", "null", "{", "1", '"x"', '{"changes": 1}', '{"changes": {"HTTP_PORT": 5}}', '{"changes": {"HTTP_PORT": {"a": 1}}}', '{"changes": {"": ""}}', '{"name": [], "channel": 3, "entries": "x", "code": 5, "id": {}}'):
             for name, action in webconfig.ACTIONS.items():
-                if action.method == "POST" and name not in ("trails/update", "certificate", "reset", "confirm"):
+                if action.method == "POST" and name not in ("trails/update", "certificate", "reset", "confirm", "locate"):
                     status = client.ask("POST", "/config/" + name, body, {"Content-Type": "application/json"})[0]
                     self.assertIn(status, (400, 403, 422, 429), (name, body))
             httpd._login_failures.clear()
@@ -422,6 +423,66 @@ class SettingsTest(Base):
         self.assertEqual(status, 422)
         self.assertEqual(sorted(_[0] for _ in answer["problems"]), ["HOME_LAT", "HTTP_PORT"])
         self.assertEqual(store.load(), before)
+
+    def test_a_logo_is_never_html(self):
+        def shown(value):
+            self.assertEqual(self.ana.post("save", changes={"HEADER_LOGO": value})[0], 200)
+            self.reread()
+            return self.ana.ask("GET", "/")[1].decode()
+        self.assertIn('<img class="own" src="https://example.com/l.png" alt="">Tom &amp; Co</span>',
+                      shown('<img src="https://example.com/l.png" onerror="alert(1)"><script>alert(2)</script><form action="//evil"> Tom &amp; <b>Co</b>'))
+        self.assertIn('alt="">Tom &lt;b&gt;Co&lt;/b&gt;</span>', shown("https://example.com/l.png Tom <b>Co</b>"))
+        self.assertIn("a &lt; b</span>", shown("a < b"))
+
+    def test_the_location_is_found_from_the_public_address(self):
+        from core import common
+        answers, asked = {"whats-my-ip": {"ip": "203.0.113.9"}, "maxmind": {"located_resources": [{"locations": [{"country": "HR"}, {"latitude": 45.8293, "longitude": 15.9793}]}]}}, []
+
+        def data(url, timeout):
+            asked.append(url)
+            return answers[[_ for _ in answers if _ in url][0]]
+        before = common._ripe_data
+        common._ripe_data = data
+        try:
+            self.assertEqual(self.ana.post("locate"), (200, {"lat": "45.83", "lon": "15.98"}))
+            self.assertTrue(asked[1].endswith("resource=203.0.113.9"))
+            answers["maxmind"] = {"located_resources": []}
+            self.assertEqual(self.ana.post("locate")[0], 400)
+            config.DISABLE_RIPE_LOOKUPS, count = True, len(asked)
+            self.assertEqual(self.ana.post("locate")[0], 400)
+            self.assertEqual(len(asked), count, "nothing leaves a server that must not ask")
+        finally:
+            common._ripe_data, config.DISABLE_RIPE_LOOKUPS = before, False
+
+    def test_the_command_line_finds_a_city(self):
+        cli.locate(["split"])
+        self.assertEqual([store.load(store.settings_path()).get(_) for _ in ("HOME_LAT", "HOME_LON")], ["43.52", "16.47"])
+        self.assertRaises(cli.Problem, cli.locate, ["Springfield"])
+        self.assertRaises(cli.Problem, cli.locate, ["Nowhere at all"])
+        cli.locate(["Springfield", "(Illinois),", "United", "States"])
+
+    def test_the_command_line_goes_through_the_proxy(self):
+        with socket.socket() as proxy:
+            proxy.bind(("127.0.0.1", 0))
+            proxy.listen(1)
+            state = tempfile.mkdtemp(prefix="mt-cli-")
+            self.addCleanup(shutil.rmtree, state, ignore_errors=True)
+            with open(os.path.join(state, "settings.json"), "w") as f:
+                json.dump({"PROXY_ADDRESS": "http://127.0.0.1:%d" % proxy.getsockname()[1]}, f)
+            process = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "maltrail"), "locate"], env=dict(os.environ, MALTRAIL_STATE_DIR=state), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            proxy.settimeout(20)
+            connection = proxy.accept()[0]
+            self.assertTrue(connection.recv(100).startswith(b"CONNECT stat.ripe.net:443"))
+            connection.close()
+            self.assertIn(b"RIPEstat cannot be reached", process.communicate()[0])
+
+    def test_the_cities_are_places_on_the_map(self):
+        with open(os.path.join(ROOT, "html", "js", "cities.json"), encoding="utf8") as f:
+            cities = json.load(f)
+        self.assertGreater(len(cities), 200)
+        self.assertEqual(cities["Croatia"][0][0], "Zagreb", "the largest city is the first")
+        for name, lat, lon in (_ for rows in cities.values() for _ in rows):
+            self.assertTrue(name and -90 <= lat <= 90 and -180 <= lon <= 180, name)
 
     def test_every_setting_is_offered(self):
         shown = [_["name"] for _ in self.ana.get("all")[1]["options"]]
@@ -925,7 +986,7 @@ class ServerTest(unittest.TestCase):
 class CommandLineTest(unittest.TestCase):
     # what each request is called on the command line
     SAME = {"me": "users", "code": None, "accept": "user add", "password": "user password", "all": "settings", "save": "set", "confirm": "confirm", "go-back": "go-back", "reset": "reset", "backup": "backup",  # nosec B105
-            "restore": "restore", "certificate": "certificate", "user/invite": "user invite", "user/reset": "user reset", "user/change": "user role", "user/remove": "user remove", "user/logout": "user logout",
+            "restore": "restore", "certificate": "certificate", "locate": "locate", "user/invite": "user invite", "user/reset": "user reset", "user/change": "user role", "user/remove": "user remove", "user/logout": "user logout",
             "trails": "trails", "trails/update": "trails update", "list/save": "list", "alert/save": "alert add", "alert/remove": "alert remove", "alert/test": "alert test", "alert/mute": "alert mute"}
 
     def test_the_command_line_can_do_all_of_it(self):

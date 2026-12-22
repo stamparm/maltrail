@@ -47,6 +47,9 @@
     The IOC export lists the attackers, and no longer DNS servers or the attacked host. 'Whitelist trail' is not
     offered for 'com', which hid that kind of detection for every device. Live events leave typing, selections
     and the scroll position alone. Charts, calendar and details fit a phone.
+[!] Dashboard: HEADER_LOGO is no longer put into the page as HTML. It is a name, an image, or both. Of an old one
+    the image and the text are kept. The image can be uploaded, and your place on the map chosen by city or found
+    from the public address.
 [+] Users: invite somebody with a link where they choose a password, limit them to networks, log them out at
     once. The first admin is created with a one-time link that the installer and the server print.
 [+] Alerts: email, Slack, Teams, Telegram, Discord and webhooks, each with its own severity and a test button.

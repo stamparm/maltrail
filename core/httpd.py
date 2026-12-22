@@ -27,6 +27,8 @@ import threading
 import time
 import traceback
 
+from html import escape
+
 from core import logfmt
 from core.addr import addr_to_int
 from core.addr import int_to_addr
@@ -1826,7 +1828,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                         # third-party origin is allowed to execute code in the page that renders the
                         # operator's alerts. Widening this again to reach some API is the wrong trade
                         # every time - proxy the API instead, like /ripe does.
-                        self.send_header(HTTP_HEADER.CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src * blob:; script-src 'self'; frame-src 'none'; object-src 'none'; block-all-mixed-content;")
+                        self.send_header(HTTP_HEADER.CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src * blob: data:; script-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; block-all-mixed-content;")
 
                         if os.path.basename(path) == "index.html":
                             # demo.js exists for the public static demo, and main.js turns DEMO on
@@ -2026,7 +2028,9 @@ def start_httpd(address=None, port=None, join=False, pem=None):
         def _logo(self):
             # empty by default: main.js boot() injects the glyph + inline wordmark into an empty .brandlogo,
             # so the wordmark's path data lives in one place (and follows the theme via currentColor)
-            return config.HEADER_LOGO or ""
+            # never HTML from the setting: a page of the dashboard is not a place for somebody else's tags
+            image, name = options.logo(config.HEADER_LOGO)
+            return ("<img class=\"own\" src=\"%s\" alt=\"\">" % escape(image) if image else "") + escape(name)
 
         def _assetver(self):
             # cache-busting token = newest mtime of the cacheable assets, so updated JS/CSS land immediately

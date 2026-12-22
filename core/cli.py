@@ -47,6 +47,8 @@ Settings
   maltrail reset --all                   everything back to the defaults, users stay
   maltrail certificate [FILE]            make a certificate for HTTPS, or use the one in FILE
   maltrail confirm                       keep a new address of the dashboard
+  maltrail locate [CITY]                 where your network is on the attack map. Without CITY it is found from
+                                         your public IP address, by asking the service RIPEstat
 
 Alerts
   maltrail alerts                        the channels alerts are sent to
@@ -385,6 +387,7 @@ def alert(arguments):
         print("removed")
     elif command == "test":
         from core import alert as alerting
+        _online()
         try:
             notify.send(given["kind"], given["settings"], alerting.test_message())
         except notify.Failed as ex:
@@ -471,6 +474,33 @@ def certificate(arguments, content=None):
     print("'%s' is ready%s" % (path, "" if on else ". HTTPS is switched on with: maltrail set USE_SSL true"))
 
 
+def _online():
+    """The settings about reaching the internet, for what runs in this process and not in the server."""
+
+    from core import settings as running
+    raw = store.effective(store.load_or_empty())
+    running.config.DISABLE_RIPE_LOOKUPS = options.truth(raw.get("DISABLE_RIPE_LOOKUPS") or "")
+    running.use_proxy(raw.get("PROXY_ADDRESS"))
+
+
+def locate(arguments):
+    words = [_.strip().lower() for _ in " ".join(arguments).split(",")]
+    if words[0]:
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "html", "js", "cities.json"), encoding="utf8") as f:
+            cities = json.load(f)
+        found = [(city, country, lat, lon) for country in cities for city, lat, lon in cities[country]
+                 if words[0] in (city.lower(), city.split(" (")[0].lower()) and (len(words) < 2 or words[1] == country.lower())]
+        if len(found) != 1:
+            raise Problem("which one? " + ", ".join("'%s, %s'" % _[:2] for _ in found) if found else "'%s' is not on the list of cities. Try a larger one nearby, or set HOME_LAT and HOME_LON" % " ".join(arguments))
+        city, country, lat, lon = found[0]
+        print("%s, %s" % (city, country))
+    else:
+        from core.common import own_location
+        _online()
+        lat, lon = own_location()
+    _saved(store.change({"HOME_LAT": "%.2f" % lat, "HOME_LON": "%.2f" % lon}, _who()))
+
+
 def confirm(arguments):
     from core import webconfig
     if webconfig.unconfirmed():
@@ -503,7 +533,7 @@ def doctor(arguments):
 COMMANDS = {
     "settings": settings, "get": get, "set": set_, "reset": reset, "history": history, "undo": undo, "go-back": go_back,
     "restore": restore, "import": import_, "doctor": doctor, "users": users_, "user": user, "setup": setup, "trails": trails,
-    "list": list_, "certificate": certificate, "confirm": confirm, "alerts": alerts, "alert": alert,
+    "list": list_, "certificate": certificate, "confirm": confirm, "locate": locate, "alerts": alerts, "alert": alert,
     "url": url, "ping": ping,
 }
 

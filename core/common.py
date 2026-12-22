@@ -248,6 +248,8 @@ def fetch_headers(url, timeout=10):
 RIPE_LOOKUP_URLS = {
     "geo": "https://stat.ripe.net/data/geoloc/data.json?resource=%s",
     "asn": "https://stat.ripe.net/data/network-info/data.json?resource=%s",
+    "me": "https://stat.ripe.net/data/whats-my-ip/data.json",
+    "place": "https://stat.ripe.net/data/maxmind-geo-lite/data.json?resource=%s",
 }
 RIPE_LOOKUP_TIMEOUT = 5             # a dashboard request must not hang on RIPEstat; TIMEOUT (30s) is for feed downloads
 RIPE_LOOKUP_TTL = 7 * 24 * 3600     # geolocation and ASN allocation move on a scale of months
@@ -256,6 +258,34 @@ RIPE_LOOKUP_MAX_ENTRIES = MAX_CACHE_ENTRIES
 
 _ripe_cache = {}                    # (kind, address) -> (expires_at, payload or None)
 _ripe_lock = threading.Lock()
+
+def _ripe_data(url, timeout=RIPE_LOOKUP_TIMEOUT):
+    req = _urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    resp = _urllib.request.urlopen(req, timeout=timeout)   # NOTE: not retrieve_content() - that one is for feeds and waits TIMEOUT (30s)  # nosec B310
+    try:
+        body = resp.read(1 << 20)
+    finally:
+        resp.close()
+    return json.loads(body.decode(UNICODE_ENCODING, errors="replace")).get("data") or {}
+
+def own_location():
+    """(latitude, longitude) of this server's public address according to RIPEstat, or ValueError with the reason."""
+
+    if config.DISABLE_RIPE_LOOKUPS:
+        raise ValueError("online lookups of IP addresses are turned off in the settings")
+    try:
+        address = _ripe_data(RIPE_LOOKUP_URLS["me"], 15)["ip"]       # somebody asked for it and waits
+        found = _ripe_data(RIPE_LOOKUP_URLS["place"] % _urllib.parse.quote(address, safe=''), 15).get("located_resources") or []
+    except Exception:
+        raise ValueError("the service RIPEstat cannot be reached. Choose the city yourself")
+    for place in (_ for resource in found for _ in resource.get("locations") or []):
+        try:
+            latitude, longitude = float(place["latitude"]), float(place["longitude"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if abs(latitude) <= 90 and abs(longitude) <= 180 and (latitude or longitude):
+            return latitude, longitude
+    raise ValueError("RIPEstat does not know where your public IP address is. Choose the city yourself")
 
 def ripe_lookup(kind, address):
     """
@@ -278,7 +308,7 @@ def ripe_lookup(kind, address):
     requests; the frontend degrades exactly as it does on a network where RIPEstat is unreachable.
     """
 
-    if kind not in RIPE_LOOKUP_URLS or not address:
+    if kind not in ("geo", "asn") or not address:
         return None
 
     if config.DISABLE_RIPE_LOOKUPS:
@@ -297,15 +327,7 @@ def ripe_lookup(kind, address):
     payload = None
 
     try:
-        req = _urllib.request.Request(RIPE_LOOKUP_URLS[kind] % _urllib.parse.quote(address, safe=''),
-                                      headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-        resp = _urllib.request.urlopen(req, timeout=RIPE_LOOKUP_TIMEOUT)   # NOTE: not retrieve_content() - that one is for feeds and waits TIMEOUT (30s)  # nosec B310
-        try:
-            body = resp.read(1 << 20)
-        finally:
-            resp.close()
-
-        data = json.loads(body.decode(UNICODE_ENCODING, errors="replace")).get("data") or {}
+        data = _ripe_data(RIPE_LOOKUP_URLS[kind] % _urllib.parse.quote(address, safe=''))
 
         if kind == "geo":
             country = ""

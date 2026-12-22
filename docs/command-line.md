@@ -86,6 +86,9 @@ maltrail set USE_SSL true
 maltrail confirm                   keeps an address that was changed in the browser
 ```
 
+`maltrail locate Zagreb` marks your network on the attack map. Without a city it is found from your public IP
+address, by asking RIPEstat.
+
 A new address set in the browser goes back by itself when nobody confirms it. One set here stays.
 
 ## I locked myself out

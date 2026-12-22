@@ -21,6 +21,8 @@ import hashlib
 import os
 import re
 
+from html.parser import HTMLParser
+
 GROUPS = (
     ("server", "Dashboard"),
     ("alerts", "Alerts"),
@@ -87,14 +89,14 @@ OPTIONS = (
     _("IP_ALIASES", "server", "lines", "Device names",
       "Give IP addresses a name you recognize. The dashboard then shows the name next to the address. A range such as 192.168.1.0/28 or 192.168.1.10-192.168.1.20 gives every address in it the same name.",
       unset="none", live=True, example="192.168.1.20:Office printer", columns=("IP address or range", "Name")),
-    _("HEADER_LOGO", "server", "text", "Custom logo",
-      "Shown in the top left corner of the dashboard instead of the Maltrail logo. Enter the name of your company or team, or HTML such as <img src=\"https://example.com/logo.png\" height=\"24\"> for an image.",
+    _("HEADER_LOGO", "server", "text", "Your name and logo",
+      "Shown in the top left corner of the dashboard instead of the Maltrail logo. On the command line: a name, the web address of an image, or both with a space between them.",
       unset="the Maltrail logo", live=True, example="Example Corp"),
-    _("HOME_LAT", "server", "float", "Your location, latitude",
-      "Marks your network on the attack map and draws a line to it from each attacker. The map needs both latitude and longitude, in decimal degrees.",
+    _("HOME_LAT", "server", "float", "Location, latitude",
+      "Marks your network on the attack map and draws a line to it from each attacker. In decimal degrees, HOME_LON is needed too.",
       unset="not set", low=-90, high=90, live=True, example="51.5074"),
-    _("HOME_LON", "server", "float", "Your location, longitude",
-      "East is positive, west is negative.",
+    _("HOME_LON", "server", "float", "Location, longitude",
+      "In decimal degrees, HOME_LAT is needed too. East is positive, west is negative.",
       unset="not set", low=-180, high=180, live=True, example="-0.1278"),
     _("DISABLE_RIPE_LOOKUPS", "server", "bool", "Do not look up IP addresses online",
       "Normally the dashboard asks the public service RIPEstat for the country and owner of an IP address. Turn this on if the server must not contact outside services.",
@@ -523,6 +525,49 @@ def _check_text(name, text):
             return "is not a valid format (%s). Write a percent sign as %%%%" % ex
     if name == "CAPTURE_WORKERS" and text.lower() != "auto" and not re.match(r"\A[1-9][0-9]{0,3}\Z", text):
         return "must be a number or 'auto'"
+
+
+_IMAGE = re.compile(r"(?i)\A(?:(?:https?:)?//[^\s\"'<>\\]+|data:image/(?:png|jpeg|gif|webp|svg\+xml);base64,[a-z0-9+/=]+)\Z")
+_LOCAL_IMAGE = re.compile(r"\A/?\w[\w.-]*(?:/\w[\w.-]*)*\Z")
+
+
+class _OldLogo(HTMLParser):
+    def __init__(self):
+        HTMLParser.__init__(self)
+        self.image, self.text, self.skip = "", "", None
+
+    def handle_starttag(self, tag, attributes):
+        source = (dict(attributes).get("src") or "").strip()
+        if tag == "img" and not self.image and (_IMAGE.match(source) or _LOCAL_IMAGE.match(source)):
+            self.image = source
+        elif tag in ("script", "style"):
+            self.skip = tag
+
+    def handle_endtag(self, tag):
+        if tag == self.skip:
+            self.skip = None
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.text += data
+
+
+def logo(value):
+    """
+    (address of an image or "", name) in a HEADER_LOGO. It was HTML up to 3.7, put into the page as it was: of an old
+    one the first image and the text are taken, never a tag. Both are to be escaped by whoever shows them.
+    """
+
+    value = (value or "").strip()
+    first, _, rest = value.partition(" ")
+    if _IMAGE.match(first):
+        return first, rest.strip()
+    if re.search(r"<[a-zA-Z/!?]", value):
+        parser = _OldLogo()
+        parser.feed(value)
+        parser.close()
+        return parser.image, " ".join(parser.text.split())
+    return "", value
 
 
 def alias(line):

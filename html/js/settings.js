@@ -242,8 +242,81 @@
       } }), word(o, c));
     }));
   }
+  // ---- the name and logo in the dashboard's corner: "ADDRESS-OF-IMAGE NAME", either may be missing ----
+  function logoRow(o) {
+    var now = changes.hasOwnProperty(o.name) ? /^((?:https?:)?\/\/\S+|data:image\/\S+)?\s*([\s\S]*)$/.exec(changes[o.name] || "").slice(1) : data.logo.slice(), off = o.environment, row;
+    var view = h("div", { "class": "logoview" }), name = h("input", { type: "text", id: "o_" + o.name, disabled: off, autocomplete: "off", value: now[1], placeholder: "e.g. " + o.example, oninput: function () { now[1] = name.value.trim(); put(); } });
+    var file = h("input", { type: "file", accept: "image/*", hidden: true, onchange: function () { if (file.files[0]) shrink(file.files[0]); file.value = ""; } });
+    function put() { paintView(); change(o, now.filter(Boolean).join(" "), row); }
+    // Drawn anew as a small PNG: a photo of 5 MB is not sent with every page, and nothing but its picture is kept.
+    function shrink(f) {
+      var i = new Image(), url = URL.createObjectURL(f);
+      i.onerror = function () { URL.revokeObjectURL(url); toast("This file is not an image that your browser can show", true); };
+      i.onload = function () {
+        var k = Math.min(56 / i.naturalHeight, 440 / i.naturalWidth), c = h("canvas", { width: Math.max(1, Math.round(i.naturalWidth * k)) || 56, height: Math.max(1, Math.round(i.naturalHeight * k)) || 56 });
+        c.getContext("2d").drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        now[0] = c.toDataURL("image/png"); put();
+      };
+      i.src = url;
+    }
+    function paintView() {
+      view.textContent = "";
+      add(view, now[0] || now[1] ? h("span", { "class": "brandlogo" }, now[0] && h("img", { "class": "own", src: now[0], alt: "" }), now[1]) : h("span", { "class": "sub" }, "The Maltrail logo"));
+      if (!off) add(view, h("div", { "class": "btns" }, button(now[0] ? "Change image" : "Upload image", function () { file.click(); }), now[0] && button("Remove image", function () { now[0] = ""; put(); })));
+    }
+    paintView();
+    return row = frame(o, h("div", { "class": "ctl" }, name, view, file), "Shown in the top left corner of the dashboard instead of the Maltrail logo.");
+  }
+
+  // ---- where the network is, for the map: a country and a city instead of two numbers ----
+  var cities = null;
+  function locationRow() {
+    var lat = option("HOME_LAT"), lon = option("HOME_LON"), off = lat.environment || lon.environment, row,
+        ctl = h("div", { "class": "ctl place" }), country = h("select", { "aria-label": "Country", id: "o_HOME_LAT", disabled: off }), city = h("select", { "aria-label": "City", disabled: off });
+    function put(a, b) { change(lat, a, row); change(lon, b, row); row.classList.toggle("dirty", changes.hasOwnProperty("HOME_LAT") || changes.hasOwnProperty("HOME_LON")); fill(); }
+    function nearest(a, b) {
+      var best = null, least = Infinity, k = Math.cos(a * Math.PI / 180), c;
+      for (c in cities) cities[c].forEach(function (x) { var e = Math.abs(x[2] - b), d; e = Math.min(e, 360 - e) * k; d = e * e + (x[1] - a) * (x[1] - a); if (d < least) { least = d; best = [c, x[0]]; } });
+      return best.concat(least < 0.0002);     // within about 1.5 km it is that city
+    }
+    function fill() {
+      var a = present(lat), b = present(lon), known = a && b && isFinite(a) && isFinite(b), at = known ? nearest(+a, +b) : [];
+      country.textContent = city.textContent = "";
+      add(country, [h("option", { value: "" }, "Not set"), Object.keys(cities).map(function (c) { return h("option", { value: c, selected: c === at[0] }, c); })]);
+      city.disabled = off; city.hidden = !known;
+      if (known) add(city, [!at[2] && h("option", { value: "", selected: true }, "Near " + at[1] + " (" + a + ", " + b + ")"),
+        cities[at[0]].map(function (x, i) { return [x[0], i]; }).sort(function (x, y) { return x[0].localeCompare(y[0]); }).map(function (x) { return h("option", { value: x[1], selected: at[2] && x[0] === at[1] }, x[0]); })]);
+    }
+    function pick(x) { put(String(x[1]), String(x[2])); }
+    country.onchange = function () { if (country.value) pick(cities[country.value][0]); else put("", ""); };      // the largest city is the first
+    city.onchange = function () { if (city.value) pick(cities[country.value][city.value]); };
+    var find = button("Detect automatically", function () { busy(find, api("locate", {})).then(function (r) { put(r.lat, r.lon); }, failed); });
+    row = frame({ name: "HOME_LAT", label: "Your location", environment: off, help: "" }, ctl, "Marks your network on the attack map and draws a line to it from each attacker. 'Detect automatically' asks the public service RIPEstat where your public IP address is.");
+    if (changes.hasOwnProperty("HOME_LAT") || changes.hasOwnProperty("HOME_LON")) row.classList.add("dirty");
+    (cities ? Promise.resolve(cities) : fetch("/js/cities.json").then(function (r) { return r.json(); })).then(function (c) { cities = c; fill(); add(ctl, [country, city, !off && find]); }).catch(function () { add(ctl, "The list of cities could not be loaded. Set HOME_LAT and HOME_LON under All settings."); });
+    return row;
+  }
+  // A row whose control is not one of the usual ones.
+  function frame(o, ctl, help) {
+    return h("div", { "class": "row" + (changes.hasOwnProperty(o.name) ? " dirty" : "") + (wrong[o.name] ? " bad" : ""), "data-name": o.name },
+      h("div", null, h("div", { "class": "t" }, h("label", { "for": "o_" + o.name }, o.label)), h("div", { "class": "d" }, help), command(o),
+        o.environment && h("div", { "class": "meta" }, "Set by the environment variable MALTRAIL_" + o.name),
+        wrong[o.name] && h("div", { "class": "wrong", role: "alert" }, "This value " + wrong[o.name])), ctl);
+  }
+  // The same setting on the command line, on the page that lists them all. A click copies it.
+  function command(o) {
+    if (location.hash !== "#all" || o.environment) return null;
+    var v = !o.secret && typeof o.value === "string" && o.value.length < 60 && !/\n/.test(o.value) && o.value || o.example || (o.secret ? "" : o.default || (/^([\d.]+|true|false)$/.test(o.unset) ? o.unset : ""));
+    if (o.name === "HEADER_LOGO") v = o.example;
+    v = !v || v.length > 80 ? "VALUE" : /^[\w@%+=:,.\/-]+$/.test(v) ? v : "'" + v.replace(/'/g, "'\\''") + "'";
+    var text = "maltrail set " + o.name + " " + v, said = h("span", { "class": "said" }, "Copy");
+    return h("button", { type: "button", "class": "cmdline", title: "Copy this command", onclick: function () {
+      var t = h("textarea", { value: text }); document.body.appendChild(t); copy(t, said); t.remove();
+    } }, h("span", null, "maltrail set ", h("b", null, o.name), " " + v), said);
+  }
   function settingRow(o) {
-    var named = location.hash === "#all", ticked = o.kind === "list" && o.choices && o.choices.length > 0, id = "o_" + o.name, value = present(o), off = o.environment, ctl, row, wide = isLines(o) || ticked || o.kind === "regex" || (typeof o.value === "string" && o.value.length > 60 && !/^(dir|file|path|url)$/.test(o.kind));
+    if (o.name === "HEADER_LOGO") return logoRow(o);
+    var ticked = o.kind === "list" && o.choices && o.choices.length > 0, id = "o_" + o.name, value = present(o), off = o.environment, ctl, row, wide = isLines(o) || ticked || o.kind === "regex" || (typeof o.value === "string" && o.value.length > 60 && !/^(dir|file|path|url)$/.test(o.kind));
     function set(v) { change(o, v, row); }
     if (o.secret) {
       ctl = h("div", { "class": "ctl" });
@@ -275,13 +348,14 @@
       ctl = h("div", { "class": "ctl" }, o.unit ? h("div", { "class": "unit" }, input, o.unit) : input);
     }
     row = h("div", { "class": "row" + (wide ? " wide" : "") + (o.kind === "bool" ? " switchrow" : "") + (changes.hasOwnProperty(o.name) ? " dirty" : "") + (wrong[o.name] ? " bad" : ""), "data-name": o.name },
-      h("div", null, h("div", { "class": "t" }, ticked ? h("span", null, o.label.replace("Disabled b", "B")) : h("label", { "for": id, title: "maltrail set " + o.name }, o.label)), o.help && h("div", { "class": "d" }, o.help),
-        h("div", { "class": "meta" }, named && h("span", { "class": "name" }, o.name), off ? h("span", null, "Set by the environment variable MALTRAIL_" + o.name) : o.changed && !o.secret ? h("span", null, "Default: " + shownDefault(o) + ". ", h("button", { type: "button", "class": "linkbtn", onclick: function () { change(o, null); paint(); } }, "Reset to default")) : null),
+      h("div", null, h("div", { "class": "t" }, ticked ? h("span", null, o.label.replace("Disabled b", "B")) : h("label", { "for": id, title: "maltrail set " + o.name }, o.label)), o.help && h("div", { "class": "d" }, o.help), command(o),
+        h("div", { "class": "meta" }, off ? h("span", null, "Set by the environment variable MALTRAIL_" + o.name) : o.changed && !o.secret ? h("span", null, "Default: " + shownDefault(o) + ". ", h("button", { type: "button", "class": "linkbtn", onclick: function () { change(o, null); paint(); } }, "Reset to default")) : null),
         wrong[o.name] && h("div", { "class": "wrong", role: "alert" }, "This value " + wrong[o.name])), ctl);
     if (changes[o.name] === null && !o.secret) row.querySelector(".meta").appendChild(document.createTextNode("Changes to the default when you save"));
     return row;
   }
-  function box(title, text) { return h("section", { "class": "box" }, title && h("h2", null, title), text && h("p", null, text), Array.prototype.slice.call(arguments, 2)); }
+  // A titled group. The title stands above the card, so that it is not taken for one of the settings in it.
+  function box(title, text) { return h("section", { "class": "part" }, h("h2", null, title), text && h("p", { "class": "about" }, text), h("div", { "class": "box" }, Array.prototype.slice.call(arguments, 2))); }
   function rows(names) { return names.map(option).filter(Boolean).map(settingRow); }
   function group(id, leaveOut) { return data.options.filter(function (o) { return o.group === id && !o.advanced && (leaveOut || []).indexOf(o.name) < 0; }).map(settingRow); }
   function moreHint(id) {
@@ -377,7 +451,7 @@
           var t = h("textarea", { rows: 10, spellcheck: "false", placeholder: "-----BEGIN CERTIFICATE-----\n…\n-----BEGIN PRIVATE KEY-----\n…" });
           ask("Upload a certificate", "Paste the certificate and its private key in PEM format.", "Use certificate", t).then(function (y) { if (y) certificate(null, t.value); });
         })), h("p", { style: "color:var(--muted);margin:10px 0 0" }, "You can create a self-signed certificate here. Browsers show a warning for it the first time.")), rows(["USE_SSL", "SSL_PEM"])),
-        box("Appearance", null, rows(["HEADER_LOGO", "IP_ALIASES", "HOME_LAT", "HOME_LON"])),
+        box("Appearance", null, rows(["HEADER_LOGO"]), locationRow(), rows(["IP_ALIASES"])),
         box("Internet access", null, group("server", ["HTTP_ADDRESS", "HTTP_PORT", "USE_SSL", "SSL_PEM", "USE_LOGIN", "SESSION_EXPIRATION_HOURS", "ENABLE_MASK_CUSTOM", "HEADER_LOGO", "IP_ALIASES", "HOME_LAT", "HOME_LON"])),
         box("Event log", null, group("events"), moreHint("events"))];
     }],
@@ -423,7 +497,7 @@
     sensors: ["Sensors", function () {
       var list = (sensors && sensors.sensors) || [];
       return [h("p", { "class": "lead" }, "Sensors monitor network traffic and report what they find. The settings below apply only to the sensor on this computer."),
-        h("section", { "class": "box scroll" }, h("h2", null, "Connected sensors"), list.length ? h("table", { "class": "list" }, h("tr", null, h("th", null, "Sensor"), h("th", null, "Status"), h("th", null, "Last contact")),
+        box("Connected sensors", null, list.length ? h("table", { "class": "list" }, h("tr", null, h("th", null, "Sensor"), h("th", null, "Status"), h("th", null, "Last contact")),
           list.map(function (s) { var silent = sensors.now - s.last_seen > (sensors.stale_after || 900); return h("tr", null, h("td", null, s.sensor), h("td", null, h("span", { "class": "badge " + (silent ? "bad" : "ok") }, silent ? "Offline" : "Online")), h("td", { "class": "sub" }, ago(s.last_seen, sensors.now))); }))
           : h("p", null, "No sensors yet. A sensor appears here within five minutes after it starts.")),
         box("Sensor", null, group("sensor", ["STATS_ADDRESS"]), moreHint("sensor")), box("Detection", null, group("detection", ["USER_IGNORELIST"]), moreHint("detection")), box("Packet capture", null, group("capture"), moreHint("capture"))];
@@ -471,7 +545,7 @@
         if (!n) add(out, h("p", { "class": "loading" }, onlyChanged ? "All settings have their default values." : "No settings found."));
       }
       fill();
-      return [h("p", { "class": "lead" }, "Every setting, with its name for the command line: ", h("span", { style: "font-family:var(--mono)" }, "maltrail set NAME VALUE")),
+      return [h("p", { "class": "lead" }, "Everything can also be changed on the command line. The command is below each setting, click it to copy it."),
         h("div", { "class": "filter" }, q, toggle("Changed only", function () { return onlyChanged; }, function (v) { onlyChanged = v; }), toggle("Show advanced", function () { return showAdvanced; }, function (v) { showAdvanced = v; })), out,
         box("Add another blocklist", "It gets its own rules and is available at /blacklist/name.", h("div", { "class": "pad" }, (function () {
           var i = h("input", { type: "text", placeholder: "e.g. ssh", "aria-label": "Name of the blocklist", spellcheck: "false" });
@@ -535,7 +609,7 @@
     return [h("p", { "class": "lead" }, "Trails are the known malicious domains, IP addresses and URLs that Maltrail looks for in your traffic."),
       box("Trail updates", null, state), listEditor("trails"), listEditor("whitelist"), listEditor("ignore"),
       box("Trail settings", null, group("trails", ["DISABLED_FEEDS", "CUSTOM_TRAILS_DIR", "USER_WHITELIST"]), moreHint("trails")),
-      h("section", { "class": "box scroll" }, h("h2", null, "Public feeds"), h("p", null, "Turn off feeds that cause false alarms in your network."), h("table", { "class": "list" }, feeds))];
+      box("Public feeds", "Turn off feeds that cause false alarms in your network.", h("table", { "class": "list" }, feeds))];
   }
   function listEditor(kind) {
     var l = data.lists[kind], names = Object.keys(l.lists), first = kind === "trails" ? (names.indexOf("own") > -1 || !names.length ? "own" : names[0]) : kind, body = h("div", { "class": "pad" });
@@ -601,8 +675,8 @@
         answer.style.color = r.delivered ? "var(--text)" : ""; answer.textContent = r.delivered ? "Test message sent. Please check that it arrived." : r.answer; }); }),
           go = primary("Save", function () { post(go, "alert/save", function (r) { data.alerts = r; paint(); toast("Channel saved"); }); });
       forms.textContent = "";
-      add(forms, h("section", { "class": "box", id: "channel" }, h("h2", null, (c.id ? "Edit " : "Add ") + kind.label), h("p", null, kind.help, " ", h("a", { "class": "linkbtn", href: "https://github.com/stamparm/maltrail/blob/master/docs/alerts.md", target: "_blank", rel: "noopener noreferrer" }, "Step-by-step guide")), rows,
-        h("div", { "class": "pad" }, h("div", { "class": "btns" }, go, test, button("Cancel", function () { forms.textContent = ""; })), answer)));
+      add(forms, h("section", { "class": "part", id: "channel" }, h("h2", null, (c.id ? "Edit " : "Add ") + kind.label), h("p", { "class": "about" }, kind.help, " ", h("a", { "class": "linkbtn", href: "https://github.com/stamparm/maltrail/blob/master/docs/alerts.md", target: "_blank", rel: "noopener noreferrer" }, "Step-by-step guide")), h("div", { "class": "box" }, rows,
+        h("div", { "class": "pad" }, h("div", { "class": "btns" }, go, test, button("Cancel", function () { forms.textContent = ""; })), answer))));
       forms.scrollIntoView({ block: "start" }); inputs[kind.fields[0].key].focus({ preventScroll: true });
     }
     function rule(c) { return [c.severity === "none" ? "" : c.severity === "high" ? "High severity" : c.severity === "medium" ? "Medium and high severity" : "All severities", c.landed && "new threats that got through", c.sensors && "sensor problems", c.summary && "summary at " + c.summary].filter(Boolean).join(", "); }
