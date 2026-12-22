@@ -244,12 +244,31 @@ fn builder(pattern: &str) -> regex::RegexBuilder {
     b
 }
 
+/// `\b` by ASCII letters only. With a Unicode one the engine gives its DFA up at the first non-ASCII byte
+/// of the text, and the fallback took 50 ms for one 1,300-byte User-Agent on the data/ua.txt alternation and
+/// 3 ms for a form in any language but English: twenty requests a second were enough to stop the sensor.
+/// The patterns have ASCII letters beside their `\b`, so what changes is "évega" matching `\bvega`.
+fn ascii_word_boundaries(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len() + 64);
+    let mut escaped = false;
+    for ch in pattern.chars() {
+        if escaped && ch == 'b' {
+            out.pop();
+            out.push_str("(?-u:\\b)");
+        } else {
+            out.push(ch);
+        }
+        escaped = ch == '\\' && !escaped;
+    }
+    out
+}
+
 /// Compile a Python pattern with the `regex` crate.
 pub fn build(pattern: &str) -> Result<regex::Regex, Error> {
     if has_late_global_flags(pattern) {
         return Err(Error::PythonIncompatible("global flags not at the start of the expression".to_string()));
     }
-    let translated = translate(pattern);
+    let translated = ascii_word_boundaries(&translate(pattern));
     match builder(&translated).build() {
         Ok(re) => Ok(re),
         Err(first) => {

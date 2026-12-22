@@ -260,7 +260,7 @@ OPTIONS = (
       unset="2000", low=68, high=262144, unit="bytes", sensor=True, advanced=True),
     _("CAPTURE_TIMEOUT", "capture", "int", "Capture delay",
       "How long packets are collected before they are processed together.",
-      unset="100", low=1, high=60000, unit="ms", sensor=True, advanced=True),
+      unset="100", low=1, high=1000, unit="ms", sensor=True, advanced=True),
     _("CAPTURE_IMMEDIATE", "capture", "bool", "Process packets without delay",
       "Reacts faster, but uses more CPU.",
       unset="false", sensor=True, advanced=True),

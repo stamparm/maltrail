@@ -25,6 +25,9 @@ use maltrail_sensor::{ceprintln, cprintln};
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 /// Set when the settings changed: stop as for a SIGTERM, then start over in the same process.
 static RESTART: AtomicBool = AtomicBool::new(false);
+/// Asked to end by a signal, which wins over RESTART: a sensor that starts over instead is killed later,
+/// with what it was holding.
+static TERMINATED: AtomicBool = AtomicBool::new(false);
 /// Set by SIGHUP: reload the trails now instead of waiting for the next poll.
 static RELOAD_REQUESTED: AtomicBool = AtomicBool::new(false);
 
@@ -146,7 +149,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
-    let code = run();
+    let mut code = run();
 
     // This ends with _exit(), not exit(), because a capture worker can be parked inside
     // libpcap's blocking read, holding the lock of the underlying stdio stream. glibc's exit()
@@ -156,8 +159,9 @@ fn main() {
     // skips all of that.
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
-    if RESTART.load(Ordering::Relaxed) {
+    if RESTART.load(Ordering::Relaxed) && !TERMINATED.load(Ordering::Relaxed) {
         start_over();
+        code = 1; // still here, so it failed: a service manager starts a failed service again, not one that ended well
     }
     // SAFETY: _exit() terminates the process immediately without running atexit handlers or
     // destructors, which is precisely the intent.
@@ -234,6 +238,8 @@ fn watch_settings(cfg: Arc<Config>, given: Option<PathBuf>, usual: Option<PathBu
                         .output()
                 });
                 match tried {
+                    // Saved again meanwhile, so these are not the ones that were tried: next round.
+                    _ if modified(&path) != seen.1 => continue,
                     Some(Ok(result)) if result.status.success() => {
                         cprintln!("[i] the settings changed, starting over with them");
                         RESTART.store(true, Ordering::Relaxed);
@@ -248,7 +254,12 @@ fn watch_settings(cfg: Arc<Config>, given: Option<PathBuf>, usual: Option<PathBu
                             text.lines().filter_map(|l| l.trim().strip_prefix(mark)).map(str::trim).collect()
                         };
                         let failed = Some(said("[x]")).filter(|f| !f.is_empty()).unwrap_or_else(|| said("[!]"));
-                        failed.join("; ")
+                        if result.status.code() == Some(1) {
+                            failed.join("; ")
+                        } else {
+                            // killed (out of memory) or crashed, it did not get to say why
+                            format!("trying them out ended with {}", result.status)
+                        }
                     }
                     Some(Err(e)) => e.to_string(),
                     None => "the sensor's own file is gone".to_string(),
@@ -1307,7 +1318,8 @@ fn have_capture_privileges() -> bool {
 }
 
 extern "C" fn handle_signal(_sig: libc::c_int) {
-    // Only an atomic store: this must stay async-signal-safe.
+    // Only atomic stores: this must stay async-signal-safe.
+    TERMINATED.store(true, Ordering::Relaxed);
     SHUTDOWN.store(true, Ordering::Relaxed);
 }
 

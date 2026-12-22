@@ -113,9 +113,10 @@ pub fn run_all(handles: Vec<(Handle, String)>, ctx: WorkerContext) -> Result<Wor
     let mut scratch: Vec<u8> = Vec::new();
     // Live handles are non-blocking (see capture::Handle::open_live), so an idle interface is
     // waited on with poll() here instead of inside libpcap. That keeps the shutdown check on a
-    // bounded leash - at most `capture_timeout_ms` - without a busy spin.
+    // bounded leash - at most `capture_timeout_ms`, and never more than the second housekeeping is due
+    // in: with the 60 s it may be, a stop gave up on this worker and lost what it was holding.
     let mut poll_fd = handle.selectable_fd();
-    let poll_timeout = ctx.cfg.capture_timeout_ms.max(1);
+    let poll_timeout = ctx.cfg.capture_timeout_ms.clamp(1, 1000);
     // Housekeeping runs after this many packets OR after this long, whichever comes first, so a
     // quiet interface still publishes fresh metrics instead of waiting for 1024 packets.
     let mut last_housekeeping = Instant::now();

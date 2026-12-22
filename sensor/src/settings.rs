@@ -496,6 +496,22 @@ mod tests {
     }
 
     #[test]
+    fn one_accented_letter_does_not_make_the_user_agent_check_crawl() {
+        let ua = Statics::build(root()).suspicious_ua.unwrap();
+        for (text, hit) in [("é vega", true), ("vegan é", false), ("été en ville", false), ("é sqlmap/1.2", true)]
+        {
+            assert_eq!(ua.is_match(text), hit, "{text}");
+        }
+        let accented = format!("é{}", "abc def ".repeat(160));
+        let started = std::time::Instant::now();
+        for _ in 0..200 {
+            assert!(!ua.is_match(&accented));
+        }
+        // 1.8 us each in a release build, 50 ms each before.
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+    }
+
+    #[test]
     fn ua_regex_falls_back_to_the_embedded_file() {
         // No data/ua.txt under this root, so the embedded copy is used; it is the same file.
         let fallback = build_suspicious_ua_regex(Path::new("/nonexistent-maltrail-root"));

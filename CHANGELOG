@@ -38,6 +38,11 @@
 [!] Server: with JSON logs, a crafted request could show a restricted account events outside its networks. Alerts
     are not sent again after a restart. An unreadable or cut day costs only itself, not the whole range.
 [!] Sensor: with LOCAL_LOG_FORMAT json all events of a day were on one line, and the dashboard showed none.
+[!] Sensor: a flood of lookups through one DNS server hid the other clients that asked for the same name. Every
+    client is logged now. An accented User-Agent no longer holds up the capture.
+[!] Sensor: a restart from the settings during a trail update could lose half of the traffic. A log that is
+    deleted or renamed while the sensor runs is opened again, and a full disk leaves no cut line behind.
+[=] CAPTURE_TIMEOUT is at most 1000 ms. A higher one only made the sensor slow to stop.
 [!] Dashboard: a large day shows the same threats however it arrives (one flood had been counted as thousands).
     The IOC export lists the attackers, and no longer DNS servers or the attacked host. 'Whitelist trail' is not
     offered for 'com', which hid that kind of detection for every device. Live events leave typing, selections

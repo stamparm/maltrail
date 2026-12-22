@@ -12,7 +12,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 #[cfg(unix)]
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 #[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -135,6 +135,10 @@ pub struct EventSink {
     cfg: Arc<OutputConfig>,
     log_path: Option<PathBuf>,
     log_file: Option<File>,
+    /// When `log_file` was last compared with what its name leads to.
+    log_checked: Instant,
+    /// The last write was cut short (a full disk): the next one ends that line first.
+    log_cut: bool,
     condensed: HashMap<(String, String, String), Vec<Event>>,
     throttle: crate::throttle::Throttle,
     last_condense_flush: Instant,
@@ -193,6 +197,8 @@ impl EventSink {
             cfg,
             log_path: None,
             log_file: None,
+            log_checked: Instant::now(),
+            log_cut: false,
             condensed: HashMap::new(),
             throttle,
             last_condense_flush: Instant::now(),
@@ -360,6 +366,17 @@ impl EventSink {
     fn write_event_log(&mut self, sec: u64, line: &str) {
         let date = local_date_string(sec);
         let path = self.cfg.log_dir.join(format!("{}.log", date.as_str()));
+        // A day's log renamed or deleted under us (logrotate, an operator's `rm`) took every event until
+        // midnight, into a file nobody finds. At most once a second, as `core/log.py` does.
+        #[cfg(unix)]
+        if self.log_checked.elapsed() >= Duration::from_secs(1) {
+            self.log_checked = Instant::now();
+            if let Some(Ok(open)) = self.log_file.as_ref().map(File::metadata) {
+                if !std::fs::metadata(&path).is_ok_and(|named| (named.dev(), named.ino()) == (open.dev(), open.ino())) {
+                    self.log_path = None;
+                }
+            }
+        }
         if self.log_path.as_deref() != Some(path.as_path()) {
             // ONE atomic open. The previous exists()-then-File::create() sequence was a race
             // between workers: each has its own sink, so two could both find the file missing at a
@@ -380,6 +397,7 @@ impl EventSink {
             let opened = OpenOptions::new().append(true).create(true).open(&path);
             match opened {
                 Ok(f) => {
+                    self.log_cut = false;
                     self.log_file = Some(f);
                     self.log_path = Some(path);
                 }
@@ -403,9 +421,21 @@ impl EventSink {
             // bounds atomic writes to PIPES, not regular files. The property being relied on is
             // O_APPEND's atomic offset-plus-write, which has no such size bound in practice but is
             // also not unlimited — hence treating a short write as an error rather than looping.)
+            //
+            // After a short one this event would be glued to the cut line and neither could be read.
+            // The newline goes into the same call, and only the sink that was cut short knows of it:
+            // looking at the end of the file would race with the other workers.
+            let ended;
+            let line = if self.log_cut {
+                ended = format!("\n{line}");
+                &ended
+            } else {
+                line
+            };
             match file.write(line.as_bytes()) {
-                Ok(n) if n == line.len() => {}
+                Ok(n) if n == line.len() => self.log_cut = false,
                 Ok(n) => {
+                    self.log_cut = true;
                     self.log_write_errors += 1;
                     log_error(
                         &format!(
@@ -825,7 +855,6 @@ fn trails_ctime_date(path: &Path) -> String {
     // moves whenever the updater rewrites the file, which is the only way the set changes.
     #[cfg(unix)]
     fn changed_at(md: &std::fs::Metadata) -> Option<u64> {
-        use std::os::unix::fs::MetadataExt;
         Some(md.ctime() as u64)
     }
     #[cfg(not(unix))]
@@ -1274,7 +1303,6 @@ pub fn init_error_log(log_dir: &Path, show_debug: bool) {
 /// existing world-writable file is tightened the same way. `core/log.py` does the same.
 #[cfg(unix)]
 fn share_error_log(file: &File, log_dir: &Path) {
-    use std::os::unix::fs::MetadataExt;
     // SAFETY: geteuid() has no preconditions and cannot fail.
     if unsafe { libc::geteuid() } == 0 {
         if let Ok(dir) = std::fs::metadata(log_dir) {
@@ -1306,8 +1334,11 @@ pub fn log_error(msg: &str, single: bool) {
     let stamp = &stamp.as_str()[..19]; // TIME_FORMAT has no microseconds
     let show_debug = state.show_debug;
     match state.file.as_mut() {
+        // A full disk refuses this file too, and that is the one thing it had to say.
         Some(file) => {
-            let _ = file.write_all(format!("{stamp} {msg}\n").as_bytes());
+            if file.write_all(format!("{stamp} {msg}\n").as_bytes()).is_err() && !show_debug {
+                crate::ceprintln!("[!] {msg}");
+            }
         }
         // Not ours to write (error.log belongs to the account the server runs as): stderr, which
         // a service manager keeps, rather than nowhere.
@@ -1374,6 +1405,65 @@ mod tests {
         e.info = "naïve \"quote\"".into();
         let line = logstash_line(&e, Severity::High, "box");
         assert!(line.contains(r#""info": "na\u00efve \"quote\"""#), "{line}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_event_log_survives_a_cut_line_and_a_deleted_file() {
+        // The file size limit that stands in for a full disk is the whole process's: a child of its own.
+        if std::env::var_os("MALTRAIL_TEST_CUT_LINE").is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "output::tests::the_event_log_survives_a_cut_line_and_a_deleted_file"])
+                .env("MALTRAIL_TEST_CUT_LINE", "1")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && text.contains("1 passed"), "{text}");
+            return;
+        }
+        let limit = |bytes: libc::rlim_t| unsafe {
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            let mut l = std::mem::zeroed::<libc::rlimit>();
+            libc::getrlimit(libc::RLIMIT_FSIZE, &mut l);
+            l.rlim_cur = bytes.min(l.rlim_max);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &l), 0);
+        };
+        let dir = std::env::temp_dir().join(format!("maltrail-event-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut sink = EventSink::new(Arc::new(OutputConfig {
+            sensor_name: "log".to_string(),
+            log_dir: dir.clone(),
+            trails_file: dir.join("trails.csv"),
+            disable_local_log_storage: false,
+            local_log_json: false,
+            console: false,
+            log_server: None,
+            log_server_secret: None,
+            syslog_server: Vec::new(),
+            logstash_server: Vec::new(),
+            severity_regex: None,
+            throttle: crate::throttle::ThrottleConfig::default(),
+            hostname: "harness".to_string(),
+            ignore: crate::ignore::IgnoreRules::default(),
+            whitelist: Arc::new(crate::whitelist::Whitelist::default()),
+            show_debug: false,
+        }));
+        let path = dir.join(format!("{}.log", local_date_string(1700000000).as_str()));
+        limit(40);
+        sink.write_line(&sample()); // cut short
+        sink.write_line(&sample()); // refused
+        limit(libc::RLIM_INFINITY);
+        sink.write_line(&sample());
+        sink.write_line(&sample());
+        let text = std::fs::read_to_string(&path).unwrap();
+        let whole = |text: &str| text.lines().filter(|l| l.starts_with('"') && l.ends_with("(static)")).count();
+        assert_eq!((text.lines().count(), whole(&text)), (3, 2), "{text}");
+        std::fs::remove_file(&path).unwrap();
+        std::thread::sleep(Duration::from_millis(1100));
+        sink.write_line(&sample());
+        assert_eq!(whole(&std::fs::read_to_string(&path).expect("written into the deleted file")), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

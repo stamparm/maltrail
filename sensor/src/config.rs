@@ -1322,9 +1322,9 @@ impl Config {
         clamp!(self.capture_snaplen, "CAPTURE_SNAPLEN", 68usize, 262_144usize);
         // libpcap takes a C int; the poll() leash must stay positive and bounded, or shutdown
         // is only noticed when a packet happens to arrive.
-        clamp!(self.capture_timeout_ms, "CAPTURE_TIMEOUT", 1i32, 60_000i32);
-        // One worker minimum; the ceiling is well past any real core count and exists only to
-        // stop a typo from trying to spawn millions of threads.
+        clamp!(self.capture_timeout_ms, "CAPTURE_TIMEOUT", 1i32, 1_000i32); // nothing is detected, and a stop loses it, while packets wait
+                                                                            // One worker minimum; the ceiling is well past any real core count and exists only to
+                                                                            // stop a typo from trying to spawn millions of threads.
         clamp!(self.capture_workers, "PROCESS_COUNT/CAPTURE_WORKERS", 1u32, 1024u32);
         clamp!(self.event_throttle_window, "EVENT_THROTTLE_WINDOW", 1u64, 86_400u64);
         clamp!(self.event_throttle_burst, "EVENT_THROTTLE_BURST", 1u32, 1_000_000u32);

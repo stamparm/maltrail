@@ -177,6 +177,15 @@ impl Handle {
             Err(e) => return Err(e.into()),
         };
 
+        // libpcap leaves its socket open across an exec. A trail updater still running when the sensor
+        // started over with new settings kept the old one, a member of the same fanout group (named after
+        // the process id, which stays): the kernel gave it half of the traffic, which nobody read.
+        #[cfg(unix)]
+        // SAFETY: a valid descriptor, owned by `cap`.
+        unsafe {
+            libc::fcntl(cap.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+
         let mut flags = 0u32;
         if cfg.capture_fanout_defrag {
             flags |= fanout::PACKET_FANOUT_FLAG_DEFRAG;

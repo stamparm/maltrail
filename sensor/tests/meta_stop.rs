@@ -50,5 +50,14 @@ fn a_stop_interrupts_a_fold_and_the_last_window_is_still_written() {
     assert_eq!(store.flush_errors(), 0);
     assert!(meta::lookup(&db, "last.example").is_some());
     assert!(meta::lookup(&db, "n123.example").is_some(), "and the delta still reads");
+
+    // A reader holding the store on the way out costs one wait (8 s), not the retries of a running sensor.
+    let reader = rusqlite::Connection::open(&db).unwrap();
+    reader.execute_batch("BEGIN; SELECT COUNT(*) FROM observables_delta;").unwrap();
+    store.observe_dns("held.example", 9_999_999, client);
+    let started = std::time::Instant::now();
+    store.flush();
+    assert!(started.elapsed() < std::time::Duration::from_secs(12), "the stop took {:?}", started.elapsed());
+    assert_eq!(store.flush_errors(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }

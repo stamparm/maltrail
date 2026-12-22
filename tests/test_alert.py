@@ -735,7 +735,8 @@ class ResumeTest(_QueueIsolation):
         self.assertEqual(self._stopped_on(3), ["today.biz"])
 
     def test_the_end_of_a_day_is_read_after_midnight(self):
-        state, now = alert._load_tail(), time.time()
+        noon = time.localtime()[:3] + (12, 0, 0, 0, 0, -1)          # after 23:00 the last step would be a second midnight
+        state, now = alert._load_tail(), time.mktime(noon)
         alert._tail_once(state, now)
         self._append("last-second.biz")
         tomorrow = alert._log_path(now + 86400)

@@ -117,6 +117,8 @@ pub enum Decision {
 }
 
 struct KeyState {
+    /// digest of the other endpoint in this key's latest event: only its answers share the budget
+    peer: u64,
     /// second the current window opened
     window_start: u64,
     /// events written verbatim in this window
@@ -206,6 +208,14 @@ fn digest_field_pair(addr: &Field, trail: &Field, info: &str) -> u64 {
     0xffu8.hash(&mut h);
     hash_field(&mut h, trail);
     info.hash(&mut h);
+    h.finish()
+}
+
+#[inline]
+fn digest_address(addr: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = crate::fasthash::FxHasher::default();
+    addr.hash(&mut h);
     h.finish()
 }
 
@@ -303,16 +313,19 @@ impl Throttle {
         let mut due = Vec::new();
 
         // Which key is already tracking this pair? The source key is canonical for new pairs; an
-        // existing destination-side entry wins so both directions share one budget.
-        let key = if self.keys.contains_key(&src_key) {
-            src_key
-        } else if self.keys.contains_key(&dst_key) {
-            dst_key
-        } else {
-            src_key
+        // existing destination-side entry wins so both directions share one budget - of the SAME two
+        // hosts. A resolver that asked upstream for a listed name has a key too, and every client
+        // asking it went under that one: one line with the first client's address, the rest nowhere.
+        let src = digest_address(&event.src_ip);
+        let dst = match &event.dst_ip {
+            Field::Text(dst) => digest_address(dst),
+            Field::Int(_) => 0,
         };
+        let answer = !self.keys.contains_key(&src_key) && self.keys.get(&dst_key).is_some_and(|s| s.peer == src);
+        let (key, peer) = if answer { (dst_key, src) } else { (src_key, dst) };
 
         if let Some(state) = self.keys.get_mut(&key) {
+            state.peer = peer;
             // The window is measured on the packet clock, so a replay behaves like live traffic.
             // `sec < window_start` (a pcap that goes backwards, a clock step) closes the window
             // too: better to summarize early than to hold events indefinitely.
@@ -359,6 +372,7 @@ impl Throttle {
         self.keys.insert(
             key,
             KeyState {
+                peer,
                 window_start: sec,
                 written: 1,
                 held: Vec::new(),
@@ -581,6 +595,28 @@ mod tests {
         let scan =
             Event { info: "potential port scanning (suspicious)".to_string(), ..event(1000, 41000, "203.0.113.9") };
         assert_eq!(t.admit(&scan).0, Decision::Write, "held behind the feed hits, it surfaced as \"known attacker\"");
+    }
+
+    #[test]
+    fn a_resolver_asking_upstream_does_not_hide_its_clients() {
+        let mut t = Throttle::new(cfg(ThrottleMode::Summarize));
+        let query = |src: &str, dst: &str, port| Event {
+            src_ip: src.to_string(),
+            dst_ip: Field::Text(dst.to_string()),
+            ..event(1000, port, "evil.com")
+        };
+        for i in 0..12u16 {
+            let client = query(&format!("192.168.1.{}", 50 + i), "192.168.1.1", 40000 + i);
+            assert_eq!(t.admit(&client).0, Decision::Write, "client {i} is in no line of its own");
+            t.admit(&query("192.168.1.1", "203.0.113.53", 41000 + i));
+        }
+        // The control: the two directions of one conversation still share a budget.
+        let mut t = Throttle::new(cfg(ThrottleMode::Summarize));
+        let written = (0..10u16)
+            .flat_map(|i| [query("10.0.0.5", "66.66.66.66", i), query("66.66.66.66", "10.0.0.5", i)])
+            .filter(|e| t.admit(e).0 == Decision::Write)
+            .count();
+        assert_eq!(written, 3);
     }
 
     #[test]

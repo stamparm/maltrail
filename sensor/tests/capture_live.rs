@@ -30,7 +30,10 @@ fn have_capture_privileges() -> bool {
 }
 
 fn test_config(workers: u32, filter: &str) -> Config {
-    let dir = std::env::temp_dir().join("mt-capture-live");
+    // One per call: the tests run at once, and each read whichever configuration was written last.
+    static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("mt-capture-live-{}-{call}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let log_dir = dir.join("logs");
     std::fs::create_dir_all(&log_dir).unwrap();
@@ -68,6 +71,10 @@ fn opening_a_live_handle_either_works_or_fails_cleanly() {
         Ok((handle, info)) => {
             assert!(!handle.is_offline());
             assert!(info.fanout_group.is_none());
+            // Not left open in the trail updater, which can outlive a restart with new settings.
+            // SAFETY: a valid descriptor, owned by `handle`.
+            let flags = unsafe { libc::fcntl(handle.selectable_fd().unwrap(), libc::F_GETFD) };
+            assert_ne!(flags & libc::FD_CLOEXEC, 0, "a child process inherits the capture socket");
             // loopback is DLT_EN10MB on Linux
             assert!(handle.datalink() >= 0);
         }
@@ -123,7 +130,7 @@ fn a_real_fanout_group_can_be_formed_when_privileged() {
         match Handle::open_live(&cfg, "lo", Some(group)) {
             Ok((handle, info)) => {
                 assert_eq!(info.fanout_group, Some(group));
-                assert_eq!(info.fanout_mode, FanoutMode::Hash);
+                assert_eq!(info.fanout_mode, FanoutMode::Source, "the default above one worker");
                 handles.push(handle);
             }
             Err(e) => panic!("worker {i} could not join fanout group {group}: {e}"),
@@ -383,4 +390,76 @@ fn source_affine_fanout_actually_separates_sources_in_the_kernel() {
     );
 
     println!("[i] {} sources over {WORKERS} workers: {per_worker:?}, none split", placement.len());
+}
+
+/// The settings are tried out in another process, which takes a while on a small machine. What comes
+/// meanwhile counts: other settings are tried in their turn, and a request to stop ends the sensor.
+#[test]
+fn what_happens_while_new_settings_are_tried_out_is_not_missed() {
+    if !have_capture_privileges() {
+        println!("[skip] needs root / CAP_NET_RAW to run a live sensor");
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("mt-new-settings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("logs")).unwrap();
+    std::fs::write(dir.join("trails.csv"), "never-matches.invalid,test,(static)\n").unwrap();
+    // '-T' asks python for its version: this one says that it was asked, and is slow to answer.
+    let python = dir.join("python");
+    std::fs::write(&python, format!("#!/bin/sh\necho >> {}/tried\nsleep 2\necho 3.9.9\n", dir.display())).unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let save = |scan_window: u32, interface: &str| {
+        let text = format!(
+            r#"{{"LOG_DIR": "{0}/logs", "TRAILS_FILE": "{0}/trails.csv", "MONITOR_INTERFACE": "{interface}",
+                "CAPTURE_BUFFER_SIZE": "1MB", "CAPTURE_TIMEOUT": 60000, "SCAN_WINDOW": {scan_window}}}"#,
+            dir.display()
+        );
+        std::fs::write(dir.join("new"), text).unwrap();
+        std::fs::rename(dir.join("new"), dir.join("settings.json")).unwrap();
+    };
+    let wait_for = |what: &str, done: &dyn Fn() -> bool| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !done() {
+            assert!(std::time::Instant::now() < until, "no {what}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let tried = || std::fs::read_to_string(dir.join("tried")).map_or(0, |t| t.lines().count());
+
+    save(30, "lo");
+    let out = std::fs::File::create(dir.join("out")).unwrap();
+    let mut sensor = std::process::Command::new(env!("CARGO_BIN_EXE_maltrail-sensor"))
+        .env("MALTRAIL_STATE_DIR", &dir)
+        .env("MALTRAIL_ROOT", PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+        .env("MALTRAIL_PYTHON", &python)
+        .env_remove("MALTRAIL_CONFIG")
+        .stdout(out.try_clone().unwrap())
+        .stderr(out)
+        .spawn()
+        .unwrap();
+    let starts =
+        || std::fs::read_to_string(dir.join("out")).map_or(0, |t| t.lines().filter(|l| *l == "[^] running...").count());
+    wait_for("start", &|| starts() == 1);
+    // the first trail update asks python as well
+    wait_for("update", &|| tried() == 1);
+
+    save(31, "lo");
+    wait_for("trial", &|| tried() == 2);
+    save(32, "nope0");
+    wait_for("refusal", &|| dir.join("refused.sensor").exists());
+    assert!(sensor.try_wait().unwrap().is_none(), "ended with settings that were never tried");
+    assert_eq!(starts(), 1);
+
+    save(33, "lo");
+    let says = |what: &str| std::fs::read_to_string(dir.join("out")).is_ok_and(|t| t.contains(what));
+    wait_for("restart", &|| says("starting over with them"));
+    // SAFETY: a signal to a child of ours that has not been waited for.
+    unsafe { libc::kill(sensor.id() as i32, libc::SIGTERM) };
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    let ended = sensor.try_wait().unwrap();
+    let _ = sensor.kill();
+    assert!(ended.is_some(), "SIGTERM on the way to a restart was forgotten");
+    assert!(!says("did not stop"), "a worker waiting for packets held up the stop");
+    let _ = std::fs::remove_dir_all(&dir);
 }

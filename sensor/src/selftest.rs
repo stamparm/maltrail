@@ -158,7 +158,7 @@ pub fn run(cfg: &Config) -> i32 {
     if cfg.capture_filter.is_empty() {
         r.line(Level::Warn, "capture filter", "empty — every packet crosses into the sensor");
     } else {
-        match compile_filter(&cfg.capture_filter) {
+        match compile_filter(&cfg.capture_filter, &cfg.monitor_interfaces()) {
             Ok(()) if filter_hides_answers(&cfg.capture_filter) => {
                 r.line(Level::Warn, "capture filter", HIDDEN_ANSWERS)
             }
@@ -496,10 +496,10 @@ pub fn run(cfg: &Config) -> i32 {
 }
 
 fn truncate(value: &str, max: usize) -> String {
-    if value.len() <= max {
-        return value.to_string();
+    match value.char_indices().nth(max) {
+        Some((end, _)) => format!("{}...", &value[..end]),
+        None => value.to_string(),
     }
-    format!("{}...", &value[..max])
 }
 
 /// The exact command that gives the current user a usable `LOG_DIR`.
@@ -630,13 +630,22 @@ pub fn capture_privileges() -> Privileges {
     }
 }
 
-/// Compile the BPF filter against a dead handle — no privileges, no interface needed.
-fn compile_filter(filter: &str) -> Result<(), String> {
-    let cap = pcap::Capture::dead(pcap::Linktype::ETHERNET).map_err(|e| e.to_string())?;
-    match cap.compile(filter, true) {
-        Ok(_) => Ok(()),
-        Err(e) => Err(e.to_string()),
+/// Compile the BPF filter against a dead handle — no privileges, no interface needed. What Linux's `any`
+/// delivers is not Ethernet: `ether host ...` compiled here, and the sensor then ended at start.
+fn compile_filter(filter: &str, interfaces: &[String]) -> Result<(), String> {
+    let is_any = |i: &String| cfg!(target_os = "linux") && i.eq_ignore_ascii_case("any");
+    let mut linktypes = Vec::new();
+    if interfaces.iter().any(is_any) {
+        linktypes.push(pcap::Linktype::LINUX_SLL);
     }
+    if !interfaces.iter().all(is_any) || interfaces.is_empty() {
+        linktypes.push(pcap::Linktype::ETHERNET);
+    }
+    for linktype in linktypes {
+        let cap = pcap::Capture::dead(linktype).map_err(|e| e.to_string())?;
+        cap.compile(filter, true).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub const HIDDEN_ANSWERS: &str = "drops SYN-ACK packets, so 'connected' reads as 'no connection'; take CAPTURE_FILTER from the current maltrail.conf";
@@ -662,6 +671,25 @@ mod tests {
         assert!(filter_hides_answers("udp or (tcp and (port 80 or tcp[tcpflags] == tcp-syn))"));
         assert!(!filter_hides_answers("ip or ip6"));
         assert!(!filter_hides_answers("not a valid filter !!!"));
+    }
+
+    #[test]
+    fn a_long_value_is_cut_between_characters() {
+        assert_eq!(truncate("ééééé", 3), "ééé...");
+        assert_eq!(truncate("abc", 3), "abc");
+    }
+
+    #[test]
+    fn a_filter_is_compiled_for_what_the_interface_delivers() {
+        let on = |filter: &str, interfaces: &[&str]| {
+            compile_filter(filter, &interfaces.iter().map(|i| i.to_string()).collect::<Vec<_>>()).is_ok()
+        };
+        let ethernet_only = "udp or ether host 00:11:22:33:44:55";
+        assert!(on(ethernet_only, &["eth0"]) && on(ethernet_only, &[]));
+        assert!(on("udp", &["any"]) && on("udp", &["any", "eth0"]));
+        assert!(!on("udp and (", &["eth0"]));
+        #[cfg(target_os = "linux")]
+        assert!(!on(ethernet_only, &["any"]) && !on(ethernet_only, &["eth0", "any"]));
     }
 
     /// `-T` must not pass a configuration the sensor cannot then start with.

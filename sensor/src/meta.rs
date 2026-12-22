@@ -173,7 +173,7 @@ impl Recent {
 #[derive(Default)]
 struct FlushResults {
     flushed: AtomicU64,
-    /// The in-RAM window is lost when a flush fails.
+    /// The in-RAM window is lost when a flush fails; a locked store is tried `LOCKED_TRIES` times first.
     errors: AtomicU64,
 }
 
@@ -218,6 +218,11 @@ pub fn request_stop() {
 /// Windows waiting for the writer. A worker never blocks on it: past this many, a window is
 /// counted as saturation and dropped, like any other refusal to grow without bound.
 const WRITER_BACKLOG: usize = 8;
+
+/// How often a window is tried on a store somebody else holds, 8 s (`busy_timeout`) each: two minutes.
+/// A reader keeps one snapshot for its whole answer, longer than 8 s on a slow disk, and a commit waits
+/// for it. Bounded, so a reader that hangs is reported instead of filling the backlog in silence.
+const LOCKED_TRIES: u32 = 15;
 
 /// The one thread that writes `meta.sqlite`, started on first use.
 fn writer() -> &'static Mutex<mpsc::SyncSender<Job>> {
@@ -441,9 +446,10 @@ impl MetaStore {
 
     /// Hand this worker's aggregate to the writer thread and return at once. `core/meta.py:flush()`.
     ///
-    /// A failure loses the window rather than retrying: the alternative is an unbounded in-RAM
-    /// backlog on a host whose disk has gone read-only, which would turn a degraded auxiliary
-    /// index into an OOM of the sensor itself. The error is logged, and the counter is exported.
+    /// A store locked by a reader is tried again (`LOCKED_TRIES`), until a stop is requested. Any other
+    /// failure loses the window: the alternative is an unbounded in-RAM backlog on a host whose disk has
+    /// gone read-only, which would turn a degraded auxiliary index into an OOM of the sensor itself.
+    /// The error is logged, and the counter is exported.
     pub fn flush_async(&mut self) {
         if !self.enabled || self.pending() == 0 {
             return;
@@ -569,13 +575,12 @@ fn fold(con: &Connection, stop: &AtomicBool) -> rusqlite::Result<bool> {
     interruptible(con, FOLD_SQL, stop)
 }
 
-/// One window into SQLite, as a single transaction.
-///
-/// The window is APPENDED to `observables_delta`, not upserted into `observables`. Upserting
-/// rewrote every 4 KB page a changed row sat on, twice (journal + file): on tripice 371 changed
-/// rows, ~9 KB of data, cost 2.8 MB per flush, and at the 2M-row cap a flush cost ~2x the file
-/// (76 MB) whatever it held. Appended, the same window is 0.16 MB. The pages are rewritten once
-/// per fold instead of once per flush.
+/// Is somebody else holding the store? Then nothing of the transaction was stored.
+fn is_locked(e: &rusqlite::Error) -> bool {
+    matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
+}
+
+/// One window into SQLite, tried again while the store is locked, and the fold when one is due.
 fn write(
     db_path: &Path,
     ips: &[(Ip, Row)],
@@ -584,6 +589,41 @@ fn write(
     pairs: &StrMap<String, Vec<(Ip, Row)>>,
     fold: bool,
 ) -> rusqlite::Result<()> {
+    let mut tries = 1;
+    let (con, held) = loop {
+        match append(db_path, ips, ip_peers, names, pairs) {
+            Err(e) if is_locked(&e) && tries < LOCKED_TRIES && !STOP.load(Ordering::Relaxed) => tries += 1,
+            done => break done?,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    // The window is stored first: a fold that fails or is interrupted does not take it along. A fold
+    // that found the store locked is no failed flush either: it is due again at the next one.
+    if fold || held > DELTA_MAX_ROWS {
+        match self::fold(&con, &STOP) {
+            Err(e) if is_locked(&e) => {}
+            done => {
+                done?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One window into SQLite, as a single transaction. The connection and the rows the delta now holds.
+///
+/// The window is APPENDED to `observables_delta`, not upserted into `observables`. Upserting
+/// rewrote every 4 KB page a changed row sat on, twice (journal + file): on tripice 371 changed
+/// rows, ~9 KB of data, cost 2.8 MB per flush, and at the 2M-row cap a flush cost ~2x the file
+/// (76 MB) whatever it held. Appended, the same window is 0.16 MB. The pages are rewritten once
+/// per fold instead of once per flush.
+fn append(
+    db_path: &Path,
+    ips: &[(Ip, Row)],
+    ip_peers: &[Option<Ip>],
+    names: &StrMap<String, PeerRow>,
+    pairs: &StrMap<String, Vec<(Ip, Row)>>,
+) -> rusqlite::Result<(Connection, i64)> {
     let mut con = open_rw(db_path)?;
     // IMMEDIATE, not the default DEFERRED: this transaction only ever writes, and taking the
     // reserved lock up front is what lets `busy_timeout` do its job. A deferred transaction
@@ -640,11 +680,7 @@ fn write(
         |r| r.get(0),
     )?;
     tx.commit()?;
-    // The window is stored first: a fold that fails or is interrupted does not take it along.
-    if fold || held > DELTA_MAX_ROWS {
-        self::fold(&con, &STOP)?;
-    }
-    Ok(())
+    Ok((con, held))
 }
 
 /// `os.path.join(config.LOG_DIR, META_DB_FILENAME)`.
@@ -1111,6 +1147,26 @@ mod tests {
         // an older window with a peer does not displace the newer peer
         write(&db, &[], &[], &w("a.com", 5, peer(9)), &none, true).unwrap();
         assert_eq!(lookup(&db, "a.com").unwrap().peer.as_deref(), Some("192.168.0.2"));
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn a_window_waits_for_a_reader_that_holds_the_store_past_the_busy_timeout() {
+        let db = scratch_db("locked");
+        let mut store = MetaStore::new(db.clone(), 100, 60);
+        store.observe_dns("before.example", 100, v4(192, 168, 0, 7));
+        store.flush();
+        // What core/meta.py does: one snapshot, held for the whole answer.
+        let reader = Connection::open(&db).unwrap();
+        reader.execute_batch("BEGIN; SELECT COUNT(*) FROM observables_delta;").unwrap();
+        store.observe_dns("during.example", 200, v4(192, 168, 0, 7));
+        store.flush_async();
+        std::thread::sleep(std::time::Duration::from_millis(9500));
+        reader.execute_batch("COMMIT").unwrap();
+        store.flush();
+        assert_eq!(store.flush_errors(), 0);
+        let count = |name| lookup(&db, name).map(|o| o.count);
+        assert_eq!((count("before.example"), count("during.example")), (Some(1), Some(1)), "lost, or stored twice");
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
     }
 
