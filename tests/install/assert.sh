@@ -97,6 +97,9 @@ echo "P libc $(libc_name)"
 
 [ -f "$PREFIX/server.py" ] && echo "A tree"
 [ -f "$CONF" ] && echo "A conf"
+# The sensor comes in here as a file, so its download is never unpacked in this test. What unpacks it has to
+# be there all the same: a minimal openSUSE has no gzip and ended up without a sensor.
+command -v tar >/dev/null && command -v gzip >/dev/null && echo "A unpacker"
 id maltrail >/dev/null 2>&1 && echo "A user"
 [ -d /var/log/maltrail ] && echo "A logdir"
 as_user maltrail "touch /var/log/maltrail/.probe" 2>/dev/null && echo "A logdir-writable"
