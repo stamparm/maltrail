@@ -1040,6 +1040,7 @@
     if (state._liveTimer) { clearInterval(state._liveTimer); state._liveTimer = null; }
     if (state._es) { try { state._es.close(); } catch (e) {} state._es = null; }
     if (state._liveFlush) { clearTimeout(state._liveFlush); state._liveFlush = null; }
+    clearTimeout(state._sseDown); state._sseDown = null;
     state._liveBuf = []; state._liveBufDate = null;   // discard any buffered lines so they can't merge into another day
   }
   function startPoll() {   // fallback when SSE is unavailable/broken
@@ -1074,30 +1075,46 @@
     var es;
     try { es = new EventSource(url); } catch (e) { startPoll(); return; }
     state._es = es; state._liveDate = date;
-    es.onopen = function () { state._sseOk = true; if (state._liveTimer) { clearInterval(state._liveTimer); state._liveTimer = null; } };   // SSE up -> drop the poll fallback
+    es.onopen = function () { clearTimeout(state._sseDown); state._sseDown = null; setConnected(true); state._sseOk = true; if (state._liveTimer) { clearInterval(state._liveTimer); state._liveTimer = null; } };   // SSE up -> drop the poll fallback
     es.onmessage = function (e) { onLiveLine(e.data, e.lastEventId, date); };   // tag with this stream's day
     es.onerror = function () {
       // CLOSED (2): server rejected (no /live, 204 restricted, error) -> permanent fallback to polling.
       // CONNECTING (0): transient drop, EventSource auto-reconnects with Last-Event-ID; just ensure a poll safety net.
+      // A proxy that recycles idle streams reconnects within seconds; longer than that is an outage, and shown as one.
+      if (es.readyState !== 2 && !state._sseDown) state._sseDown = setTimeout(function () { state._sseDown = null; setConnected(false); }, 8000);
       if (es.readyState === 2) { state._es = null; if (state.live) { liveTick(currentDate()); startPoll(); } }
       else if (state.live && !state._sseOk) startPoll();
     };
   }
-  function setLive(on) {
-    state.live = on;
-    var btn = document.getElementById("live_btn"); if (btn) { btn.classList.toggle("on", on); btn.setAttribute("aria-pressed", on ? "true" : "false"); }
-    stopLive();
-    if (on && !DEMO && isRange(currentDate())) {
-      // A multi-day selection is a static view (see startPoll). Opening a stream for it would
-      // hold one of the server's limited /live slots to deliver lines this view then discards.
-      setStatus("live updates apply to a single day — pick one day to follow new events");
-      return;
-    }
-    if (on && !DEMO) {
-      state._sseOk = false;
-      if (typeof EventSource !== "undefined") openSSE(currentDate());   // SSE streams everything since the last load (instant); no separate catch-up poll -> no double-delivery
-      else { liveTick(currentDate()); startPoll(); }                    // no EventSource: catch up now, then poll
-    }
+  // state.live is what the user wants. What the button shows is whether THIS screen follows the log right
+  // now: wanted, server reachable, and today on screen (a past day or a range cannot grow). It used to
+  // show the wish alone, so it stayed lit over a page that had stopped following anything.
+  function liveNow() { return !!state.live && !DEMO && state._connected !== false && currentDate() === todayStr(); }
+  function paintLive() {
+    var btn = document.getElementById("live_btn"), on = liveNow(); if (!btn) return;
+    btn.classList.toggle("on", on); btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.title = state._connected === false ? "server unreachable, trying again\u2026" : on ? "live: following new events, alerting on new high-severity" : "go live: today's events as they arrive, alerts on new high-severity";
+  }
+  function setLive(on) { state.live = on; stopLive(); follow(); }
+  function follow() {   // stream today's log from the bytes the table already holds; any other view is static
+    paintLive();
+    if (!state.live || DEMO || currentDate() !== todayStr()) return;
+    state._sseOk = false;
+    if (typeof EventSource !== "undefined") openSSE(currentDate());   // SSE streams everything since the last load (instant); no separate catch-up poll -> no double-delivery
+    else { liveTick(currentDate()); startPoll(); }                    // no EventSource: catch up now, then poll
+  }
+  // The log is one file per day, so a page left open has to change files at midnight. It did not: a wall
+  // screen went on "following" yesterday's finished log and never showed, or beeped for, anything again.
+  function followToday() {
+    var t = todayStr(), was = state._today;
+    if (was === t) return;
+    state._today = t;
+    if (was && state.live && currentDate() === was) { setDate(t); navigate(t); } else paintLive();
+  }
+  // An outage (a server restart, a proxy's 502) ends by itself, so ask again: 5 s, doubling to 30 s.
+  function retryLoad(date, seq) {
+    state._retryMs = Math.min(30000, (state._retryMs || 2500) * 2);
+    setTimeout(function () { if (seq === state._loadSeq) loadEvents(date, true); }, state._retryMs);
   }
   function openQueryHelp(btn) {
     var m = document.getElementById("ctxmenu"); if (!m) return; m.innerHTML = "";
@@ -2859,7 +2876,8 @@
     var _exp = document.getElementById('export_btn'); if (_exp) _exp.onclick = function (e) { e.stopPropagation(); openExportMenu(_exp); };
     var _vw = document.getElementById('views_btn'); if (_vw) _vw.onclick = function (e) { e.stopPropagation(); openViewsMenu(_vw); };
     var _lv = document.getElementById('live_btn'); if (_lv) _lv.onclick = function (e) {
-      e.stopPropagation(); setLive(!state.live); lsSet("mt_live", state.live);   // the click is the preference; going offline is not
+      e.stopPropagation(); var on = !liveNow(); lsSet("mt_live", on);   // the click is the preference; going offline is not
+      if (on && currentDate() !== todayStr()) { state.live = true; setDate(todayStr()); navigate(todayStr()); } else setLive(on);
       try { if (state.live && "Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch (e2) { }   // needs a gesture
     };
     var _mt = document.getElementById('mute_btn'); if (_mt) _mt.onclick = function (e) { e.stopPropagation(); setMuted(!getMuted()); };
@@ -3074,7 +3092,7 @@
   function checkSensors() {
     if (DEMO) return;
     fetch("/sensors", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) { if (d) markSensors(d); }).catch(function () { });
+      .then(function (d) { if (!d) return; if (typeof d.tz === "number") _srvTz = d.tz; markSensors(d); }).catch(function () { });   // tz: a page open across a DST change
   }
   // Floors rather than rounds, so the label never reads "60m ago" on the way to an hour.
   function _sensorAgo(sec) {
@@ -3409,6 +3427,7 @@
   // reflect the current view in the URL (shareable/bookmarkable; replaceState => no history spam, no hashchange listener => no loops)
   function syncHash() {
     var p = [];
+    if (currentDate() !== todayStr()) p.push('date=' + currentDate());   // without it a reload or a shared link landed on today
     if (state.filters.length) p.push('filter=' + encodeURIComponent(state.filters.join(',')));
     if (state.input.trim()) p.push('q=' + encodeURIComponent(state.input.trim()));
     if (state.sev != null) p.push('sev=' + state.sev);
@@ -3427,7 +3446,8 @@
       var kv = p.split("="), k, v;
       try { k = decodeURIComponent(kv[0] || ""); v = decodeURIComponent(kv[1] || ""); }
       catch (e) { return; }   // a malformed %-escape (e.g. "#q=%") makes decodeURIComponent throw URIError; unguarded it propagates out of parseHash() and aborts boot() before wire()/applyPrefsUI() -> dead UI from a crafted/shared link. Skip just the bad pair.
-      if (k === "filter" && v) v.split(",").forEach(function (x) { if (x) state.filters.push(x.toLowerCase()); });
+      if (k === "date" && (isRange(v) || /^\d{4}-\d{2}-\d{2}$/.test(v))) state._startDate = v;
+      else if (k === "filter" && v) v.split(",").forEach(function (x) { if (x) state.filters.push(x.toLowerCase()); });
       else if (k === "sort" && v) state.sortKey = v;
       else if (k === "dir" && v) state.sortDir = v === "asc" ? 1 : -1;
       else if (k === "limit" && v) state.limit = +v || 25;
@@ -3637,9 +3657,9 @@
     if (window.MT_CONSOLE) window.MT_CONSOLE.day();   // the event console follows the day too
     if (getView() === "map" && !getCollapsed()) renderWorldMap();   // keep the attack map on the viewed day
     if (DEMO) { render(aggregate(demoCSV())); return; }
-    if (state.live) { stopLive(); }   // tear down the stream for the old day
+    stopLive();         // the stream for the old day; autoLive() opens the new one from the bytes this load read
+    paintLive();
     loadEvents(date);
-    if (state.live) { state._sseOk = false; openSSE(date); }   // and re-open it for the new day
   }
   function shiftDay(delta) {
     var cur = currentDate(), r = rangeParts(cur), ns;
@@ -3704,10 +3724,10 @@
     if (state._connected === ok) return;
     state._connected = ok;
     var lb = document.getElementById("live_btn");
-    if (lb) { lb.disabled = !ok; lb.title = ok ? "live auto-refresh + alerts on new high-severity" : "offline / server unreachable — live unavailable"; }
+    if (lb) lb.disabled = !ok;
     ["prev_day", "next_day", "date_input"].forEach(function (id) { var e = document.getElementById(id); if (e) e.disabled = !ok; });
     document.body.classList.toggle("offline", !ok);
-    if (!ok && state.live) setLive(false);   // stop a running live stream when we go offline
+    paintLive();   // the stream itself is left alone: it, or the poll, reconnects when the server is back
   }
   function checkAuth() {
     fetch("/whoami", { credentials: "same-origin" })
@@ -3844,16 +3864,17 @@
   // a fifth of the time wherever the page runs, without touching the first paint.
   var RENDER_DUTY = 4;
   function parseRows(text) { return parseEvents(text); }
-  function loadEvents(date) {
-    setStatus("loading events…");
+  function loadEvents(date, again) {
+    if (!again) setStatus("loading events…");
     var seq = ++state._loadSeq;
     if (state._wload) state._wload.cancel();
     state._wload = null;
-    function fail() { if (seq !== state._loadSeq) return; state.streaming = false; state._wload = null; setConnected(false); setStatus("no connection to the server"); }
+    function fail() { if (seq !== state._loadSeq) return; state.streaming = false; state._wload = null; setConnected(false); setStatus("no connection to the server, trying again…"); retryLoad(date, seq); }
     fetch("/events?date=" + encodeURIComponent(date), { credentials: "same-origin" })
       .then(function (r) {
-        setConnected(true);                                          // server responded -> reachable
+        setConnected(r.status < 500);                                // server responded -> reachable (a proxy's 502 is not the server)
         if (seq !== state._loadSeq) return;                         // superseded by a newer navigation
+        if (r.status >= 500) { setStatus("could not load events (HTTP " + r.status + "), trying again…"); retryLoad(date, seq); return; }
         if (r.status === 401) { setStatus("authentication required — log in to view events"); showLogin(); return; }
         if (!r.ok) { setStatus("could not load events (HTTP " + r.status + ")"); return; }
         if (!r.body || !r.body.getReader) {                         // no streaming support -> one-shot
@@ -4065,7 +4086,7 @@
     var rows = parseEvents(text);
     render(full ? aggregateRows(rows) : mergeRows(state.agg, rows));
   }
-  function autoLive() { if (state._autoLive) { state._autoLive = false; if (!state.live && state._connected !== false) setLive(true); } }
+  function autoLive() { state._retryMs = 0; if (state._autoLive) { state._autoLive = false; state.live = true; } if (state.live && !state._es && !state._liveTimer) follow(); }
   function byteLenFull(text, r) {
     var cl = r.headers && r.headers.get && r.headers.get("Content-Length");
     if (cl != null && cl !== "") { var n = parseInt(cl, 10); if (!isNaN(n)) return n; }
@@ -4080,8 +4101,8 @@
     var start = state._liveBytes, seq = ++state._loadSeq;
     fetch("/events?date=" + encodeURIComponent(date), { credentials: "same-origin", headers: { "Range": "bytes=" + start + "-" + LIVE_MAX_END } })
       .then(function (r) {
-        setConnected(true);
-        if (seq !== state._loadSeq) return;
+        setConnected(r.status < 500);
+        if (seq !== state._loadSeq || r.status >= 500) return;   // busy or restarting: the table stays, the next tick asks again
         if (r.status === 401) { setStatus("authentication required — log in to view events"); showLogin(); return; }
         if (r.status === 416) { state._liveBytes = -1; loadEvents(date); return; }   // range past EOF => log rotated/shrank => rebuild
         if (r.status === 200) {                                                       // server ignored Range (e.g. filtered session) => full reload
@@ -4091,7 +4112,7 @@
             mergeText(t, true, seq);
           });
         }
-        if (r.status !== 206) { if (!r.ok) setStatus("live update failed (HTTP " + r.status + ")"); return; }
+        if (r.status !== 206) return;
         return r.arrayBuffer().then(function (ab) {                                    // raw bytes => exact offset accounting
           if (seq !== state._loadSeq) return;
           if (ab.byteLength > 0) {
@@ -4125,7 +4146,7 @@
     var _bl = document.querySelector(".brandlogo"); if (_bl && !_bl.children.length && !_bl.textContent.trim()) _bl.innerHTML = '<img src="images/mlogo.svg" alt="">' + '<svg class="wordmark" viewBox="5.8 -78.6 410.1 79.6" aria-hidden="true"><path fill="currentColor" d="M23.9 1Q15.5 1 10.7 -3.8Q5.8 -8.5 5.8 -16.2Q5.8 -24.2 11.3 -29Q16.8 -33.7 26.4 -33.7H39.8V-37.6Q39.8 -45.9 30.1 -45.9Q25.7 -45.9 23.1 -44.2Q20.5 -42.5 20.2 -39.4H8.2Q8.6 -46.8 14.4 -51.4Q20.3 -56 30.2 -56Q40.7 -56 46.5 -51.1Q52.3 -46.2 52.3 -37.3V0H40.1V-10.3Q39.4 -5 35.1 -2Q30.8 1 23.9 1ZM27.9 -9.2Q33.4 -9.2 36.6 -11.9Q39.8 -14.6 39.8 -19.1V-25.6H27Q22.9 -25.6 20.5 -23.3Q18.1 -21 18.1 -17.4Q18.1 -13.7 20.7 -11.5Q23.2 -9.2 27.9 -9.2ZM98.9 0Q90.7 0 85.8 -4.9Q80.8 -9.8 80.8 -17.8V-61.7H62.7V-73H93.3V-18.1Q93.3 -15 95.1 -13.2Q96.8 -11.3 99.8 -11.3H115.9V0ZM155.5 0Q147.8 0 143.2 -4.5Q138.7 -8.9 138.7 -16.5V-43.7H123.5V-55H138.7V-70.5H151.3V-55H173.2V-43.7H151.3V-16.8Q151.3 -14.4 152.7 -12.9Q154 -11.3 156.4 -11.3H172.7V0ZM189.7 0V-55H201.9V-44.3Q202.9 -49.7 206.9 -52.9Q210.8 -56 217.1 -56Q225.5 -56 230.2 -50.6Q234.9 -45.2 234.9 -35.5V-30.3H222.4V-34.9Q222.4 -39.9 219.8 -42.6Q217.2 -45.2 212.4 -45.2Q207.4 -45.2 204.8 -42.2Q202.2 -39.2 202.2 -33.7V0ZM263.9 1Q255.5 1 250.7 -3.8Q245.8 -8.5 245.8 -16.2Q245.8 -24.2 251.3 -29Q256.8 -33.7 266.4 -33.7H279.8V-37.6Q279.8 -45.9 270.1 -45.9Q265.7 -45.9 263.1 -44.2Q260.5 -42.5 260.2 -39.4H248.2Q248.6 -46.8 254.4 -51.4Q260.3 -56 270.2 -56Q280.7 -56 286.5 -51.1Q292.3 -46.2 292.3 -37.3V0H280.1V-10.3Q279.4 -5 275.1 -2Q270.8 1 263.9 1ZM267.9 -9.2Q273.4 -9.2 276.6 -11.9Q279.8 -14.6 279.8 -19.1V-25.6H267Q262.9 -25.6 260.5 -23.3Q258.1 -21 258.1 -17.4Q258.1 -13.7 260.6 -11.5Q263.2 -9.2 267.9 -9.2ZM307.6 0V-11.3H326.4V-43.7H309.6V-55H338.9V-11.3H355.8V0ZM331.8 -64.2Q328 -64.2 325.8 -66.2Q323.6 -68.1 323.6 -71.4Q323.6 -74.7 325.8 -76.7Q328 -78.6 331.8 -78.6Q335.6 -78.6 337.8 -76.7Q340 -74.7 340 -71.4Q340 -68.1 337.8 -66.2Q335.6 -64.2 331.8 -64.2ZM398.9 0Q390.7 0 385.8 -4.9Q380.8 -9.8 380.8 -17.8V-61.7H362.7V-73H393.3V-18.1Q393.3 -15 395.1 -13.2Q396.8 -11.3 399.8 -11.3H415.9V0Z"/></svg>';
     loadPrefs(); applyTheme(getTheme()); applyScale(getScaleIdx()); applyView(); applyMuted(getMuted()); migrateLegacy(); parseHash(); wire(); applyPrefsUI();
     checkSensors();
-    setInterval(function () { refreshRelTimes(); checkSensors(); }, 30000);   // keep "Xm ago" labels current between renders, and the silent-sensor marker
+    setInterval(function () { followToday(); refreshRelTimes(); checkSensors(); }, 30000);   // keep "Xm ago" labels current between renders, and the silent-sensor marker
     window.addEventListener("online", applyConn); window.addEventListener("offline", applyConn);
     applyConn();   // initial: an offline-opened page starts with Live + calendar disabled
     var _fi = document.getElementById('filter'); if (_fi && state.input) _fi.value = state.input;
@@ -4145,7 +4166,9 @@
       render(aggregate(demoCSV()));
       if (getView() === "map" && !getCollapsed()) renderWorldMap();   // demo loaded straight into map view: state.agg is ready now
     } else {
-      setDate(todayStr());
+      setDate(state._startDate || todayStr());
+      state._today = todayStr();
+      document.addEventListener("visibilitychange", followToday);   // a laptop woken the next morning need not wait for the timer
       checkAuth();
       // A threat monitor follows new events unless told not to. Live used to start off and forget
       // being switched on, so every session opened on a table that stayed still until someone
@@ -4153,7 +4176,7 @@
       // exactly the bytes the table holds.
       state._autoLive = lsGet("mt_live", true) === true;
       var start = function () {
-        loadEvents(todayStr());
+        loadEvents(currentDate());
         // ?refresh=N -> auto-reload the current day's events every N seconds (min 5; keeps filters/sort/hidden/tags)
         var rm = location.search.match(/[?&]refresh=(\d+)/);
         if (rm) { var n = Math.max(5, parseInt(rm[1], 10) || 0); if (n) setInterval(function () { liveTick(currentDate()); }, n * 1000); }

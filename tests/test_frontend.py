@@ -1930,8 +1930,64 @@ class TestLiveIsTheRememberedDefault(unittest.TestCase):
 
     def test_only_the_click_writes_the_preference(self):
         self.assertEqual(self.js.count('lsSet("mt_live"'), 1)
-        self.assertIn('setLive(!state.live); lsSet("mt_live", state.live);', self.js)
+        self.assertIn('var on = !liveNow(); lsSet("mt_live", on);', self.js)
         self.assertIn('"mt_live": 1', self.js, "a preference is not a filter; it must not invalidate the view cache")
+
+
+class TestLiveFollowsTheLog(unittest.TestCase):
+    """A page left open kept 'following' yesterday's finished log after midnight, button lit, and one
+    failed request wiped the table or switched live off for good."""
+
+    def _run(self, body):
+        js = _read(MAIN_JS)
+        names = ("liveNow", "paintLive", "setLive", "follow", "followToday", "retryLoad", "autoLive", "navigate", "setConnected", "applyConn", "stopLive")
+        fns = []
+        for name in names:
+            fn = re.search(r"  function %s\([^)]*\) \{(?:[^\n]*\}[^\n]*\n|.*?\n  \})" % name, js, re.S)
+            self.assertTrue(fn, "%s() is gone from main.js" % name)
+            fns.append(fn.group(0))
+        script = """
+var TODAY = "2026-12-21", DAY = TODAY, DEMO = false, log = [], timers = [], lit = null;
+var state = { live: true, _today: TODAY, _loadSeq: 1 };
+var btn = { classList: { toggle: function (c, on) { lit = on; } }, setAttribute: function () {} };
+var document = { getElementById: function (id) { return id === "live_btn" ? btn : null; }, body: { classList: { toggle: function () {} } } };
+var window = {}, navigator = { onLine: true }, EventSource = function () {}, setTimeout = function (f, ms) { timers.push([f, ms]); };
+function clearTimeout() {} function clearInterval() {}
+function todayStr() { return TODAY; } function currentDate() { return DAY; } function setDate(d) { DAY = d; }
+function getView() { return "dash"; } function getCollapsed() { return true; }
+function openSSE(d) { state._es = { close: function () {} }; log.push("stream " + d); } function startPoll() {} function liveTick() {}
+function loadEvents(d, again) { log.push("load " + d + (again ? " again" : "")); }
+%s
+%s
+""" % ("\n".join(fns), body)
+        return json.loads(_run_node(TestParseEvents._node(self), script).decode("utf8", "replace").strip())
+
+    def test_midnight_moves_a_live_page_to_the_new_day(self):
+        self.assertEqual(self._run('TODAY = "2026-12-22"; followToday(); autoLive(); console.log(JSON.stringify([DAY, lit, log]));'),
+                         ["2026-12-22", True, ["load 2026-12-22", "stream 2026-12-22"]])
+
+    def test_midnight_leaves_a_reader_of_a_past_day_alone(self):
+        self.assertEqual(self._run('DAY = "2026-12-10"; TODAY = "2026-12-22"; followToday(); console.log(JSON.stringify([DAY, lit, log]));'), ["2026-12-10", False, []])
+        self.assertEqual(self._run('state.live = false; TODAY = "2026-12-22"; followToday(); console.log(JSON.stringify([DAY, lit, log]));'), ["2026-12-21", False, []])
+
+    def test_a_past_day_is_not_streamed_nor_lit(self):
+        self.assertEqual(self._run('DAY = "2026-12-10"; setLive(true); console.log(JSON.stringify([lit, log]));'), [False, []])
+
+    def test_an_outage_unlights_the_button_and_ends_by_itself(self):
+        self.assertEqual(self._run('setLive(true); var a = lit; setConnected(false); var b = lit; setConnected(true); console.log(JSON.stringify([a, b, lit, state.live]));'), [True, False, True, True])
+        self.assertEqual(self._run('for (var i = 0; i < 4; i++) retryLoad(DAY, 1); timers[0][0](); state._loadSeq = 2; timers[1][0](); '
+                                   'console.log(JSON.stringify([log, timers.map(function (t) { return t[1]; })]));'),
+                         [["load 2026-12-21 again"], [5000, 10000, 20000, 30000]], "a superseded load must not come back")
+
+    def test_an_error_answer_never_replaces_the_table(self):
+        tick = re.search(r"  function liveTick\(date\) \{.*?\n  \}", _read(MAIN_JS), re.S).group(0)
+        self.assertEqual(re.findall(r'setStatus\("([^"]*)', tick), ["authentication required \u2014 log in to view events"])
+
+    def test_the_day_is_in_the_url(self):
+        js = _read(MAIN_JS)
+        self.assertIn("if (currentDate() !== todayStr()) p.push('date=' + currentDate());", js)
+        self.assertIn("setDate(state._startDate || todayStr());", js)
+        self.assertIn("loadEvents(currentDate());", js)
 
 
 class TestNarrowScreens(unittest.TestCase):
