@@ -359,9 +359,49 @@ pub fn trails_age_secs(path: &Path, built_here: bool) -> Option<u64> {
     std::time::SystemTime::now().duration_since(modified).ok().map(|d| d.as_secs())
 }
 
+/// How long to wait before the next update: until `TRAILS_FILE` is one `period` old. The updater
+/// skips a file younger than that, and the file is written minutes after the update starts, so a
+/// period counted from the start found it "not due" every other time: a daily update ran every 48h.
+/// A file already older than `period` means the update just failed: try again in a full period.
+pub fn until_next_update(path: &Path, period: std::time::Duration) -> std::time::Duration {
+    let age = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok());
+    match age {
+        Some(age) if age < period => period - age + std::time::Duration::from_secs(1),
+        _ => period,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_next_update_finds_the_file_due() {
+        let path = std::env::temp_dir().join(format!("maltrail-next-update-{}", std::process::id()));
+        let day = std::time::Duration::from_secs(86400);
+        let wait_at_age = |secs: u64| {
+            let written = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+            let since_epoch = written.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+            std::fs::write(&path, "x").unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            // File::set_modified is Rust 1.75; the floor is 1.74
+            let time = libc::timespec { tv_sec: since_epoch as libc::time_t, tv_nsec: 0 };
+            use std::os::fd::AsRawFd;
+            // SAFETY: a valid descriptor and an array of two timespecs, as futimens requires.
+            assert_eq!(unsafe { libc::futimens(file.as_raw_fd(), [time, time].as_ptr()) }, 0);
+            until_next_update(&path, day).as_secs()
+        };
+        // written 3 minutes into the update, or skipped 3 minutes short of due: due when it fires
+        for age in [180, 86400 - 180] {
+            let wait = wait_at_age(age);
+            assert!(wait + age >= 86400 && wait + age <= 86402, "age {age}: waits {wait}");
+        }
+        // still old after an update: it failed, and is not retried every second
+        assert_eq!(wait_at_age(2 * 86400), 86400);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(until_next_update(&path, day), day);
+    }
 
     #[test]
     fn background_update_shows_warnings_not_progress() {

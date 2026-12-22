@@ -598,8 +598,9 @@ fn run() -> i32 {
                         break;
                     }
                     if Instant::now() >= next_update {
-                        next_update = Instant::now() + update_period;
                         refresh_trails(&cfg_reload, cfg_reload.quiet, false);
+                        next_update =
+                            Instant::now() + trailupdate::until_next_update(&cfg_reload.trails_file, update_period);
                         // Pruned on the update cycle: off the packet path and a no-op under
                         // budget, so it costs a COUNT(*) per period.
                         prune_condensed_store(&cfg_reload);
