@@ -960,6 +960,9 @@ fn print_diagnostics(
             "[i] effective BPF filter: {}",
             if cfg.capture_filter.is_empty() { "(none)" } else { cfg.capture_filter.as_str() }
         );
+        if maltrail_sensor::selftest::filter_hides_answers(&cfg.capture_filter) {
+            cprintln!("[!] CAPTURE_FILTER {}", maltrail_sensor::selftest::HIDDEN_ANSWERS);
+        }
     }
     cprintln!("[i] workers: {} (datalink {})", handles.len(), handles[0].0.datalink());
     // PACKET_FANOUT_HASH splits traffic by FLOW; the scan heuristics count by SOURCE, and a scan

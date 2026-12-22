@@ -34,7 +34,13 @@ fn shipped_filter_passes_what_detections_need_and_nothing_bulky() {
         ("server handshake flight", true, 443, 40000, ACK, record(0x16, 900)),
         ("ClientHello continuation", true, 40000, 443, PSH_ACK, vec![0x99; 560]),
         ("HTTP", true, 40000, 80, PSH_ACK, b"GET / HTTP/1.1\r\n\r\n".to_vec()),
-        ("SYN-ACK", false, 22, 40000, 0x12, vec![]),
+        // the answer to a SYN: "(connected)", "(refused)" and "(no answer)" are read from it
+        ("SYN-ACK", true, 443, 40000, 0x12, vec![]),
+        ("RST", true, 8443, 40000, 0x14, vec![]),
+        ("NULL scan", true, 40000, 22, 0x00, vec![]),
+        ("FIN scan", true, 40000, 22, 0x01, vec![]),
+        ("XMAS scan", true, 40000, 22, 0x29, vec![]),
+        ("a normal close", false, 40000, 443, 0x11, vec![]),
         ("bare ACK", false, 40000, 443, ACK, vec![]),
         ("client application data", false, 40000, 443, PSH_ACK, record(0x17, 300)),
         ("client ChangeCipherSpec", false, 40000, 443, PSH_ACK, record(0x14, 3)),
@@ -119,8 +125,7 @@ fn shipped_filter_passes_ecn_syns() {
     for (name, expected, segment) in [
         ("ECN SYN", true, tcp(40000, 22, 0xc2, &[])),
         ("AccECN SYN", true, acc_ecn),
-        ("ECE SYN-ACK", false, tcp(22, 40000, 0x52, &[])),
-        ("SYN+RST", false, tcp(40000, 22, 0x06, &[])),
+        ("ECE SYN-ACK", true, tcp(22, 40000, 0x52, &[])),
     ] {
         let v4 = eth(&ipv4(6, "10.0.0.1", "198.51.100.7", &segment), 0x0800, None);
         let v6 = eth(&ipv6(6, "2001:db8::1", "2001:db8::2", &segment), 0x86dd, None);

@@ -19,7 +19,7 @@
 use std::path::Path;
 
 use maltrail_sensor::meta::{self, MetaStore};
-use maltrail_sensor::testkit::{dns_query, ipv4, tcp, udp, Harness, HarnessOptions};
+use maltrail_sensor::testkit::{dns_query, http_get, ipv4, tcp, udp, Harness, HarnessOptions};
 
 /// A harness with the store switched on, writing into its own log directory.
 fn harness() -> Harness {
@@ -65,6 +65,20 @@ fn switched_off_by_default_writes_nothing() {
     assert!(!h.state.meta.is_enabled());
     assert_eq!(h.state.meta.pending(), 0);
     assert!(!db_of(&h).exists(), "no store file may be created when the switch is off");
+}
+
+#[test]
+fn an_http_host_is_remembered_whatever_check_host_domains_says() {
+    for check_host_domains in [false, true] {
+        let options =
+            HarnessOptions { check_host_domains, extra: vec!["USE_CONDENSED_STORAGE true".into()], ..HarnessOptions::quiet() };
+        let mut h = Harness::with_options(&[], options);
+        let get = tcp(40000, 80, 0x18, &http_get("/", Some("Shop.Example.com:80"), "curl/8"));
+        h.feed_ip(&ipv4(6, "192.168.0.5", "93.184.216.34", &get), 100);
+        h.state.meta.flush();
+        let name = meta::lookup(&db_of(&h), "shop.example.com").expect("the Host name");
+        assert_eq!(name.count, 1, "check_host_domains {check_host_domains}");
+    }
 }
 
 #[test]

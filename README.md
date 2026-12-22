@@ -191,7 +191,7 @@ malicious traffic, 85 bytes per packet on average.
 ### Sizing a link
 
 What a sensor has to keep up with is the number of **packets its capture filter lets through**, not
-the link's bandwidth. The shipped `CAPTURE_FILTER` keeps DNS, ICMP, TCP SYNs, TLS and QUIC
+the link's bandwidth. The shipped `CAPTURE_FILTER` keeps DNS, ICMP, TCP SYNs and their answers, TLS and QUIC
 handshakes, HTTP requests and other UDP. It drops bulk transfer data, which is most of a busy link's
 packets, in the kernel before a worker sees it. To find that rate on your own link, run tcpdump with
 the shipped filter for a minute and divide its `packets received by filter` count by 60:

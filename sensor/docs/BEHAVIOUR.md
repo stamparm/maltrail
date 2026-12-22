@@ -120,7 +120,7 @@ rows on a 362k-row store, and ~2x the file per flush at the 2M-row cap.
 | detection | what triggers it |
 | --- | --- |
 | IP and IP:port trails on TCP | the SYN of a connection to or from a listed address (ECN-setup SYNs included: ECE/CWR are ignored); `IPORT` when the `address:port` key matched. To a listed host, `attacker` listings are not reported (noise the host provoked); from one, `malware` listings are not (backscatter); `parking site` only on ports 80/443 |
-| IP trails on UDP and other protocols | the same two-sided rule for non-DNS UDP; echo requests only for ICMP |
+| IP and IP:port trails on UDP, IP trails on other protocols | the same two-sided rule for non-DNS UDP, where an answer to a peer that spoke first is not our host reaching out; echo requests only for ICMP |
 | Domain trails | DNS queries over UDP and TCP (every type but PTR; the A and AAAA questions of one dual-stack lookup are one event), HTTP `Host` (header names in any case), TLS and QUIC SNI: exact names, parent domains (`(sub).listed.example`), `.onion` gateways, wildcard trails; infrastructure names under a suspicious parent and the bare domain of a dynamic-DNS provider are skipped |
 | DNS answers | listed IPs in A/AAAA answers, with the query in the trail; sinkhole and parking answers |
 | URL, path and host trails | the full candidate list from the request line, including the POST body |

@@ -268,6 +268,12 @@ fn emit_ep(
 
 /// Check a domain name against the trails, the whitelist and the domain heuristics.
 pub fn check_domain(st: &mut WorkerState, query: &str, sec: u64, usec: u32, ep: Endpoints, proto: &str) {
+    remember_name(st, query, sec, ep);
+    check_domain_inner(st, query, sec, usec, ep, proto, None, None);
+}
+
+/// Network memory for a name that was not a DNS question.
+fn remember_name(st: &mut WorkerState, query: &str, sec: u64, ep: Endpoints) {
     // A name in SNI, an HTTP Host header or a proxy request is as much "seen on the wire" as a DNS
     // question, and for a client using DoH/DoT it is the ONLY place the name shows: on tripice,
     // replaying an hour added 18% names (dns.google, mask.icloud.com, ...). Same normalisation as
@@ -288,7 +294,6 @@ pub fn check_domain(st: &mut WorkerState, query: &str, sec: u64, usec: u32, ep: 
             }
         }
     }
-    check_domain_inner(st, query, sec, usec, ep, proto, None, None);
 }
 
 /// A TLS/QUIC server name: checked like any domain, and remembered for the beaconing event.
@@ -1061,7 +1066,8 @@ fn heuristics_sweep(st: &mut WorkerState, sec: u64, usec: u32) {
 
     // SLIDING WINDOW: state is cleared only at the window boundary, so a scan spread over
     // up to SCAN_WINDOW seconds still accumulates.
-    if sec.saturating_sub(st.scan.window_start) >= st.cfg.scan_window {
+    // A clock that went back (NTP step, captures out of order) closes it too, as in throttle.rs.
+    if sec < st.scan.window_start || sec - st.scan.window_start >= st.cfg.scan_window {
         st.scan.clear_window(sec);
     }
 }
@@ -1575,6 +1581,10 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
             } else {
                 Cow::Borrowed(trimmed)
             };
+
+            if !st.cfg.check_host_domains {
+                remember_name(st, &host, sec, ep); // check_domain() below does it otherwise
+            }
 
             let first_is_alpha = host.chars().next().map(|c| c.is_ascii_alphabetic()).unwrap_or(false);
             let dst_trail = st.trails.db().get_ip(ep.dst).map(|v| (v.info.to_string(), v.reference.to_string()));
@@ -2103,7 +2113,7 @@ fn udp(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader, sec: u64
         // An answer to a datagram the destination sent us first (a BitTorrent node answering a DHT query from
         // a botted router) is that remote's exchange, not our host reaching out: it is matched on the side
         // that started it, the datagram that came in, and never on its destination. Malware goes out.
-        let reply =
+        let (reply, two_way) =
             crate::heuristics::scan::udp_exchange(&st.shared.udp_sent, ep.src, ep.src_port, ep.dst, ep.dst_port);
         contacted(st, ep, "/udp");
 
@@ -2116,21 +2126,26 @@ fn udp(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader, sec: u64
         // the src-side "malware" rule to whichever had matched would discard every UDP flow *to*
         // a known malware/C2 address, which is the single most valuable thing this branch can
         // see. See tests/detection.rs and docs/BEHAVIOUR.md.
-        let hit = st
-            .trails
-            .db()
-            .get_ip(ep.dst)
-            .filter(|_| !reply)
-            .map(|v| (ep.dst, v.info.to_string(), v.reference.to_string(), "attacker"))
-            .or_else(|| {
-                st.trails.db().get_ip(ep.src).map(|v| (ep.src, v.info.to_string(), v.reference.to_string(), "malware"))
-            });
+        let db = st.trails.db();
+        let side = |ip: Ip, port: u16, drop: &'static str| {
+            db.get_ip_port(ip, port)
+                .map(|v| (ip, Some(port), v, drop))
+                .or_else(|| db.get_ip(ip).map(|v| (ip, None, v, drop)))
+        };
+        let hit = (!reply)
+            .then(|| side(ep.dst, ep.dst_port, "attacker"))
+            .flatten()
+            .or_else(|| side(ep.src, ep.src_port, "malware"))
+            .map(|(ip, port, v, drop)| (ip, port, v.info.to_string(), v.reference.to_string(), drop));
 
-        if let Some((trail_ip, info, reference, suppressed)) = hit {
+        if let Some((trail_ip, trail_port, info, reference, suppressed)) = hit {
             let previous_logged = st.last_logged_udp.replace(stamp);
             if previous_logged != Some(stamp) && !info.contains(suppressed) {
-                let trail = trail_ip.render().as_str().to_string();
-                emit_ep(st, sec, usec, ep, PROTO::UDP, TRAIL::IP, Field::Text(trail), &info, &reference);
+                let (kind, trail) = match trail_port {
+                    Some(port) => (TRAIL::IPORT, trail_ip.addr_port(port).as_str().to_string()),
+                    None => (TRAIL::IP, trail_ip.render().as_str().to_string()),
+                };
+                emit_ep(st, sec, usec, ep, PROTO::UDP, kind, Field::Text(trail), &info, &reference);
             }
         }
 
@@ -2140,7 +2155,7 @@ fn udp(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader, sec: u64
         // gated the same way: the sources they record also feed local_prefix().)
         if st.cfg.use_heuristics && !ep.dst.is_localhost() && st.heuristic_enabled("udp_scanning") {
             st.scan.track_udp(
-                reply,
+                two_way,
                 ep.src,
                 ep.dst,
                 ep.dst_port,
@@ -2326,7 +2341,10 @@ fn dns_name(
         // standard query (recursive or not)
         let Some((type_, class_)) = dns::question_type_class(dns_data, name_end) else { return };
 
-        if label_count > 2 {
+        'zone: {
+            if label_count <= 2 {
+                break 'zone;
+            }
             let domain = if label_count > 3 && dots.label(query, label_count - 2).len() <= 3 {
                 dots.suffix_from(query, label_count - 3)
             } else {
@@ -2375,9 +2393,9 @@ fn dns_name(
                                 );
                                 crate::state::lock(&st.shared.dns_exhaustion).mark_exhausted(domain);
                             }
-                            return;
+                            break 'zone;
                         }
-                        Outcome::Suppress => return,
+                        Outcome::Suppress => break 'zone,
                     }
                 }
 
@@ -2543,6 +2561,8 @@ fn dns_name(
     // track; a plain answer (nearly every response) never builds it.
     let parts = || -> Vec<&str> { query.split('.').collect() };
 
+    // AD and CD (RFC 4035) say how the answer was validated, not what it is.
+    let flags_low = flags_low & !0x30;
     if flags_low == 0x80 {
         // recursion available, no error -> look for a sinkholed / parked A record
         if let Some(answer) = dns::first_a_record(dns_data, name_end) {

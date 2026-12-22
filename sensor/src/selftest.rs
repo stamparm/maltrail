@@ -159,6 +159,9 @@ pub fn run(cfg: &Config) -> i32 {
         r.line(Level::Warn, "capture filter", "empty — every packet crosses into the sensor");
     } else {
         match compile_filter(&cfg.capture_filter) {
+            Ok(()) if filter_hides_answers(&cfg.capture_filter) => {
+                r.line(Level::Warn, "capture filter", HIDDEN_ANSWERS)
+            }
             Ok(()) => r.line(Level::Ok, "capture filter", &truncate(&cfg.capture_filter, 68)),
             Err(e) => r.line(Level::Fail, "capture filter", &format!("does not compile ({e})")),
         }
@@ -636,9 +639,30 @@ fn compile_filter(filter: &str) -> Result<(), String> {
     }
 }
 
+pub const HIDDEN_ANSWERS: &str = "drops SYN-ACK packets, so 'connected' reads as 'no connection'; take CAPTURE_FILTER from the current maltrail.conf";
+
+/// Does the filter keep a server's SYN-ACK from the sensor? The one shipped up to 3.7 did on most ports,
+/// and an upgrade leaves the operator's maltrail.conf as it is.
+pub fn filter_hides_answers(filter: &str) -> bool {
+    const SYN_ACK: [u8; 54] = [
+        2, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 2, 8, 0, // Ethernet
+        0x45, 0, 0, 40, 0, 0, 0, 0, 64, 6, 0, 0, 198, 51, 100, 7, 10, 0, 0, 5, // IPv4, TCP
+        1, 0xbb, 0x9c, 0x40, 0, 0, 0, 1, 0, 0, 0, 2, 0x50, 0x12, 0xff, 0xff, 0, 0, 0, 0, // 443 -> 40000
+    ];
+    let program = pcap::Capture::dead(pcap::Linktype::ETHERNET).and_then(|cap| cap.compile(filter, true));
+    program.is_ok_and(|p| !p.filter(&SYN_ACK))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_filter_that_hides_answers_is_told_apart() {
+        assert!(filter_hides_answers("udp or (tcp and (port 80 or tcp[tcpflags] == tcp-syn))"));
+        assert!(!filter_hides_answers("ip or ip6"));
+        assert!(!filter_hides_answers("not a valid filter !!!"));
+    }
 
     /// `-T` must not pass a configuration the sensor cannot then start with.
     ///

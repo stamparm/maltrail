@@ -20,12 +20,16 @@ pub const UDP_SENT_SLOTS: usize = 1 << 16;
 /// direct-mapped and shared by all workers (state.rs:Shared), since the request was on the other side's
 /// worker. Fixed size, nothing allocated per packet; an overwritten slot only means an answer is taken for
 /// a datagram of our own.
-pub fn udp_exchange(sent: &[AtomicU64], src: Ip, sport: u16, dst: Ip, dport: u16) -> bool {
+pub fn udp_exchange(sent: &[AtomicU64], src: Ip, sport: u16, dst: Ip, dport: u16) -> (bool, bool) {
     let mine = sender_fingerprint(src, sport, dst);
     let theirs = sender_fingerprint(dst, dport, src);
     let mask = sent.len() - 1;
-    sent[(mine >> 32) as usize & mask].store(mine, Relaxed);
-    sent[(theirs >> 32) as usize & mask].load(Relaxed) == theirs
+    // Bit 1 of a slot: that side spoke first. Only a datagram to one that did is an answer: without it, a
+    // listed host that answered our client once made everything the client sent it afterwards "a reply".
+    let seen = sent[(theirs >> 32) as usize & mask].load(Relaxed);
+    let reply = seen == theirs | 2;
+    sent[(mine >> 32) as usize & mask].store(mine | u64::from(!reply) << 1, Relaxed);
+    (reply, seen & !2 == theirs)
 }
 
 /// 64-bit fingerprint of "`sender` sent from `port` to `peer`", never 0 (an empty slot).
@@ -33,7 +37,7 @@ fn sender_fingerprint(sender: Ip, port: u16, peer: Ip) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = crate::fasthash::FxHasher::default();
     (sender, port, peer).hash(&mut h);
-    h.finish() | 1
+    (h.finish() | 1) & !2
 }
 use std::collections::hash_map::Entry;
 

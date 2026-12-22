@@ -355,6 +355,48 @@ fn udp_non_dns_to_malware_ip_is_reported() {
 }
 
 #[test]
+fn a_udp_c2_that_answers_is_still_reported_the_next_time() {
+    let mut h = trails(&[("6.6.6.6", MALWARE.0, MALWARE.1)]);
+    for (hour, sport) in [(0u64, 40000), (1, 40000), (2, 41000)] {
+        let sec = 1_700_000_000 + hour * 3600;
+        h.feed_ip(&ipv4(17, "10.0.0.5", "6.6.6.6", &udp(sport, 7777, b"beacon")), sec);
+        h.feed_ip(&ipv4(17, "6.6.6.6", "10.0.0.5", &udp(7777, sport, b"answer")), sec + 1);
+    }
+    assert_eq!(h.trails(), vec!["6.6.6.6"; 3], "an answer once made every later beacon 'a reply'");
+
+    // the peer spoke first (a DHT query): our answers are its exchange, however many
+    let mut h = trails(&[("6.6.6.6", MALWARE.0, MALWARE.1)]);
+    for sec in [1_700_000_000u64, 1_700_003_600] {
+        h.feed_ip(&ipv4(17, "6.6.6.6", "10.0.0.5", &udp(7777, 6881, b"query")), sec);
+        h.feed_ip(&ipv4(17, "10.0.0.5", "6.6.6.6", &udp(6881, 7777, b"answer")), sec + 1);
+    }
+    assert!(h.events().is_empty());
+}
+
+#[test]
+fn an_ip_port_trail_matches_udp_too() {
+    let mut h = trails(&[("6.6.6.6:7777", MALWARE.0, MALWARE.1)]);
+    h.feed_ip(&ipv4(17, "10.0.0.5", "6.6.6.6", &udp(40000, 7778, b"x")), 1);
+    assert!(h.events().is_empty(), "another port is another service");
+    h.feed_ip(&ipv4(17, "10.0.0.5", "6.6.6.6", &udp(40000, 7777, b"x")), 2);
+    let events = h.events();
+    assert_eq!((events.len(), events[0].trail_type.as_str(), events[0].trail.as_str()), (1, "IPORT", "6.6.6.6:7777"));
+}
+
+#[test]
+fn a_subdomain_flood_does_not_hide_a_listed_name_of_the_zone() {
+    for heuristics in [false, true] {
+        let options = if heuristics { HarnessOptions::heuristics() } else { HarnessOptions::quiet() };
+        let mut h = Harness::with_options(&[("listed.ddns-zone.org", MALWARE.0, MALWARE.1)], options);
+        for i in 0..1100 {
+            h.feed_ip(&ipv4(17, "10.0.0.5", "8.8.8.8", &udp(40000, 53, &dns(&format!("r{i}.ddns-zone.org")))), 1);
+        }
+        h.feed_ip(&ipv4(17, "10.0.0.5", "8.8.8.8", &udp(40000, 53, &dns("listed.ddns-zone.org"))), 2);
+        assert!(h.trails().iter().any(|t| t == "listed.ddns-zone.org"), "heuristics {heuristics}");
+    }
+}
+
+#[test]
 fn udp_non_dns_from_malware_ip_stays_suppressed() {
     // The positive control for the test above: the src-side "malware" rule is the one that was
     // intended, and it still holds. Backscatter from a listed host is not a detection.
@@ -1163,7 +1205,9 @@ fn nxdomain_flood_and_dga_labels() {
     assert!(events[0].trail.ends_with(").dgaparent.com"), "{:?}", events[0].trail);
 
     let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
-    h.feed_ip(&ipv4(17, "8.8.8.8", "203.0.113.5", &udp(53, 40001, &nx("xkqwzlvbnmfghjd.com"))), 1);
+    // AD set, as a DNSSEC-validating resolver answers: the same verdict
+    let nx_ad = dns_query("xkqwzlvbnmfghjd.com", 1, 1, 0x80a3);
+    h.feed_ip(&ipv4(17, "8.8.8.8", "203.0.113.5", &udp(53, 40001, &nx_ad)), 1);
     h.feed_ip(&ipv4(17, "8.8.8.8", "203.0.113.5", &udp(53, 40002, &nx("google.com"))), 2);
     let events: Vec<_> = h.events().into_iter().filter(|e| e.info.contains("no such domain (suspicious)")).collect();
     assert_eq!(events.len(), 1, "only the DGA-looking label trips: {events:?}");
