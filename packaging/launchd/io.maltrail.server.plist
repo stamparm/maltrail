@@ -16,8 +16,6 @@
     <array>
         <string>@PYTHON@</string>
         <string>@PREFIX@/server.py</string>
-        <string>-c</string>
-        <string>/etc/maltrail.conf</string>
     </array>
     <key>UserName</key>         <string>@USER@</string>
     <key>RunAtLoad</key>        <true/>

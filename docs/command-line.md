@@ -78,7 +78,7 @@ maltrail list trails/apt load apt.txt           a list of your own trails, from 
 ## The dashboard's address
 
 ```
-maltrail set HTTP_PORT 443
+maltrail set HTTP_PORT 8443
 maltrail certificate               makes a certificate, or uses the one in a file you name
 maltrail set USE_SSL true
 maltrail confirm                   keeps an address that was changed in the browser
@@ -94,6 +94,8 @@ maltrail history                   the last ten versions, and what was different
 maltrail go-back 3                 version 3 of that list
 maltrail reset --all               every setting as on a fresh installation. Users, events and trails stay
 maltrail doctor                    checks the installation and says what is wrong
+maltrail url                       where the dashboard is
+maltrail ping                      does it answer? The exit code says it too, for a health check
 ```
 
 The server and the sensor try new settings before they use them. When something is wrong with them, for example a

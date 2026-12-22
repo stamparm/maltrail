@@ -74,6 +74,8 @@ Earlier versions and backup
   maltrail import FILE                   take over a maltrail.conf
 
   maltrail doctor                        check the installation
+  maltrail url                           where the dashboard is
+  maltrail ping                          does it answer? For a health check
 """
 
 
@@ -456,6 +458,28 @@ def confirm(arguments):
         print("nothing waits to be confirmed")
 
 
+def url(arguments):
+    print(users.dashboard())
+
+
+def ping(arguments):
+    """For a health check, which has to know a port or HTTPS that was changed since."""
+
+    import ssl
+    import urllib.request
+    raw = store.effective(store.load_or_empty())
+    secure = options.truth(raw.get("USE_SSL") or "")
+    host = raw.get("HTTP_ADDRESS") or "127.0.0.1"
+    host = {"0.0.0.0": "127.0.0.1", "::": "[::1]"}.get(host, "[%s]" % host if ":" in host else host)
+    context = ssl.create_default_context()
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # its own certificate, asked on this machine
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
+    address = "%s://%s:%s" % ("https" if secure else "http", host, raw["HTTP_PORT"])
+    if opener.open(address + "/ping", timeout=10).read().strip() != b"pong":
+        raise Problem("something else answers at %s" % address)
+    print("the dashboard answers at %s" % address)
+
+
 def doctor(arguments):
     server = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "server.py")
     os.execv(sys.executable, [sys.executable, "-B", server, "--doctor"])
@@ -465,6 +489,7 @@ COMMANDS = {
     "settings": settings, "get": get, "set": set_, "reset": reset, "history": history, "undo": undo, "go-back": go_back,
     "restore": restore, "import": import_, "doctor": doctor, "users": users_, "user": user, "setup": setup, "trails": trails,
     "list": list_, "certificate": certificate, "confirm": confirm, "alerts": alerts, "alert": alert,
+    "url": url, "ping": ping,
 }
 
 

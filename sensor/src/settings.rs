@@ -42,7 +42,7 @@ pub fn resolve_root(config_file: &Path) -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         let mut cur = exe.parent().map(|p| p.to_path_buf());
         while let Some(dir) = cur {
-            if dir.join("data").is_dir() && dir.join("maltrail.conf").is_file() {
+            if dir.join("data").is_dir() && (dir.join("core").is_dir() || dir.join("maltrail.conf").is_file()) {
                 return dir;
             }
             cur = dir.parent().map(|p| p.to_path_buf());

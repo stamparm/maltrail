@@ -82,17 +82,19 @@ def check_trails_freshness():
 
 
 def check_users():
-    """An empty USERS array turns login off: the dashboard and the event log are served to anyone."""
+    """Is it open to anyone, and is there somebody who can change the settings?"""
+    from core.httpd import _is_loopback, open_viewing
     users = config.USERS or []
-    if not users:
-        from core.httpd import _is_loopback
+    if not open_viewing() and not users:
+        return [(WARN, "there is no user yet, so nobody can log in\n[?] (hint: 'maltrail setup' prints a link for creating the first admin)")]
+    if open_viewing():
         address = config.HTTP_ADDRESS or "0.0.0.0"
         level = WARN if _is_loopback(address) else FAIL
-        return [(level, "USERS table is empty - the dashboard and the event log are served without login to anyone who can reach %s:%s" % (address, config.HTTP_PORT))]
+        return [(level, "%s - the dashboard and the event log are served without login to anyone who can reach %s:%s\n[?] (hint: 'maltrail set USE_LOGIN true')" % ("logins are switched off" if config.USE_LOGIN is False else "USERS table is empty", address, config.HTTP_PORT))]
     from core.password import parse
     legacy = [_.split(':', 3)[0].strip() for _ in users if len(_.split(':', 3)) == 4 and not parse(re.sub(r"\s", "", _).split(':', 3)[1])]
     if legacy:
-        return [(WARN, "USERS stores sha256(password) for %s - that value logs in by itself, for anyone who can read the configuration\n[?] (hint: regenerate it with 'python3 server.py --hash-password')" % ", ".join(legacy))]
+        return [(WARN, "USERS stores sha256(password) for %s - that value logs in by itself, for anyone who can read the configuration\n[?] (hint: 'maltrail user password NAME' sets a new one, or with a maltrail.conf 'python3 server.py --hash-password')" % ", ".join(legacy))]
     return [(OK, "%d user account(s) configured" % len(users))]
 
 

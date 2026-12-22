@@ -2,11 +2,15 @@
 #
 #     docker compose -f docker/docker-compose.yml up -d
 #
+# Then `docker logs maltrail-server` shows a link where the first admin chooses a password. Everything
+# else is set in the dashboard, or with `docker exec -it maltrail-server maltrail`, and is kept in the
+# maltrail-state volume, which both services share.
+#
+# From an older version: mount your maltrail.conf once, it is taken over at the first start.
+#      - "../maltrail.conf:/opt/maltrail/maltrail.conf:ro"
+#
 # The build context is the repository root (`..`), not this directory: the Dockerfile needs the
-# whole tree to build the sensor and to copy the server. Bind-mount sources are `../` for the
-# same reason - compose resolves them against THIS file's directory, not the shell's, so `./`
-# meant `docker/maltrail.conf`, which does not exist. Docker then created it as a directory and
-# refused to mount a directory over a file, and `docker compose up` failed outright.
+# whole tree to build the sensor and to copy the server.
 
 services:
 
@@ -18,12 +22,14 @@ services:
     image: maltrail:latest
     command: ["python3", "server.py"]
     restart: unless-stopped
+    # environment:
+    #   MALTRAIL_ADMIN_PASSWORD: "..."                      # makes the user 'admin', no link needed
+    #   MALTRAIL_DASHBOARD_URL: "https://maltrail.example"  # what links in alerts and invitations start with
     ports:
       - "8338:8338/tcp"     # reporting interface
       - "8337:8337/udp"     # event intake from remote sensors
     volumes:
       - "/etc/localtime:/etc/localtime:ro"
-      - "../maltrail.conf:/opt/maltrail/maltrail.conf:ro"
       - "maltrail-logs:/var/log/maltrail"
       - "maltrail-state:/var/lib/maltrail"
 
@@ -62,7 +68,6 @@ services:
       - NET_ADMIN      # promiscuous mode and PACKET_FANOUT
     volumes:
       - "/etc/localtime:/etc/localtime:ro"
-      - "../maltrail.conf:/opt/maltrail/maltrail.conf:ro"
       - "maltrail-logs:/var/log/maltrail"
       - "maltrail-state:/var/lib/maltrail"
 

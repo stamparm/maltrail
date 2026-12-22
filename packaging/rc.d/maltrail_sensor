@@ -26,11 +26,11 @@ rcvar="maltrail_sensor_enable"
 
 load_rc_config $name
 : ${maltrail_sensor_enable:="NO"}
-: ${maltrail_sensor_conf:="/etc/maltrail.conf"}
+: ${maltrail_sensor_conf:=""}	# a configuration file instead of the settings in /var/lib/maltrail
 
 pidfile="/var/run/${name}.pid"
 procname="@PREFIX@/sensor/target/release/maltrail-sensor"
 command="/usr/sbin/daemon"
-command_args="-p ${pidfile} -f ${procname} -c ${maltrail_sensor_conf}"
+command_args="-p ${pidfile} -f ${procname}${maltrail_sensor_conf:+ -c ${maltrail_sensor_conf}}"
 
 run_rc_command "$1"

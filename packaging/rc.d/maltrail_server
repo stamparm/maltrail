@@ -18,13 +18,13 @@ rcvar="maltrail_server_enable"
 
 load_rc_config $name
 : ${maltrail_server_enable:="NO"}
-: ${maltrail_server_conf:="/etc/maltrail.conf"}
+: ${maltrail_server_conf:=""}	# a configuration file instead of the settings in /var/lib/maltrail
 
 # daemon(8) rather than a Type=exec unit: the server does not fork, so rc needs to background it
 # and own the pidfile.
 pidfile="/var/run/${name}.pid"
 procname="@PYTHON@"
 command="/usr/sbin/daemon"
-command_args="-p ${pidfile} -f -u @USER@ @PYTHON@ @PREFIX@/server.py -c ${maltrail_server_conf}"
+command_args="-p ${pidfile} -f -u @USER@ @PYTHON@ @PREFIX@/server.py${maltrail_server_conf:+ -c ${maltrail_server_conf}}"
 
 run_rc_command "$1"

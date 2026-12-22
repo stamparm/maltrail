@@ -16,8 +16,6 @@
     <key>ProgramArguments</key>
     <array>
         <string>@PREFIX@/sensor/target/release/maltrail-sensor</string>
-        <string>-c</string>
-        <string>/etc/maltrail.conf</string>
     </array>
     <key>RunAtLoad</key>        <true/>
     <key>KeepAlive</key>        <true/>

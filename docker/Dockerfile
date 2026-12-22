@@ -49,6 +49,10 @@ RUN apt-get update && \
 WORKDIR /opt/maltrail
 
 COPY . /opt/maltrail/
+# `docker exec -it maltrail-server maltrail ...` does all the dashboard's Settings can do. The
+# maltrail.conf in the tree is for a sensor on its own: without it a mounted one is the operator's,
+# and is taken over into the state volume at the first start.
+RUN ln -s /opt/maltrail/maltrail /usr/local/bin/maltrail && rm -f /opt/maltrail/maltrail.conf
 COPY --from=sensor-build /build/sensor/target/release/maltrail-sensor /usr/local/bin/maltrail-sensor
 
 # Server: 8338/tcp reporting UI, 8337/udp event intake from remote sensors.
@@ -105,7 +109,7 @@ RUN chmod 0755 /usr/local/bin/maltrail-entrypoint
 # A sensor container overrides this; see docker-compose.yml, which sets `-T` for that service.
 # start-period covers the first trail build, which takes a minute or so on a cold volume.
 HEALTHCHECK --interval=60s --timeout=30s --start-period=180s --retries=3 \
-    CMD ["python3", "-c", "import os,sys,urllib.request; port=os.environ.get('MALTRAIL_HTTP_PORT','8338'); sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:%s/ping' % port, timeout=10).read().strip() == b'pong' else 1)"]
+    CMD ["maltrail", "ping"]
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/maltrail-entrypoint"]
 CMD ["python3", "server.py"]

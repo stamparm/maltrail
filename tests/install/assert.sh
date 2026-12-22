@@ -56,7 +56,7 @@ if command -v pacman >/dev/null 2>&1; then
     pacman -Syu --noconfirm --quiet >/tmp/syu.log 2>&1 || { echo "F arch: pacman -Syu failed before install.sh ran"; tail -5 /tmp/syu.log; }
 fi
 
-sh "$SRC"/install.sh "$@" 2>&1
+sh "$SRC"/install.sh "$@" 2>&1 | tee /tmp/install.log
 printf -- '--- ASSERT ---\n'
 
 # 1. the tree, the configuration, the user, the directories
@@ -96,21 +96,12 @@ libc_name() {
 echo "P libc $(libc_name)"
 
 [ -f "$PREFIX/server.py" ] && echo "A tree"
-[ -f "$CONF" ] && echo "A conf"
+# No maltrail.conf on a new install: the settings are in the state directory, readable by the service only.
+SETTINGS=/var/lib/maltrail/settings.json
+[ ! -e "$CONF" ] && as_user maltrail "test -r $SETTINGS -a -w $SETTINGS" && case $(ls -l "$SETTINGS") in -rw-------*) echo "A settings" ;; esac
 id maltrail >/dev/null 2>&1 && echo "A user"
 [ -d /var/log/maltrail ] && echo "A logdir"
 as_user maltrail "touch /var/log/maltrail/.probe" 2>/dev/null && echo "A logdir-writable"
-grep -q '^TRAILS_FILE /var/lib/maltrail/trails.csv' "$CONF" && echo "A conf-managed-block"
-# The admin password is this install's own: the LAST admin entry (the installer's USERS block wins)
-# is not the published 'changeme!'.
-# And it is stored salted, not as sha256(password), whose stored value logs in by itself.
-last_admin=$(grep '^[[:space:]]*admin:' "$CONF" | tail -n1)
-shipped=$(grep '^[[:space:]]*admin:' "$PREFIX/maltrail.conf" | head -n1 | cut -d: -f2)
-case $last_admin in
-    ""|*"$shipped"*) ;;
-    *:pbkdf2-sha256\$*) echo "A conf-own-password" ;;
-esac
-
 # 2. service files: rendered for this installation's paths, and pointing at something executable.
 #
 # The same two questions on every platform, asked of whatever this system's init actually reads. It
@@ -143,13 +134,13 @@ for role in server sensor; do
     else
         echo "F unit-$role points at something not executable: $exec_path"
     fi
-    # and it must reference THIS installation's config, not the packaged default
-    grep -q -- "$CONF" "$svc" && echo "A unit-$role-conf"
+    # and it runs on the settings, not on a file of its own
+    grep -vE '^[[:space:]]*#' "$svc" | grep -q -- ' -c /' || echo "A unit-$role-settings"
 done
 
 # 3. the server serves, as the unprivileged user, on this distribution
 python=$(command -v python3)
-( cd "$PREFIX" && as_user maltrail "$python server.py -c $CONF" >/tmp/server.log 2>&1 & )
+( cd "$PREFIX" && as_user maltrail "$python server.py" >/tmp/server.log 2>&1 & )
 i=0
 while [ "$i" -lt 40 ]; do
     i=$((i + 1))
@@ -164,6 +155,29 @@ PING
     fi
 done
 [ "$i" -lt 40 ] || { echo "server never answered /ping; its log:"; tail -15 /tmp/server.log; }
+# 3b. the link the installer ends with makes the admin, once, and nobody gets in without it
+code=$(sed -n 's/.*\/settings#code=\([A-Z0-9-]*\).*/\1/p' /tmp/install.log | head -1)
+[ -n "$code" ] && "$python" - "$code" "$PREFIX" <<'FIRST' && echo "A first-admin-by-link"
+import json, sys, urllib.error, urllib.request
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[2])
+from core import password
+def ask(path, body=None, cookie=None):
+    request = urllib.request.Request("http://127.0.0.1:8338" + path, json.dumps(body).encode() if body else None, {"Content-Type": "application/json"})
+    if cookie:
+        request.add_header("Cookie", cookie)
+    try:
+        answer = urllib.request.urlopen(request, timeout=10)
+        return answer.status, (answer.headers.get("Set-Cookie") or "").split(";")[0]
+    except urllib.error.HTTPError as ex:
+        return ex.code, ""
+body = {"code": sys.argv[1], "name": "ana", "field": password.make("a good password")}
+before = ask("/config/all")[0]
+status, cookie = ask("/config/accept", body)
+got = (before, status, ask("/config/all", cookie=cookie)[0], ask("/config/accept", dict(body, name="eve"))[0])
+print("first admin:", got)
+sys.exit(got != (401, 200, 200, 400))
+FIRST
 pkill -f 'server\.py' 2>/dev/null || true
 
 # 4. the sensor binary: it has to START (which proves the libpcap link) before -T means anything.
@@ -216,8 +230,8 @@ PICK
         echo "P probe_dst $probe_dst"
         printf 'evil.example,"malware (test)","(static)"\n1.2.3.4,"malware (test)","(static)"\nmaltrail-capture-probe.com,"malware (test)","(static)"\n%s,"malware (test)","(static)"\n' "$probe_dst" > /var/lib/maltrail/trails.csv
         chown maltrail:maltrail /var/lib/maltrail/trails.csv
-        printf '\nDISABLE_TRAIL_UPDATES true\n' >> "$CONF"
-        if maltrail-sensor -c "$CONF" -T >/tmp/selftest.log 2>&1; then
+        maltrail set DISABLE_TRAIL_UPDATES true >/dev/null
+        if maltrail-sensor -T >/tmp/selftest.log 2>&1; then
             echo "A sensor-selftest"
         else
             echo "sensor -T failed:"; tail -6 /tmp/selftest.log
@@ -240,7 +254,7 @@ PICK
         #       * 192.0.2.0/24 is TEST-NET-1: reserved, unroutable, so the packet leaves the
         #         interface the sensor is watching and reaches nothing. 127.0.0.1 is in the
         #         shipped whitelist and 127.0.0.2 cannot be bound on macOS or the BSDs.
-        maltrail-sensor -c "$CONF" --console >/tmp/live.log 2>&1 &
+        maltrail-sensor --console >/tmp/live.log 2>&1 &
         live_pid=$!
         i=0
         while [ "$i" -lt 30 ] && ! grep -q 'running\.\.\.' /tmp/live.log 2>/dev/null; do
@@ -327,13 +341,14 @@ PROBE
 fi
 
 # 5. re-running IS the upgrade, and it must not eat operator configuration
-echo '# operator marker' >> "$CONF"
+maltrail set HEADER_LOGO marker >/dev/null
 if sh "$SRC"/install.sh "$@" >/tmp/rerun.log 2>&1; then
     echo "A rerun-ok"
 else
     echo "re-run failed:"; tail -20 /tmp/rerun.log
 fi
-grep -q '# operator marker' "$CONF" && echo "A conf-preserved"
+[ "$(maltrail get HEADER_LOGO)" = marker ] && [ "$(maltrail users | awk '$2 == "admin" {print $1}')" = ana ] && echo "A settings-preserved"
+grep -q 'Create your admin account' /tmp/rerun.log || echo "A rerun-asks-no-new-admin"
 [ -f "$PREFIX/server.py" ] && echo "A tree-after-rerun"
 
 # 5b. ...and the upgrade must reach the running service. `systemctl enable --now` is a no-op for an
@@ -350,6 +365,28 @@ if [ "$(uname)" = Linux ] && [ ! -d /run/systemd/system ]; then
     grep -qx 'restart maltrail-server.service' /tmp/systemctl.log 2>/dev/null && echo "A rerun-restarts-unit"
     rm -rf /run/systemd /tmp/stub-bin
 fi
+
+# 5c. an install of 3.7: its maltrail.conf is taken over, users and all, and the file is left as it was
+mv "$SETTINGS" /tmp/settings.new
+cat > "$CONF" <<'OLD'
+HTTP_ADDRESS 127.0.0.1
+HTTP_PORT 8444
+MONITOR_INTERFACE any
+UPDATE_PERIOD 86400
+LOG_DIR /var/log/maltrail
+TRAILS_FILE /var/lib/maltrail/trails.csv
+USERS
+    old:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:0:
+OLD
+chown root:maltrail "$CONF" 2>/dev/null; chmod 0640 "$CONF"; cksum "$CONF" > /tmp/conf.before
+sh "$SRC"/install.sh "$@" >/tmp/upgrade.log 2>&1
+if [ "$(maltrail get HTTP_PORT)" = 8444 ] && maltrail users | grep -q '^ *old  *admin' && ! grep -q 'Create your admin account' /tmp/upgrade.log; then
+    echo "A upgrade-took-over-conf"
+else
+    echo "upgrade:"; tail -30 /tmp/upgrade.log; maltrail settings --changed; maltrail users
+fi
+cksum "$CONF" | cmp -s - /tmp/conf.before && echo "A upgrade-left-the-file"
+mv /tmp/settings.new "$SETTINGS"; rm -f "$CONF"
 
 # 6. run from inside a checkout (what someone who already cloned will type): it must adopt THAT
 #    tree, clone nothing, and leave the working tree - including untracked custom trails and edited
@@ -396,6 +433,7 @@ else
 fi
 [ ! -e "$PREFIX" ] && echo "A uninstall-removed-tree"
 [ ! -e "$UNITS/maltrail-server.service" ] && echo "A uninstall-removed-units"
-[ -f "$CONF" ] && echo "A uninstall-kept-conf"
+[ -f "$SETTINGS" ] && echo "A uninstall-kept-settings"
+[ ! -e /usr/local/bin/maltrail ] && echo "A uninstall-removed-command"
 [ -d /var/log/maltrail ] && echo "A uninstall-kept-logs"
 exit 0

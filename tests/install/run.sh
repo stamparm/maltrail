@@ -136,16 +136,16 @@ judge() {
         case $f in glibc:*) skip_sensor=1 ;; esac
     done < <(printf '%s\n' "$out" | sed -n 's/^F //p')
 
-    local expected=(tree conf user logdir logdir-writable conf-managed-block conf-own-password
-                    unit-server unit-server-conf server-ping
-                    rerun-ok conf-preserved tree-after-rerun rerun-restarts-unit
+    local expected=(tree settings user logdir logdir-writable
+                    unit-server unit-server-settings server-ping first-admin-by-link
+                    rerun-ok settings-preserved rerun-asks-no-new-admin upgrade-took-over-conf upgrade-left-the-file tree-after-rerun rerun-restarts-unit
                     inplace-adopted inplace-kept-edit inplace-kept-custom-trail
                     inplace-cloned-nothing inplace-uninstall-kept-tree
                     dirty-tree-refused dirty-tree-edit-kept force-upgraded force-kept-custom-trail
                     uninstall-ran uninstall-removed-tree uninstall-removed-units
-                    uninstall-kept-conf uninstall-kept-logs)
+                    uninstall-kept-settings uninstall-removed-command uninstall-kept-logs)
     if expects_sensor "$env" && [ -n "$SENSOR_BIN" ]; then
-        expected+=(unit-sensor unit-sensor-conf)
+        expected+=(unit-sensor unit-sensor-settings)
         # A binary that cannot even start on this distribution says nothing about install.sh.
         [ "$skip_sensor" = 0 ] && expected+=(sensor-runs sensor-selftest)
     fi

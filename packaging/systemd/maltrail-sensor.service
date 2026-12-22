@@ -40,6 +40,7 @@ WorkingDirectory=/opt/maltrail
 # `maltrail` has no home, and ProtectHome=yes hides one anyway, so the default
 # ~/.maltrail/trails.csv is unusable here. Keep the trail set in StateDirectory.
 Environment=HOME=/var/lib/maltrail
+Environment=MALTRAIL_STATE_DIR=/var/lib/maltrail
 
 # Fail fast on a broken deployment instead of starting a sensor that cannot detect: validates the
 # configuration, trails, whitelist, log directory, capture filter and capabilities. A trails file

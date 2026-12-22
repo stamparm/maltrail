@@ -1277,10 +1277,15 @@ fn non_empty(value: &str) -> Option<String> {
     }
 }
 
-/// The maltrail.conf above the binary: the one in the installation.
+/// The maltrail.conf above the binary: the one in the installation. In a container the binary is not in
+/// the tree, so a mounted one is found from the working directory.
 fn installed_config_file() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    exe.ancestors().skip(1).map(|dir| dir.join("maltrail.conf")).find(|path| path.is_file())
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join("maltrail.conf"))
+        .find(|path| path.is_file())
+        .or_else(|| Some(std::env::current_dir().ok()?.join("maltrail.conf")).filter(|path| path.is_file()))
 }
 
 /// Can this process actually capture packets?

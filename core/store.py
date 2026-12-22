@@ -513,6 +513,8 @@ def choose(given, usual, published=lambda field: False, default_trails_file=None
     except (IOError, OSError) as ex:
         print("[!] cannot keep settings in '%s' (%s), so '%s' is used as it is" % (state_dir(), ex, source))
         return source
+    if not given and not stored:
+        return settings_path()          # the file every copy of Maltrail comes with, as it came
     print("[i] took over %d setting(s) from '%s' into '%s'. The old file stays where it is and is no longer used" % (len(stored), source, settings_path()))
     for note in notes:
         print("[!] %s" % note)

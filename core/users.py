@@ -354,6 +354,8 @@ def dashboard(raw=None):
     host = raw.get("HTTP_ADDRESS") or "0.0.0.0"
     if host in ("0.0.0.0", "::"):
         import socket
+        if os.path.exists("/.dockerenv"):
+            return "%s://localhost:%s" % ("https" if options.truth("%s" % raw.get("USE_SSL")) else "http", raw.get("HTTP_PORT"))      # its own address is of no use outside
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.connect(("192.0.2.1", 9))

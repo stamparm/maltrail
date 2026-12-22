@@ -11,6 +11,7 @@
 #     sh install.sh --role sensor          # sensor only (server lives elsewhere)
 #     sh install.sh --ref master           # track master instead of the latest release
 #     sh install.sh --no-service           # install, do not touch systemd
+#     sh install.sh --conf FILE            # take over this maltrail.conf, not /etc/maltrail.conf
 #     sh install.sh --dry-run              # print every command, change nothing
 #     sh install.sh --uninstall            # remove it again (logs and state are kept)
 #     sh install.sh --force                # upgrade even if the tree has local changes
@@ -28,7 +29,7 @@ set -eu
 REPO=${MALTRAIL_REPO:-https://github.com/stamparm/maltrail.git}
 RELEASES=${MALTRAIL_RELEASES:-https://github.com/stamparm/maltrail/releases}
 PREFIX=${MALTRAIL_PREFIX:-/opt/maltrail}
-CONF=${MALTRAIL_CONF:-/etc/maltrail.conf}
+CONF=${MALTRAIL_CONF:-}  # an older version's maltrail.conf; empty: the one its units name, or /etc/maltrail.conf
 REF=${MALTRAIL_REF:-}    # empty: the latest release, resolved by resolve_ref
 ROLE=${MALTRAIL_ROLE:-both}
 SENSOR_BIN=${MALTRAIL_SENSOR_BIN:-}
@@ -38,6 +39,7 @@ case $(uname -s) in
     NetBSD) SENSOR_LINK=/usr/pkg/bin/maltrail-sensor ;;
     *)      SENSOR_LINK=/usr/local/bin/maltrail-sensor ;;
 esac
+COMMAND_LINK=$(dirname "$SENSOR_LINK")/maltrail
 LOG_DIR=${MALTRAIL_LOG_DIR:-/var/log/maltrail}
 STATE_DIR=${MALTRAIL_STATE_DIR:-/var/lib/maltrail}
 RUN_USER=${MALTRAIL_USER:-maltrail}
@@ -52,6 +54,7 @@ DRY=0
 UNINSTALL=0
 PYTHON=""
 GENERATED_PASSWORD=""
+DASHBOARD_LINK=""
 PKG=""
 warned=0
 
@@ -90,7 +93,7 @@ run_quiet() {
 }
 
 usage() {
-    sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,23p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
 }
 
@@ -501,17 +504,9 @@ install_sensor_binary() {
     # the sensor never reached PATH, and every later check that invoked it by name concluded the
     # platform had no usable sensor at all.
     run mkdir -p "$(dirname "$SENSOR_LINK")"
-    # A wrapper, not a symlink. Run by hand, the binary looks for maltrail.conf beside itself and
-    # found the tree's pristine copy, not $CONF: `sudo maltrail-sensor -T` passed while validating
-    # a file the service never reads. -c and MALTRAIL_CONFIG still win.
-    if [ "$DRY" = 1 ]; then
-        printf '    + write %s (exec %s, MALTRAIL_CONFIG=%s)\n' "$SENSOR_LINK" "$dest" "$CONF"
-    else
-        rm -f "$SENSOR_LINK"
-        # shellcheck disable=SC2016 # $MALTRAIL_CONFIG and $@ are the wrapper's, expanded when it runs
-        printf '#!/bin/sh\n# written by install.sh\nMALTRAIL_CONFIG=${MALTRAIL_CONFIG:-'"'"'%s'"'"'} exec '"'"'%s'"'"' "$@"\n' "$CONF" "$dest" > "$SENSOR_LINK"
-        chmod 0755 "$SENSOR_LINK"
-    fi
+    # A wrapper, not a symlink: run by hand it has to use what the service uses. -c still wins.
+    if has_settings; then write_wrapper "$SENSOR_LINK" MALTRAIL_STATE_DIR "$STATE_DIR" "'$dest'"
+    else write_wrapper "$SENSOR_LINK" MALTRAIL_CONFIG "$CONF" "'$dest'"; fi
     link_libpcap_soname "$dest"
     verify_sensor "$dest" || true
     # Capture without root. Systemd grants these through AmbientCapabilities, but a manual run
@@ -747,7 +742,52 @@ seed_trail_cache() {
     rm -rf "$tmp"
 }
 
+# A tree from before 4.0 has maltrail.conf only. This script comes from master and installs the latest
+# release, so it needs both ways until that release is 4.0.
+has_settings() { [ -f "$PREFIX/maltrail" ]; }
+
+write_wrapper() { # path variable value command
+    if [ "$DRY" = 1 ]; then printf '    + write %s (exec %s, %s=%s)\n' "$1" "$4" "$2" "$3"; return 0; fi
+    mkdir -p "$(dirname "$1")"
+    rm -f "$1"
+    # shellcheck disable=SC2016 # the variable and $@ are the wrapper's, expanded when it runs
+    printf '#!/bin/sh\n# written by install.sh\n%s=${%s:-'"'"'%s'"'"'} exec %s "$@"\n' "$2" "$2" "$3" "$4" > "$1"
+    chmod 0755 "$1"
+}
+
+command_line() { MALTRAIL_STATE_DIR=$STATE_DIR "$PYTHON" "$PREFIX/maltrail" "$@"; }
+
+# The configuration this machine runs with now: the services of an older version name it.
+find_conf() {
+    [ -n "$CONF" ] && return 0
+    for unit in "$UNIT_DIR/maltrail-server.service" "$UNIT_DIR/maltrail-sensor.service"; do
+        [ -f "$unit" ] && CONF=$(sed -n 's/^ExecStart=.* -c \([^ ]*\).*/\1/p' "$unit" | head -1)
+        [ -n "$CONF" ] && [ -f "$CONF" ] && return 0
+    done
+    CONF=/etc/maltrail.conf
+}
+
+install_settings() {
+    write_wrapper "$COMMAND_LINK" MALTRAIL_STATE_DIR "$STATE_DIR" "'$PYTHON' '$PREFIX/maltrail'"
+    if [ -f "$STATE_DIR/settings.json" ]; then
+        say "keeping the settings in $STATE_DIR"
+        return 0
+    fi
+    if [ -f "$CONF" ]; then
+        say "taking over the settings from $CONF"
+        [ "$DRY" = 1 ] && return 0
+        # Not fatal: the services take the file over themselves, or say what is wrong with it.
+        command_line import "$CONF" || warn "$CONF was not taken over. Fix it and run: maltrail import $CONF"
+        return 0
+    fi
+    say "starting with the default settings"
+    [ "$DRY" = 1 ] && return 0
+    command_line reset --all --yes >/dev/null
+    [ "$LOG_DIR" = /var/log/maltrail ] || command_line set LOG_DIR "$LOG_DIR" >/dev/null
+}
+
 install_conf() {
+    if has_settings; then install_settings; return; fi
     if [ -f "$CONF" ]; then
         say "keeping the existing $CONF"
         return 0
@@ -850,10 +890,12 @@ install_units() {
             printf '    + sed <%s >%s/maltrail-%s.service\n' "$src" "$UNIT_DIR" "$role"
             continue
         fi
+        with=" -c $CONF"; if has_settings; then with=""; fi
         sed -e "s#^WorkingDirectory=.*#WorkingDirectory=$PREFIX#" \
-            -e "s#^ExecStart=/usr/bin/python3 server.py.*#ExecStart=$PYTHON server.py -c $CONF#" \
-            -e "s#^ExecStart=/opt/maltrail/sensor/target/release/maltrail-sensor.*#ExecStart=$PREFIX/sensor/target/release/maltrail-sensor -c $CONF#" \
-            -e "s#^ExecStartPre=/opt/maltrail/sensor/target/release/maltrail-sensor.*#ExecStartPre=$PREFIX/sensor/target/release/maltrail-sensor -c $CONF -T#" \
+            -e "s#^Environment=MALTRAIL_STATE_DIR=.*#Environment=MALTRAIL_STATE_DIR=$STATE_DIR#" \
+            -e "s#^ExecStart=/usr/bin/python3 server.py.*#ExecStart=$PYTHON server.py$with#" \
+            -e "s#^ExecStart=/opt/maltrail/sensor/target/release/maltrail-sensor.*#ExecStart=$PREFIX/sensor/target/release/maltrail-sensor$with#" \
+            -e "s#^ExecStartPre=/opt/maltrail/sensor/target/release/maltrail-sensor.*#ExecStartPre=$PREFIX/sensor/target/release/maltrail-sensor$with -T#" \
             "$src" > "$UNIT_DIR/maltrail-$role.service"
         chmod 0644 "$UNIT_DIR/maltrail-$role.service"
         # A unit whose ExecStart does not exist fails at start with a message nobody reads.
@@ -891,7 +933,7 @@ do_uninstall() {
     else
         run rm -f "$UNIT_DIR/maltrail-server.service" "$UNIT_DIR/maltrail-sensor.service"
     fi
-    run rm -f "$SENSOR_LINK"
+    run rm -f "$SENSOR_LINK" "$COMMAND_LINK"
     # Never delete a tree this script did not create. A checkout it merely adopted, or any
     # directory an operator pointed it at, is not ours to remove - that would take their work with
     # it. The record of what WAS created lives outside the tree, so it cannot dirty their git.
@@ -904,28 +946,42 @@ do_uninstall() {
     # Evidence and configuration are deliberately kept: this is an IDS, and an uninstall that
     # deletes the event log destroys the only record of what it saw.
     say "done"
-    info "kept: $CONF, $LOG_DIR (events), $STATE_DIR (trails), user $RUN_USER"
-    info "remove them yourself if you mean to: rm -rf $LOG_DIR $STATE_DIR $CONF"
+    old=""; [ -f "$CONF" ] && old=" $CONF"
+    info "kept: $LOG_DIR (events), $STATE_DIR (settings and trails)$old, user $RUN_USER"
+    info "remove them yourself if you mean to: rm -rf $LOG_DIR $STATE_DIR$old"
 }
 
 # ---------------------------------------------------------------------------------------------
+# The last thing on the screen is the one thing left to do: open the link and choose a password.
+dashboard_info() {
+    [ "$DRY" = 1 ] && return 0
+    if link=$(command_line setup 2>/dev/null); then
+        DASHBOARD_LINK=$(printf '%s\n' "$link" | head -1)
+        info "ui       ${DASHBOARD_LINK%%/settings*}"
+    else
+        info "ui       $(command_line url), log in as before"
+    fi
+}
+
 summary() {
     roles=$1
     printf '\n'
     say "Maltrail installed"
     info "tree     $PREFIX  ($(cd "$PREFIX" 2>/dev/null && git rev-parse --short HEAD 2>/dev/null || echo "$REF")$([ "$IN_PLACE" = 1 ] && printf ', your checkout, left as it is'))"
 
-    info "config   $CONF"
+    if has_settings; then info "settings $STATE_DIR/settings.json, change them in the dashboard or with 'maltrail'"; else info "config   $CONF"; fi
     info "events   $LOG_DIR"
     info "trails   $STATE_DIR/trails.csv"
-    case $roles in *server*)
+    if has_settings; then
+        case $roles in *server*) dashboard_info ;; *) info "events to a server elsewhere: maltrail set LOG_SERVER host:port" ;; esac
+    else case $roles in *server*)
         port=$(sed -n 's/^HTTP_PORT[[:space:]]\{1,\}\([0-9]\{1,\}\).*/\1/p' "$CONF" 2>/dev/null | tail -1)
         if [ -n "$GENERATED_PASSWORD" ]; then
             info "ui       http://127.0.0.1:${port:-8338}  (login: admin / $GENERATED_PASSWORD - shown only now)"
         else
             info "ui       http://127.0.0.1:${port:-8338}  (login: as set by USERS in $CONF)"
         fi ;;
-    esac
+    esac; fi
     units=""
     for r in $roles; do units="$units maltrail-$r"; done
     if have_systemd && [ "$SERVICE" = 1 ]; then
@@ -934,17 +990,25 @@ summary() {
         info "start    systemctl enable --now$units"
     else
         info "no systemd here, so nothing was started. Run it by hand:"
-        case $roles in *server*) info "  (cd $PREFIX && sudo -u $RUN_USER $PYTHON server.py -c $CONF)" ;; esac
-        case $roles in *sensor*) info "  sudo -u $RUN_USER $PREFIX/sensor/target/release/maltrail-sensor -c $CONF" ;; esac
+        with=" -c $CONF"; if has_settings; then with=""; fi
+        case $roles in *server*) info "  (cd $PREFIX && sudo -u $RUN_USER $PYTHON server.py$with)" ;; esac
+        case $roles in *sensor*) info "  sudo -u $RUN_USER $PREFIX/sensor/target/release/maltrail-sensor$with" ;; esac
     fi
     [ -s "$STATE_DIR/trails.csv" ] || info "The first trail build takes a few minutes; until it finishes nothing is detected."
     [ "$warned" -gt 0 ] && info "$warned warning(s) above - worth reading."
+    if [ -n "$DASHBOARD_LINK" ]; then
+        printf '\n'
+        say "Create your admin account here. The link works once, for 7 days:"
+        printf '\n    %s\n\n' "$DASHBOARD_LINK"
+        info "Another link: maltrail setup"
+    fi
     printf '\n'
 }
 
 main() {
     parse_args "$@"
     need_root
+    find_conf
     if [ "$UNINSTALL" = 1 ]; then
         # What to remove is what was INSTALLED, which is recorded outside the tree - not whatever
         # checkout this script happens to be sitting in. Running `sh install.sh --uninstall` from a

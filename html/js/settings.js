@@ -121,7 +121,7 @@
     show(h("div", { "class": "gate" }, h("h1", null, "No admin yet"),
       h("p", null, "The first admin is created with a link that works once. The installer printed one, and so does the server each time it starts."),
       h("p", null, "To get a new link, run this on the machine Maltrail runs on:"), h("code", null, "sudo maltrail setup"),
-      h("p", null, "In Docker:"), h("code", null, "docker exec -it maltrail maltrail setup"),
+      h("p", null, "In Docker:"), h("code", null, "docker exec -it maltrail-server maltrail setup"),
       h("p", null, "This way only somebody with access to that machine can become the admin."),
       me.open ? h("a", { "class": "linkbtn", href: "/" }, "Back to the dashboard") : null));
   }
