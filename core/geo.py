@@ -156,7 +156,7 @@ def ip_to_country(ip):
 
     try:
         value = struct.unpack(">I", socket.inet_aton(ip))[0]
-    except (OSError, socket.error, TypeError):
+    except (OSError, socket.error, TypeError, ValueError):     # ValueError: a NUL byte in it
         return None
     return _lookup(_v4_path(), value)
 

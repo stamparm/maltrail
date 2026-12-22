@@ -587,6 +587,30 @@ class TestEventLogWriteFailure(unittest.TestCase):
             time.sleep(0.05)
         return False
 
+    def test_half_a_line_does_not_take_the_next_event_with_it(self):
+        path = os.path.join(self.tmp, DATELOG)
+        with open(path, "wb") as f:
+            f.write(b'"x" whole\n"x" ha')
+        self._send(SEC, b"after")
+        self.assertTrue(self._logged(SEC, b"after"))
+        with open(path, "rb") as f:
+            self.assertEqual([_[:9] for _ in f.read().split(b"\n")], [b'"x" whole', b'"x" ha', b'"x" after', b""])
+
+    def test_an_event_written_in_part_counts_as_dropped(self):
+        dropped, write = L.write_status()["dropped"], os.write
+        L.os.write = lambda handle, data: write(handle, data[:20] if b"partial" in data else data)
+        try:
+            self._send(SEC, b"partial")
+            self._send(SEC, b"whole")
+            self.assertTrue(self._logged(SEC, b"whole"))
+        finally:
+            L.os.write = write
+        self.assertEqual(L.write_status()["dropped"], dropped + 1)
+
+    def test_a_long_event_arrives_whole(self):
+        self._send(SEC, b"box " + b"A" * 20000)
+        self.assertTrue(self._logged(SEC, b'A 10.0.0.1 1 2.2.2.2 2 TCP IP 2.2.2.2 "m" (s)'))
+
     def test_a_failed_write_is_reported_counted_and_recovers(self):
         dropped = L.write_status()["dropped"]
         self._send(SEC, b"control")

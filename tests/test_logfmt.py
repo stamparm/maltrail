@@ -57,6 +57,13 @@ class TestFormatDetection(unittest.TestCase):
         self.assertIsNone(logfmt.fields('{"timestamp": 1}'), "a JSON object missing fields is not an event")
         self.assertIsNone(logfmt.fields("[1, 2, 3]"))
 
+    def test_an_event_behind_the_nul_bytes_of_a_power_cut_is_read(self):
+        # /fail2ban published the sensor's name for it, every field was one too far
+        line = '"%s" box 10.0.0.8 1 5.5.5.5 80 TCP IP 5.5.5.5 "known attacker" (static)' % LOCALTIME
+        for damaged in ("\0" * 100 + line, b"\0" * 100 + line.encode()):
+            self.assertEqual(logfmt.fields(damaged), logfmt.fields(line))
+        self.assertEqual(logfmt.fields(line)[2], "10.0.0.8")
+
 
 class TestJsonRedaction(unittest.TestCase):
     def line(self, info="supersecretname (custom)", ref="(custom)", src="10.0.0.8"):
@@ -77,6 +84,11 @@ class TestJsonRedaction(unittest.TestCase):
         self.assertNotIn("supersecretname", corrupted)
         with self.assertRaises(ValueError):
             json.loads(corrupted)
+
+    def test_the_line_keeps_its_end(self):
+        # without it a restricted or masked user got two events on one line, and could read neither
+        for end in ("\n", "\r\n", ""):
+            self.assertEqual(logfmt.redact_json(self.line() + end, True, None), logfmt.redact_json(self.line(), True, None) + end)
 
     def test_an_address_list_is_collapsed_to_the_analysts_own_address(self):
         out = logfmt.redact_json(self.line(src="10.0.0.8,10.0.0.9,10.0.0.10"), False, "10.0.0.8")

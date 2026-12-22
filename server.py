@@ -58,6 +58,7 @@ from core.update import update_geo
 from core.update import update_drop
 from core.update import update_ipcat
 from core.update import fetch_provenance
+from core.update import until_next_update
 from core.update import update_trails
 
 def watch_settings(path):
@@ -138,6 +139,7 @@ def watch_settings(path):
                 continue
             print("[i] settings changed (%s), starting over with them" % ", ".join(sorted(names)))
             httpd.keep_sessions()
+            alert.keep()
             sys.stdout.flush()
             sys.stderr.flush()
             os.execv(sys.executable, [sys.executable] + sys.argv)
@@ -289,7 +291,7 @@ def main():
             _ = update_trails()
             refresh_reference_data()
 
-        thread = threading.Timer(config.UPDATE_PERIOD, update_timer)
+        thread = threading.Timer(until_next_update(), update_timer)
         thread.daemon = True
         thread.start()
 
@@ -360,6 +362,8 @@ if __name__ == "__main__":
     finally:
         if not any(_ in sys.argv for _ in ("--version", "-h", "--help")):
             print("\n[*] ending @ %s" % time.strftime("%X /%Y-%m-%d/"))
+
+        alert.keep()
 
         # os._exit() skips interpreter cleanup, which includes flushing stdout/stderr. When
         # stdout is not a terminal it is block-buffered, so without this every line printed

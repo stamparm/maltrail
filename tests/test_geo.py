@@ -153,5 +153,11 @@ class TestStorageFormat(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
 
+class TestDamagedValue(unittest.TestCase):
+    def test_a_nul_byte_is_no_country(self):
+        # inet_aton() raises ValueError for it, which ended /geo's reading of the day
+        self.assertIsNone(geo.event_country("IP", "10.0.0.5", "10.0.0.6", "1.2.3\0.4"))
+
+
 if __name__ == "__main__":
     unittest.main()

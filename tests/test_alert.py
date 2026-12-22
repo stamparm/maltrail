@@ -789,6 +789,35 @@ class ResumeTest(_QueueIsolation):
         self.assertTrue(alert._save_tail(state, now=1000 + alert.TAIL_SAVE_PERIOD))
         self.assertFalse(alert._save_tail(state, now=2000), "nothing changed, nothing written")
 
+    def test_a_message_is_saved_at_once(self):
+        # a restart within TAIL_SAVE_PERIOD sent it again
+        alert.send = self._send
+        state = alert._load_tail()
+        self.assertTrue(alert._save_tail(state, now=1000))
+        alert._tail_once(state)     # starts at the end of the log
+        self._append("urgent.biz")
+        alert._tail_once(state)
+        self.assertTrue(alert._save_tail(state, now=1001))
+
+    def test_the_end_of_the_server_saves_what_was_sent(self):
+        alert.send = self._send
+        state = alert._load_tail()
+        alert._tail_once(state)     # starts at the end of the log
+        self._append("once.biz")
+        self.assertEqual(alert._tail_once(state), 1)
+        alert._save_tail(state)
+        box = alert.outbox(channels.OLD_ID)
+        box.done(box.queue[0], "sent")
+        lock, alert._tail_lock, alert._tail["state"] = alert._tail_lock, alert.threading.Lock(), state
+        try:
+            alert.keep()
+        finally:
+            alert._tail_lock, alert._tail["state"] = lock, None
+        alert._outboxes.clear()
+        alert._throttle.clear()
+        self.assertEqual(alert._tail_once(alert._load_tail()), 0)
+        self.assertEqual(len(alert.outbox(channels.OLD_ID).queue), 0, "a message that was delivered is sent again")
+
 
 class LandedTest(_QueueIsolation):
     """What a channel gets beyond its severity: what is new, no noise, and got through - also when the

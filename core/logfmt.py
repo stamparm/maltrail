@@ -98,6 +98,9 @@ def fields(line):
         except Exception:
             return None
 
+    # a power cut leaves NUL bytes where the end of the file was, and the next event is written behind them
+    line = line.lstrip("\0")
+
     if not is_json_line(line):
         values = split_text_line(line)
         return values[:len(FIELDS)] if len(values) >= len(FIELDS) else None
@@ -247,7 +250,8 @@ def redact_json(line, mask_custom, ip):
                 obj[key] = ip
                 changed = True
 
-    return json.dumps(obj) if changed else line
+    # with the line's own end: without it the next event was glued on, and neither could be read
+    return json.dumps(obj) + line[len(line.rstrip("\r\n")):] if changed else line
 
 try:
     from collections import OrderedDict as _ordered

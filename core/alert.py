@@ -579,7 +579,8 @@ def _read_new(state, path):
 
 # Where the tailer is, and the alerts still waiting, kept in LOG_DIR so a restart neither loses the
 # queue nor skips what was written to today's log while the server was down (a local sensor writes
-# the log directly). Written like sensors.json: atomic replace, at most every TAIL_SAVE_PERIOD.
+# the log directly). Written like sensors.json: atomic replace, at most every TAIL_SAVE_PERIOD - but
+# at once after a message and by keep(), or a restart within that time sent the message again.
 TAIL_STATE_FILE = "alerts.json"
 TAIL_SAVE_PERIOD = 5
 MAX_TAIL_READ = 16 * 1024 * 1024
@@ -587,9 +588,18 @@ PREVIOUS_LOG_PERIOD = 3600
 # ponytail: the newest threats only, so a scan storm does not rewrite 10,000 keys every 5 s on an SD card
 MAX_SAVED_THROTTLE = 1000
 _tail_saved = {"at": 0, "sig": None}
+_tail = {"state": None}
+_tail_lock = threading.Lock()       # held for a pass: saved in the middle of one, an event read but not alerted on would be skipped
 
 
-def _save_tail(state, now=None):
+def keep():
+    """Just before the server ends or starts over: what has been sent is not sent again."""
+
+    if _tail["state"] is not None and _tail_lock.acquire(timeout=3):       # not released: no pass after this one
+        _save_tail(_tail["state"], last=True)
+
+
+def _save_tail(state, now=None, last=False):
     now = time.time() if now is None else now
     with _outboxes_lock:
         boxes = list(_outboxes.values())
@@ -598,8 +608,9 @@ def _save_tail(state, now=None):
         with box.changed:
             if box.queue:
                 queues[box.ident] = list(box.queue)
-    sig = (state.get("path"), state.get("inode"), state.get("offset"), (state.get("previous") or {}).get("offset"), sorted((_.ident, _.status["sent"], _.status["dropped"], len(_.queue)) for _ in boxes), sorted(_summaries.items()))
-    if sig == _tail_saved["sig"] or now - _tail_saved["at"] < TAIL_SAVE_PERIOD:
+    alerts = (sorted((_.ident, _.status["sent"], _.status["dropped"], len(_.queue)) for _ in boxes), sorted(_summaries.items()))
+    sig = (alerts, state.get("path"), state.get("inode"), state.get("offset"), (state.get("previous") or {}).get("offset"))
+    if sig == _tail_saved["sig"] or not last and _tail_saved["sig"] and _tail_saved["sig"][0] == alerts and now - _tail_saved["at"] < TAIL_SAVE_PERIOD:
         return False
     path = os.path.join(config.LOG_DIR, TAIL_STATE_FILE)
     with _throttle_lock:
@@ -800,16 +811,18 @@ def start(join=False):
         state = None
         while True:
             try:
-                if channels.active():
-                    if state is None:
-                        state = _load_tail()
-                        _catch_up(state)
-                    _tail_once(state)
-                    check_landed()
-                    check_summaries()
-                    _save_tail(state)
-                else:
-                    state = None
+                with _tail_lock:
+                    if channels.active():
+                        if state is None:
+                            state = _load_tail()
+                            _catch_up(state)
+                        _tail["state"] = state
+                        _tail_once(state)
+                        check_landed()
+                        check_summaries()
+                        _save_tail(state)
+                    else:
+                        state = _tail["state"] = None
                 check_sensors()     # one pass over at most MAX_SENSOR_STATUS rows; it writes only on change or once a minute
             except Exception as ex:
                 log_error("alerts: %s: %s" % (type(ex).__name__, ex), single=True)

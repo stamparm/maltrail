@@ -1090,14 +1090,22 @@ class _ConcatenatedFiles(io.RawIOBase):
     """
     Read-only seekable view over the concatenation of several files.
 
-    Used to serve multi-day event logs without loading them (potentially many GBs) into memory at once.
+    Used to serve multi-day event logs without loading them (potentially many GBs) into memory at once. A
+    file whose last line was cut short gets the newline it lacks, or that line swallows the next day's first.
     Wrap in io.BufferedReader for efficient read()/readline()/iteration.
     """
 
     def __init__(self, paths):
         io.RawIOBase.__init__(self)
         self._paths = list(paths)
-        self._sizes = [os.path.getsize(_) for _ in self._paths]
+        self._sizes, self._cut = [os.path.getsize(_) for _ in self._paths], set()
+        for index, path in enumerate(self._paths[:-1]):
+            if self._sizes[index]:
+                with open(path, "rb") as f:
+                    f.seek(self._sizes[index] - 1)
+                    if f.read(1) != b"\n":
+                        self._cut.add(index)
+                        self._sizes[index] += 1
         self._total = sum(self._sizes)
         self._pos = 0
         self._index = -1
@@ -1140,7 +1148,10 @@ class _ConcatenatedFiles(io.RawIOBase):
             self._index = index
 
         self._handle.seek(pos)
-        chunk = self._handle.read(min(len(b), self._sizes[index] - pos))
+        if index in self._cut and pos + len(b) >= self._sizes[index]:
+            chunk = self._handle.read(self._sizes[index] - 1 - pos) + b"\n"
+        else:
+            chunk = self._handle.read(min(len(b), self._sizes[index] - pos))
         b[:len(chunk)] = chunk
         self._pos += len(chunk)
         return len(chunk)
@@ -1189,6 +1200,15 @@ def estimate_event_count(filepath, size):
 # unbounded sweep: without a cap, `?date=1970-01-01_2038-01-19` is a request to stat 25,000 files
 # and the endpoint becomes a cheap way to occupy a worker.
 MAX_RANGE_DAYS = 92
+
+def _readable(path):
+    """Can this day's log be read? One that cannot must cost its own day, not the answer about all of them."""
+
+    if os.path.isfile(path) and os.access(path, os.R_OK):
+        return True
+    _log.log_error("'%s' cannot be read, its day is missing from the dashboard" % path, single=True)
+    return False
+
 
 def _selected_days(value):
     """The day(s) a `date` parameter selects: ["YYYY-MM-DD", ...], oldest first.
@@ -1526,10 +1546,15 @@ def _endpoint_fields(line):
     ['10.0.0.5', '8.8.8.8']
     >>> _endpoint_fields('{"src_ip": "10.0.0.5"}')
     []
+
+    Nor of a JSON line that has a quote and a space in its trail: whoever sent that request chose what follows.
+
+    >>> _endpoint_fields('{"src_ip": "8.8.8.8", "trail": "x\\\\" a 10.0.0.5 b c"}')
+    []
     """
 
     end = line.find('" ')
-    if end < 0:
+    if end < 0 or logfmt.is_json_line(line):
         return []
     parts = line[end + 2:].split(' ', 4)
     return [parts[index] for index in (1, 3) if index < len(parts)]
@@ -2897,6 +2922,10 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             cleared = _cleared_sources()   # before the key: see the note in _fail2ban
             key = (bl_name, int(time.time()) >> 3, _cleared_cache[0], self._scope_key(session))  # NOTE: bl_name MUST be part of the key - the single global cache is shared across every /blacklist/<subpath>, so keying on time alone returns one blacklist's results for another within the TTL. The scope key is here for the same reason: one shared cache, results that differ per user.
 
+            # The rules too: changed on the Settings page they apply to the day so far, not only to what comes next
+            rules_key = tuple(config.get("BLACKLIST%s" % bl_name) or ())
+            key += (rules_key,)
+
             if "BLACKLIST%s" % bl_name in config:
                 try:
                     blacklist = []
@@ -2945,7 +2974,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                             return None
 
                         _ = os.path.join(config.LOG_DIR, "%s.log" % datetime.datetime.now().strftime("%Y-%m-%d"))
-                        sources = _matching_sources(("blacklist", bl_name, self._scope_key(session)), _, match,
+                        sources = _matching_sources(("blacklist", bl_name, rules_key, self._scope_key(session)), _, match,
                                                     needles=self._needles if restricted else None)
                         content = "\n".join(_not_cleared(sources, cleared))
 
@@ -3170,7 +3199,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 if dates:
                     print("[!] invalid date format in request")
             elif '_' in dates:
-                paths = [_ for _ in (os.path.join(config.LOG_DIR, "%s.log" % day) for day in days) if os.path.exists(_)]
+                paths = [_ for _ in (os.path.join(config.LOG_DIR, "%s.log" % day) for day in days) if os.path.exists(_) and _readable(_)]
                 range_handle = io.BufferedReader(_ConcatenatedFiles(paths))
                 multi_day = True
                 log_exists = True
@@ -3596,7 +3625,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
 
             for filepath in sorted(glob.glob(os.path.join(config.LOG_DIR, "*.log"))):
                 filename = os.path.basename(filepath)
-                if not re.search(r"\A\d{4}-\d{2}-\d{2}\.log\Z", filename):
+                if not re.search(r"\A\d{4}-\d{2}-\d{2}\.log\Z", filename) or not _readable(filepath):
                     continue
                 try:
                     current = datetime.datetime.strptime(os.path.splitext(filename)[0], DATE_FORMAT)
@@ -3710,7 +3739,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             days = _selected_days(params.get("date", ""))
             for day in days:
                 filepath = os.path.join(config.LOG_DIR, "%s.log" % day)
-                if os.path.exists(filepath):
+                if os.path.exists(filepath) and _readable(filepath):
                     with _geo_lock:
                         size = os.path.getsize(filepath)
                         mtime = os.path.getmtime(filepath)
@@ -3866,6 +3895,8 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 if time.time() > deadline:
                     truncated = True
                     break
+                if not _readable(filepath):     # not counted in `scanned`: it said "no hits" for a day never read
+                    continue
                 hits, seen, cut_short = 0, 0, False
 
                 # Only lines that can contain the query reach the parser (see _hunt_candidates);

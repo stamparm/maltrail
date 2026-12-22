@@ -7,6 +7,7 @@ See the file 'LICENSE' for copying permission
 
 import binascii
 import datetime
+import errno
 import glob
 import hashlib
 import hmac
@@ -88,6 +89,15 @@ def _open_event_log(path, flags):
     handle = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), DEFAULT_EVENT_LOG_PERMISSIONS)
     if created and hasattr(os, "fchmod"):
         os.fchmod(handle, DEFAULT_EVENT_LOG_PERMISSIONS)        # whatever the umask is
+    if not created:
+        # a full disk or a crash leaves half a line at the end: the next event was written on, and lost with it
+        try:
+            with open(path, "rb") as f:
+                f.seek(-1, os.SEEK_END)
+                if f.read(1) != b"\n":
+                    os.write(handle, b"\n")
+        except (OSError, IOError):      # empty, or the disk is still full
+            pass
     return handle
 
 def get_event_log_handle(sec, flags=os.O_APPEND | os.O_CREAT | os.O_WRONLY, reuse=True):
@@ -727,6 +737,8 @@ def write_status():
 
 
 class _LogUDPServer(_socketserver.UDPServer):
+    max_packet_size = 65535     # of 8192, a longer event (an 8 KB URL) arrived cut, unreadable or with a "bad MAC"
+
     def server_bind(self):
         # The default receive buffer holds ~2k of these datagrams, so a burst overruns it while the loop
         # is still writing. This asks for 8 MB, but the kernel CLAMPS it to net.core.rmem_max without
@@ -777,7 +789,8 @@ class _UDPHandler(_socketserver.BaseRequestHandler):
             # reuse=True: one receive loop means one thread, so the thread-local handle is a real cache
             # instead of a miss on every datagram. It is reopened when the day's path changes.
             try:
-                os.write(get_event_log_handle(int(sec)), event)
+                if os.write(get_event_log_handle(int(sec)), event) < len(event):
+                    raise OSError(errno.ENOSPC, "only a part of the event was written")
             except (OSError, IOError) as ex:
                 _event_write_failed(ex)
             else:

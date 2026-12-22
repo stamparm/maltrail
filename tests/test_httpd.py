@@ -3387,6 +3387,79 @@ class TestPtrCache(unittest.TestCase):
         self.assertEqual(list(self.H._PTR_CACHE), ["198.51.100.7", "198.51.100.8", "198.51.100.9"])
 
 
+class TestDamagedDays(unittest.TestCase):
+    """Logs as a power cut, a full disk or a wrong chmod leave them, read by a server in this process."""
+
+    EVENT = '"%s 10:00:00.%06d" box %s 4444 %s %d TCP HTTP %s "known attacker" (static)'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.saved, cls.port = dict(_httpd.config), _free_port()
+        _httpd.config.USE_LOGIN = False
+        _httpd.start_httpd(address="127.0.0.1", port=cls.port, join=False)
+
+    @classmethod
+    def tearDownClass(cls):
+        _httpd.config.clear()
+        _httpd.config.update(cls.saved)
+
+    def setUp(self):
+        self.tmp = _httpd.config.LOG_DIR = tempfile.mkdtemp(prefix="mt_damaged_")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def write(self, day, content):
+        with open(os.path.join(self.tmp, day + ".log"), "w") as f:
+            f.write(content)
+
+    def event(self, day, number=0, src="203.0.113.9", dst="10.0.0.5", port=22, trail="x.example/a"):
+        return self.EVENT % (day, number, src, dst, port, trail)
+
+    def get(self, path):
+        status, _, body = _http(self.port, "GET", path)
+        self.assertEqual(status, 200, path)
+        return body
+
+    def test_a_cut_last_line_does_not_swallow_the_next_day(self):
+        self.write("2026-01-01", self.event("2026-01-01") + "\n" + self.event("2026-01-01", 1)[:50])
+        self.write("2026-01-02", self.event("2026-01-02") + "\n" + self.event("2026-01-02", 1))
+        self.write("2026-01-03", self.event("2026-01-03") + "\n")
+        expected = [self.event("2026-01-01"), self.event("2026-01-01", 1)[:50], self.event("2026-01-02"), self.event("2026-01-02", 1), self.event("2026-01-03"), ""]
+        self.assertEqual(self.get("/events?date=2026-01-01_2026-01-03").decode().split("\n"), expected)
+        paths = [os.path.join(self.tmp, "2026-01-0%d.log" % _) for _ in (1, 2, 3)]
+        for size in range(1, 400, 7):       # whatever the reads end on
+            handle, got = _httpd._ConcatenatedFiles(paths), b""
+            while True:
+                chunk = handle.read(size)
+                if not chunk:
+                    break
+                got += chunk
+            handle.close()
+            self.assertEqual(got.decode(), "\n".join(expected), size)
+
+    def test_a_day_that_cannot_be_read_costs_only_itself(self):
+        for day in ("2026-01-01", "2026-01-03"):
+            self.write(day, self.event(day) + "\n")
+        os.symlink(os.path.join(self.tmp, "gone"), os.path.join(self.tmp, "2026-01-02.log"))
+        self.assertEqual(json.loads(self.get("/counts").decode()), {"2026-01-01": 1, "2026-01-03": 1})
+        os.remove(os.path.join(self.tmp, "2026-01-02.log"))
+        os.mkdir(os.path.join(self.tmp, "2026-01-02.log"))      # exists, and cannot be opened, for root neither
+        self.assertEqual(json.loads(self.get("/counts").decode()), {"2026-01-01": 1, "2026-01-03": 1})
+        self.assertEqual(self.get("/events?date=2026-01-01_2026-01-03").count(b"\n"), 2)
+        got = json.loads(self.get("/hunt?q=203.0.113.9").decode())
+        self.assertEqual((got["counts"], got["scanned"], got["selected"]), ({"2026-01-01": 1, "2026-01-03": 1}, 2, 3))
+
+    def test_changed_blacklist_rules_apply_to_the_day_so_far(self):
+        today = time.strftime("%Y-%m-%d")
+        self.write(today, self.event(today, 0, "203.0.113.22", port=22) + "\n" + self.event(today, 1, "203.0.113.80", port=80) + "\n")
+        for port in (22, 80):
+            _httpd.config.BLACKLIST = ["dst_port ~ ^%d$" % port]
+            self.assertEqual(self.get("/blacklist").decode(), "203.0.113.%d" % port)
+
+    def test_what_a_json_trail_quotes_is_not_an_endpoint(self):
+        # the outside party chose the trail: such a request put the event before the analyst of 10.0.0.5
+        self.assertEqual(_httpd._endpoint_fields('{"src_ip": "8.8.8.8", "trail": "x\\" a 10.0.0.5 b c"}'), [])
+
+
 if __name__ == "__main__":
     unittest.main()
 
