@@ -2615,6 +2615,14 @@ console.log([asked, trailTok({ type: "DNS", trail: "evil.com" }), obsOf({ type: 
 """, engine=True)
         self.assertEqual("trail:/admin, /.env, /wp-login.php|true ; trail:evil.com ; encode.su", out)
 
+    def test_a_whitelist_rule_names_one_trail(self):
+        # on "(btmaq).com" the menu offered "Whitelist trail com", which hid every such detection under .com
+        out = self._eval(("wlTrailable",), """
+console.log([["(btmaq).com", "(heuristic)"], ["/admin, /.env, /wp-login.php", "(heuristic)"], ["evil.com", "(static)"], ["(encode).su", "(static)"], ["1.2.3.4", "(heuristic)"]]
+  .map(function (x) { return wlTrailable({ type: x[0][0] === "/" ? "PATH" : "DNS", trail: x[0], ref: x[1] }); }).join(" "));
+""", engine=True)
+        self.assertEqual("false false true true true", out)
+
     def test_a_chip_with_a_comma_survives_the_url(self):
         out = self._eval(("syncHash", "parseHash", "isRange", "normSev"), """
 var state = { filters: ["port:443,4444", "trail:100%25a", "sev:high"], input: "", sev: null, sortKey: "sev", sortDir: -1, limit: 25, page: 0 }, location = { hash: "" };

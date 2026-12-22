@@ -1466,6 +1466,9 @@
   }
   // a listed TLD ("(encode).su") groups on "su": what to look up and hunt is the name that was seen
   function obsOf(t) { var nt = normTrail(t.trail); return t.type === "DNS" && nt.indexOf(".") < 0 ? readableTrail(("" + t.trail).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, "")) : nt; }
+  // Can a whitelist rule name this trail? A heuristic on "(btmaq).com" groups on "com" and a list of paths on "*":
+  // such a rule hid every detection of that kind, on every device.
+  function wlTrailable(t) { var nt = normTrail(t.trail); return nt !== "*" && (nt.indexOf(".") > -1 || !/heuristic/i.test(t.ref)); }
   // the filter for one trail. "*" (a list of paths) as a pattern matches every threat, so the paths are asked for as they stand
   function trailTok(t) { var nt = normTrail(t.trail); return "trail:" + (nt === "*" ? '"' + readableTrail(("" + t.trail).replace(HTTP_CODE_RE, "")) + '"' : nt); }
   function openDrawer(t, byKeyboard) {
@@ -1561,7 +1564,7 @@
           '<div class="dwr-status">' + ['investigating', 'resolved', 'fp'].map(function (k) { return '<button data-st="' + k + '" class="trbtn tr-' + k + (trg === k ? ' on' : '') + '" aria-pressed="' + (trg === k) + '">' + TRIAGE_LABEL[k] + '</button>'; }).join('') + '</div>' +
           '<div class="dwr-actions">' + (DEMO ? '' : '<button data-a="hunt" title="every day this trail appears in the logs, plus when the network first saw it">\u27F2 retro-hunt</button>') +
             '<span class="bgrp"><i>copy</i><button data-a="copy" title="the whole case as text, for a ticket">report</button><button data-a="ioc" title="the indicators, defanged">IOCs</button></span>' +
-            '<span class="bgrp"><i>whitelist</i><button data-a="wls">source</button><button data-a="wlt">trail</button></span>' +
+            '<span class="bgrp"><i>whitelist</i><button data-a="wls">source</button>' + (wlTrailable(t) ? '<button data-a="wlt">trail</button>' : '') + '</span>' +
             '<button data-a="hide">' + (state.hidden[t.uidc] ? "unhide" : "hide") + '</button></div>' +
       '</div>';
     d.querySelector("#dwr_close").onclick = closeDrawer;
@@ -1580,7 +1583,7 @@
     });
     var _hu = d.querySelector('[data-a="hunt"]'); if (_hu) _hu.onclick = function () { closeDrawer(); openHunt(_huntObservable(_obs) || _obs); };
     d.querySelector('[data-a="wls"]').onclick = function () { whitelistSrc(t.src); closeDrawer(); };
-    d.querySelector('[data-a="wlt"]').onclick = function () { whitelistTrail(t.trail); closeDrawer(); };
+    var _wlt = d.querySelector('[data-a="wlt"]'); if (_wlt) _wlt.onclick = function () { whitelistTrail(t.trail); closeDrawer(); };
     d.querySelector('[data-a="hide"]').onclick = function () { toggleHide(t.uidc); closeDrawer(); };
     d.querySelector('[data-a="copy"]').onclick = function () { copyText(caseText(t), this); };
     d.querySelector('[data-a="ioc"]').onclick = function () { copyText(iocsOf(t).map(defang).join("\n"), this); };
@@ -1655,14 +1658,14 @@
       ["Clear status", function () { setTriage(t.uidc, null); }, ""],
       "sep",
       ["Whitelist source  " + src, function () { whitelistSrc(src); }, ""],
-      ["Whitelist trail  " + ntShort, function () { whitelistTrail(t.trail); }, ""],
+      wlTrailable(t) ? ["Whitelist trail  " + ntShort, function () { whitelistTrail(t.trail); }, ""] : null,
       "sep",
       ["Filter → only this source", function () { addFilter("src:" + src); }, ""],
       ["Filter → exclude this source", function () { addFilter("-src:" + src); }, ""],
       ["Filter → only this trail", function () { addFilter(trailTok(t)); }, ""],
       ["Filter → only type " + t.type, function () { addFilter("type:" + t.type); }, ""],
       ["Filter → only " + sevName(t.sev) + " severity", function () { addFilter("sev:" + sevName(t.sev)); }, ""]
-    ]);
+    ]).filter(Boolean);
     // the whole campaign, shards included - "interlock-2" alone hides two thirds of the incident
     if (fam) items.push(["Filter → this campaign \u201c" + famShort + "\u201d", function () { addFilter("family:" + fam); }, ""]);   // quoted: unquoted, "this campaign generic" read as a broken sentence
     items = items.concat([
