@@ -13,6 +13,7 @@ import gzip
 import hashlib
 import hmac
 import io
+import ipaddress
 import json
 import mmap
 import mimetypes
@@ -1204,6 +1205,35 @@ def _ban_target(src):
     return peer
 
 
+# What an outside party does to us. Anything else FAIL2BAN_REGEX selects is the operator's own rule (an
+# infected host of ours to cut off, say) and is published with whatever source it has.
+_INBOUND_INFO_REGEX = re.compile(r"known attacker|bad reputation|spammer|mass scanner|potential.*(web scan|directory traversal|injection|remote code)", re.I)
+
+
+def _is_attacker(fields):
+    """Is the event's source the outside party, rather than our own host at the other end?
+
+    A host of ours that answers a listed scanner is the source of an 'IP' event whose trail is the
+    destination, and /fail2ban published it: on 26 of 53 days of one home network's logs, with this 2.
+
+    >>> _is_attacker(["t", "box", "192.168.0.240", "13081", "198.51.100.7", "4000", "UDP", "IP", "198.51.100.7", "mass scanner", "x"])
+    False
+    >>> _is_attacker(["t", "box", "198.51.100.7", "4000", "192.168.0.240", "13081", "UDP", "IP", "198.51.100.7", "mass scanner", "x"])
+    True
+    >>> _is_attacker(["t", "box", "192.168.0.240", "4000", "198.51.100.7", "80", "TCP", "URL", "a/../b", "potential directory traversal (suspicious)", "x"])
+    False
+    >>> _is_attacker(["t", "box", "192.168.0.240", "4000", "198.51.100.7", "80", "TCP", "IP", "198.51.100.7", "emotet (malware)", "x"])
+    True
+    """
+
+    src, dst, kind, trail, info = fields[2].split(','), fields[4], fields[7], fields[8], fields[9]
+    if not _INBOUND_INFO_REGEX.search(info):
+        return True
+    if kind == "IP" and trail not in src:
+        return False
+    return not is_local(src[0]) or all(is_local(_) for _ in dst.split(','))
+
+
 def _not_cleared(sources, cleared):
     """The sources of `_matching_sources()`, as the addresses to block (`_ban_target`), with a matching
     event no older than their clear mark."""
@@ -1953,9 +1983,8 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                             if len(_) == 2 and all(re.match(r"\A\d+\.\d+\.\d+\.\d+\Z", x) for x in _):
                                 lower, upper = addr_to_int(_[0]), addr_to_int(_[1])
                                 if 0 <= upper - lower <= 65536:
-                                    while lower <= upper:
-                                        addresses.add(int_to_addr(lower))
-                                        lower += 1
+                                    # as the CIDRs it is made of: half the time of the regex it used to be
+                                    netmasks.update(str(net) for net in ipaddress.summarize_address_range(ipaddress.ip_address(int_to_addr(lower)), ipaddress.ip_address(int_to_addr(upper))))
                         elif re.match(r"\A\d+\.\d+\.\d+\.\d+\Z", item):
                             netmasks.add(item)      # an exact address, as _build_netfilters reads it
                         elif re.search(r"\d+\.\d+\.\d+\.\d+", item):
@@ -2557,6 +2586,8 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 return False
 
             ip = self.client_address[0]
+            if ip.lower().startswith("::ffff:"):
+                ip = ip[7:]     # an IPv4 caller, as a server listening on '::' sees it
 
             # IPv6? deny (low-hustle choice; avoids false-allow)
             if ':' in ip and '.' not in ip:
@@ -2627,7 +2658,10 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                         # could not read a JSON line at all.
                         pattern = re.compile(config.FAIL2BAN_REGEX, re.I)
                         _ = os.path.join(config.LOG_DIR, "%s.log" % datetime.datetime.now().strftime("%Y-%m-%d"))
-                        sources = _matching_sources(("fail2ban", config.FAIL2BAN_REGEX), _, lambda raw: logfmt.fields(raw) if pattern.search(raw) else None)
+                        def attacker(raw):
+                            fields = logfmt.fields(raw) if pattern.search(raw) else None
+                            return fields if fields and _is_attacker(fields) else None
+                        sources = _matching_sources(("fail2ban", config.FAIL2BAN_REGEX), _, attacker)
                         content = "\n".join(_not_cleared(sources, cleared))
 
                         _fail2ban_cache = content
@@ -2774,6 +2808,23 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             return addresses, netmasks, regex
 
         def _line_in_scope(self, line, addresses, netmasks, regex):
+            """(visible, matched_ip) for one raw event line under a session's netfilters: an address in
+            scope is somewhere on the line, and it is one of the event's parties. The outside party
+            writes the rest - a URL naming 10.7.7.1 showed the event to the 10.7.7.0/24 analyst."""
+
+            display, ip = self._line_names_scope(line, addresses, netmasks, regex)
+            if display and ip not in _endpoint_fields(line):
+                fields = logfmt.fields(line)
+                if fields and len(fields) > 8:
+                    parties = [fields[2], fields[4]] + ([fields[8]] if fields[7] in ("IP", "IPORT") else [])
+                    needles, self._needles_text = getattr(self, "_needles_text", None), None
+                    try:
+                        return self._line_names_scope(" ".join(parties), addresses, netmasks, regex)
+                    finally:
+                        self._needles_text = needles
+            return display, ip
+
+        def _line_names_scope(self, line, addresses, netmasks, regex):
             """(visible, matched_ip) for one raw event line under a session's netfilters.
 
             The single definition of "is this event inside the analyst's networks". It used to

@@ -418,7 +418,7 @@ class TestReferenceDataInTheDefaultConfiguration(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         with open(os.path.join(tmp, "c.conf"), "w") as f:
-            f.write("HTTP_ADDRESS 127.0.0.1\nHTTP_PORT 18339\nUSE_SERVER_UPDATE_TRAILS false\nLOG_DIR %s\nMONITOR_INTERFACE any\nCAPTURE_BUFFER 10MB\n" % tmp)
+            f.write("HTTP_ADDRESS 127.0.0.1\nHTTP_PORT 18339\nUSE_SERVER_UPDATE_TRAILS false\nUPDATE_PERIOD 86400\nLOG_DIR %s\nMONITOR_INTERFACE any\nCAPTURE_BUFFER 10MB\n" % tmp)
         script = """
 import os, runpy, sys
 sys.path.insert(0, os.getcwd()); sys.argv = ["server.py", "-c", sys.argv[1]]

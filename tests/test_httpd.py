@@ -12,6 +12,7 @@ import json
 import io
 import os
 import re
+import shutil
 import sys
 import time
 import socket
@@ -1832,6 +1833,8 @@ class TestHttpd(unittest.TestCase):
                         '10.0.0.5.evil.com "apt x (malware)" (static)\n' % day)
                 f.write('"%s 10:00:01.000000" box 10.0.0.7 4422 8.8.8.8 53 UDP DNS '
                         'plain.example "apt x (malware)" (static)\n' % day)
+                f.write('"%s 10:00:02.000000" box 45.1.1.1 4423 192.168.55.5 80 TCP URL '
+                        '"192.168.55.5(/x?u=http://10.0.0.5:8088/)" "potential web scan (suspicious)" (heuristic)\n' % day)
             trails = os.path.join(tmp, "t.csv")
             with open(trails, "w") as f:
                 f.write("plain.example,m (dummy),(static)\n")
@@ -1867,6 +1870,7 @@ class TestHttpd(unittest.TestCase):
                 self.assertNotIn(b"10.0.0.5.evil.com", body,
                                  "an event whose src and dst are BOTH outside the netfilter was "
                                  "shown because the trail domain embedded an in-scope address")
+                self.assertNotIn(b"45.1.1.1", body, "an address the outside party wrote into a URL is not a party to the event")
             finally:
                 _stop_server(proc)
         finally:
@@ -2754,6 +2758,38 @@ class TestBlacklistAccessControl(unittest.TestCase):
         st, _, body = _http(self.port, "GET", "/blacklist", cookie=cookie)
         self.assertEqual(st, 200, "an authenticated operator must still be able to pull it")
         self.assertIn(b"10.13.13.2", body, "the blacklist content itself is unchanged")
+
+
+class TestFail2banNamesTheOutsideParty(unittest.TestCase):
+    """Our own host answering a listed scanner is the SOURCE of that event, and /fail2ban published it.
+    The server listens on '::', where an allowlisted IPv4 puller is '::ffff:127.0.0.1' and got a 404."""
+
+    def test_the_scanner_is_listed_and_the_host_that_answered_is_not(self):
+        try:
+            socket.create_server(("::", 0), family=socket.AF_INET6).close()
+        except (AttributeError, OSError):
+            self.skipTest("no IPv6 here")
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        day = time.strftime("%Y-%m-%d")
+        with open(os.path.join(tmp, "%s.log" % day), "w") as f:
+            for src, dst in (("192.168.0.240", "198.51.100.7"), ("203.0.113.9", "192.168.0.240")):
+                f.write('"%s 09:00:00.000000" gw %s 13081 %s 4000 UDP IP %s "mass scanner" (static)\n' % (day, src, dst, "198.51.100.7" if dst == "198.51.100.7" else src))
+        port = _free_port()
+        cfg = os.path.join(tmp, "srv.conf")
+        with open(cfg, "w") as f:
+            f.write("HTTP_ADDRESS ::\nHTTP_PORT %d\nFAIL2BAN_REGEX mass scanner\nFAIL2BAN_ALLOWLIST 127.0.0.1\nUSE_SERVER_UPDATE_TRAILS false\nMONITOR_INTERFACE any\n"
+                    "CAPTURE_BUFFER 10MB\nLOG_DIR %s\nUPDATE_PERIOD 86400\nDISABLE_CHECK_SUDO true\n" % (port, tmp))
+        proc = subprocess.Popen([sys.executable, "server.py", "-c", cfg], cwd=REPO, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(_stop_server, proc)
+        for _ in range(60):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+                break
+            except OSError:
+                time.sleep(0.25)
+        status, _, body = _http(port, "GET", "/fail2ban")
+        self.assertEqual((status, body.split()), (200, [b"203.0.113.9"]))
 
 
 class TestClearedSources(unittest.TestCase):
