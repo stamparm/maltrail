@@ -267,7 +267,11 @@ def certificate_problem(path):
     import ssl
     from core.common import uses_published_key
     try:
-        ssl.create_default_context(ssl.Purpose.CLIENT_AUTH).load_cert_chain(path)
+        with open(path, "rb") as f:
+            if re.search(br"(?m)^(-----BEGIN ENCRYPTED|Proc-Type:.*ENCRYPTED)", f.read()):
+                return "has a private key with a password, which nobody could enter at the start. Remove it first, for example with: openssl pkey -in OLD.pem -out NEW.pem"
+        # with a password= OpenSSL does not ask for one on the terminal the server was started from
+        ssl.create_default_context(ssl.Purpose.CLIENT_AUTH).load_cert_chain(path, password="")
     except (IOError, OSError, ValueError) as ex:
         return "does not contain a valid certificate and private key (%s)" % ex
     if uses_published_key(path):
@@ -303,7 +307,9 @@ def save_changes(changes, who, function=None):
     try:
         names = store.change(changes, who)
     except Exception:
-        if moved:
+        if moved and earlier:
+            _write_unconfirmed(earlier)
+        elif moved:
             _forget_unconfirmed()
         raise
     return {"saved": names, "server": any("server" in options.needs(_) for _ in names), "moved": moved,
@@ -348,10 +354,15 @@ def go_back_if_unconfirmed(now=None):
     pending = unconfirmed()
     if not pending or (now or time.time()) < pending["until"]:
         return False
-    _forget_unconfirmed()
     # False: it was not in the file. None in the file is "left out", which change() cannot say
     changes = dict((name, None if value is False else value or "") for name, value in pending["previous"].items() if name in PLACE and name not in store.locked())
-    return bool(store.change(changes, "server", "nobody confirmed the new address, back to the old one"))
+    try:
+        retval = bool(store.change(changes, "server", "nobody confirmed the new address, back to the old one"))
+    except store.Refused:
+        _forget_unconfirmed()       # the old ones cannot be used any more, and will not be a second later
+        raise
+    _forget_unconfirmed()           # last: on a full disk it is tried again
+    return retval
 
 
 def confirm(request, _):
@@ -542,6 +553,8 @@ def certificate(request, body):
 
 def store_certificate(pem, who):
     path = os.path.join(store.state_dir(), "server.pem")
+    if os.path.exists(path):        # another name: that is a change, which the server takes over and can take back
+        path = os.path.join(store.state_dir(), "server-%s.pem" % time.strftime("%Y%m%d-%H%M%S"))
     store.ensure_state_dir()
     trial = path + ".new"
     if not pem:

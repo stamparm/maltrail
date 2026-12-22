@@ -25,7 +25,6 @@ import traceback
 
 from core.addr import parse_host_port
 from core.addr import resolve_address
-from core.common import check_sudo
 from core.settings import config
 from core.settings import DEFAULT_ERROR_LOG_PERMISSIONS
 from core.settings import DEFAULT_EVENT_LOG_PERMISSIONS
@@ -77,9 +76,11 @@ HEARTBEAT_MARK = b"!HB"
 
 def create_log_directory():
     if not os.path.isdir(config.LOG_DIR):
-        if not config.DISABLE_CHECK_SUDO and check_sudo() is False:
-            sys.exit("[!] please rerun with sudo/Administrator privileges")
-        os.makedirs(config.LOG_DIR, 0o755)
+        # tried, not asked whether this is root: a LOG_DIR chosen in the dashboard kept the service from starting
+        try:
+            os.makedirs(config.LOG_DIR, 0o755)
+        except OSError as ex:
+            sys.exit("[!] cannot create the log folder '%s' (%s), please rerun with sudo/Administrator privileges" % (config.LOG_DIR, ex.strerror))
     print("[i] using '%s' for log storage" % config.LOG_DIR)
 
 def _open_event_log(path, flags):

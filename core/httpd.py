@@ -1021,21 +1021,34 @@ def _netfilters(netfilter):
     return netfilters
 
 
+def _masks_custom(uid):
+    return bool(config.ENABLE_MASK_CUSTOM and uid is not None and uid >= 1000)
+
+
 def _new_session(user, client_ip, expiration, session_id=None):
     """The only insert into SESSIONS, removals go through _drop_session. Returns the id."""
 
     session_id = session_id or os.urandom(SESSION_ID_LENGTH).hex()
-    session = AttribDict({"username": user.name, "uid": user.uid, "netfilters": _netfilters(user.networks), "mask_custom": bool(config.ENABLE_MASK_CUSTOM and user.uid is not None and user.uid >= 1000),
+    session = AttribDict({"username": user.name, "uid": user.uid, "netfilters": _netfilters(user.networks), "mask_custom": _masks_custom(user.uid),
                           "expiration": expiration, "client_ip": client_ip, "started": time.time(), "users": (user,)})
     with _sessions_lock:
         SESSIONS[session_id] = session
     return session_id
 
 
-def _still_valid(session):
-    """A changed password or role, a removed user or 'log out' ends a session at its next request."""
+def _session_seconds():
+    # A home setup reasonably wants a longer session than a SOC console (#106)
+    try:
+        hours = float(config.SESSION_EXPIRATION_HOURS)
+    except (TypeError, ValueError):
+        hours = SESSION_EXPIRATION_HOURS
+    return 3600 * (hours if hours > 0 else SESSION_EXPIRATION_HOURS)
 
-    return any(_ in session.users for _ in users.everyone(config.USERS)) and session.started > users.ended(session.username)
+
+def _still_valid(session):
+    """A changed password or role, a removed user, a shorter timeout or 'log out' ends a session at its next request."""
+
+    return session.started + _session_seconds() > time.time() and any(_ in session.users for _ in users.everyone(config.USERS)) and session.started > users.ended(session.username)
 
 
 def open_viewing():
@@ -1759,7 +1772,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 path = os.path.abspath(os.path.join(HTML_DIR, path)).strip()
 
                 if not os.path.isfile(path) and os.path.isfile("%s.html" % path):
-                    path = "%s.html" % path
+                    path, extension = "%s.html" % path, ".html"     # not kept for an hour, an upgrade would show the old page
 
                 if any((config.IP_ALIASES,)) and self.path.split('?')[0] == "/js/main.js":
                     with open(path, 'r') as f:
@@ -1925,6 +1938,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                             pass
                         elif _.expiration > time.time() and _still_valid(_):
                             retval = _
+                            retval.mask_custom = _masks_custom(_.uid)       # the setting can change meanwhile
                         else:
                             _drop_session(session)
 
@@ -2067,12 +2081,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
         def _start_session(self, user):
             """Log `user` in: the value for the Set-Cookie header."""
 
-            # A home setup reasonably wants a longer session than a SOC console (#106)
-            try:
-                hours = float(config.SESSION_EXPIRATION_HOURS)
-            except (TypeError, ValueError):
-                hours = SESSION_EXPIRATION_HOURS
-            expiration = time.time() + 3600 * (hours if hours > 0 else SESSION_EXPIRATION_HOURS)
+            expiration = time.time() + _session_seconds()
             cookie = "%s=%s; expires=%s; path=/; HttpOnly" % (SESSION_COOKIE_NAME, _new_session(user, self.client_address[0], expiration), time.strftime(HTTP_TIME_FORMAT, time.gmtime(expiration)))
             if config.USE_SSL:
                 cookie += "; Secure"

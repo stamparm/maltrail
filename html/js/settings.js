@@ -347,7 +347,10 @@
         if (Date.now() > until) { overlay.remove(); return load().then(function () { toast("The dashboard is still at its old address", true); }); }
         setTimeout(gone, 400);
       }).catch(function () {
-        setTimeout(function () { location.href = url; }, 1500);
+        setTimeout(function () {
+          var same = url.split("#")[0] === location.href.split("#")[0];      // only the certificate is new: another #part alone loads nothing
+          location.href = url; if (same) location.reload();
+        }, 1500);
         setTimeout(function () { overlay.querySelector("p").textContent = "If the page does not open, go to "; add(overlay.querySelector("p"), h("a", { "class": "linkbtn", href: url }, url)); add(overlay.querySelector("p"), ". If you do not confirm the new address there within " + (seconds > 90 ? Math.round(seconds / 60) + " minutes" : "a minute") + ", the old one is restored."); }, 5000);
       });
     })();
@@ -500,7 +503,7 @@
     var p = api("certificate", pem ? { pem: pem } : {}).then(function (r) {
       var o = option("SSL_PEM"); if (!same(o.value, r.path)) changes.SSL_PEM = r.path;
       if (option("USE_SSL").value !== "true") changes.USE_SSL = "true";
-      paintBar(); paint(); toast(count() ? "The certificate is ready. Save the changes to turn on HTTPS" : "The new certificate will be used after the next restart");
+      paintBar(); paint(); toast(count() ? "The certificate is ready. Save the changes to use it" : "The certificate is ready");
     }, failed);
     if (btn) busy(btn, p);
   }

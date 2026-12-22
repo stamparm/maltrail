@@ -2517,6 +2517,11 @@ class TestRetro(unittest.TestCase):
         self.assertIsNone(rx.search("x (malware)"), "positive control: a live detection is not retro")
         self.assertIn("RETRO_RX.exec(t.info)", js, "the row and drawer use it")
 
+    def test_a_new_certificate_alone_reloads_the_settings_page(self):
+        js = _read(os.path.join(REPO, "html", "js", "settings.js"))
+        move = js[js.index("function moveTo("):js.index("function stillThere(")]
+        self.assertIn("location.href = url; if (same) location.reload();", move, "the same address with another # part loads nothing, so the change could never be confirmed")
+
 
 if __name__ == "__main__":
     unittest.main()

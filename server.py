@@ -111,7 +111,7 @@ def watch_settings(path):
                 if webconfig.go_back_if_unconfirmed():
                     log_error("nobody confirmed the new address of the dashboard, going back to the old one")
             except (IOError, OSError, ValueError) as ex:
-                log_error("cannot go back to the old address (%s)" % ex)
+                log_error("cannot go back to the old address (%s)" % ex, single=True)      # tried again every second
             now = modified()
             # refused ones are tried again: what was wrong can also be put right outside of the settings
             if now is None or now == seen and not (refused and time.time() > again):
@@ -121,13 +121,16 @@ def watch_settings(path):
                 store.load(path)        # a broken file: what runs now is newer than any copy of it
                 new = store.read(path)
                 names = [_ for _ in set(raw) | set(new) if raw.get(_) != new.get(_) and option_table.needs(_) != ("sensor",)]
-                if all(option_table.needs(_) == ("live",) for _ in names):
-                    for name in names:
-                        config[name] = coerce_option(name, new[name]) if name in new else None
-                    raw = new
+                # First these, also when the rest is refused: a removed user must not stay because of a taken port
+                live = [_ for _ in names if option_table.needs(_) == ("live",)]
+                for name in live:
+                    config[name] = coerce_option(name, new[name]) if name in new else None
+                if live:
+                    print("[i] settings changed: %s" % ", ".join(sorted(live)))
+                names = [_ for _ in names if _ not in live]
+                raw = dict((_, (raw if _ in names else new).get(_)) for _ in set(raw) | set(new))
+                if not names:
                     refuse()
-                    if names:
-                        print("[i] settings changed: %s" % ", ".join(sorted(names)))
                     continue
                 refused = problem(new, names)
             except (Exception, SystemExit) as ex:
@@ -188,7 +191,10 @@ def main():
 
     given = options.config_file
     if not options.doctor and not (given and os.path.abspath(given) != store.RETIRED_CONFIG):
-        webconfig.go_back_if_unconfirmed()      # the new address may be why it starts again
+        try:
+            webconfig.go_back_if_unconfirmed()      # the new address may be why it starts again
+        except (IOError, OSError, ValueError) as ex:
+            print("[!] cannot go back to the old address (%s)" % ex)
     config_file = store.choose(given, CONFIG_FILE, password.is_published, DEFAULT_TRAILS_FILE, readonly=options.doctor)
     read_config(config_file)
 

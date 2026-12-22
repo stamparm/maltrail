@@ -308,7 +308,8 @@ impl EventSink {
             // the FILE changes; every other sink below keeps its own format.
             if self.cfg.local_log_json {
                 let severity = self.severity_for(&event.info, &event.reference);
-                let json = local_json_line(event, severity, &self.cfg.sensor_name, localtime.as_str());
+                let mut json = local_json_line(event, severity, &self.cfg.sensor_name, localtime.as_str());
+                json.push('\n');
                 self.write_event_log(event.sec, &json);
             } else {
                 self.write_event_log(event.sec, &line);
@@ -1427,6 +1428,38 @@ mod tests {
         );
         sink.log_event(&moved, false, true);
         assert!(after.recv_from(&mut buf).is_ok(), "after the address changed, events still went to the old one");
+    }
+
+    /// Every reader goes line by line, and all events of a day were on one: none of them was seen.
+    #[test]
+    fn json_events_are_written_one_per_line() {
+        let dir = std::env::temp_dir().join(format!("maltrail-json-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = Arc::new(OutputConfig {
+            sensor_name: "json".to_string(),
+            log_dir: dir.clone(),
+            trails_file: dir.join("trails.csv"),
+            disable_local_log_storage: false,
+            local_log_json: true,
+            console: false,
+            log_server: None,
+            log_server_secret: None,
+            syslog_server: Vec::new(),
+            logstash_server: Vec::new(),
+            severity_regex: None,
+            throttle: crate::throttle::ThrottleConfig::default(),
+            hostname: "harness".to_string(),
+            ignore: crate::ignore::IgnoreRules::default(),
+            whitelist: Arc::new(crate::whitelist::Whitelist::default()),
+            show_debug: false,
+        });
+        let mut sink = EventSink::new(cfg);
+        sink.write_line(&sample());
+        sink.write_line(&sample());
+        let text =
+            std::fs::read_to_string(dir.join(format!("{}.log", local_date_string(sample().sec).as_str()))).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(text.lines().filter(|line| line.starts_with('{') && line.ends_with('}')).count(), 2, "{text}");
     }
 
     /// A stopped server used to cost every event in silence: an unconnected `send_to` succeeds

@@ -134,6 +134,11 @@ def _check_name(kind, name):
         raise ValueError("the name of a list can have 1 to 40 letters, digits, _ and -")
 
 
+def _check_locked(kind):
+    if KINDS[kind].option in store.locked():
+        raise ValueError("the list '%s' is set by the environment variable MALTRAIL_%s" % (KINDS[kind].title, KINDS[kind].option))
+
+
 def checked(kind, entries):
     """The entries as they are stored, or a ValueError that names the wrong ones."""
 
@@ -157,8 +162,7 @@ def save(kind, name, entries, who):
     if kind not in KINDS:
         raise ValueError("there is no list '%s'" % kind)
     _check_name(kind, name)
-    if KINDS[kind].option in store.locked():
-        raise ValueError("this list is set by the environment variable MALTRAIL_%s" % KINDS[kind].option)
+    _check_locked(kind)
 
     entries = checked(kind, entries)
     present = read(kind)
@@ -202,6 +206,7 @@ def check_saved(saved):
     for kind in saved:
         if kind not in KINDS:
             raise ValueError("there is no list '%s'" % kind)
+        _check_locked(kind)
         for name, entries in saved[kind].items():
             _check_name(kind, name)
             checked(kind, entries)

@@ -171,7 +171,10 @@ def read(path):
     raw = effective(stored)
     for name in list(raw):
         problem = options.check(name, raw[name])
-        if problem:
+        if problem and name == "USERS":
+            print("[!] setting 'USERS': %s, left out" % problem)
+            raw[name] = [_ for _ in raw[name] if not options.check(name, [_])]
+        elif problem:
             option = options.get(name)
             print("[!] setting '%s' is ignored: %s. Using the default (%s)" % (name, problem, option.default if option.default is not None else option.unset))
             if option.default is None:
@@ -346,15 +349,27 @@ def change(changes, who, text=None):
 
 
 def replace_all(stored, who, text):
-    """Put a whole set of settings in place (a backup, an earlier version, the defaults)."""
+    """
+    Put a whole set of settings in place (a backup, an earlier version, the defaults).
+    `stored` may be a function without arguments, for one that depends on the present settings.
+    """
 
     ensure_state_dir()
-    stored = _trim(stored)
-    wrong = problems(stored) or options.too_slow(stored)
-    if wrong:
-        raise Refused(wrong)
     with lock():
+        stored = _trim(stored() if callable(stored) else stored)
+        wrong = problems(stored) or options.too_slow(stored)
+        if wrong:
+            raise Refused(wrong)
         _replace(stored, who, text)
+
+
+def running():
+    """The present settings, or the last good ones when the file is broken: the server runs with these, too."""
+
+    try:
+        return load_or_empty()
+    except ValueError:
+        return last_good()[1]
 
 
 def replace_keeping_users(stored, who, text):
@@ -364,16 +379,16 @@ def replace_keeping_users(stored, who, text):
     """
 
     from core import users
-    try:
-        present = load_or_empty()
-    except ValueError:
-        present = last_good()[1]        # what the server runs with, too
-    if any(_.admin for _ in users.everyone(present.get("USERS"))) or not any(_.admin for _ in users.everyone(stored.get("USERS"))):
-        stored = collections.OrderedDict(stored)
-        stored.pop("USERS", None)
-        if present.get("USERS"):
-            stored["USERS"] = present["USERS"]
-    replace_all(stored, who, text)
+
+    def kept():
+        present, retval = running(), collections.OrderedDict(stored)
+        if any(_.admin for _ in users.everyone(present.get("USERS"))) or not any(_.admin for _ in users.everyone(stored.get("USERS"))):
+            retval.pop("USERS", None)
+            if present.get("USERS"):
+                retval["USERS"] = present["USERS"]
+        return retval
+
+    replace_all(kept, who, text)
 
 
 def backup():
@@ -408,6 +423,19 @@ def ensure_state_dir():
         os.makedirs(state_dir(), 0o700)
 
 
+def _with_environment(name, value, notes):
+    """$NAME was any variable in a maltrail.conf. In the settings only options.VARIABLES are, so it is filled in now."""
+
+    for variable in re.findall(r"\$([A-Z0-9_]+)", value):
+        if variable in options.VARIABLES or variable == "SYSTEM_LOG_DIR":
+            continue
+        if variable in os.environ:
+            value = value.replace("$" + variable, os.environ[variable])
+        elif not name.endswith("_REGEX"):
+            notes.append("'%s' uses $%s, which is not set here. Enter the value itself" % (name, variable))
+    return value
+
+
 def from_conf(raw, published=lambda field: False, default_trails_file=None):
     """
     (settings, notes) for a parsed maltrail.conf: what has to be stored so that it means the same.
@@ -426,21 +454,31 @@ def from_conf(raw, published=lambda field: False, default_trails_file=None):
             else:
                 notes.append("'%s' has the wrong form and was left out" % name)
                 continue
-        value = options.clean(name, value)
+        written, value = value, options.clean(name, value)
         if name == "USERS":
             kept = [_ for _ in value if not published((re.sub(r"\s", "", _).split(":", 3) + [""])[1])]
             if len(kept) != len(value):
                 notes.append("the user with the published password 'changeme!' was left out")
-            value = kept
+            value = [_ for _ in kept if not options.check(name, [_])]
+            for entry in [_ for _ in kept if _ not in value]:
+                notes.append("the user '%s' has no usable password and was left out" % entry.partition(":")[0].strip())
         elif value and options.is_former_default(name, value):
             notes.append("'%s' still had the default of an older version and gets the new one" % name)
             continue
-        elif name.startswith(options.BOOL_PREFIXES) and value not in ("true", "false"):
-            value = "false"             # what both readers made of it
+        elif value and name.startswith(options.BOOL_PREFIXES):
+            value = "true" if written.lower() in ("1", "true") else "false"     # what both readers made of it, also of 'yes'
+            if value != written.lower() and written not in ("0", "1"):
+                notes.append("'%s %s' always meant false, and still does" % (name, written))
         elif options.check(name, value):
             notes.append("'%s' %s, the default is used" % (name, options.check(name, value)))
             continue
+        if isinstance(value, str):
+            value = _with_environment(name, value, notes)
         stored[name] = value
+
+    for name, problem in options.too_slow(stored):
+        notes.append("'%s' %s, the default is used" % (name, problem))
+        del stored[name]
 
     if stored.get("ALERT_WEBHOOK_URL"):
         from core import channels       # the webhook becomes the first of the alert channels
@@ -520,6 +558,8 @@ def choose(given, usual, published=lambda field: False, default_trails_file=None
     except (IOError, OSError) as ex:
         print("[!] cannot keep settings in '%s' (%s), so '%s' is used as it is" % (state_dir(), ex, source))
         return source
+    except ValueError as ex:
+        raise SystemExit("[!] cannot take over '%s': %s" % (source, ex))
     if not given and not stored:
         return settings_path()          # the file every copy of Maltrail comes with, as it came
     print("[i] took over %d setting(s) from '%s' into '%s'. The old file stays where it is and is no longer used" % (len(stored), source, settings_path()))

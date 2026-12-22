@@ -10,6 +10,7 @@ server and sensor notice the change by themselves, and nothing has to run for it
 import getpass
 import json
 import os
+import stat
 import sys
 import textwrap
 import time
@@ -180,6 +181,8 @@ def reset(arguments):
         return
     if len(arguments) != 1:
         raise Problem("usage: maltrail reset NAME")
+    if arguments[0].upper() == "USERS":
+        raise Problem("users have their own commands: maltrail user")
     _saved(store.change({_name(arguments[0]): None}, _who()))
 
 
@@ -237,7 +240,16 @@ def import_(arguments, content):
         raw = store.parse_conf(content.decode("utf8", "replace"))
     except ValueError as ex:
         raise Problem("%s" % ex)
+    if not any(options.known(_) for _ in raw):
+        raise Problem("'%s' is not a maltrail.conf" % arguments[0])
     stored, notes = store.from_conf(raw, password.is_published)
+    present = store.running()
+    if any(_.admin for _ in users.everyone(present.get("USERS"))) and not any(_.admin for _ in users.everyone(stored.get("USERS"))):
+        notes.append("the file has no admin, so the present users stay and so does whether a login is needed")
+        for name in ("USERS", "USE_LOGIN"):
+            stored.pop(name, None)
+            if name in present:
+                stored[name] = present[name]
     store.replace_all(stored, _who(), "imported '%s'" % arguments[0])
     store.remember_import(arguments[0], content)
     print("took over %d setting(s) that differ from the defaults" % len(stored))
@@ -384,6 +396,8 @@ def alert(arguments):
             if not equals:
                 raise Problem("'%s' has to look like FIELD=VALUE" % word)
             if key in ("on", "landed", "sensors"):
+                if options.truth(value) is None:
+                    raise Problem("'%s' must be true or false" % key)
                 given[key] = options.truth(value)
             elif key in ("name", "severity", "summary"):
                 given[key] = value
@@ -449,9 +463,12 @@ def list_(arguments, content=None):
 
 def certificate(arguments, content=None):
     from core import webconfig
+    if content is not None and not content.strip():
+        raise Problem("'%s' is empty" % arguments[0])
     path = webconfig.store_certificate(content.decode("utf8", "replace") if content else None, _who())
     _saved(store.change({"SSL_PEM": path}, _who()))
-    print("'%s' is ready. HTTPS is switched on with: maltrail set USE_SSL true" % path)
+    on = options.truth(store.effective(store.load_or_empty()).get("USE_SSL") or "")
+    print("'%s' is ready%s" % (path, "" if on else ". HTTPS is switched on with: maltrail set USE_SSL true"))
 
 
 def confirm(arguments):
@@ -512,14 +529,21 @@ def main(arguments):
             with open(given, "rb") as f:
                 content = f.read()
         elif command == "backup" and arguments[0] != "-":
-            handle = os.open(arguments[0], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            output = os.fdopen(handle, "w")
+            # an older backup stays until there is something to put in its place
+            handle = os.open(arguments[0], os.O_WRONLY | os.O_CREAT, 0o600)
+            if hasattr(os, "fchmod") and stat.S_ISREG(os.fstat(handle).st_mode):      # not on Windows
+                os.fchmod(handle, 0o600)
+            output = os.fdopen(handle, "w", encoding="utf8")
 
         store.drop_privileges()
+        if os.path.isdir(store.SERVICE_STATE_DIR) and not os.environ.get("MALTRAIL_STATE_DIR") and store.state_dir() != store.SERVICE_STATE_DIR:
+            print("note: these are your own settings in '%s'. For those of the installed service use sudo" % store.state_dir(), file=sys.stderr)
 
         if command == "backup":
-            json.dump(store.backup(), output or sys.stdout, indent=2, ensure_ascii=False)
-            (output or sys.stdout).write("\n")
+            text = json.dumps(store.backup(), indent=2, ensure_ascii=False) + "\n"
+            if output and output.seekable():
+                output.truncate(0)
+            (output or sys.stdout).write(text)
             if output:
                 output.close()
                 print("saved to '%s'. It holds password fields and keys, keep it private" % arguments[0])
@@ -528,6 +552,9 @@ def main(arguments):
         else:
             COMMANDS[command](arguments)
         return 0
+    except channels.Wrong as ex:
+        for name, problem in ex.problems:
+            print("%s: %s" % (name, problem), file=sys.stderr)
     except store.Refused as ex:
         for name, problem in ex.problems:
             print("not saved: %s %s" % (name, problem), file=sys.stderr)

@@ -56,7 +56,7 @@ needs an admin.
 ## Alerts
 
 ```
-maltrail alerts                    the channels, and whether the last message arrived
+maltrail alerts                    the channels alerts are sent to
 maltrail alert add slack           lists what a Slack channel needs
 maltrail alert add slack url=https://hooks.slack.com/services/... severity=medium
 maltrail alert test ID             sends a test and prints what the other side answered

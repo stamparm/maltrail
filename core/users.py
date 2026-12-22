@@ -134,7 +134,14 @@ def remove(name, who):
         _change(lambda entries: [entry for entry, user in entries if not user or user.name != name], who, "removed user %s" % name)
     elif not pending:
         raise ValueError("the user '%s' does not exist" % name)
-    _drop_codes(lambda code: code.get("name") == name)
+    _drop_codes(lambda code: code.get("name") == name or _made_by(code, name))
+
+
+def _made_by(code, name):
+    """A link this admin made on the page: used after they are not one any more, it was their way back in."""
+
+    who = code.get("by") or ""
+    return who.startswith(name + "(") and not who.endswith("(command line)")
 
 
 def modify(name, who, field=None, admin=None, networks=None, first=False):
@@ -159,6 +166,8 @@ def modify(name, who, field=None, admin=None, networks=None, first=False):
 
     what = [_ for _ in ("password" if field else "", "admin" if admin else "viewer" if admin is not None else "", "networks" if networks is not None else "") if _]
     _change(function, who, "changed user %s (%s)" % (name, ", ".join(what)), first)
+    if admin is False:
+        _drop_codes(lambda code: _made_by(code, name))
     if field:
         _drop_codes(lambda code: code.get("name") == name)      # a link for a new password, still unused
 
@@ -177,10 +186,14 @@ def ended(name):
     except OSError:
         return 0
     if _ended[0] != (path, now):
-        with open(path, "rb") as f:
-            _ended[1] = json.loads(f.read().decode("utf8"))
+        try:
+            with open(path, "rb") as f:
+                _ended[1] = json.loads(f.read().decode("utf8"))
+        except ValueError:
+            _ended[1] = None
         _ended[0] = (path, now)
-    return _ended[1].get(name, 0)
+    # not known who: then everybody, else no request of a logged in user was answered any more
+    return _ended[1].get(name, 0) if isinstance(_ended[1], dict) else now / 1e9
 
 
 def log_out(name, who):
@@ -233,11 +246,11 @@ def _digest(code):
     return hashlib.sha256(re.sub(r"[^A-Z0-9]", "", (code or "").upper()).encode("utf8")).hexdigest()
 
 
-def _new_code(kind, name=None, admin=True, networks=""):
+def _new_code(kind, name=None, admin=True, networks="", who=None):
     """60 random bits, written so that it can be read out: K7QF-92MD-ABCD"""
 
     code = base64.b32encode(os.urandom(10)).decode("ascii")[:12]
-    record = {"kind": kind, "name": name, "admin": admin, "networks": networks, "expires": int(time.time()) + LIFETIME[kind]}
+    record = {"kind": kind, "name": name, "admin": admin, "networks": networks, "expires": int(time.time()) + LIFETIME[kind], "by": who}
 
     def function(codes):
         for digest in [_ for _ in codes if name and codes[_].get("name") == name]:
@@ -262,14 +275,14 @@ def invite(name, admin, networks, who):
         raise ValueError(problem)
     if name in [_.name for _ in stored()]:
         raise ValueError("the user '%s' already exists" % name)
-    code = _new_code("invite", name, bool(admin), "" if admin else networks or "")
+    code = _new_code("invite", name, bool(admin), "" if admin else networks or "", who)
     store.note(who, "invited %s (%s)" % (name, "admin" if admin else "viewer"))
     return code
 
 
 def reset(name, who):
     _must_exist(name)
-    code = _new_code("reset", name)
+    code = _new_code("reset", name, who=who)
     store.note(who, "made a link for a new password of %s" % name)
     return code
 

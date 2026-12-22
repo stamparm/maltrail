@@ -387,6 +387,14 @@ class UsersTest(Base):
         self.assertEqual(other.get("me")[1]["user"], "net")
         self.assertEqual(self.client("eve").get("me")[1]["user"], "eve")
 
+    def test_a_broken_file_of_log_outs_does_not_break_every_request(self):
+        eve = self.client("eve")
+        time.sleep(0.1)         # the clock of a file is coarser
+        with open(os.path.join(self.tmp, users.ENDED_NAME), "w") as f:
+            f.write("{broken")
+        self.assertEqual(eve.ask("GET", "/counts")[0], 401)
+        self.assertEqual(self.client("eve").ask("GET", "/counts")[0], 200)
+
     def test_sessions_survive_a_restart_in_place_but_no_changed_user(self):
         eve = self.client("eve")
         httpd.keep_sessions()
@@ -462,6 +470,55 @@ class SettingsTest(Base):
         self.assertFalse(webconfig.go_back_if_unconfirmed(time.time() + 1000))
         self.assertEqual(store.load()["HTTP_PORT"], "%d" % spare)
 
+    def test_the_way_back_is_not_lost_when_it_fails_once(self):
+        self.ana.post("save", changes={"HTTP_ADDRESS": "0.0.0.0"})
+        original = store.change
+        try:
+            def full(*args):
+                raise OSError(28, "No space left on device")
+            store.change = full
+            self.assertRaises(OSError, webconfig.go_back_if_unconfirmed, time.time() + 1000)
+        finally:
+            store.change = original
+        self.assertTrue(webconfig.go_back_if_unconfirmed(time.time() + 1000))
+        self.assertEqual(store.load()["HTTP_ADDRESS"], "127.0.0.1")
+        self.assertIsNone(webconfig.unconfirmed())
+
+    def test_a_refused_change_does_not_confirm_the_one_before(self):
+        self.ana.post("save", changes={"HTTP_ADDRESS": "0.0.0.0"})
+        self.assertEqual(self.ana.post("save", changes={"HTTP_ADDRESS": "127.0.0.1", "FAIL2BAN_REGEX": "(a+)+$"})[0], 422)
+        self.assertIsNotNone(webconfig.unconfirmed())
+
+    @unittest.skipUnless(shutil.which("openssl"), "no openssl")
+    def test_a_replaced_certificate_is_a_change_and_one_with_a_password_is_refused(self):
+        first, second = self.ana.post("certificate")[1]["path"], self.ana.post("certificate")[1]["path"]
+        self.assertNotEqual(first, second, "the same name is no change, so the server kept the old one")
+        self.assertIsNone(webconfig.certificate_problem(first), "to go back to")
+        locked = subprocess.check_output(["openssl", "pkey", "-in", first, "-aes128", "-passout", "pass:abcd"], stderr=subprocess.DEVNULL).decode()
+        with open(first) as f:
+            certificate = f.read()
+        status, answer = self.ana.post("certificate", pem=certificate[certificate.index("-----BEGIN CERTIFICATE"):] + locked)
+        self.assertEqual(status, 400)
+        self.assertIn("private key with a password", answer["error"])
+
+    def test_a_running_session_follows_the_settings(self):
+        self.settings(ENABLE_MASK_CUSTOM="false", USERS=["eve:%s:1000:" % FIELD])
+        eve = self.client("eve")
+        eve.ask("GET", "/counts")
+        session = [_ for _ in SESSIONS.values() if _.username == "eve"][0]
+        self.assertFalse(session.mask_custom)
+        config.ENABLE_MASK_CUSTOM = True
+        self.assertEqual(eve.ask("GET", "/counts")[0], 200)
+        self.assertTrue(session.mask_custom)
+        session.started -= 7200
+        self.assertEqual(eve.ask("GET", "/counts")[0], 200)
+        config.SESSION_EXPIRATION_HOURS = 1
+        self.assertEqual(eve.ask("GET", "/counts")[0], 401)
+
+    def test_the_page_is_not_kept_by_the_browser(self):
+        self.assertEqual(self.ana.ask("GET", "/settings")[0], 200)
+        self.assertEqual(self.ana.headers["Cache-Control"], "no-cache")
+
     def test_a_taken_port_is_refused_before_it_is_saved(self):
         import socket
         with socket.socket() as s:
@@ -507,9 +564,37 @@ class SettingsTest(Base):
             self.assertIn(self.ana.post("restore", content=wrong)[0], (400, 422), wrong)
         self.assertEqual(self.ana.post("go-back", id="../../etc/passwd")[0], 400)
 
+    def test_a_user_removed_during_a_restore_stays_removed(self):
+        original, removal = options.too_slow, []
+
+        def slow(changes):      # what takes the time in a restore
+            if not removal:
+                removal.append(threading.Thread(target=users.remove, args=("eve", "test")))
+                removal[0].start()
+                time.sleep(0.5)
+            return original(changes)
+
+        options.too_slow = slow
+        try:
+            self.assertEqual(self.ana.post("restore", content={"settings": {"SCAN_WINDOW": "60"}})[0], 200)
+        finally:
+            options.too_slow = original
+            removal[0].join()
+        self.assertNotIn("eve", [_.name for _ in users.stored()])
+        self.assertEqual(store.load()["SCAN_WINDOW"], "60")
+
     def test_a_wrong_list_in_a_backup_leaves_everything_as_it_was(self):
         before = store.load()
         self.assertEqual(self.ana.post("restore", content={"settings": {"SCAN_WINDOW": "60"}, "lists": {"whitelist": {"whitelist": ["not an entry"]}}})[0], 400)
+        self.assertEqual(store.load(), before)
+
+    def test_a_backup_with_a_list_the_environment_decides_changes_nothing(self):
+        before = store.load()
+        os.environ["MALTRAIL_USER_WHITELIST"] = "/etc/hostname"
+        try:
+            self.assertEqual(self.ana.post("restore", content={"settings": {"SCAN_WINDOW": "60"}, "lists": {"whitelist": {"whitelist": ["good.example"]}}})[0], 400)
+        finally:
+            del os.environ["MALTRAIL_USER_WHITELIST"]
         self.assertEqual(store.load(), before)
 
 
@@ -739,6 +824,18 @@ class AttackTest(Base):
         self.assertEqual(sorted(got), [200, 400])
         self.assertEqual(len(users.stored()), 1)
 
+    def test_the_links_of_a_former_admin_end_with_them(self):
+        for end in (lambda: users.remove("mallory", "test"), lambda: users.modify("mallory", "test", admin=False)):
+            users.add("mallory", FIELD, True, "", "test")
+            mine = [users.invite("zoe", True, "", "mallory(10.0.0.1)"), users.reset("eve", "mallory(10.0.0.1)")]
+            other = users.invite("mal", False, "", "mal(10.0.0.1)"), users.invite("shell", False, "", "mallory(command line)")
+            self.assertTrue(all(users.check_code(_) for _ in mine))
+            end()
+            self.assertEqual([users.check_code(_) for _ in mine], [None, None])
+            self.assertTrue(all(users.check_code(_) for _ in other))
+            if "mallory" in [_.name for _ in users.stored()]:
+                users.remove("mallory", "test")
+
     def test_a_new_password_ends_an_unused_reset_link(self):
         code = users.reset("eve", "test")
         self.assertTrue(users.check_code(code))
@@ -770,6 +867,61 @@ class AttackTest(Base):
                 log._thread_data.error_log_handle = kept
 
 
+class ServerTest(unittest.TestCase):
+    """server.py itself, which takes a change over as it runs."""
+
+    def test_what_is_refused_holds_back_nothing_else_and_a_new_log_folder_is_made(self):
+        import socket
+        state = tempfile.mkdtemp(prefix="mt-server-")
+        self.addCleanup(shutil.rmtree, state, ignore_errors=True)
+        with socket.socket() as s, socket.socket() as taken, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            s.bind(("127.0.0.1", 0))
+            udp.bind(("127.0.0.1", 0))
+            taken.bind(("127.0.0.1", 0))
+            taken.listen(1)
+            port = s.getsockname()[1]
+            s.close()
+            os.mkdir(os.path.join(state, "log"))
+            with open(os.path.join(state, "settings.json"), "w") as f:
+                json.dump({"HTTP_ADDRESS": "127.0.0.1", "HTTP_PORT": "%d" % port, "LOG_DIR": os.path.join(state, "log"), "DISABLE_TRAIL_UPDATES": "true",
+                           "UDP_ADDRESS": "127.0.0.1", "UDP_PORT": "%d" % udp.getsockname()[1],
+                           "USERS": ["ana:%s:0:" % FIELD, "eve:%s:1000:" % FIELD]}, f)
+            udp.close()
+            environment = dict(os.environ, MALTRAIL_STATE_DIR=state)
+            with open(os.path.join(state, "out"), "wb") as out:
+                process = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "server.py")], env=environment, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+
+            def until(function, seconds=20):
+                end = time.time() + seconds
+                while time.time() < end:
+                    try:
+                        if function():
+                            return True
+                    except (OSError, http.client.HTTPException):
+                        pass
+                    time.sleep(0.2)
+                return False
+
+            def run(*arguments):
+                subprocess.check_output([sys.executable, "-B", os.path.join(ROOT, "maltrail")] + list(arguments), env=environment, stderr=subprocess.STDOUT)
+
+            try:
+                eve = Client(port)
+                self.assertTrue(until(lambda: eve.login("eve") == 200))
+                run("set", "HTTP_PORT", "%d" % taken.getsockname()[1])
+                self.assertTrue(until(lambda: os.path.isfile(os.path.join(state, "refused.server"))), "the port is taken")
+                self.assertEqual(eve.ask("GET", "/counts")[0], 200)
+                run("user", "remove", "eve")
+                self.assertTrue(until(lambda: eve.ask("GET", "/counts")[0] == 401, 6), "a removed user still sees the events")
+                run("set", "HTTP_PORT", "%d" % port)
+                new = os.path.join(state, "events")
+                run("set", "LOG_DIR", new)
+                self.assertTrue(until(lambda: os.path.isdir(new) and Client(port).ask("GET", "/ping")[0] == 200), "no server any more")
+            finally:
+                process.terminate()
+                process.wait()
+
+
 class CommandLineTest(unittest.TestCase):
     # what each request is called on the command line
     SAME = {"me": "users", "code": None, "accept": "user add", "password": "user password", "all": "settings", "save": "set", "confirm": "confirm", "go-back": "go-back", "reset": "reset", "backup": "backup",  # nosec B105
@@ -782,6 +934,15 @@ class CommandLineTest(unittest.TestCase):
             if command:
                 self.assertIn("maltrail %s" % command, cli.USAGE, action)
                 self.assertIn(command.split()[0], list(cli.COMMANDS) + ["backup"], action)
+
+    def test_it_says_when_these_are_not_the_settings_of_the_service(self):
+        home, service = tempfile.mkdtemp(prefix="mt-home-"), tempfile.mkdtemp(prefix="mt-service-")
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, service, ignore_errors=True)
+        code = "import sys; sys.path.insert(0, sys.argv[1]); from core import cli, store; store.SERVICE_STATE_DIR = sys.argv[2]; store.os.access = lambda *_: False; cli.main(['users'])"
+        environment = dict((name, value) for name, value in os.environ.items() if name != "MALTRAIL_STATE_DIR")
+        said = subprocess.check_output([sys.executable, "-B", "-c", code, ROOT, service], env=dict(environment, HOME=home), stderr=subprocess.STDOUT).decode("utf8")
+        self.assertIn("installed service use sudo", said)
 
     def test_the_listing_shows_the_values(self):
         state = tempfile.mkdtemp(prefix="mt-cli-")

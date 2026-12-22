@@ -15,7 +15,7 @@ This page is written by `python3 core/options.py > docs/settings.md`, do not edi
 | `SSL_PEM` | **Certificate file.** A PEM file with the certificate and its private key. Example: `/etc/ssl/private/maltrail.pem` | none |
 | `USE_LOGIN` | **Require a login to view the dashboard.** When this is off, anyone who can open the dashboard sees all events. Changing settings always needs an admin login. | `true` |
 | `SESSION_EXPIRATION_HOURS` | **Session timeout.** Users have to log in again after this time. | 24 hours |
-| `ENABLE_MASK_CUSTOM` | **Hide custom trail names from viewers.** When one of your own trails matches, viewers see '(custom)' instead of its name. Admins always see the name. | `true` |
+| `ENABLE_MASK_CUSTOM` | **Hide custom trail names from viewers.** When one of your own trails matches, viewers see '(custom)' instead of its name. Admins always see the name. If no login is required, everyone sees it. | `true` |
 | `IP_ALIASES` | **Device names.** Give IP addresses a name you recognize. The dashboard then shows the name next to the address. A range such as 192.168.1.0/28 or 192.168.1.10-192.168.1.20 gives every address in it the same name. Example: `192.168.1.20:Office printer` | none |
 | `HEADER_LOGO` | **Custom logo.** Shown in the top left corner of the dashboard instead of the Maltrail logo. Enter the name of your company or team, or HTML such as &lt;img src="https://example.com/logo.png" height="24"> for an image. Example: `Example Corp` | the Maltrail logo |
 | `HOME_LAT` | **Your location, latitude.** Marks your network on the attack map and draws a line to it from each attacker. The map needs both latitude and longitude, in decimal degrees. Example: `51.5074` | not set |
@@ -110,7 +110,7 @@ This page is written by `python3 core/options.py > docs/settings.md`, do not edi
 
 | Setting | What it does | Default |
 | --- | --- | --- |
-| `LOG_DIR` | **Log folder.** Where events are stored, one file per day. Example: `/var/log/maltrail` | `$SYSTEM_LOG_DIR/maltrail` |
+| `LOG_DIR` | **Log folder.** Where events are stored, one file per day. $SYSTEM_LOG_DIR stands for /var/log. Example: `/var/log/maltrail` | `$SYSTEM_LOG_DIR/maltrail` |
 | `LOCAL_LOG_FORMAT` | **Log format.** The dashboard reads both. Choose text for fail2ban and Wazuh, or JSON for other log tools. Values: `text`, `json`. | text |
 | `DISABLE_LOCAL_LOG_STORAGE` | **Do not store events on this computer.** Use it only on a sensor that sends its events to another Maltrail server. | `false` |
 | `USE_CONDENSED_STORAGE` | **Remember every domain and address seen.** Needed to mark threats as novel and to search the past with retro-hunt. | true |

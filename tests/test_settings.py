@@ -190,6 +190,19 @@ class TestImport(_Case):
         self.assertEqual(len(settings.config.USERS), 2)
         self.assertEqual(settings.config.IP_ALIASES[-1], "8.8.8.8:google")
 
+    def test_what_an_old_server_started_with_is_taken_over(self):
+        """`yes` always meant false, and a user nobody could log in as did not matter."""
+
+        os.environ["ANY_KEY"] = "abc"
+        conf = self.write("old.conf", "USE_SSL yes\nABUSE_CH_AUTH_KEY $ANY_KEY\nPROXY_ADDRESS http://$NOT_SET_ANYWHERE:1\nFAIL2BAN_REGEX (a+)+$\nUSERS\n    ana:%s:0:\n    bob:secret:0:\n" % ("0" * 64))
+        stored, notes = store.import_conf(conf, "test")
+        self.assertNotIn("USE_SSL", stored)
+        self.assertEqual(len(stored["USERS"]), 1)
+        self.assertEqual(stored["ABUSE_CH_AUTH_KEY"], "abc")
+        self.assertNotIn("FAIL2BAN_REGEX", stored)
+        for part in ("USE_SSL yes", "'bob'", "$NOT_SET_ANYWHERE", "FAIL2BAN_REGEX"):
+            self.assertEqual(len([_ for _ in notes if part in _]), 1, (part, notes))
+
     def test_an_untouched_old_default_becomes_todays(self):
         stored, notes = store.import_conf(self.write("old.conf", "ALERT_THROTTLE 300\nCHECK_HOST_DOMAINS false\n"), "test")
         self.assertNotIn("ALERT_THROTTLE", stored)
@@ -257,6 +270,20 @@ class TestTheFile(_Case):
         self.assertEqual((config["HTTP_PORT"], config["SCAN_WINDOW"], config["USE_HEURISTICS"]), (8338, 45, False))
         self.assertIn("'HTTP_PORT' is ignored", printed)
 
+    def test_one_wrong_user_does_not_keep_the_server_down(self):
+        good = "ana:%s:0:" % ("0" * 64)
+        config, printed = self.config(self.write(store.SETTINGS_NAME, json.dumps({"USERS": ["bad", good]})))
+        self.assertEqual(config["USERS"], [good])
+        self.assertIn("USERS", printed)
+
+    def test_a_pattern_of_digits_stays_text(self):
+        config, _ = self.config(self.write(store.SETTINGS_NAME, json.dumps(dict.fromkeys(("IGNORE_EVENTS_REGEX", "FAIL2BAN_REGEX", "DISABLED_TRAILS_INFO_REGEX", "HEADER_LOGO"), "4444"))))
+        from core import ignore
+        event = (0, 0, "10.0.0.1", 4444, "10.0.0.2", 53, "UDP", "DNS", "x.example", "info", "ref")
+        self.assertTrue(ignore.ignore_event(event))
+        self.assertFalse(ignore.ignore_event(event[:3] + (1,) + event[4:]))
+        self.assertEqual(config["HEADER_LOGO"], "4444")
+
     def test_a_broken_file_falls_back_to_the_last_good_copy(self):
         store.change({"HTTP_PORT": "8111"}, "test")
         store.change({"HEADER_LOGO": "x"}, "test")
@@ -303,6 +330,32 @@ class TestTheCommand(_Case):
         self.assertEqual(self.run_cli("get", "IP_ALIASES"), (0, "\n"))
         self.run_cli("restore", backup)
         self.assertEqual(self.run_cli("get", "IP_ALIASES"), (0, "10.0.0.1:nas\n10.0.0.2:tv\n"))
+
+    def test_a_backup_is_private_and_replaces_the_old_one_only_when_there_is_one(self):
+        path = self.write("backup.json", "x" * 5000)
+        os.chmod(path, 0o644)
+        self.assertEqual(self.run_cli("backup", path)[0], 0)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        with open(path) as f:
+            before = f.read()
+        self.assertEqual(json.loads(before)["maltrail"], "setup")
+        self.write(store.SETTINGS_NAME, "{ broken")
+        self.assertEqual(self.run_cli("backup", path)[0], 1)
+        with open(path) as f:
+            self.assertEqual(f.read(), before)
+
+    def test_no_command_drops_the_admin_or_guesses(self):
+        users.add("ana", "0" * 64, True, "", "test")
+        self.assertEqual(self.run_cli("reset", "USERS")[0], 1)
+        self.assertEqual(self.run_cli("import", self.write("no.conf", "{}\n"))[0], 1)
+        self.assertEqual(self.run_cli("import", self.write("other.conf", "FOO bar\n"))[0], 1)
+        code, text = self.run_cli("import", self.write("old.conf", "HTTP_PORT 8111\n"))
+        self.assertEqual((code, [_.name for _ in users.stored()]), (0, ["ana"]), text)
+        self.assertEqual(self.run_cli("get", "USE_LOGIN")[1], "true\n")
+        self.assertEqual(self.run_cli("get", "HTTP_PORT")[1], "8111\n")
+        self.assertEqual(self.run_cli("certificate", self.write("empty.pem", ""))[0], 1)
+        self.assertEqual(self.run_cli("alert", "add", "webhook", "url=http://127.0.0.1:1/", "on=maybe")[0], 1)
+        self.assertIn("token: ", self.run_cli("alert", "add", "telegram", "chat=1")[1])
 
     def test_it_repairs_a_broken_file(self):
         self.run_cli("set", "HTTP_PORT", "8111")
