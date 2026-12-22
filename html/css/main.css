@@ -320,6 +320,7 @@ td[data-l="info"]{width:40%;max-width:0;overflow:hidden}
 .trail>span{overflow:hidden;text-overflow:ellipsis;white-space:pre;min-width:0}
 /* the ratios are huge on purpose: at 10000:100 a path still lost 0.1px to the host's shrinking, and that
    is enough for an ellipsis ("/.env" showed as "/.e…"); at these it rounds to nothing */
+.trail .tr-g0{flex:0 0 auto;max-width:16ch}   /* a host before something too long to fit either way stays */
 .trail .tr-g1{flex:0 100000000 auto}   /* a host before a path gives way first, */
 .trail .tr-g2{flex:0 10000 auto}       /* the rest of the context next, */
 .trail .tr-g3{flex:0 1 auto}           /* the matched part last */
@@ -847,6 +848,7 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
    sequence went 17,33,17,33 the moment the panel reached its end. */
 .dwr-body{padding:16px;overflow:auto;overscroll-behavior:contain;flex:1;min-height:0;font-size:12.5px}   /* min-height:0 is REQUIRED: without it a flex child keeps min-height:auto (=content height), so it overflows the drawer instead of scrolling — the last rows get clipped with no scrollbar (issue #19558) */
 .dwr-trail{font-family:var(--mono);font-size:17px;line-height:1.35;color:var(--text);word-break:break-all;margin-bottom:4px}
+.dwr-trail.long{font-size:12px;max-height:150px;overflow-y:auto}   /* an exploit body filled half the panel before the verdict */
 .dwr-info{color:var(--muted);font-family:var(--mono);font-size:12px;margin-bottom:13px}
 .dwr-ref{color:var(--faint)}
 .dwr-aka{color:var(--muted);font-size:12px;margin:-7px 0 13px}
@@ -902,6 +904,7 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
 .dwr-events table{width:100%;border-collapse:collapse;font-size:11px}
 .dwr-events th{position:sticky;top:0;background:var(--surface-2);text-align:left;padding:6px 8px;color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.5px;border-bottom:1px solid var(--line-solid)}
 .dwr-events td{padding:5px 8px;border-bottom:1px solid var(--line);color:var(--muted);white-space:nowrap;font-family:var(--mono)}
+.dwr-events td{vertical-align:top}
 .dwr-events td.dwr-evtrail{white-space:normal;overflow-wrap:anywhere;min-width:200px;color:var(--text)}
 @media (max-width:680px){ .drawer{width:100vw} }
 @media (prefers-reduced-motion:reduce){ .drawer,.drawer-scrim{transition:none} }

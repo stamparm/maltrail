@@ -1487,7 +1487,7 @@
           '<button class="dwr-close" data-step="1" title="next threat (\u2193)" aria-label="next threat"' + (pos < list.length - 1 ? '' : ' disabled') + '>' + icon("next", 14) + '</button>' : '') +
         '<button class="dwr-close" id="dwr_close" aria-label="close detail">' + icon("close", 14) + '</button></div>' +
       '<div class="dwr-body">' +
-        '<div class="dwr-trail" title="' + esc(t.trail) + '">' + segsHtml(trailSegs(viaResolver(t, t.trail).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, ""), t.ref, t.type)) + '</div>' +
+        '<div class="dwr-trail' + (t.trail.length > 160 ? ' long' : '') + '" title="' + esc(t.trail) + '">' + segsHtml(trailSegs(viaResolver(t, t.trail).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, ""), t.ref, t.type)) + '</div>' +
         '<div class="dwr-info">' + esc(("" + t.info).replace(RETRO_RX, "")) + (t.ref ? '  <span class="dwr-ref">' + esc(t.ref) + '</span>' : '') + ' <span class="dwr-source" id="dwr_source"></span></div>' +
         (aka.length ? '<div class="dwr-aka" title="' + esc(aka.join(", ")) + '">also known as ' + esc(aka.slice(0, 8).join(", ")) + (aka.length > 8 ? ' <span class="dwr-ref">+' + (aka.length - 8) + '</span>' : '') + '</div>' : '') +
         attackChipsHTML(t.info) +
@@ -2436,9 +2436,11 @@
     // front of a path ("w…/.git/config": the host is what twelve scans of one server share), then the
     // rest of the context ("mi…/ass.php"), the matched part last
     var sl = shown.indexOf("/"), host = sl > 0 && shown.slice(0, sl).indexOf(" ") < 0 ? sl : 0, at = 0, parts = [];
+    // ...unless what follows is cut anyway (a whole exploit body): "1… / (POST ---" gave up the address for nothing
+    var g1 = shown.length - host > 48 ? "tr-g0" : "tr-g1";
     segs.forEach(function (g) {
       var cut = Math.max(0, Math.min(g[0].length, host - at));
-      if (cut) parts.push([g[0].slice(0, cut), g[1], "tr-g1"]);
+      if (cut) parts.push([g[0].slice(0, cut), g[1], g1]);
       if (cut < g[0].length) parts.push([g[0].slice(cut), g[1], g[1] ? "tr-g2" : "tr-g3"]);
       at += g[0].length;
     });
@@ -2822,7 +2824,8 @@
     for (var i = 0; i < sel.length; i++) {
       var c = sel[i], isChip = c.className.indexOf("dchip") >= 0;
       if (isChip) c.title = cn + (rec.asn ? " · " + rec.asn + (rec.holder ? " " + rec.holder : "") : "");   // drawer chip: flag + country/ASN tooltip
-      if (c.querySelector(".flag")) continue;
+      var had = c.querySelector(".flag");
+      if (had) { had.textContent = fe; continue; }   // RIPE corrects the registry's country (91.92.40.12: BG there, NL here)
       var f = document.createElement("span"); f.className = "flag"; f.textContent = fe;   // country shown in the styled tooltip; no native title (would overlap it)
       c.insertBefore(f, c.firstChild);
     }
