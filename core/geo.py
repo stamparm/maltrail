@@ -15,6 +15,7 @@ import struct
 import threading
 import time
 
+from core import verdict
 from core.addr import leading_ipv4
 from core.settings import GEO_IP2CC_BUNDLED_FILE
 from core.settings import GEO_IP2CC_FILE
@@ -181,6 +182,7 @@ def event_country(trail_type, src, dst, trail):
     ip_to_country() returns None for private/loopback IPs and for non-IPs (domains), so a local host or a
     benign resolver can never be mis-plotted: it is both the "is this a routable public IP" test and the lookup.
     """
+    src, dst = verdict._fwd_client(src or ""), (dst or "").split(",")[0]     # "edge,client" is no address
     tip = trail or ""
     cc = ip_to_country(leading_ipv4(tip) or tip)      # the boundary rule lives in core.addr, shared with the updater
     if cc:

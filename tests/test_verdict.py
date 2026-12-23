@@ -138,6 +138,7 @@ CASES = [
     row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "k.example (REFUSED)"),
     row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "l.example (sinkholed 192.0.2.1)"),
     row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "m.example (resolved %s, no connection)" % WEB),
+    row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "m2.example (resolved 0.0.0.0, no connection)"),
     row("10.0.0.5", WEB, "443", "TCP", "IP", "203.0.113.10 (connected)"),
     row("10.0.0.5", WEB + ",203.0.113.11", "443", "TCP", "IP", "203.0.113.11 (refused)"),
     row("10.0.0.5", WEB, "443", "TCP", "IP", "203.0.113.12 (no answer)"),
@@ -189,10 +190,10 @@ def fuzzed(seed, count):
 
     rnd = random.Random(seed)
     notes = ["", "", " (HTTP 200)", " (HTTP 301)", " (HTTP 404)", " (HTTP 503)", " (connected)", " (connected %s:443)" % WEB, " (refused)", " (no answer)",
-             " (NXDOMAIN)", " (SERVFAIL)", " (REFUSED)", " (sinkholed 192.0.2.1)", " (resolved %s, no connection)" % WEB, " (resolved %s, no connection)" % WEB, " (Mozilla/5.0)"]
+             " (NXDOMAIN)", " (SERVFAIL)", " (REFUSED)", " (sinkholed 192.0.2.1)", " (resolved %s, no connection)" % WEB, " (resolved %s, no connection)" % WEB, " (resolved 0.0.0.0, no connection)", " (Mozilla/5.0)"]
     infos = [("known attacker", "(static)"), ("x (malware)", "(static)"), ("long domain (suspicious)", "(heuristic)"), ("potential dga domain (suspicious)", "(heuristic)"),
              ("mass scanner (+4 more)", "a.example (+b,c)"), ("potential dns exhaustion (suspicious)", "(heuristic)")]
-    lines = []
+    lines = [row("10.0.0.5", DNS, "53", "UDP", "DNS", "z0.example")]       # what makes it the resolver
     for i in range(count):
         src = rnd.choice([DNS, DNS, DNS, DNS, "10.0.0.5", "192.168.1.6", "172.31.0.7", OUT, "172.32.0.1", "100.64.0.1", "2001:db8::1", "fd00::1", "172.71.1.1," + OUT])
         kind = rnd.choice(["DNS"] * (12 if src == DNS else 1) + ["URL", "IP", "IPORT", "UA", "JA3"])
@@ -227,6 +228,13 @@ class VerdictParity(unittest.TestCase):
         self.assertTrue(any(" connected to it. " in _ for _ in said))
         answers = set(_[0] for _ in python(CASES)[-1].values())
         self.assertEqual(answers, {True, False, None})
+
+    def test_a_busy_workstation_is_not_the_resolver(self):
+        # tripice, 2026-12-22: the lockbit lookup of a workstation read "your DNS resolver, see its query log"
+        burst = [row("10.0.0.9", "1.1.1.1", "53", "UDP", "DNS", "w%d.example (NXDOMAIN)" % i) for i in range(9)]
+        for extra, expected in ([], False), ([row("10.0.0.5", "10.0.0.9", "53", "UDP", "DNS", "w1.example")], True):
+            self.assertEqual([], differences(burst + extra))
+            self.assertEqual(expected, "Pi-hole" in python(burst + extra)[-1]["10.0.0.9~>w1.example"][2])
 
     def test_fuzzed_days(self):
         paired = 0

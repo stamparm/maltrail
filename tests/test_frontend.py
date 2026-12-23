@@ -1716,7 +1716,7 @@ class TestThreatGrouping(unittest.TestCase):
             return main[i:main.index("\n  }\n", i) + 5] if not main[i:main.index("\n", i + 1)].rstrip().endswith("}") else main[i:main.index("\n", i + 1)]
         script = (re.search(r"\n  var TRAIL_NOTES_RE = .*\n", main).group(0) + "var _globCache = {}, _globN = 0;\n" +
                   "".join(fn(_) for _ in ("_lc", "readableTrail", "_glob", "_fieldVals", "_matchText", "threatHay")) +
-                  "\nfunction setList(s) { return Array.from(s.vals); } function akaOf(info) { return info === 'x' ? ['Hidden Cobra', 'zinc'] : []; } function sevName() { return 'low'; } function S(v) { return {vals: new Set(v)}; }" +
+                  "\nfunction setList(s) { return Array.from(s.vals); } function akaOf(info) { return info === 'x' ? ['Hidden Cobra', 'zinc'] : []; } function sevName() { return 'low'; } function partIds() { return ''; } function S(v) { return {vals: new Set(v)}; }" +
                   "\nfunction t(trail) { return {trail: trail, uidc: 'u', srcS: S(['10.0.0.5']), dstS: S([]), sportS: S([]), dportS: S([]), protoS: S([]), sensorS: S([]), type: 'URL', info: 'x', ref: 'y', sev: 1}; }"
                   "\nfunction m(trail, part) { return _matchText('trail', part, _fieldVals('trail', t(trail))); }"
                   "\nconsole.log(JSON.stringify(["
@@ -2613,6 +2613,28 @@ console.log(bad.join("; ") || "OK");
 """, engine=True)
         self.assertEqual("OK", out)
 
+    def test_every_source_of_a_flood_can_be_found(self):
+        # 150 attackers: the last 50 were not in the threat, not in the export, and the link of their alert led nowhere
+        out = self._eval(("partIds",), """
+var setList = MT_ENGINE.setList, normTrail = MT_ENGINE.normTrail, infoKey = MT_ENGINE.infoKey, threatUID = MT_ENGINE.threatUID, E = MT_ENGINE, bad = [];
+[["5.5.5.5", "emotet (malware)", "(static)"], ["(abc).com", "long domain (suspicious)", "(heuristic)"], ["", "tor exit node (suspicious)", "(feed)"]].forEach(function (k) {
+  var rows = [], alone = [], i, ip;
+  for (i = 0; i < 150; i++) { ip = "45.83." + (i >> 6) + "." + (i & 63); rows.push('"2026-03-11 10:00:00.000000" s1 ' + ip + ' 1 10.0.0.2 80 TCP IP ' + (k[0] || ip) + ' "' + k[1] + '" ' + k[2]); }
+  rows.forEach(function (r) { alone.push(aggregateRows(parseEvents(r)).threats[0].uidc); });
+  var one = aggregateRows(parseEvents(rows.join("\\n"))).threats, ids = partIds(one[0]).split(" ");
+  if (one.length !== 1 || one[0].srcS.n !== 150 || !alone.every(function (u) { return ids.indexOf(u) > -1; })) bad.push(k[1] + " " + one.length + " " + one[0].srcS.n);
+});
+console.log(bad.join() || "OK");
+""", engine=True)
+        self.assertEqual("OK", out)
+
+    def test_five_tor_exits_in_a_week_are_not_five_in_a_day(self):
+        out = self._eval((), """
+function rows(day) { var r = []; for (var i = 1; i < 6; i++) r.push('"2026-12-' + (day || 13 + i) + ' 10:00:00.000000" s1 5.5.5.' + i + ' 1 10.0.0.2 443 TCP IP 5.5.5.' + i + ' "tor exit node (suspicious)" (feed)'); return r; }
+console.log([rows(), rows(14)].map(function (r) { var cut = null; r.forEach(function (x) { cut = mergeRows(cut, parseEvents(x)); }); return aggregateRows(parseEvents(r.join("\\n"))).threats.length + "/" + cut.threats.length; }).join(" "));
+""", engine=True)
+        self.assertEqual("5/5 1/1", out)
+
     def test_whitelisting_one_host_does_not_hide_a_flood(self):
         out = self._eval(("isWL",), """
 var state = { wl: { src: { "10.0.0.1": 1 }, trail: {} } };
@@ -2624,7 +2646,8 @@ console.log([isWL(t(["10.0.0.1"])), isWL(t(["10.0.0.1", "10.0.0.2"])), isWL(t(["
 
     def test_exported_indicators_are_the_attackers(self):
         # the export listed the DNS resolvers and the attacked server, and "com" for "(btmaq).com"
-        out = self._eval(("HTTP_CODE_RE", "_pub", "fromOutside", "iocsOf"), """
+        out = self._eval(("HTTP_CODE_RE", "CDN_RE", "_pub", "fromOutside", "iocsOf"), """
+var ripe = { "172.69.48.142": { holder: "CLOUDFLARENET - Cloudflare, Inc." } };
 function isPrivIP(ip) { return /^(10|192\\.168)\\./.test(ip); } function isPubIP(ip) { return /^\\d+\\./.test(ip) && !isPrivIP(ip); }
 function outcomes() { return []; }
 function t(type, src, dst, trail, ref) { return { type: type, src: src, trail: trail, ref: ref, srcS: { vals: new Set([src]) }, dstS: { vals: new Set([dst]) } }; }
@@ -2674,6 +2697,21 @@ console.log([["(btmaq).com", "(heuristic)"], ["/admin, /.env, /wp-login.php", "(
   .map(function (x) { return wlTrailable({ type: x[0][0] === "/" ? "PATH" : "DNS", trail: x[0], ref: x[1] }); }).join(" "));
 """, engine=True)
         self.assertEqual("false false true true true", out)
+
+    def test_whitelisting_a_name_under_a_listed_tld_hides_that_name(self):
+        # the button on next-tv.xyz wrote "xyz", and evil-c2-other.xyz of any device was gone with it
+        out = self._eval(("HTTP_CODE_RE", "OUTCOME_TRAIL_RE", "readableTrail", "obsOf", "isWL"), """
+var state = { wl: { src: {}, trail: { "next-tv.xyz": 1 } } };
+function wlAny() { return true; }
+function t(names) { return { type: "DNS", trail: names[0], src: "10.0.0.1", srcS: { vals: new Set(["10.0.0.1"]) }, events: names.map(function (n) { return [0, 0, 0, 0, 0, 0, 0, "DNS", n]; }) }; }
+console.log([["(next-tv).xyz"], ["(next-tv).xyz (NXDOMAIN)", "(next-tv).xyz"], ["(next-tv).xyz", "(evil).xyz"], ["(evil).xyz"]].map(function (x) { return isWL(t(x)); }).join(" "));
+""", engine=True)
+        self.assertEqual("true true false false", out)
+
+    def test_a_question_about_a_path_does_not_show_on_the_wire(self):
+        for name in ("main.js", "console.js"):
+            js = _read(os.path.join(os.path.dirname(MAIN_JS), name))
+            self.assertEqual([], re.findall(r'"/(?:hunt|tail|reference)\?[^"]*"|"/meta\?observable[^"]*"', js), name)
 
     def test_a_chip_with_a_comma_survives_the_url(self):
         out = self._eval(("syncHash", "parseHash", "isRange", "normSev"), """

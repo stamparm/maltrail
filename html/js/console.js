@@ -133,8 +133,8 @@
   }
   function fetchTail(first) {
     var seq = st.seq;
-    var url = "/tail?date=" + encodeURIComponent(st.date) + "&n=" + (first ? st.n : MAX) +
-              (st.offset != null ? "&from=" + st.offset : "") + (st.q ? "&q=" + encodeURIComponent(st.q) : "");
+    var url = "/tail" + MT_ENGINE.quiet("date=" + encodeURIComponent(st.date) + "&n=" + (first ? st.n : MAX) +
+              (st.offset != null ? "&from=" + st.offset : "") + (st.q ? "&q=" + encodeURIComponent(st.q) : ""));
     fetch(url, { credentials: "same-origin" }).then(function (r) {
       if (seq !== st.seq) return;
       if (r.status === 401) { note("Log in to see the events"); UI.showLogin(); return; }

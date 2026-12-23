@@ -24,6 +24,11 @@ class TestEventCountry(unittest.TestCase):
     def test_ip_trail_outbound(self):
         self.assertEqual(geo.event_country("IP", "10.0.0.5", "37.114.46.97", "37.114.46.97"), "DE")
 
+    def test_a_client_behind_an_edge_is_the_attacker(self):
+        # the sensor writes "edge,client" when it reads X-Forwarded-For
+        self.assertEqual(geo.event_country("UA", "1.1.1.1,37.114.46.97", "10.0.0.5", "sqlmap"), "DE")
+        self.assertEqual(geo.event_country("UA", "1.1.1.1", "10.0.0.5", "sqlmap"), "AU")
+
     def test_ip_trail_inbound(self):
         self.assertEqual(geo.event_country("IP", "37.114.46.97", "10.0.0.5", "37.114.46.97"), "DE")
 

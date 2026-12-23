@@ -66,6 +66,18 @@
 [!] Dashboard: 'landed' knows a connection made by a server with a public address, and one after a threat's
     first 500 events. Another host's DNS lookup is no longer taken for the client's connection, and a DNS
     server that refuses to answer (outcome:dns-refused) not for a reset.
+[+] Dashboard: 'blocked', when the network's own DNS server (a Pi-hole) answered a listed name with 0.0.0.0.
+    That device did not get through, and neither the verdict nor the alert says that it did.
+[!] Dashboard: the page's own requests no longer carry a listed name in clear text. A sensor that sees the
+    way to the dashboard logged every threat somebody opened as a new one.
+[!] Dashboard: whitelisting a trail names the host that was seen (next-tv.xyz), not its whole TLD (xyz). The
+    same goes for muting from an alert.
+[!] Dashboard: IOC export leaves out your own addresses, DNS servers, CDN addresses and visitors' User-Agents.
+[!] Dashboard: a flood lists all its sources, not the first 100. The search, the export and the link of an
+    alert find each of them. High threats are never left out of a crowded day.
+[!] Dashboard: a range of days shows the date of 'first seen', and Tor exits are counted per day there.
+[!] Alerts: the daily summary starts with the high threats and names the client behind a CDN.
+[!] Server: the map and /check read what a sensor and a person write: 'edge,client', 'evil[.]com:443', 'hxxp://'.
 [=] Installer: no maltrail.conf and no generated password on a new install, a link instead. Docker needs no
     mounted maltrail.conf either.
 [+] Server and sensor take over changed settings by themselves. New ones are tried first: a taken port

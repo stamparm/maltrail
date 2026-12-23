@@ -292,8 +292,14 @@
     try { name = _ccNames.of(cc).toLowerCase(); } catch (e) {}
     return name.indexOf(part) > -1;
   }
+  // A flood holds the threats of its sources, and a link in an alert sent before it was one has the id of its own
+  function partIds(th) {
+    if (th.kind !== "flood") return "";
+    var nt = normTrail(th.trail), tail = /heuristic/i.test(th.ref) ? infoKey(th.info) : "";
+    return setList(th.srcS).map(function (ip) { return threatUID(ip + "~>" + (th.trail === E.TOR ? ip : nt + tail)); }).join(" ") + " ";
+  }
   function threatHay(th) {
-    return (th.uidc + " " + setList(th.srcS).join(" ") + " " + setList(th.dstS).join(" ") + " " +
+    return (th.uidc + " " + partIds(th) + setList(th.srcS).join(" ") + " " + setList(th.dstS).join(" ") + " " +
             setList(th.sportS).join(" ") + " " + setList(th.dportS).join(" ") + " " + setList(th.protoS).join(" ") + " " + setList(th.sensorS).join(" ") + " " +
             th.type + " " + th.trail + " " + (("" + th.trail).indexOf("(") > -1 ? readableTrail(th.trail) + " " : "") + th.info + " " + akaOf(th.info).join(" ") + " " + th.ref + " " + sevName(th.sev)).toLowerCase();
   }
@@ -327,9 +333,15 @@
     if (s < 86400) return Math.floor(s / 3600) + "h ago";
     return null;
   }
+  // the day it was, when more than one is on screen, and "5h ago" only for today
+  function firstShown(ts) {
+    var d = currentDate(), m = /^\d{4}-(\d\d)-(\d\d) (\d\d:\d\d)/.exec(ts);
+    if (isRange(d) && m) return "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[m[1] - 1] + " " + +m[2] + " " + m[3];
+    return (d === todayStr() && relAge(ts)) || hms(ts);
+  }
   function refreshRelTimes() {   // tick the relative labels in place so live stays fresh between renders
     var els = document.querySelectorAll('#rows .reltime[data-ts]');
-    for (var i = 0; i < els.length; i++) { var ts = els[i].getAttribute('data-ts'), a = relAge(ts); els[i].textContent = a || hms(ts); }
+    for (var i = 0; i < els.length; i++) { var ts = els[i].getAttribute('data-ts'), a = firstShown(ts); els[i].textContent = a; }
   }
 
   // severity mini bar: width of each segment is PROPORTIONAL to its count, and a ZERO count draws NO segment
@@ -869,6 +881,8 @@
     if (!wlAny()) return false;
     var w = state.wl;
     if (w.trail[normTrail(t.trail)]) return true;
+    // "(next-tv).xyz" groups on "xyz": the rule names next-tv.xyz, and hides the threat while that is all there is in it
+    if (t.type === "DNS" && normTrail(t.trail).indexOf(".") < 0 && w.trail[obsOf(t)] && t.events.every(function (r) { return w.trail[obsOf({ type: t.type, trail: r[8] })]; })) return true;
     // every source, not any: one whitelisted host among sixty hid the whole flood.
     // iterate the Set directly rather than materialising it - setList() is an Array.from, and this
     // runs per threat
@@ -962,15 +976,18 @@
   function defang(s) { return ("" + s).replace(/http/gi, "hxxp").replace(/:\/\//g, "[://]").replace(/\./g, "[.]"); }
   // The indicators of one threat, for the export and the drawer's copy: the real domain/IP, and the outside
   // address - never a DNS threat's resolver, nor the server of yours an attack came at.
+  var CDN_RE = /cloudflare|fastly|akamai|cloudfront/i;   // the edge a request came through is not who sent it, and half the web is behind it
   function iocsOf(t) {
-    var out = [], inbound = fromOutside(t);
+    var out = [], inbound = fromOutside(t), heur = /heuristic/i.test(t.ref);
+    if (t.type === "UA" && !inbound) return out;   // a program's name is nothing to block
+    if (inbound && t.type === "DNS" && setList(t.sportS).indexOf("53") > -1) inbound = false;   // a DNS server's answer to a question of ours
     // Decode escaped parens, drop a TRAILING " (annotation)" (reverse-DNS / UA detail),
     // then strip the remaining (embedded) paren chars so a heuristic "(sld).tld" yields "sld.tld" — the old
     // remove-parens-AND-content turned "(btmaq).com" into the useless bare suffix "com".
     var bare = charTrim(charTrim(("" + t.trail).replace(HTTP_CODE_RE, "").replace(/\\\(/g, "(").replace(/\\\)/g, ")").replace(/\s*\([^()]*\)\s*$/, "").replace(/[()]/g, ""), " "), ".");
     // a heuristic's trail on a request from outside is your own host and path; the attacker is the source
-    if (bare && !(inbound && t.type !== "UA" && /heuristic/i.test(t.ref))) out.push(bare);
-    if (inbound || t.type !== "DNS") setList(inbound ? t.srcS : t.dstS).forEach(function (ip) { if (_pub(ip) && out.indexOf(ip) < 0) out.push(ip); });
+    if (bare && t.type !== "UA" && !(heur && (inbound || t.type !== "DNS")) && !isPrivIP(bare.split(/[:\/]/)[0])) out.push(bare);
+    if (inbound || (t.type !== "DNS" && !heur)) setList(inbound ? t.srcS : t.dstS).forEach(function (ip) { if (_pub(ip) && !CDN_RE.test((ripe[ip] || {}).holder || "") && out.indexOf(ip) < 0) out.push(ip); });
     return out;
   }
   function buildIOC() {
@@ -1310,6 +1327,7 @@
     if (o.indexOf("sinkholed") > -1) return ["unk", "Taken down: the name leads to a sinkhole", "Nobody is at the other end any more, but whatever asked is probably still there." + ask];
     if (o.indexOf("no-connection") > -1) return res ? ["unk", "Looked up by your DNS resolver", "The name resolves. Whether the client went there was not seen." + ask]
       : ["ok", "Looked up, never contacted", "The name resolved, but " + who + " did not connect to it."];
+    if (o.indexOf("blocked") > -1) return ["ok", "Blocked by a DNS filter", "The name was answered with 0.0.0.0, which leads nowhere. Whatever asked for it is still there." + ask];
     if (o.indexOf("refused") > -1) return ["ok", "Refused", "The other side answered with a reset. " + who + " tried."];
     if (o.indexOf("no-answer") > -1) return ["ok", "Nobody answered", who + " tried."];
     if (o.indexOf("nxdomain") > -1) return ["ok", "The name does not exist", "There was nothing to connect to, but something asked for it." + ask];
@@ -1373,7 +1391,7 @@
     if (_hist[key]) return show(_hist[key]);
     setTimeout(function () {   // stepping through threats with the arrow keys must not queue a scan for each
       if (!el.isConnected || !d.classList.contains("open")) return;
-      fetch("/hunt?samples=0&budget=2&from=" + from + "&to=" + last + "&q=" + encodeURIComponent(q), { credentials: "same-origin" })
+      fetch("/hunt" + E.quiet("samples=0&budget=2&from=" + from + "&to=" + last + "&q=" + encodeURIComponent(q)), { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) { if (j && j.truncated && j.scanned < 7) _histSlow = true;
           if (j && !j.error && last !== todayStr()) { if (++_histN > 300) { _hist = {}; _histN = 0; } _hist[key] = j; } show(j); }).catch(function () {});
@@ -1402,7 +1420,7 @@
     if (DEMO || !el || _answers[k] != null || t.type === "IP" || t.type === "IPORT" || !fromOutside(t) || httpCodes(t).length || setList(t.protoS).indexOf("TCP") < 0 || k.length < 5 || k.length > 1500) return;
     setTimeout(function () {   // not for every threat stepped over with the arrow keys
       if (!el.isConnected || !d.classList.contains("open")) return;
-      fetch("/hunt?budget=1&q=" + encodeURIComponent(k.replace(/"/g, '""') + " (HTTP"), { credentials: "same-origin" })
+      fetch("/hunt" + E.quiet("budget=1&q=" + encodeURIComponent(k.replace(/"/g, '""') + " (HTTP")), { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) { if (!j || j.error) return; _answers[k] = answersText(t, j); if (_answers[k] && el.isConnected) el.textContent = _answers[k]; }).catch(function () {});
     }, 250);
@@ -1498,7 +1516,7 @@
     }
     // ports: highlight notable/high-risk ones in the drawer too (consistent with the table)
     function portChips(arr) {
-      return arr.map(function (p) {
+      return arr.filter(function (p) { return p !== "-"; }).map(function (p) {
         var rk = riskyPort(p);
         return '<span class="dchip' + (rk ? ' risky" title="' + esc(rk) : '') + '">' + esc(portLabel(p)) + '</span>';
       }).join("");
@@ -1570,7 +1588,7 @@
           '<div class="dwr-status">' + ['investigating', 'resolved', 'fp'].map(function (k) { return '<button data-st="' + k + '" class="trbtn tr-' + k + (trg === k ? ' on' : '') + '" aria-pressed="' + (trg === k) + '">' + TRIAGE_LABEL[k] + '</button>'; }).join('') + '</div>' +
           '<div class="dwr-actions">' + (DEMO ? '' : '<button data-a="hunt" title="Every day this trail appears in the logs, plus when the network first saw it">\u27F2 Retro-hunt</button>') +
             '<span class="bgrp"><i>Copy</i><button data-a="copy" title="The whole case as text, for a ticket">Report</button><button data-a="ioc" title="The indicators, defanged">IOCs</button></span>' +
-            '<span class="bgrp"><i>Whitelist</i><button data-a="wls">Source</button>' + (wlTrailable(t) ? '<button data-a="wlt">Trail</button>' : '') + '</span>' +
+            '<span class="bgrp"><i>Whitelist</i><button data-a="wls" title="' + esc("Hide everything from " + t.src + " in this dashboard. It is still logged and alerted") + '">Source</button>' + (wlTrailable(t) ? '<button data-a="wlt" title="' + esc("Hide " + obsOf(t) + " from any device in this dashboard. It is still logged and alerted") + '">Trail</button>' : '') + '</span>' +
             '<button data-a="hide">' + (state.hidden[t.uidc] ? "Show" : "Hide") + '</button></div>' +
       '</div>';
     d.querySelector("#dwr_close").onclick = closeDrawer;
@@ -1589,7 +1607,7 @@
     });
     var _hu = d.querySelector('[data-a="hunt"]'); if (_hu) _hu.onclick = function () { closeDrawer(); openHunt(_huntObservable(_obs) || _obs); };
     d.querySelector('[data-a="wls"]').onclick = function () { whitelistSrc(t.src); closeDrawer(); };
-    var _wlt = d.querySelector('[data-a="wlt"]'); if (_wlt) _wlt.onclick = function () { whitelistTrail(t.trail); closeDrawer(); };
+    var _wlt = d.querySelector('[data-a="wlt"]'); if (_wlt) _wlt.onclick = function () { whitelistTrail(obsOf(t)); closeDrawer(); };
     d.querySelector('[data-a="hide"]').onclick = function () { toggleHide(t.uidc); closeDrawer(); };
     d.querySelector('[data-a="copy"]').onclick = function () { copyText(caseText(t), this); };
     d.querySelector('[data-a="ioc"]').onclick = function () { copyText(iocsOf(t).map(defang).join("\n"), this); };
@@ -1664,7 +1682,7 @@
       ["Clear status", function () { setTriage(t.uidc, null); }, ""],
       "sep",
       ["Whitelist source  " + src, function () { whitelistSrc(src); }, ""],
-      wlTrailable(t) ? ["Whitelist trail  " + ntShort, function () { whitelistTrail(t.trail); }, ""] : null,
+      wlTrailable(t) ? ["Whitelist trail  " + short(obs), function () { whitelistTrail(obs); }, ""] : null,
       "sep",
       ["Filter → only this source", function () { addFilter("src:" + src); }, ""],
       ["Filter → exclude this source", function () { addFilter("-src:" + src); }, ""],
@@ -2006,7 +2024,7 @@
         for (var ci = 0; ci < chips.length; ci++) if (!matchToken(t, chips[ci])) return false;
         if (!q(t)) return false;
         if (isNoise(t)) { noiseN++; if (dn) return false; }   // counted either way: the pill says how many it hides, or would
-        if (seen && seen.has(normTrail(t.trail) + "\u0001" + infoKey(t.info))) { oldN++; if (nOnly) return false; }   // logged on an earlier day (/seen)
+        if (seen && (t.trail === E.TOR ? setList(t.srcS) : [normTrail(t.trail)]).every(function (x) { return seen.has(x + "\u0001" + infoKey(t.info)); })) { oldN++; if (nOnly) return false; }   // logged on an earlier day (/seen)
         if (lOnly && !landed(t)) { missN++; return false; }
         return true;
       });
@@ -2230,8 +2248,8 @@
             return (rm ? '<span class="retro-chip" data-hunt="' + esc(normTrail(t.trail)) + '" title="RETRO: seen on this network on ' + esc(rm[1]) + ', BEFORE this trail was listed. Found when the trail arrived. Click to hunt all history.">RETRO</span>' : '') +
                    (ic && ic !== "suspicious" ? '<span class="cls cls-' + ic + '" data-tip="' + ic + '" aria-label="' + ic + '">' + CLASS_ICON[ic] + '</span>' : '') +
                    '<span class="clip" data-tip="' + esc(t.info) + '">' + esc(desc) + '</span>'; })() + '</div></td>' +
-        '<td class="mono muted" data-l="first seen" data-tip="first ' + hms(t.first) + ' → last ' + hms(t.last) +
-          '  ·  span ' + durationStr(t.first, t.last) + '  ·  ' + t.count + ' events"><span class="reltime" data-ts="' + esc(t.first) + '">' + esc(relAge(t.first) || hms(t.first)) + '</span></td>' +
+        '<td class="mono muted" data-l="first seen" data-tip="first ' + esc(t.first.slice(0, 19)) + ' → last ' + esc(t.last.slice(0, 19)) +
+          '  ·  span ' + durationStr(t.first, t.last) + '  ·  ' + t.count + ' events"><span class="reltime" data-ts="' + esc(t.first) + '">' + esc(firstShown(t.first)) + '</span></td>' +
         '<td class="tagcol" data-l="tags"><div class="tagcell">' + tagHtml +
           '<button class="tagadd" data-tag="' + t.uidc + '" title="Add tag">+tag</button></div></td>';
       frag.appendChild(tr);
@@ -2533,14 +2551,16 @@
   }
   // The network's own DNS resolver (a Pi-hole, the router): every DNS threat then names IT as the source, and the
   // host that asked is only in the resolver's query log. Recognised as the one private source that sends most of
-  // the day's DNS threats to port 53 upstream. ponytail: a share heuristic; an alias or setting if it misfires.
+  // the day's DNS threats to port 53 upstream, and that another device asks. Without the second, the infected
+  // workstation behind a day's 89 lookups was "your DNS resolver", and its own lookups were hidden. ponytail: a share heuristic; an alias or setting if it misfires.
   function dnsResolver() {
-    var all = state.all || [], n = 0, by = {};
+    var all = state.all || [], n = 0, by = {}, asked = {};
     for (var i = 0; i < all.length; i++) {
       var t = all[i]; if (t.type !== "DNS" || !isPrivIP(t.src) || setList(t.dportS).indexOf("53") < 0) continue;
       n++; by[t.src] = (by[t.src] || 0) + 1;
+      setList(t.dstS).forEach(function (ip) { if (ip !== t.src) asked[ip] = 1; });
     }
-    for (var k in by) if (by[k] >= 2 && by[k] * 3 >= n * 2) return { ip: k, n: by[k], all: n };
+    for (var k in by) if (asked[k] && by[k] >= 2 && by[k] * 3 >= n * 2) return { ip: k, n: by[k], all: n };
     return null;
   }
   function resolverChip(t) {
@@ -2651,7 +2671,7 @@
   var REPLY_SVG = _arrowSVG('<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>');
   var REPLY_TIP = "reply: this packet is the server answering";
   function svcPortHtml(t, reply) {
-    var all = setList(displayPortSet(t)), l = all.filter(function (p) { return p && p !== "…"; });
+    var all = setList(displayPortSet(t)), l = all.filter(function (p) { return p && p !== "…" && p !== "-"; });      // "-" is a retro hit
     if (!l.length) return "";
     var client = setList(reply ? t.dportS : t.sportS), rk = l.map(riskyPort).filter(Boolean);
     var tip = ["server port" + (l.length > 1 ? "s " : " ") + l.map(portLabel).join(", ")];
@@ -2670,9 +2690,10 @@
   function facts(t) { return t.facts ? t.facts.split(",") : []; }   // engine.js:addFact, over every event
   function httpCodes(t) { return facts(t).filter(function (f) { return /^\d{3}$/.test(f); }).sort(); }
   // What came of an outbound hit, the most telling first: one lookup that connected outweighs a day of NXDOMAINs.
-  var OUTCOMES = ["connected", "no-connection", "sinkholed", "refused", "no-answer", "nxdomain", "servfail", "dns-refused"];
+  var OUTCOMES = ["connected", "no-connection", "blocked", "sinkholed", "refused", "no-answer", "nxdomain", "servfail", "dns-refused"];
   var OUTCOME_TIP = { "connected": "The host reached the listed address (or an address the listed name resolved to)",
                       "no-connection": "The name resolved, but the host did not contact the address within 10 s",
+                      "blocked": "The name was answered with 0.0.0.0, as a DNS filter (Pi-hole) does",
                       "sinkholed": "The name resolves to a sinkhole: the infrastructure was taken down",
                       "refused": "The listed address answered with a reset", "no-answer": "The listed address never answered",
                       "nxdomain": "The name does not exist", "servfail": "The resolver failed to answer", "dns-refused": "The DNS server refused to answer",
@@ -2700,14 +2721,16 @@
   }
   function askedBy() {
     var r = state._resolver, all = state.all || [], out = {}; if (!r) return out;
+    var same = new Map();
+    all.forEach(function (t) { var nt = normTrail(t.trail), l = same.get(nt); if (l) l.push(t); else same.set(nt, [t]); });
     var name = function (x) { return readableTrail(("" + x).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, "")).toLowerCase(); };
     all.forEach(function (t) {
       if (t.src !== r.ip || t.type !== "DNS") return;
       var nt = normTrail(t.trail), looks = [];
       t.events.forEach(function (e) { if (/, no connection\)$/.test(e[8])) looks.push([evSec(e[0]), name(e[8])]); });
       if (!looks.length) return;
-      all.forEach(function (u) {
-        if (u === t || u.src === r.ip || !isPrivIP(u.src) || normTrail(u.trail) !== nt) return;
+      (same.get(nt) || []).forEach(function (u) {   // not all: 3,000 lookups on a day of 23,000 threats froze the page for 5 s
+        if (u === t || u.src === r.ip || !isPrivIP(u.src)) return;
         u.events.forEach(function (e) {
           if (/\b53\b/.test(e[3] + "," + e[5])) return;   // it asked for the name too, which is no connection
           var at = evSec(e[0]), n = name(e[8]);
@@ -3460,7 +3483,7 @@
     if (!list.length) {
       // Say what to do about it: an empty list is the normal state of every deployment that has
       // not turned heartbeats on yet, and "no sensors" alone reads as an outage.
-      res.innerHTML = refused + '<div class="hunt-empty">No sensors yet.<br><br>Sensors report in only when they are configured with both <b>LOG_SERVER</b> (pointing here) and a non-zero <b>HEARTBEAT_PERIOD</b>.</div>';
+      res.innerHTML = refused + '<div class="hunt-empty">No sensors yet.<br><br>A sensor on this machine appears here within a few minutes of its start. One on another machine needs <b>LOG_SERVER</b> set to this server. Both need <b>HEARTBEAT_PERIOD</b> above 0.</div>';
       return;
     }
     // Sort by the freshest first, so whatever is wrong is at the bottom where it stands out
@@ -3533,7 +3556,7 @@
     if (tokens.length === 1 && keys[0]) q = keys[0];
     if (q.length < 3) { err.textContent = "Enter at least 3 characters."; res.innerHTML = ""; return; }
     res.innerHTML = '<div class="hunt-empty">Hunting…</div>';
-    fetch("/hunt?q=" + encodeURIComponent(q), { credentials: "same-origin" })
+    fetch("/hunt" + E.quiet("q=" + encodeURIComponent(q)), { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         if (!d) { err.textContent = "The search failed."; res.innerHTML = ""; return; }
@@ -3595,7 +3618,7 @@
         if ((d.domains || []).length) h += '<div class="hunt-samples ioc-rows">' + d.domains.map(function (g) {
           return '<button class="hunt-samp ioc-row" data-k="' + esc(g.domain) + '" title="Hunt the logs for ' + esc(g.domain) + '">' +
             '<span class="hs-line ioc-key">' + esc(g.domain) + '</span><span class="hs-date">' + esc(g.names.slice(0, 3).join(", ")) +
-            (g.names.length > 3 ? " +" + (g.names.length - 3) : "") + ' &middot; ' + new Date(g.first_seen * 1000).toTimeString().slice(0, 5) + '</span></button>';
+            (g.names.length > 3 ? " +" + (g.names.length - 3) : "") + ' &middot; ' + srvDateTime(g.first_seen).slice(11, 16) + '</span></button>';
         }).join("") + '</div>';
         if (d.total > (d.domains || []).length) h += '<div class="hunt-trunc">showing the first ' + fmtN(d.domains.length) + '</div>';
         res.innerHTML = h;
@@ -3632,7 +3655,7 @@
     if (DEMO) return;
     var key = _huntObservable(obs); if (!key) return;
     var el = d.querySelector("#" + (id || "dwr_netfirst")); if (!el) return;
-    fetch("/meta?observable=" + encodeURIComponent(key), { credentials: "same-origin" })
+    fetch("/meta" + E.quiet("observable=" + encodeURIComponent(key)), { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (m) {
         if (!m || !m.first_seen || !d.classList.contains("open")) return;
@@ -3650,7 +3673,7 @@
     // on-demand source citation: the '# Reference:' of the static-trails pile this trail came from (scanned server-side)
     if (DEMO || !trail) return;
     var el = d.querySelector("#dwr_source"); if (!el) return;
-    fetch("/reference?trail=" + encodeURIComponent(trail), { credentials: "same-origin" })
+    fetch("/reference" + E.quiet("trail=" + encodeURIComponent(trail)), { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (m) {
         if (!m || (!m.reference && !m.source) || !d.classList.contains("open")) return;
@@ -3689,7 +3712,7 @@
     // seen this, since when, how often" — including traffic that was never an event (so it can show even with 0 hits)
     if (DEMO) return;
     var obs = _huntObservable(q); if (!obs) return;
-    fetch("/meta?observable=" + encodeURIComponent(obs), { credentials: "same-origin" })
+    fetch("/meta" + E.quiet("observable=" + encodeURIComponent(obs)), { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (m) {
         if (!m || !m.first_seen) return;
@@ -4283,7 +4306,7 @@
     for (var i = 0, o = 0; i < 6; i++) {
       var vals = new Set(), end = o + n[i], capped = !!(cap & (1 << i));
       while (o < end) vals.add(v[o++]);
-      t[SET_FIELDS[i]] = { n: capped ? MAX_CONDENSED : n[i], capped: capped, vals: vals };
+      t[SET_FIELDS[i]] = { n: capped ? (i ? MAX_CONDENSED : E.MAX_SOURCES) : n[i], capped: capped, vals: vals };
     }
   }
   // ...and the values they gained since the last delta, appended: n[i] of `v` go to set i. The
@@ -4292,7 +4315,7 @@
     for (var i = 0, o = 0; i < 6; i++) {
       var s = t[SET_FIELDS[i]], end = o + n[i];
       while (o < end) s.vals.add(v[o++]);
-      s.capped = !!(cap & (1 << i)); s.n = s.capped ? MAX_CONDENSED : s.vals.size;
+      s.capped = !!(cap & (1 << i)); s.n = s.capped ? (i ? MAX_CONDENSED : E.MAX_SOURCES) : s.vals.size;
     }
   }
   // A delta (js/worker.js:delta): threats seen for the first time as whole records, appended in

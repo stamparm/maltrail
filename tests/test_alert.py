@@ -224,7 +224,7 @@ class BodyTest(unittest.TestCase):
         day = alert.verdict.Day()
         event = alert.parse_event_line(event_line('"evil.biz (connected 1.2.3.4:443)"', "apt darkhotel (malware)").replace(" UDP ", " TCP ").replace(" 53 ", " 443 "))
         message = alert.message(event, day.add(event))
-        self.assertEqual(message["title"], "10.0.0.5 looked up evil.biz: apt darkhotel (malware)")
+        self.assertEqual(message["title"], "10.0.0.5 contacted evil.biz: apt darkhotel (malware)")
         self.assertEqual(message["link"], "https://maltrail.example/#date=2026-08-18&q=%s" % alert.threat_uid(event))
         self.assertIn("connect", message["text"].split("\n")[0])
         event = alert.parse_event_line(event_line('"(shop).xin (resolved 1.2.3.4, no connection)"', "domain (suspicious)"))
@@ -883,6 +883,25 @@ class LandedTest(_QueueIsolation):
         alert.process(self._line("evil.example", "apt x (malware)"))
         alert.process(self._line("evil.example", "apt x (malware)", src="10.0.0.6"))
         self.assertEqual(len(self._got("two")), 1, "the control: another device is")
+
+    def test_muting_a_name_under_a_listed_tld_mutes_that_name(self):
+        config.ALERT_MUTED = ["10.0.0.5;next-tv.xyz"]
+        for trail in ("(next-tv).xyz", "(evil-c2).xyz"):
+            alert.process(self._line(trail, "apt x (malware)", kind="DNS"))
+        self.assertEqual(self._got("two"), ["(evil-c2).xyz"])
+        self.assertIn("mute=10.0.0.5%3Bevil-c2.xyz", alert.outbox("two").queue[0]["text"])
+
+    def test_the_summary_names_every_high_one_and_a_device_once(self):
+        # 2026-12-22: it named three low rows, and the lockbit and asyncrat lookups were only counted
+        day = alert.verdict.Day()
+        for i in range(12):
+            day.add(alert.parse_event_line(self._line("low%d.example" % i, "ipinfo (suspicious)", src="10.0.0.%d" % (20 + i))))
+        for i in range(7):
+            day.add(alert.parse_event_line(self._line("pua%d.example (resolved 0.0.0.0, no connection)" % i, "android pua (suspicious)", src="10.0.0.8", kind="DNS", port=53)))
+        day.add(alert.parse_event_line(self._line("lock.example (NXDOMAIN)", "lockbit (malware)", kind="DNS", port=53)))
+        lines = alert.summary(self.today, day)["text"].split("\n")
+        self.assertEqual("high: 10.0.0.5 asked for lock.example (lockbit (malware)). The name does not exist", lines[0])
+        self.assertIn("medium: 10.0.0.8 asked for pua0.example (android pua (suspicious)) and 6 more. Blocked by a DNS filter", lines)
 
     def test_the_summary_comes_once_a_day_at_its_time(self):
         yesterday = time.strftime("%Y-%m-%d", time.localtime(self.now - 86400))

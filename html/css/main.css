@@ -316,7 +316,7 @@ td[data-l="info"] .clip{max-width:33ch}   /* as wide as what it says ("potential
 .cellflex{display:flex;align-items:center;min-width:0}
 .cellflex>.trail,.cellflex>.clip{flex:0 1 auto;min-width:0;max-width:none}
 .cellflex>:not(.trail):not(.clip){flex:none}
-.cellflex>.httpcode.outcome:not(.trail):not(.clip){flex:0 100000000 auto;min-width:3.6em;overflow:hidden;text-overflow:ellipsis}   /* only the outcome words (7+ chars) shrink; a 3-digit status at a 3.6em minimum sat off-centre in a box too wide for it */   /* an HTTP/outcome chip gives way before the trail: 'no connection' left api.ipify.org 25px at 1024 */
+.cellflex>.httpcode.outcome:not(.trail):not(.clip){flex:none;overflow:hidden;text-overflow:ellipsis}   /* read first, so the trail gives way: "con..." said nothing */
 .trail{display:inline-flex}
 .trail>span{overflow:hidden;text-overflow:ellipsis;white-space:pre;min-width:0}
 /* the ratios are huge on purpose: at 10000:100 a path still lost 0.1px to the host's shrinking, and that

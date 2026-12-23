@@ -192,16 +192,16 @@ def _dashboard():
 def message(event, threat=None):
     """What core/notify.py sends for an event: a sentence, how it ended, the facts, a link."""
 
-    src, trail, info = event["src_ip"], event["trail"], event["info"]
+    src, trail, info = threat.src if threat else event["src_ip"], event["trail"], event["info"]
     if verdict.from_outside(threat) if threat else verdict.outside(src):
         title = "%s reached %s: %s" % (src, event["dst_ip"], info) if threat and verdict.is_noise(threat) else "%s sent %s a suspicious request: %s" % (src, event["dst_ip"], info)
     else:
         # a name as it was asked for: the threat of '(shop).xin' is 'xin', which says nothing
         what = verdict.full_name(trail) if event["type"] == "DNS" else threat.norm if threat and threat.norm not in ("", "*") else trail
-        title = "%s %s %s: %s" % (src, _ACTS.get(event["type"], "contacted"), _shorter(what), info)
+        title = "%s %s %s: %s" % (src, "contacted" if threat and "connected" in threat.facts else _ACTS.get(event["type"], "contacted"), _shorter(what), info)
     return {
         "kind": "threat", "title": title, "severity": event["severity"], "link": link(event),
-        "text": "%s\nMute this alert: %s/settings#mute=%s" % (verdict.sentence(threat) + "\n" if threat else "", _dashboard(), urllib.parse.quote("%s;%s" % (threat.src, threat.norm) if threat else "%s;%s" % (src, trail), safe="")),
+        "text": "%s\nMute this alert: %s/settings#mute=%s" % (verdict.sentence(threat) + "\n" if threat else "", _dashboard(), urllib.parse.quote("%s;%s" % (threat.src, verdict.subject(event, threat.norm)) if threat else "%s;%s" % (src, trail), safe="")),
         "fields": [("Trail", trail), ("Found by", "%s %s" % (info, event["reference"])), ("From", "%s:%s" % (src, event["src_port"]) if event["src_port"] not in ("-", "") else src),
                    ("To", "%s:%s" % (event["dst_ip"], event["dst_port"]) if event["dst_port"] not in ("-", "") else event["dst_ip"]),
                    ("Seen", "%s by %s" % (event["time"].split(".")[0], event["sensor"])), ("Threat", threat_uid(event))],
@@ -387,7 +387,7 @@ def process(line):
     if event is None:
         return False
     threat, sent = _threat_of(event), False
-    if channels.muted(config.ALERT_MUTED, threat.src if threat else event["src_ip"], threat.norm if threat else event["trail"]):
+    if channels.muted(config.ALERT_MUTED, threat.src if threat else event["src_ip"], verdict.subject(event, threat.norm) if threat else event["trail"]):
         return False
     waiting = False
     for channel in channels.active():
@@ -436,9 +436,19 @@ def summary(date, day):
     through.sort(key=lambda _: -ALERT_SEVERITY_ORDER.index(_[1]))
     silent = sorted(_silent)
     title = "%s: %d threat%s, %d of them new and got through" % (date, len(threats), "" if len(threats) == 1 else "s", len(through)) if threats else "%s: nothing found" % date
-    lines = ["%s: %s %s %s" % (severity, threat.src, "reached" if verdict.from_outside(threat) else "contacted", _shorter("%s (%s)" % (threat.trail, threat.info), 160)) for threat, severity in through[:10]]
-    if len(through) > 10:
-        lines.append("and %d more" % (len(through) - 10))
+    # every high one, then what is new at medium, then what got through: one line for a device and what it did
+    groups = collections.OrderedDict()
+    for threat, severity in [_ for _ in ranks if _[1] == "high"] + [_ for _ in ranks if _[1] == "medium" and _novel_on(date, _[0])] + through:
+        group = groups.setdefault((severity, threat.src, threat.info), [])
+        if threat not in group:
+            group.append(threat)
+    lines = []
+    for (severity, src, info), group in sorted(groups.items(), key=lambda _: (-ALERT_SEVERITY_ORDER.index(_[0][0]), -len(_[1])))[:10]:
+        first = next((_ for _ in group if verdict.landed(_)), group[0])     # if one of them got through, that one
+        lines.append("%s: %s %s %s%s. %s" % (severity, src, "reached" if verdict.from_outside(first) else "contacted" if verdict.landed(first) else "asked for" if first.type == "DNS" else "tried",
+                                         _shorter("%s (%s)" % (verdict.full_name(first.trail) if first.type == "DNS" else first.trail, info), 160), " and %d more" % (len(group) - 1) if len(group) > 1 else "", verdict.sentence(first).split(". ")[0]))
+    if len(groups) > 10:
+        lines.append("and %d more" % (len(groups) - 10))
     lines += ["Silent sensor: %s" % _ for _ in silent]
     return {"kind": "summary", "title": title, "text": "\n".join(lines), "severity": "high" if count["high"] or silent else "low", "link": "%s/#date=%s" % (_dashboard(), date),
             "fields": [("High", "%d" % count["high"]), ("Medium", "%d" % count["medium"]), ("Low", "%d" % count["low"])]}

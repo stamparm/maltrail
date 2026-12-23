@@ -40,14 +40,14 @@
     return h1 >>> 0;
   }
   var DGA_INFIX = " dga ", DNS_EXH_INFIX = " dns exhaustion ", HEUR_INFIX = "heuristic", FLOOD_PREFIX = "...", FLOOD_THRESH = 50, TOR = "tor exit node", TOR_THRESH = 5;
-  var MAX_CONDENSED = 100;   // per-threat cap on distinct values collected per column (matches legacy)
+  var MAX_CONDENSED = 100, MAX_SOURCES = 20000;   // per-threat caps on the distinct values of a column. Sources are searched for and exported: at 100, a third of 150 attackers could not be found
   var MAX_STORED_EVENTS = 60000;   // global cap on retained raw event rows (drawer drill-down) — bounds memory at 100MB+ scale
   var MAX_THREATS = 120000;        // hard ceiling on distinct threats kept — prevents OOM on pathological high-cardinality logs
 
   // A threat compacts many events: each of these columns collects the DISTINCT values seen across the threat's events.
   // Per-threat distinct-value collector. vals is a Set (NOT a plain object): accum runs 5×/event and at 100MB scale
   // V8 demotes objects with many dynamic string keys (IPs) to dictionary mode -> slow lookups. Set is ~3× faster here.
-  function newSet() { return { n: 0, capped: false, vals: new Set() }; }
+  function newSet(cap) { return { n: 0, capped: false, vals: new Set(), cap: cap || MAX_CONDENSED }; }
   function accum(s, raw) {
     if (s.capped) return;
     var v = s.vals;
@@ -55,14 +55,14 @@
     raw = "" + raw;
     if (raw.indexOf(",") < 0) {   // single value
       if (!raw || v.has(raw)) return;
-      if (s.n >= MAX_CONDENSED) { v.add("…"); s.capped = true; return; }
+      if (s.n >= s.cap) { v.add("…"); s.capped = true; return; }
       v.add(raw); s.n++;
       return;
     }
     var parts = raw.split(",");   // condensed multi-value ("a,b,c")
     for (var i = 0; i < parts.length; i++) {
       var p = parts[i]; if (!p || v.has(p)) continue;
-      if (s.n >= MAX_CONDENSED) { v.add("…"); s.capped = true; return; }
+      if (s.n >= s.cap) { v.add("…"); s.capped = true; return; }
       v.add(p); s.n++;
     }
   }
@@ -82,14 +82,14 @@
   // '... (connected 1.2.3.4:443)' -> "nxdomain", "connected". Collected per threat over EVERY event (t.facts,
   // "404,200"): the stored rows stop at 500 a threat, and a scan's one 200 after hundreds of 404s - or the one
   // lookup that connected after a day of NXDOMAINs - is the fact that matters.
-  var OUTCOME_RE = / \((connected|refused|no answer|NXDOMAIN|SERVFAIL|REFUSED|sinkholed|resolved)\b[^()]*\)$/;
+  var OUTCOME_RE = / \((connected|refused|no answer|NXDOMAIN|SERVFAIL|REFUSED|sinkholed|resolved)\b[^()]*\)$/, BLOCKED_RE = / \(resolved (?:0\.0\.0\.0|::)[ ,)]/;   // the second: what a DNS filter answers
   function factOf(trail) {
     var n = trail.length, c, m;
     if (n < 9 || trail.charCodeAt(n - 1) !== 41) return "";
     if (n > 11 && trail.substr(n - 11, 7) === " (HTTP " && /^\d{3}$/.test(c = trail.substr(n - 4, 3))) return c;
     m = OUTCOME_RE.exec(trail);
     // REFUSED is a DNS server that will not answer, refused a reset
-    return !m ? "" : m[1] === "resolved" ? "no-connection" : m[1] === "REFUSED" ? "dns-refused" : m[1].toLowerCase().replace(" ", "-");
+    return !m ? "" : m[1] === "resolved" ? BLOCKED_RE.test(trail) ? "blocked" : "no-connection" : m[1] === "REFUSED" ? "dns-refused" : m[1].toLowerCase().replace(" ", "-");
   }
   // A name, URL or user agent is read from what a client says once its TCP connection stands, so such a hit is
   // itself the proof that the other side was there (TLS SNI, HTTP Host). Not over UDP, nor a DNS question (:53).
@@ -135,9 +135,9 @@
   // often just a TLD - "(label).com" -> "com" - so keyed on that alone, every heuristic on .com from
   // 50+ hosts folded into ONE threat (a DGA bot vanished inside 60 hosts' long-domain events);
   // the detection is part of the key for heuristics.
-  // Tor exits that came by share a key whatever their address, and TOR_THRESH of them are enough. On the day, not per
+  // Tor exits that came by share a key whatever their address, and TOR_THRESH of them on one day are enough. Not per
   // server: a condensed line names several servers at once.
-  function isFull(fk, n) { return fk === TOR ? n >= TOR_THRESH : n > FLOOD_THRESH; }
+  function isFull(fk, n) { return n > FLOOD_THRESH && fk.indexOf(TOR) !== 0; }
   function floodKey(trail, info, ref, src) { if (torVisit(trail, info, src)) return TOR; var n = normTrail(trail); return ("" + ref).indexOf(HEUR_INFIX) > -1 ? n + "\u001f" + infoKey(info) : n; }
   function padz(s, w) { s = "" + s; while (s.length < w) s = "0" + s; return s; }
   // legacy-exact getThreatUID: murmur3(threat_text, seed 13); 6-hex + N0/F0/D0 for dns-exhaustion/flood/dga, else 8-hex
@@ -261,13 +261,14 @@
   function aggregateRows(rows) {
     var r, row, type, nt;
     // pass 1: flood detection — a normalized trail seen from > FLOOD_THRESH distinct source IPs
-    var trailSrcs = new Map();   // Map<floodKey, Set<src>> — Map/Set, not plain objects: V8 keeps these fast at 100k+ keys (objects degrade to dictionary mode)
+    var flood = new Set(), trailSrcs = new Map();   // Map<floodKey, Set<src>> — Map/Set, not plain objects: V8 keeps these fast at 100k+ keys (objects degrade to dictionary mode)
     for (r = 0; r < rows.length; r++) {
       row = rows[r];
       if (!row || row.length < 11 || !/^[A-Z0-9]+$/.test(row[7])) continue;
       nt = floodKey(row[8], row[9], row[10], fwdClient(row[2])); var ts0 = trailSrcs.get(nt); if (!ts0) trailSrcs.set(nt, ts0 = new Set()); ts0.add(fwdClient(row[2]));
+      if (nt === TOR) { nt += row[0].slice(0, 10); ts0 = trailSrcs.get(nt); if (!ts0) trailSrcs.set(nt, ts0 = new Set()); ts0.add(fwdClient(row[2])); if (ts0.size >= TOR_THRESH) flood.add(TOR); }
     }
-    var flood = new Set(); trailSrcs.forEach(function (ts, fk) { if (isFull(fk, ts.size)) flood.add(fk); });
+    trailSrcs.forEach(function (ts, fk) { if (isFull(fk, ts.size)) flood.add(fk); });
     // pass 2: group into threats by legacy-exact threat_text
     var threats = new Map(), order = [], events = 0, evStored = 0, dropped = 0,
         hours = new Array(24).fill(0),
@@ -300,7 +301,7 @@
       else { ttext = src + "~>" + nt; }
       var t = threats.get(ttext);
       if (!t) {
-        if (order.length >= MAX_THREATS) { dropped++; continue; }   // safeguard: don't create unbounded threat objects (OOM)
+        if (order.length >= MAX_THREATS && severityOf(info, ref) < 3) { dropped++; continue; }   // safeguard: don't create unbounded threat objects (OOM)
         t = { key: ttext, kind: kind, sensor: sensor, src: src, sport: sport, dst: dst, dport: dport, proto: proto,
               type: type, trail: kind && fk === TOR ? TOR : trail, info: info, ref: ref, count: 0, first: time, last: time,
               hours: new Array(24).fill(0), sev: severityOf(info, ref),
@@ -309,7 +310,7 @@
               // of ~70k objects, and V8 then reads every property on them through a slower path - which
               // showed up as the filter pass getting measurably worse when the risk memo was introduced.
               uidc: "", _hay: null, _riskT: undefined, _riskN: -1, _risk: 0, facts: "",
-              srcS: newSet(), sportS: newSet(), dstS: newSet(), dportS: newSet(), protoS: newSet(), sensorS: newSet(), events: [] };
+              srcS: newSet(MAX_SOURCES), sportS: newSet(), dstS: newSet(), dportS: newSet(), protoS: newSet(), sensorS: newSet(), events: [] };
         threats.set(ttext, t); order.push(t);
       }
       t.count += w; t.hours[hr] += w;
@@ -345,7 +346,7 @@
     if (!parts.length) return;
     p = parts[0];
     t = Object.assign({}, p, { key: key, kind: "flood", trail: fk === TOR ? TOR : p.trail, uidc: threatUID(key, "flood"), count: 0, hours: new Array(24).fill(0), facts: "", _hay: null, _riskT: undefined, _riskN: -1, events: [],
-      srcS: newSet(), sportS: newSet(), dstS: newSet(), dportS: newSet(), protoS: newSet(), sensorS: newSet() });
+      srcS: newSet(MAX_SOURCES), sportS: newSet(), dstS: newSet(), dportS: newSet(), protoS: newSet(), sensorS: newSet() });
     var sets = ["srcS", "sportS", "dstS", "dportS", "protoS", "sensorS"];
     for (i = 0; i < parts.length; i++) {
       p = parts[i]; t.count += p.count; agg.sevCount[p.sev]--;
@@ -386,7 +387,11 @@
       agg.typeCounts[type] = (agg.typeCounts[type] || 0) + w;
       (agg.typeHours[type] || (agg.typeHours[type] = new Array(24).fill(0)))[hr] += w;
       var fk0 = floodKey(trail, info, ref, src), tset = trailSrcs.get(fk0); if (tset === undefined) trailSrcs.set(fk0, tset = new Set());
-      if (!tset.has(src)) { tset.add(src); if (!flood.has(fk0) && isFull(fk0, tset.size)) { flood.add(fk0); foldFlood(agg, fk0, tset, nt, infoKey(info), ref.indexOf(HEUR_INFIX) > -1, gone, touched); } }   // count distinct srcs only when a NEW one appears
+      if (fk0 === TOR) {
+        var day = fk0 + time.slice(0, 10), dset = trailSrcs.get(day); if (!dset) trailSrcs.set(day, dset = new Set());
+        tset.add(src); dset.add(src);
+        if (!flood.has(TOR) && dset.size >= TOR_THRESH) { flood.add(TOR); foldFlood(agg, TOR, tset, nt, infoKey(info), false, gone, touched); }
+      } else if (!tset.has(src)) { tset.add(src); if (!flood.has(fk0) && isFull(fk0, tset.size)) { flood.add(fk0); foldFlood(agg, fk0, tset, nt, infoKey(info), ref.indexOf(HEUR_INFIX) > -1, gone, touched); } }   // count distinct srcs only when a NEW one appears
       var ikey = infoKey(info), fk = floodKey(trail, info, ref, src);
       var dnsx = info.indexOf(DNS_EXH_INFIX) > -1, isFlood = flood.has(fk),
           dga = info.indexOf(DGA_INFIX) > -1, heur = ref.indexOf(HEUR_INFIX) > -1;
@@ -398,7 +403,7 @@
       else { ttext = src + "~>" + nt; }
       var t = threats.get(ttext);
       if (!t) {
-        if (order.length >= MAX_THREATS) { agg._dropped = (agg._dropped || 0) + 1; continue; }   // OOM safeguard
+        if (order.length >= MAX_THREATS && severityOf(info, ref) < 3) { agg._dropped = (agg._dropped || 0) + 1; continue; }   // OOM safeguard
         t = { key: ttext, kind: kind, sensor: sensor, src: src, sport: sport, dst: dst, dport: dport, proto: proto,
               type: type, trail: kind && fk === TOR ? TOR : trail, info: info, ref: ref, count: 0, first: time, last: time,
               hours: new Array(24).fill(0), sev: severityOf(info, ref),
@@ -407,7 +412,7 @@
               // of ~70k objects, and V8 then reads every property on them through a slower path - which
               // showed up as the filter pass getting measurably worse when the risk memo was introduced.
               uidc: "", _hay: null, _riskT: undefined, _riskN: -1, _risk: 0, facts: "",
-              srcS: newSet(), sportS: newSet(), dstS: newSet(), dportS: newSet(), protoS: newSet(), sensorS: newSet(), events: [] };
+              srcS: newSet(MAX_SOURCES), sportS: newSet(), dstS: newSet(), dportS: newSet(), protoS: newSet(), sensorS: newSet(), events: [] };
         t.uidc = threatUID(ttext, kind);
         threats.set(ttext, t); order.push(t); agg.sevCount[t.sev]++;
       }
@@ -426,12 +431,16 @@
     return agg;   // sources / trailsN already maintained as running counters above
   }
 
+  // A query string the page's own requests carry in one opaque parameter (httpd.py:do_GET takes it apart). In the clear,
+  // asking about "/.env, /shell.php" over HTTP was an attack to the sensor that watches the dashboard's network.
+  function quiet(query) { return "?x=" + btoa(unescape(encodeURIComponent(query))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+
   root.MT_ENGINE = {
     murmur3: murmur3, padz: padz, threatUID: threatUID, hourOf: hourOf,
     newSet: newSet, accum: accum, setList: setList, fwdClient: fwdClient, charTrim: charTrim, normTrail: normTrail, infoKey: infoKey, isNoise: isNoise, rowWeight: rowWeight, floodKey: floodKey,
     SEVERITY_FALLBACK: SEVERITY_FALLBACK, setSeverity: setSeverity, severityOf: severityOf,
     EVENT_FIELDS: EVENT_FIELDS, jsonEventRow: jsonEventRow, parseEvents: parseEvents, aggregate: aggregate, aggregateRows: aggregateRows, mergeRows: mergeRows,
     DGA_INFIX: DGA_INFIX, DNS_EXH_INFIX: DNS_EXH_INFIX, HEUR_INFIX: HEUR_INFIX, FLOOD_PREFIX: FLOOD_PREFIX, FLOOD_THRESH: FLOOD_THRESH, TOR: TOR, torVisit: torVisit,
-    drop: drop, MAX_CONDENSED: MAX_CONDENSED, MAX_STORED_EVENTS: MAX_STORED_EVENTS, MAX_THREATS: MAX_THREATS
+    drop: drop, quiet: quiet, MAX_CONDENSED: MAX_CONDENSED, MAX_SOURCES: MAX_SOURCES, MAX_STORED_EVENTS: MAX_STORED_EVENTS, MAX_THREATS: MAX_THREATS
   };
 })(typeof self !== "undefined" ? self : this);

@@ -5,6 +5,7 @@ Copyright (c) 2014-present Maltrail developers (https://github.com/stamparm/malt
 See the file 'LICENSE' for copying permission
 """
 
+import base64
 import binascii
 import collections
 import datetime
@@ -1741,6 +1742,13 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             if query:
                 params.update(_urllib.parse.parse_qs(query))
 
+            if "x" in params:       # engine.js:quiet
+                try:
+                    hidden = params["x"][-1]
+                    params.update(_urllib.parse.parse_qs(base64.urlsafe_b64decode((hidden + "=" * (-len(hidden) % 4)).encode("ascii")).decode(UNICODE_ENCODING)))
+                except ValueError:
+                    pass
+
             for key in params:
                 if params[key]:
                     params[key] = params[key][-1]
@@ -2679,6 +2687,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
 
             query = (params.get("q") or params.get("query") or "").strip().lower()
+            query = re.sub(r"\Ahxxp", "http", query.replace("[.]", ".").replace("[:]", ":"))     # as a report writes it
 
             # Bounded, and no wildcard characters: this is an exact-key lookup, not a search.
             if not query or len(query) > 256:
@@ -2705,6 +2714,11 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             host = probe.split('/')[0]
             if host and host != probe:
                 candidates.append(host)
+            # the sensor reads the name out of the traffic, where it has no port and no final dot
+            bare = re.sub(r"\A([^:]*):\d+\Z", r"\1", host).rstrip('.')
+            if bare and bare != host:
+                candidates.extend((bare + probe[len(host):], bare) if probe != host else (bare,))
+                host = bare
             if host and '.' in host and not re.search(r"\A\d+\.\d+\.\d+\.\d+\Z", host):
                 parts = host.split('.')
                 for i in xrange(1, len(parts) - 1):

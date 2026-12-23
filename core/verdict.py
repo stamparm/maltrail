@@ -38,6 +38,7 @@ _LOCAL6_RE = re.compile(r"\A(?:::1\Z|f[cd]|fe80:)", re.I)
 _HTTP_RE = re.compile(r" \(HTTP ([0-9]{3})\)\Z")
 _OUTCOME_RE = re.compile(r" \((connected|refused|no answer|NXDOMAIN|SERVFAIL|REFUSED|sinkholed|resolved)\b[^()]*\)\Z", re.A)
 _CONNECTED_RE = re.compile(r" \(connected ([^)]+)\)\Z")
+_BLOCKED_RE = re.compile(r" \(resolved (?:0\.0\.0\.0|::)[ ,)]")
 _NOTE_RE = re.compile(r" \([^()]*\)\Z")
 _TIME_RE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2}(?:\.[0-9]+)?)")
 
@@ -109,6 +110,8 @@ def _fact(trail):
     if not match:
         return ""
     # REFUSED is a DNS server that will not answer, refused a reset
+    if _BLOCKED_RE.search(trail):
+        return "blocked"
     return {"resolved": "no-connection", "REFUSED": "dns-refused"}.get(match.group(1)) or match.group(1).lower().replace(" ", "-")
 
 
@@ -121,6 +124,12 @@ def full_name(trail):
         notes, text = match.group(0) + notes, text[:match.start()]
         match = _NOTE_RE.search(text)
     return (re.sub(r"[()]", "", text) + notes).replace("\ue000", "(").replace("\ue001", ")").lower()
+
+
+def subject(event, norm):
+    """What a mute rule names. A listed TLD ("(next-tv).xyz") groups on "xyz", which would mute every .xyz there is."""
+
+    return full_name(event["trail"]) if event["type"] == "DNS" and "." not in norm and "heuristic" not in event["reference"] else norm
 
 
 def _seconds(when):
@@ -136,7 +145,7 @@ class Threat(object):
     """What the answers below need, not the events: its size does not grow with them."""
 
     __slots__ = ("day", "key", "src", "trail", "norm", "info", "ref", "type", "low", "medium", "facts",
-                 "dst", "spoke", "tcp_to", "connected_to", "asks", "hit")
+                 "dst", "spoke", "tcp_to", "connected_to", "asks", "lans", "hit")
 
     def __init__(self, day, key, event):
         self.day, self.key = day, key
@@ -152,6 +161,7 @@ class Threat(object):
         self.tcp_to = ""            # where the first of those went
         self.connected_to = ""      # "(connected 1.2.3.4:443)"
         self.asks = False           # a lookup on port 53 by a local host: a resolver, maybe
+        self.lans = set()           # local hosts it went to: the resolver, when it asks
         self.hit = None             # (delay, src, dst, dport): who connected after this lookup
 
 
@@ -162,6 +172,7 @@ class Day(object):
         self.threats = collections.OrderedDict()    # threat_key -> Threat, the longest quiet first
         self._asking = collections.Counter()        # local source -> its threats that are lookups (Threat.asks)
         self._asking_total = 0
+        self._asked = set()                         # local hosts that another one sent a lookup to
         self._names = collections.OrderedDict()     # normalized trail -> (lookups, connections), each (seconds, name, ...)
 
     def add(self, event):
@@ -196,6 +207,10 @@ class Day(object):
                 threat.asks = True
                 self._asking[threat.src] += 1
                 self._asking_total += 1
+            if threat.type == "DNS" and len(threat.lans) < 100:
+                threat.lans.update(_ for _ in dst.split(",") if _is_private(_) and _ != threat.src)
+            if threat.asks:
+                self._asked |= threat.lans
             self._pair(threat, event)
         return threat
 
@@ -257,9 +272,9 @@ def from_outside(threat):
 
 
 def _is_resolver(threat):
-    # main.js:dnsResolver - the one local source of most of the day's DNS threats
+    # main.js:dnsResolver - the one local source of most of the day's DNS threats, which others ask
     count = threat.day._asking.get(threat.src, 0)
-    return count >= 2 and count * 3 >= threat.day._asking_total * 2
+    return threat.src in threat.day._asked and count >= 2 and count * 3 >= threat.day._asking_total * 2
 
 
 def _spoke(threat):
@@ -340,6 +355,8 @@ def _verdict(threat, names):
         if resolver:
             return "Looked up by your DNS resolver", "The name resolves. Whether the client went there was not seen." + ask
         return "Looked up, never contacted", "The name resolved, but %s did not connect to it." % who
+    if "blocked" in facts:
+        return "Blocked by a DNS filter", "The name was answered with 0.0.0.0, which leads nowhere. Whatever asked for it is still there." + ask
     if "refused" in facts:
         return "Refused", "The other side answered with a reset. %s tried." % who
     if "no-answer" in facts:

@@ -415,6 +415,12 @@ class TestHttpd(unittest.TestCase):
         self.assertTrue(data["found"], data)
         self.assertEqual(data["trail"], "badhost.example/gate.php")
 
+    def test_check_takes_what_a_person_pastes(self):
+        for q in ("evil.com:443", "evil.com.", "evil[.]com", "hxxp://evil[.]com/x", "badhost.example:80/gate.php"):
+            st, _, body = _http(self.port, "GET", "/check?q=" + _urllib_quote(q))
+            self.assertTrue(json.loads(body.decode())["found"], (q, body))
+        self.assertFalse(json.loads(_http(self.port, "GET", "/check?q=notevil.com:443")[2].decode())["found"])
+
     def test_check_handles_an_ip(self):
         st, _, body = _http(self.port, "GET", "/check?q=1.2.3.4")
         self.assertTrue(json.loads(body.decode())["found"])
@@ -865,6 +871,12 @@ class TestHttpd(unittest.TestCase):
         self.assertTrue(full["counts"] and full["samples"])
         self.assertEqual((bare["counts"], bare["samples"], bare["truncated"]), (full["counts"], [], False))
         self.assertTrue(json.loads(_http(self.port, "GET", "/hunt?q=evil.com&budget=0", cookie=ck)[2].decode("utf8"))["truncated"])
+        # what the page sends: the words do not show on the wire, where the sensor took them for an attack
+        import base64
+        hidden = base64.urlsafe_b64encode(b"q=evil.com&samples=0&budget=2").decode("ascii").rstrip("=")
+        self.assertEqual(json.loads(_http(self.port, "GET", "/hunt?x=" + hidden, cookie=ck)[2].decode("utf8"))["counts"], bare["counts"])
+        for broken in ("%FF", "a", "\u00e9".encode("utf8").hex(), "____"):
+            self.assertEqual(200, _http(self.port, "GET", "/hunt?x=" + broken, cookie=ck)[0], broken)
         st, _, body = _http(self.port, "GET", "/hunt?q=x", cookie=ck)
         self.assertIn("error", _json.loads(body.decode("utf-8")))
         # a restricted analyst (netmask 10.0.0.0/8) must not see the external-only event
