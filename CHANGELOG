@@ -48,7 +48,7 @@
     offered for 'com', which hid that kind of detection for every device. Live events leave typing, selections
     and the scroll position alone. Charts, calendar and details fit a phone.
 [=] Dashboard and Settings use the same words and the same look for the same things: 'Log in' everywhere, sensors are
-    online or offline, one style of buttons, dialogs and headings, and all texts start with a capital letter.
+    online or offline, one style of buttons, dialogs and headings. Filters and the toolbar are lowercase.
 [=] Dashboard: a calmer table. Red and the class icon are only where they mean something, the port stands beside its
     address, type labels are readable without an outline.
 [!] Dashboard: 'first seen on this network' asked about the list entry (ipify.org) instead of the name that was used
