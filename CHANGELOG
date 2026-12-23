@@ -50,6 +50,17 @@
 [!] Sensor: listed addresses on UDP port 53 and malware that spoke first are reported. Malware listings in what a
     stranger sends to your server are not an infection, also on a quiet server. An infected IPv6 device, or one outside the
     largest network, is found.
+[!] Sensor: it no longer says it is fine when it is blind. A day log it cannot write, a dead interface among several
+    and a trails file cut short all looked healthy. Now events that got lost are counted, a dead interface restarts
+    the sensor, and a damaged trails file is not used but built anew.
+[+] Sensor: 'maltrail-sensor -T' tries the detection, and names the setting that keeps a listed name or address
+    from being found. A setting that should be a number and is not is reported.
+[!] Sensor: a broken settings.json no longer keeps it from starting. It takes the last good copy, like the server.
+[!] Sensor: a dot after the Host, bare LF line ends, extra spaces, a request sent a byte at a time and a TLS hello in
+    small pieces no longer hide a listed name. Several requests in one segment are all looked at.
+[!] Sensor: a listed URL on GitHub, Apple or a CDN is reported, although the address of the server is whitelisted. So
+    is one on another port. A sinkhole answer shows the device that asked, not the DNS server.
+[=] Sensor: less than 1 GB of free space is a warning. Only a full disk stops the start.
 [=] CAPTURE_FILTER sees HTTP answers on every port, and long TLS hellos and requests on 8443 and 8888. If you have your
     own filter, compare it with 'maltrail get CAPTURE_FILTER'.
 [=] Sensor: fewer false alarms. A torrent tracker is no web scan. Whitelisted services and torrent peers are no

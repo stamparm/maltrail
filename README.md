@@ -656,8 +656,9 @@ When `STATS_ADDRESS` is configured, monitor at least these Prometheus metrics:
 
 | Metric | Operational meaning |
 | --- | --- |
-| `maltrail_up == 0` | No capture worker is running |
+| `maltrail_up == 0` | Not every capture worker is running |
 | Increasing `maltrail_capture_dropped_total` | The capture ring is dropping packets |
+| Increasing `maltrail_events_unwritten_total` | Events were found that did not reach the log or a server |
 | Increasing `maltrail_local_log_errors_total` | Events were produced but could not be written locally |
 | Increasing `maltrail_remote_log_errors_total` | Events could not be delivered to a remote sink; with `DISABLE_LOCAL_LOG_STORAGE` they are lost |
 | `maltrail_trail_generation` not advancing | The active trail set is not being refreshed |

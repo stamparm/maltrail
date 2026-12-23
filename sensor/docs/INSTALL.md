@@ -294,6 +294,7 @@ maltrail_capture_dropped_total 0
 maltrail_capture_ifdropped_total 0
 maltrail_events_total 1284
 maltrail_events_written_total 1103
+maltrail_events_unwritten_total 0
 maltrail_local_log_errors_total 0
 maltrail_remote_log_errors_total 0
 maltrail_events_throttled_total 9915
@@ -309,22 +310,24 @@ maltrail_worker_alive{worker="0"} 1
 maltrail_worker_last_heartbeat_seconds{worker="0"} 1786118842
 ```
 
-Alert on these six. Every one of them means *this sensor is not detecting what you think it is*:
+Alert on these seven. Every one of them means *this sensor is not detecting what you think it is*:
 
 | condition | what has happened |
 | --- | --- |
-| `maltrail_up == 0` | no capture worker is alive — this host is **not being monitored** |
+| `maltrail_up == 0` | not all capture workers are alive. This host, or one of its interfaces, is **not being monitored** |
+| `rate(maltrail_events_unwritten_total) > 0` | events were found that did not reach the log, or one of the servers you set. The next two rows say which |
 | `rate(maltrail_capture_dropped_total) > 0` | the capture ring is dropping packets: **missed detections**, and nothing else in the sensor's output makes that visible in time to act |
 | `rate(maltrail_local_log_errors_total) > 0` | detections were produced and then **lost** on the way to disk |
-| `rate(maltrail_remote_log_errors_total) > 0` | detections could not be delivered to `LOG_SERVER` / `SYSLOG_SERVER` / `LOGSTASH_SERVER`. With `DISABLE_LOCAL_LOG_STORAGE` there is no second copy, so these are **lost** — and `maltrail_events_written_total` keeps rising regardless, because it counts attempts. A stopped server counts here too (the `remote_errors=` field of the `[i] metrics:` line, and one `error.log` line per outage plus one when sending resumes): the sockets are connected, so the port-unreachable reply comes back as an error. A firewall that drops datagrams without replying cannot be seen from the sensor; the server's `/sensors` row shows that loss as `lost` (events the sensor's heartbeats say were sent, less those received since its first heartbeat) |
+| `rate(maltrail_remote_log_errors_total) > 0` | detections could not be delivered to `LOG_SERVER` / `SYSLOG_SERVER` / `LOGSTASH_SERVER`. With `DISABLE_LOCAL_LOG_STORAGE` there is no second copy, so these are **lost**. A stopped server counts here too (the `remote_errors=` field of the `[i] metrics:` line, and one `error.log` line per outage plus one when sending resumes): the sockets are connected, so the port-unreachable reply comes back as an error. A firewall that drops datagrams without replying cannot be seen from the sensor; the server's `/sensors` row shows that loss as `lost` (events the sensor's heartbeats say were sent, less those received since its first heartbeat) |
 | `maltrail_trail_generation` not advancing | trails have stopped being refreshed |
 | `maltrail_log_dir_free_bytes` low | evidence storage is filling; Maltrail never deletes event logs to reclaim it (see §9) |
 
 `maltrail_state_saturations_total` is worth watching too: non-zero means a state-exhaustion flood
 has narrowed the heuristics. Exact trail matching is unaffected by design, so this is a
 degradation, not an outage. `maltrail_worker_alive{worker="N"}` and
-`maltrail_worker_last_heartbeat_seconds` separate one dead worker (a partial blind spot, since
-each owns a slice of the fanout) from a wedged one that still claims to be alive. The per-worker
+`maltrail_worker_last_heartbeat_seconds` separate a dead worker
+from a wedged one that still claims to be alive. A worker that ends by itself, say because its interface
+is gone, ends the sensor with exit code 1. `systemd` then starts it again and all interfaces are opened anew. The per-worker
 packet counter exposes an unbalanced fanout hash, which the total hides.
 
 It costs nothing on the packet path — a scrape reads the same per-worker atomic slots the metrics
@@ -344,7 +347,8 @@ That makes free space something to operate rather than ignore:
   retention strategy; a local disk is not one.
 * **Alert on `maltrail_log_dir_free_bytes`** with real headroom, and watch
   `maltrail_local_log_errors_total` — non-zero means detections were produced and then lost.
-  `-T` reports free space too, warns below 10 GB and fails below 1 GB.
+  `-T` reports free space too. It warns below 1 GB, and fails below 20 MB or when today's log
+  cannot be written.
 * **Archive on your own schedule.** Compressing or moving old daily logs is fine and is the
   operator's call. Note the reporting interface serves historical logs as plain seekable files
   (byte offsets, Range requests, sampled counting), so compressing them **in place** removes

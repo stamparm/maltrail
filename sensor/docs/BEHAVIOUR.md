@@ -22,6 +22,8 @@ The sensor shares its files with the Maltrail server, so the formats below are a
   When it changes, the sensor tries the new settings with `-T` in another process and starts over with
   them. If they do not pass, it goes on with the old ones and writes why to `error.log` and to `refused.sensor`
   beside the settings, where the dashboard shows it.
+* A `settings.json` that cannot be read does not stop the sensor. It takes the newest good copy from
+  `settings.history`, as the server does, and says so at the start, in `error.log` and in `-T`.
 * A file given with `-c` is used as it is. A `maltrail.conf` is parsed by the same rules as the server's
   `core/settings.py:read_config()`: comments are stripped before quotes are handled, indented
   lines form array blocks, digit strings become integers, `$VAR` expands from the settings
@@ -33,7 +35,11 @@ The sensor shares its files with the Maltrail server, so the formats below are a
 * `CAPTURE_BUFFER_SIZE` accepts bytes, `kB`/`MB`/`GB`, or `%` of physical memory. When it is
   absent, the old `CAPTURE_BUFFER` seeds it; the ring defaults to 10% of RAM within 64-256 MB.
 * `-T` validates all of this, plus the trails, whitelist, log directory, capture filter and
-  privileges, and reports every out-of-range value it clamped.
+  privileges, and reports every value out of range or not a number, with what is used instead.
+* `-T` also tries the detection. Up to 24 listed names and addresses go through the capture filter, the
+  whitelist, the ignore rules and the detector, and it names the setting that swallows them. Only when
+  neither a name nor an address can be found does it fail. Everything else that makes the sensor see less is
+  marked `[x]` and does not keep it from starting, because less detection is better than none.
 
 ### Trails
 
@@ -47,7 +53,9 @@ The sensor shares its files with the Maltrail server, so the formats below are a
 * A file refreshed by anyone is picked up within a second (an mtime poll) and swapped in
   atomically. A reload that would lose more than half the trails (`TRAIL_RELOAD_MIN_RATIO`) is
   rejected and the current set is kept, because a truncated file is far likelier than a real
-  collapse. An empty trail set refuses to start unless `ALLOW_EMPTY_TRAILS` says otherwise.
+  collapse. The same holds at the start: the last good set is used from the store, `-T` says `[x]`, and
+  the updater builds the file anew at once. To accept a smaller set, lower `TRAIL_RELOAD_MIN_RATIO`.
+  An empty trail set refuses to start unless `ALLOW_EMPTY_TRAILS` says otherwise.
 * The built tables are kept in `<TRAILS_FILE>.store` and mapped on the next start, `-T` or
   reload, but only when the CSV's size, mtime and content, the whitelist and the sensor version
   all match (`TRAIL_STORE_CACHE`; see [`ARCHITECTURE.md`](ARCHITECTURE.md#reload)).
@@ -88,7 +96,10 @@ The sensor shares its files with the Maltrail server, so the formats below are a
   is over the throttle's budget: nine SYNs nobody answered and a tenth that connected end with a
   `(connected)` line, a scan answered 404 all along with the one `(HTTP 200)`. That event is in the
   summary as well.
-* `LOG_DIR/error.log` records problems, each distinct message once.
+* `LOG_DIR/error.log` records problems, each distinct message once. An event log that could not be written
+  for a while is told with the number of events it cost, once it works again.
+* The heartbeat ends with `unwritten=`, `workers=<alive>/<total>`, `trails=` and `trails_age=` (seconds). A
+  sensor that runs but writes nothing, sees nothing or has old trails is so known to the server.
 
 ### Condensed observable store
 
@@ -196,7 +207,8 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
    the closest whitelisted ancestor fires (3,082 shipped trails sit under platform domains such as
    cloudfront.net and amazonaws.com and could never fire otherwise). On a tie, or an exact
    whitelist entry, the whitelist wins; wildcard trails and all heuristics stay suppressed under
-   any whitelisted ancestor.
+   any whitelisted ancestor. A URL trail that names the site is reported also when the address of its
+   server is whitelisted, as those of GitHub and the CDNs are.
 10. **Truncated wildcard trails are repaired.** Feeds ship patterns cut off mid-alternation. The
    repair keeps every complete alternative and drops the dangling fragment, since keeping it
    would leave a one-character alternative that matches far more than the feed meant. Reported at
@@ -232,7 +244,8 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
 17. **Split handshakes are reassembled.** A post-quantum ClientHello is about 2 KB, so the SNI is
     often in the second TCP segment, and every QUIC ClientHello now spans two Initials. Up to 64
     handshakes of 4 KB per worker are reassembled (stale after 3 s), and JA3/JA4 are computed
-    over the whole hello. TLS SNI is read over IPv6 too. The shipped `CAPTURE_FILTER` passes a
+    over the whole hello. A hello cut into several TLS records, or with a first segment of 1 to 5 bytes, is put
+    together as well. TLS SNI is read over IPv6 too. The shipped `CAPTURE_FILTER` passes a
     handshake record's first segment on any port, and the continuation segment on ports 443, 8443 and 8888 for
     both families (`tests/capture_filter.rs`).
 18. **HTTP requests and DNS over TCP split across segments are examined again once whole.** Every
@@ -241,7 +254,9 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
     reassembled in order (freed on FIN or RST, or after 10 s of silence) and the whole message
     goes through the same checks. A trail the segments already fired is not logged twice, and what
     the whole message adds carries the same HTTP status (`tests/detection.rs`, `reassembly_*`). An
-    HTTP request sent from source port 53 is examined as HTTP, not taken for a DNS answer.
+    HTTP request sent from source port 53 is examined as HTTP, not taken for a DNS answer. A request sent
+    a byte at a time is put together too, and every request of a pipelined segment is examined. A dot after
+    the `Host`, bare LF line ends and extra spaces in the request line hide nothing.
 19. **CPU affinity is left to the operator** (`taskset`, systemd `CPUAffinity=`); with kernel
     fanout the kernel already spreads the work.
 
@@ -256,7 +271,8 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
    checked**, which is easy to trip over when writing test traffic.
 3. **An HTTP header cut off by the snap length is skipped, and reassembly is in order only**: a
    message split across segments is examined whole (§3, item 18) unless a segment of it was lost or
-   arrived out of order. Each segment is still examined on its own.
+   arrived out of order. Each segment is still examined on its own. A ClientHello above 4 KB, or one whose
+   segments come out of order, is not put together.
 4. **`SNAP_LEN` (2000 bytes) applies to offline records too**, so a `-s 0` capture is analysed on
    the bytes live capture would have seen.
 5. **A wildcard trail that defines a group named `g<digits>` is refused**, because those names
