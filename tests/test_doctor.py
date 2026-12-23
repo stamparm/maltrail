@@ -244,6 +244,12 @@ class DoctorChecks(unittest.TestCase):
         self.assertEqual([(doctor.FAIL, "interface eth77 not found"), (doctor.WARN, "filter hm")], says("echo '[x] interface    eth77 not found'; echo '[!] filter   hm'; exit 1"))
         self.assertEqual(doctor.FAIL, says("exit 3")[0][0])
         self.assertEqual([], says('test "$MALTRAIL_STATE_DIR" = "%s" || echo "[x] other settings"' % self.dir))
+        # 'sudo maltrail doctor' goes on as the service's user, who may capture only when systemd starts the sensor
+        alone = "echo '[x] capture privileges: no CAP_NET_RAW'; %s echo '[!] configuration test FAILED'; exit 1"
+        self.assertEqual(3, len(says(alone % "echo '[x] log directory: gone';")))
+        with mock.patch.object(doctor.store, "was_root", True):
+            self.assertEqual([], says(alone % ""))
+            self.assertEqual([(doctor.FAIL, "log directory: gone")], says(alone % "echo '[x] log directory: gone';"))
 
     # --- aggregate -------------------------------------------------------------------
 

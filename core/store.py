@@ -572,6 +572,9 @@ def choose(given, usual, published=lambda field: False, default_trails_file=None
     return settings_path()
 
 
+was_root = False                        # drop_privileges() did something: more rights cannot be asked for
+
+
 def drop_privileges():
     """
     Root becomes the owner of the state directory before it touches anything there. A file left behind
@@ -581,8 +584,10 @@ def drop_privileges():
 
     if not hasattr(os, "geteuid") or os.geteuid() != 0 or not os.path.isdir(state_dir()):
         return False
+    global was_root
     owner = os.stat(state_dir())
     if owner.st_uid:
+        was_root = True
         # root's own home cannot be written any more, and what the service keeps "at home" is in its state directory
         where = state_dir()
         os.environ["HOME"] = os.path.dirname(where) if os.path.basename(where) == ".maltrail" else where
