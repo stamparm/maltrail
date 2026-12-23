@@ -195,7 +195,7 @@ mod tests {
             std::fs::write(dir.join(name), content).unwrap();
         }
         let path = dir.join("settings.json");
-        std::fs::write(&path, settings.replace("DIR", dir.to_str().unwrap())).unwrap();
+        std::fs::write(&path, settings.replace("DIR", &dir.to_str().unwrap().replace('\\', "/"))).unwrap(); // Windows, in JSON
         let cfg = Config::load(&path).unwrap();
         crate::settings::init(cfg.root.clone());
         let mut trails = vec![("evil.example".to_string(), "malware (test)", "(static)")];
