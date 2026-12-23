@@ -993,7 +993,7 @@ class TestZoomSafeFullHeightOverlays(unittest.TestCase):
 
     def test_the_scale_control_still_zooms_the_root(self):
         # If this ever stops being true, the rule below can be relaxed - but not before.
-        self.assertRegex(self.js, r"documentElement\.style\.zoom",
+        self.assertRegex(self.js, r"root\.style\.zoom = z",
                          "applyScale no longer zooms the root; re-check whether full-height "
                          "overlays still need to avoid vh units")
 
@@ -2734,6 +2734,34 @@ syncHash(); state.filters = []; parseHash(); console.log(state.filters.join(" ; 
         self.assertRegex(self._page_function("highlightSel"), r"if \(scroll && ", "a live event scrolled the page back to the selected row")
         self.assertIn('if (String(window.getSelection ? getSelection() : "")) return;', js, "selecting text in a row opened the drawer")
 
+    def test_a_row_stays_between_press_and_release(self):
+        out = self._eval(("rowsBusy",), """
+var _rowsUse = 0, _rowsPress = -5000, now = 100000, tb = {};
+var document = { getElementById: function () { return tb; }, activeElement: null }, window = {};
+function _now() { return now; }
+var free = rowsBusy(); _rowsPress = now; var pressed = rowsBusy(); now += 6000; console.log(free, pressed, rowsBusy());
+""")
+        self.assertEqual("false true false", out, "a live event replaced the row under the finger, and the click was gone")
+
+    def test_a_saved_view_keeps_the_switches(self):
+        self.assertRegex(self._page_function("openSaveView"), r"denoise: state\.denoise, novel: state\.newOnly, landed: state\.landedOnly")
+        self.assertIn("if (v.denoise !== undefined)", self._page_function("applySavedView"), "a view saved by an older version has none")
+
+    def test_a_day_that_failed_to_load_shows_nothing_of_another(self):
+        self.assertIn("render(aggregateRows([]))", self._page_function("loadFailed"))
+        self.assertIn("if (state._hold)", self._page_function("openExportMenu"), "the export was the day before under the new date")
+
+    def test_an_ended_session_offers_the_login(self):
+        self.assertEqual(3, self.main_js.count("sessionOver()"), "drawer history and retro-hunt")
+
+    def test_the_width_rules_follow_the_text_size(self):
+        out = self._eval(("applyScale",), """
+var FZ_STEPS = [0.9, 1, 1.1, 1.25, 1.4], _media = null, rule = { media: { mediaText: "(max-width: 1000px)" } }, print = { media: { mediaText: "print" } };
+var document = { documentElement: { style: { setProperty: function () {} } }, styleSheets: [{ cssRules: [rule, print, {}] }] };
+applyScale(4); var big = rule.media.mediaText; applyScale(1); console.log(big, rule.media.mediaText, print.media.mediaText);
+""")
+        self.assertEqual("(max-width: 1400px) (max-width: 1000px) print", out)
+
     def test_a_deep_page_waits_for_the_rest_of_the_day(self):
         self.assertIn("state.page >= pages && !state._partial", self._page_function("refresh"), "page 144 of a big day became whatever the first chunk had")
 
@@ -2773,6 +2801,9 @@ class TestPhoneWidth(unittest.TestCase):
         self.assertRegex(css, r"max-width:420px\)\{ \.ch-months\{gap:8px\}")
         self.assertNotRegex(css, r"@keyframes dpIn[^\n]*scale", "it is measured while it grows, and placed too far right")
         self.assertRegex(css, r"max-width:680px\)\{ \.drawer\{width:100%;max-width:none\}")
+
+    def test_a_calendar_wider_than_the_screen_can_be_scrolled(self):
+        self.assertIn("e.target.closest('#datepop,#ctxmenu')) return;", _read(MAIN_JS), "its own scrolling closed it")
 
     def test_the_donut_legend_is_under_the_disc(self):
         js = _read(MAIN_JS)

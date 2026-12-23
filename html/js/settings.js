@@ -139,10 +139,10 @@
           err = h("div", { "class": "err", role: "alert" }), go = h("button", { "class": "btn-primary", type: "submit" }, what.kind === "reset" ? "Change password" : "Create account"),
           g = gate(h("h1", null, what.kind === "setup" ? "Welcome to Maltrail" : what.kind === "reset" ? "Choose a new password" : "Create your account"),
             h("p", null, what.kind === "setup" ? "Create the admin account for this dashboard." : what.kind === "reset" ? "Your old password will stop working." : "You have been invited as " + (what.admin ? "an admin. Choose a password." : "a viewer. Choose a password.")),
-            h("label", { "for": "g_user" }, "Username"), user, h("label", { "for": "g_a" }, "Password"), a, h("label", { "for": "g_b" }, "Confirm password"), b, err, h("div", { "class": "actions" }, h("span"), go));
+            h("label", { "for": "g_user" }, "Username"), user, !what.name && h("p", { style: "margin:6px 0 0" }, "Letters, digits and . _ @ - without spaces"), h("label", { "for": "g_a" }, "Password"), a, h("label", { "for": "g_b" }, "Confirm password"), b, err, h("div", { "class": "actions" }, h("span"), go));
       g.onsubmit = function (e) {
         e.preventDefault();
-        var problem = passwordProblem(a.value, b.value); err.textContent = problem || "";
+        var problem = !/^[\w.@-]{1,64}$/.test(user.value.trim()) ? "The username can have letters, digits and . _ @ - but no spaces." : passwordProblem(a.value, b.value); err.textContent = problem || "";
         if (problem) return;
         go.disabled = true;
         setTimeout(function () {        // the button is painted before the key derivation holds the page
@@ -159,10 +159,12 @@
     });
   }
 
+  var owner = null, drafts = {}, openForm = null;     // whose, {list: text not saved yet}, the alert channel being filled in
   function start() {
     clearInterval(timer);
     return api("me").then(function (m) {
-      me = m; data = null; changes = {}; wrong = {}; paintBar();
+      me = m; data = null; wrong = {}; bar.hidden = true;
+      if (me.user && me.user !== owner) { owner = me.user; changes = {}; drafts = {}; openForm = null; }      // what was typed waits for the same user to log in again
       var code = /[#&](?:code|setup)=([\w-]+)/.exec(location.hash);
       var out = document.getElementById("logout"); out.hidden = !me.user; out.textContent = "Log out (" + me.user + ")";
       document.getElementById("back").hidden = !me.user && !me.open;
@@ -179,7 +181,7 @@
   }
   function load() {
     return Promise.all([api("all"), fetch("/sensors", { credentials: "same-origin" }).then(function (r) { return r.json(); }).catch(function () { return null; })])
-      .then(function (r) { data = r[0]; sensors = r[1]; paint(); });
+      .then(function (r) { data = r[0]; sensors = r[1]; paint(); paintBar(); });
   }
 
   // ---- one setting ----
@@ -378,8 +380,8 @@
     add(bar, [h("span", null, n + (n === 1 ? " unsaved change" : " unsaved changes") + (server ? ". Maltrail will restart, which takes a few seconds." : "")), button("Discard", function () { changes = {}; wrong = {}; paintBar(); paint(); }), go]);
   }
   function save(btn) {
-    var sent = {}, k; for (k in changes) sent[k] = changes[k];
-    return busy(btn, api("save", { changes: sent })).then(function (r) {
+    var sent = {}, was = {}, k; for (k in changes) { sent[k] = changes[k]; if (Array.isArray(changes[k])) was[k] = option(k).value || []; }
+    return busy(btn, api("save", { changes: sent, was: was })).then(function (r) {
       for (k in sent) if (same(changes[k], sent[k])) delete changes[k];     // not what was typed while this was on its way
       wrong = {}; paintBar();
       if (r.moved && r.server) return moveTo(r.place, r.moved);
@@ -480,7 +482,7 @@
         var r = roleSelect(x.admin), n = h("input", { type: "text", value: x.networks, placeholder: "All networks", disabled: x.admin });
         r.onchange = function () { n.disabled = r.value === "admin"; };
         ask("Edit " + x.name, null, "Save", h("div", null, h("label", null, "Role"), r, h("label", null, "Can see"), n, h("p", null, "Limit a viewer to events of certain networks or addresses, for example 10.1.0.0/16, 192.168.1.5. Leave it empty for all."))).then(function (y) {
-          if (y) act("user/change", { name: x.name, admin: r.value === "admin", networks: r.value === "admin" ? "" : n.value }, "User saved").then(function () { if (x.name === me.user) start(); else paint(); }, function () { });
+          if (y) act("user/change", { name: x.name, admin: r.value === "admin", networks: r.value === "admin" ? "" : n.value }, "User saved").then(function () { if (x.name === me.user) start(); else paint(); }, function () { editUser({ name: x.name, admin: r.value === "admin", networks: n.value }); });
         });
       }
       var go = primary("Create invitation link", function () {
@@ -621,15 +623,16 @@
     if (names.indexOf(first) < 0) names.unshift(first);
     function paintList(name) {
       body.textContent = "";
-      var area = h("textarea", { rows: 6, spellcheck: "false", placeholder: "e.g. " + l.hint.split(/, | or /).join("\n"), "aria-label": l.title, value: (l.lists[name] || []).join("\n") }), err = h("div", { "class": "err", role: "alert" }),
+      var area = h("textarea", { rows: 6, spellcheck: "false", placeholder: "e.g. " + l.hint.split(/, | or /).join("\n"), "aria-label": l.title, value: kind + "/" + name in drafts ? drafts[kind + "/" + name] : (l.lists[name] || []).join("\n") }), err = h("div", { "class": "err", role: "alert" }),
           go = primary("Save list", function () {
             err.textContent = "";
-            busy(go, api("list/save", { kind: kind, name: name, entries: area.value.split("\n") })).then(function (r) {
+            busy(go, api("list/save", { kind: kind, name: name, entries: area.value.split("\n"), was: l.lists[name] || [] })).then(function (r) {
+              delete drafts[kind + "/" + name]; if (r.kept) { toast(r.kept + (r.kept === 1 ? " entry that somebody else added meanwhile was kept" : " entries that somebody else added meanwhile were kept")); area.value = (r.lists[name] || []).join("\n"); }
               l = data.lists[kind] = r; go.textContent = "Saved, " + r.count + (r.count === 1 ? " entry" : " entries");
               if (kind === "trails") setTimeout(function () { load().then(function () { toast("List saved. Trails are being updated"); }); }, 600);
             }, function (e) { err.textContent = e.message; });
           });
-      area.oninput = function () { go.textContent = "Save list"; };
+      area.oninput = function () { go.textContent = "Save list"; drafts[kind + "/" + name] = area.value; };
       if (kind === "trails") add(body, h("div", { "class": "btns", style: "margin-bottom:10px" }, h("div", { style: "width:220px" }, h("select", { "aria-label": "List", onchange: function () { paintList(this.value); } }, names.map(function (n) { return h("option", { value: n, selected: n === name }, (n === "own" ? "Default list" : n) + " (" + (l.lists[n] || []).length + ")"); }))),
         button("New list", function () { var i = h("input", { type: "text", spellcheck: "false" }); ask("Create a list", "Events show the name of the list, so choose one that describes its content, for example phishing.", "Create", i).then(function (y) {
           if (!y) return; var n = i.value.trim().replace(/\s+/g, "_"); if (!/^\w[\w-]{0,39}$/.test(n)) return toast("Use 1 to 40 letters, digits, _ or - in the name", true);
@@ -678,11 +681,12 @@
       }
       var test = button("Send test message", function () { post(test, "alert/test", function (r) {
         answer.style.color = r.delivered ? "var(--text)" : ""; answer.textContent = r.delivered ? "Test message sent. Please check that it arrived." : r.answer; }); }),
-          go = primary("Save", function () { post(go, "alert/save", function (r) { data.alerts = r; paint(); toast("Channel saved"); }); });
+          go = primary("Save", function () { post(go, "alert/save", function (r) { openForm = null; data.alerts = r; paint(); toast("Channel saved"); }); });
+      var restored = openForm === c; openForm = c;
       forms.textContent = "";
-      add(forms, h("section", { "class": "part", id: "channel" }, h("h2", null, (c.id ? "Edit " : "Add ") + kind.label), h("p", { "class": "about" }, kind.help, " ", h("a", { "class": "linkbtn", href: "https://github.com/stamparm/maltrail/blob/master/docs/alerts.md", target: "_blank", rel: "noopener noreferrer" }, "Step-by-step guide")), h("div", { "class": "box" }, rows,
-        h("div", { "class": "pad" }, h("div", { "class": "btns" }, go, test, button("Cancel", function () { forms.textContent = ""; })), answer))));
-      forms.scrollIntoView({ block: "start" }); inputs[kind.fields[0].key].focus({ preventScroll: true });
+      add(forms, h("section", { "class": "part", id: "channel", oninput: function () { openForm = read(); openForm.typed = true; } }, h("h2", null, (c.id ? "Edit " : "Add ") + kind.label), h("p", { "class": "about" }, kind.help, " ", h("a", { "class": "linkbtn", href: "https://github.com/stamparm/maltrail/blob/master/docs/alerts.md", target: "_blank", rel: "noopener noreferrer" }, "Step-by-step guide")), h("div", { "class": "box" }, rows,
+        h("div", { "class": "pad" }, h("div", { "class": "btns" }, go, test, button("Cancel", function () { openForm = null; forms.textContent = ""; })), answer))));
+      if (!restored) { forms.scrollIntoView({ block: "start" }); inputs[kind.fields[0].key].focus({ preventScroll: true }); }
     }
     function rule(c) { return [c.severity === "none" ? "" : c.severity === "high" ? "High severity" : c.severity === "medium" ? "Medium and high severity" : "All severities", c.landed && "new threats that got through", c.sensors && "sensor problems", c.summary && "summary at " + c.summary].filter(Boolean).join(", "); }
     var list = a.channels.length ? h("table", { "class": "list" }, a.channels.map(function (c) {
@@ -691,6 +695,7 @@
         h("td", null, h("span", { "class": "badge" + (!c.on ? "" : s.failures ? " bad" : s.sent ? " ok" : "") }, !c.on ? "Disabled" : s.failures ? "Failing" : s.sent ? s.sent + " sent" : "Ready")),
         h("td", { "class": "act" }, h("div", { "class": "btns" }, button("Edit", function () { form(c); }), button("Delete", function () { ask("Delete '" + c.name + "'?", "Alerts are no longer sent to this channel.", "Delete").then(function (y) { if (y) api("alert/remove", { id: c.id }).then(function (r) { data.alerts = r; paint(); }, failed); }); }, "ghost-btn danger"))));
     })) : h("p", null, "No alert channels yet. Add one below to be notified about threats.");
+    if (openForm) form(openForm);
     return [h("p", { "class": "lead" }, "Get notified when Maltrail finds a threat or a sensor has a problem."),
       a.locked && h("div", { "class": "note warn" }, "Alert channels are set by the environment variable MALTRAIL_ALERT_CHANNELS and cannot be changed here."),
       a.old_webhook && h("div", { "class": "note" }, "Another webhook is configured with ALERT_WEBHOOK_URL. You can find it under All settings."),
@@ -725,6 +730,6 @@
     var on = menu.querySelector(".on"); if (on && menu.scrollWidth > menu.clientWidth) menu.scrollLeft = on.offsetLeft - 20;
   }
   window.addEventListener("hashchange", function () { if (/[#&](code|setup|mute)=/.test(location.hash)) start(); else if (me && me.user && (data || !me.admin)) paint(); });
-  window.addEventListener("beforeunload", function (e) { if (count()) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("beforeunload", function (e) { if (count() || Object.keys(drafts).length || openForm && openForm.typed) { e.preventDefault(); e.returnValue = ""; } });
   start();
 })();

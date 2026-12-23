@@ -125,14 +125,15 @@ def code(request, body):
     def function():
         record = users.check_code(body.get("code"))
         if record is None:
-            raise ValueError("This link has expired or was already used. Ask an admin for a new one")
+            raise ValueError("This link has expired or was already used. " + ("Ask an admin for a new one" if has_admin() else "Get a new one with: sudo maltrail setup"))
         return {"kind": record["kind"], "name": record["name"], "admin": record["admin"]}
 
     return _limited(request, function)
 
 
 def accept(request, body):
-    name = _limited(request, lambda: users.accept(body.get("code"), body.get("name"), body.get("field")))
+    code(request, body)     # only a wrong code counts as a guess, not a username that will not do
+    name = users.accept(body.get("code"), body.get("name"), body.get("field"))
     _take_over_users()
     user = [_ for _ in users.everyone(config.USERS) if _.name == name][0]
     return {"name": name}, user
@@ -322,10 +323,30 @@ def save_changes(changes, who, function=None):
             "place": {"address": new.get("HTTP_ADDRESS"), "port": new.get("HTTP_PORT"), "https": options.truth(new.get("USE_SSL") or "")}}
 
 
+def _merged(typed, was, present):
+    """
+    (`typed`, how many were added) with what others added since the page had loaded `was`, and without what they
+    removed. Two admins, or two tabs: the later one deleted the entries of the first without knowing of them.
+    """
+
+    if not isinstance(typed, list) or not isinstance(present, list):       # nothing there: nobody removed the entries one by one
+        return typed, 0
+    clean = lambda entries: [("%s" % _).strip() for _ in entries]
+    typed, was, present = clean(typed), clean(was), clean(present)
+    added = [_ for _ in present if _ not in was and _ not in typed]
+    if len(was) != len(present) or added:
+        gone = set(was) - set(present)
+        typed = [_ for _ in typed if _ not in gone]
+    return typed + added, len(added)
+
+
 def save(request, body):
     changes = body.get("changes")
     if not isinstance(changes, dict) or not changes:
         raise ValueError("no changes in the request")
+    # {name: the list the page had loaded}, see _merged
+    present, was = store.effective(store.load_or_empty()), body.get("was") if isinstance(body.get("was"), dict) else {}
+    changes = dict((_, _merged(changes[_], was[_], present.get(_))[0] if isinstance(was.get(_), list) else changes[_]) for _ in changes)
     return save_changes(changes, _who(request))
 
 
@@ -554,11 +575,13 @@ def list_save(request, body):
     entries = body.get("entries")
     if not isinstance(entries, list) or not all(isinstance(_, str) for _ in entries):
         raise ValueError("no entries in the request")
-    kind = body.get("kind")
+    kind, kept = body.get("kind"), 0
+    if isinstance(body.get("was"), list) and kind in lists.KINDS:
+        entries, kept = _merged(entries, body["was"], lists.read(kind)["lists"].get(body.get("name") or kind))
     count = lists.save(kind, body.get("name"), entries, _who(request))
     if kind == "trails":
         update_trails()
-    return dict(lists.read(kind), count=count, title=lists.KINDS[kind].title, hint=lists.KINDS[kind].hint)
+    return dict(lists.read(kind), count=count, kept=kept, title=lists.KINDS[kind].title, hint=lists.KINDS[kind].hint)
 
 
 # alerts

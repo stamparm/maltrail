@@ -76,6 +76,15 @@
 [!] Dashboard: a flood lists all its sources, not the first 100. The search, the export and the link of an
     alert find each of them. High threats are never left out of a crowded day.
 [!] Dashboard: a range of days shows the date of 'first seen', and Tor exits are counted per day there.
+[!] Dashboard: on a busy live day one click in six on a row was lost, since the row was replaced between press
+    and release. A saved view keeps denoise, novel and landed. Back goes to the day before. Escape closes the
+    dialog on top, menus and row actions work from the keyboard, and a day that fails to load no longer shows
+    (or exports) the numbers of the last one. When the session has ended, history and retro-hunt ask to log in.
+[!] Dashboard: with larger text the table changes its layout like on a smaller screen. The trail column was
+    43 pixels wide at 140%.
+[!] Settings: what two admins change in the same list is merged, the later one deleted the other's entries.
+    Text that is not saved yet survives a look at another section and a new login. A username that is not
+    allowed no longer counts as a guess of the invitation link.
 [!] Alerts: the daily summary starts with the high threats and names the client behind a CDN.
 [!] Server: the map and /check read what a sensor and a person write: 'edge,client', 'evil[.]com:443', 'hxxp://'.
 [!] Server: a visitor without a login could fill the memory (/trails, large forms, long login tokens) or keep

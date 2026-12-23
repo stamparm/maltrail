@@ -182,7 +182,7 @@
   .h .sev-bar{background:var(--sev-high)} .h .sev-tag{color:var(--sev-high)}
   .m .sev-bar{background:var(--sev-med)}  .m .sev-tag{color:var(--sev-med)}
   .l .sev-bar{background:var(--sev-low)}  .l .sev-tag{color:var(--sev-low)}
-  .trail{font-family:var(--mono);color:#cdd9ea;display:inline-block;max-width:min(40ch,24vw);overflow:hidden;
+  .trail{font-family:var(--mono);color:#cdd9ea;display:inline-block;max-width:min(40ch,calc(24vw / var(--z,1)));overflow:hidden;
     text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
   .flag{margin-right:5px;font-size:12px;line-height:1;vertical-align:-1px;cursor:default}
   /* LAN/private-IP marker (Lucide network icon) */
@@ -393,7 +393,7 @@ thead th.sort-desc::after{content:" ▼";color:var(--accent);font-size:8px;verti
 /* no backdrop-filter: blurring a full-page layer forces an expensive re-render on every keystroke -> laggy typing */
 .modal-overlay{position:fixed;inset:0;background:rgba(8,12,20,.78);display:grid;place-items:center;z-index:9997}  /* top interactive layer — above drawer(9991)/ctxmenu(9994)/hovertip(9996) */
 body.light .modal-overlay{background:rgba(120,140,170,.45)}
-.modal{background:var(--surface);border:1px solid var(--line-solid);border-radius:14px;padding:24px;width:340px;max-width:92vw;box-shadow:0 24px 60px -20px #000}
+.modal{background:var(--surface);border:1px solid var(--line-solid);border-radius:14px;padding:24px;width:340px;max-width:calc(92vw / var(--z,1));max-height:calc(94vh / var(--z,1));overflow:auto;box-shadow:0 24px 60px -20px #000}
 .modal-h{font-size:16px;font-weight:600;margin-bottom:14px;color:var(--text)}
 .modal label{display:block;font-size:13px;color:var(--text);margin:12px 0 5px}
 .modal input{width:100%;background:var(--input-bg);border:1px solid var(--line-solid);border-radius:8px;padding:9px 11px;color:var(--text);font-family:var(--mono);font-size:13px;outline:none}
@@ -408,13 +408,13 @@ body.light .modal-overlay{background:rgba(120,140,170,.45)}
 .hunt-in textarea{resize:none;line-height:1.35}
 .hunt-in textarea~button{align-self:flex-start;min-height:38px}
 .hunt-in input:focus,.hunt-in textarea:focus{border-color:var(--accent)}
-.ioc-rows{max-height:50vh;overflow:auto}
+.ioc-rows{max-height:calc(50vh / var(--z,1));overflow:auto}
 .hunt-newdom{background:none;border:0;padding:6px 0 0;color:var(--muted);font-size:11.5px;cursor:pointer;text-decoration:underline dotted}
 .hunt-newdom:hover{color:var(--accent)}
 .hunt-samp.ioc-row{width:100%;background:none;border:0;cursor:pointer;text-align:left;justify-content:space-between;color:inherit}
 .hunt-samp.ioc-row:hover .ioc-key{color:var(--accent)}
 .ioc-row .ioc-key{color:var(--text);font-weight:600}
-.hunt-results{margin-top:14px;max-height:52vh;overflow:auto}
+.hunt-results{margin-top:14px;max-height:calc(52vh / var(--z,1));overflow:auto}
 .hunt-results:empty,.hunt-modal .modal-err:empty{margin:0;min-height:0}   /* before a hunt: no empty block under the input */
 .hunt-modal .modal-h{display:flex;align-items:baseline}
 .modal-x{margin-left:auto;align-self:center;background:none;border:1px solid var(--line-solid);color:var(--muted);width:26px;height:26px;border-radius:7px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex:none}
@@ -506,7 +506,7 @@ body.light .dateface input[type=date]{color-scheme:light}
    (semantically = worse, matching severity red). --ch0 is the empty/quiet cell (neutral, per theme). */
 :root{--ch0:#232a38;--ch1:#ffffb2;--ch2:#fecc5c;--ch3:#fd8d3c;--ch4:#f03b20;--ch5:#bd0026}
 body.light{--ch0:#eaeef3;--ch1:#ffffb2;--ch2:#fecc5c;--ch3:#fd8d3c;--ch4:#f03b20;--ch5:#bd0026}
-.datepop{position:fixed;z-index:60;padding:12px 14px 10px;border:1px solid var(--line-solid);border-radius:12px;
+.datepop{max-width:calc(100vw / var(--z,1) - 12px);position:fixed;z-index:60;padding:12px 14px 10px;border:1px solid var(--line-solid);border-radius:12px;
   background:var(--surface);box-shadow:0 12px 34px rgba(0,0,0,.42);font-family:var(--sans);color:var(--text);
   -webkit-user-select:none;user-select:none;transform-origin:top left;animation:dpIn .16s ease-out}
 @keyframes dpIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
@@ -517,7 +517,7 @@ body.light{--ch0:#eaeef3;--ch1:#ffffb2;--ch2:#fecc5c;--ch3:#fd8d3c;--ch4:#f03b20
   color:var(--muted);font-size:14px;line-height:1;cursor:pointer}
 .dp-nav:hover:not(:disabled){color:var(--text);border-color:var(--accent)}
 .dp-nav:disabled{opacity:.35;cursor:default}
-.ch-months{display:flex;gap:16px;align-items:flex-start}
+.ch-months{overflow-x:auto;padding:2px;margin:-2px;display:flex;gap:16px;align-items:flex-start}
 .ch-month{display:flex;flex-direction:column;align-items:center;gap:7px}
 /* 7 weekday rows, week columns fill left-to-right (Monday-start); leading .ch-pad cells align the 1st */
 .ch-grid{display:grid;grid-template-rows:repeat(7,12px);grid-auto-flow:column;grid-auto-columns:12px;gap:3px}
@@ -722,6 +722,7 @@ body.light .trbadge.tr-resolved{border-color:rgba(15,122,82,.4);background:rgba(
 /* ===================== sci-fi command-deck atmosphere (t24) ===================== */
 /* tactical grid + faint scanlines in the negative space behind the (opaque) panels */
 body{
+  min-height:calc(100vh / var(--z,1));      /* a short page would cut the lower glow off with a hard edge */
   background:
     linear-gradient(rgba(56,189,248,.035) 1px, transparent 1px) 0 0/40px 40px,
     linear-gradient(90deg, rgba(56,189,248,.035) 1px, transparent 1px) 0 0/40px 40px,
@@ -792,8 +793,8 @@ body::after{content:"";position:fixed;left:0;right:0;top:0;height:46vh;pointer-e
 /* keyboard-selected row (↑/↓ navigate, Enter drills into source) */
 tbody tr.selrow{background:var(--accent-dim) !important;box-shadow:inset 3px 0 0 var(--accent)}
 tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
-.clip{display:inline-block;max-width:min(30ch,16vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
-@media (max-width:999px){ .clip,.trail{max-width:60vw} }
+.clip{display:inline-block;max-width:min(30ch,calc(16vw / var(--z,1)));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+@media (max-width:999px){ .clip,.trail{max-width:calc(60vw / var(--z,1))} }
 
 /* brand radar icon */
 .brand .mark svg{width:15px;height:15px;display:block;overflow:visible}
@@ -802,8 +803,8 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
 @media (prefers-reduced-motion:reduce){ .brand .mark .sweep{animation:none} }
 
 /* ===== right-click context menu (triage) ===== */
-.ctxmenu{position:fixed;display:none;z-index:9994;min-width:212px;max-width:min(94vw,380px);
-  max-height:calc(100vh - 72px);overflow:auto;background:var(--surface);
+.ctxmenu{position:fixed;display:none;z-index:9994;min-width:212px;max-width:min(calc(94vw / var(--z,1)),380px);
+  max-height:calc(100vh / var(--z,1) - 72px);overflow:auto;background:var(--surface);
   border:1px solid var(--line-solid);border-radius:10px;padding:5px;font-size:13px;
   box-shadow:0 20px 54px -20px #000, 0 0 0 1px var(--accent-dim)}
 .ctxmenu .ctxitem{display:block;width:100%;text-align:left;background:none;border:none;color:var(--text);
@@ -846,7 +847,7 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
    it was 1200px tall in an 857px viewport, putting its own actions out of reach). A fixed element
    pinned top and bottom resolves against the viewport itself, at every zoom, and keeps the mobile
    behaviour 100dvh was there for. */
-.drawer{position:fixed;top:0;bottom:0;right:0;width:560px;max-width:92vw;background:var(--surface);
+.drawer{position:fixed;top:0;bottom:0;right:0;width:560px;max-width:calc(92vw / var(--z,1));background:var(--surface);
   border-left:1px solid var(--line-solid);z-index:9991;
   transform:translateX(102%);transition:transform .24s cubic-bezier(.22,.61,.36,1);display:flex;flex-direction:column;overflow:hidden}
 .drawer.open{transform:none;box-shadow:-30px 0 70px -34px #000}   /* only when open: parked 102% off-screen, the shadow still reached ~57px into the page and greyed its right edge (measured) */

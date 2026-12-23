@@ -1019,7 +1019,9 @@
   function applySavedView(v) {
     state.filters = (v.filters || []).slice(); state.sev = normSev(v.sev);
     state.sortKey = v.sortKey || "first"; state.sortDir = v.sortDir || -1; state.input = v.input || "";
-    state.page = 0; var f = document.getElementById("filter"); if (f) f.value = state.input; refresh();
+    state.page = 0; var f = document.getElementById("filter"); if (f) f.value = state.input;
+    if (v.denoise !== undefined) { setDenoise(v.denoise); setNovel(v.novel); setLanded(v.landed); }      // an older view has no switches
+    refresh();
   }
   function deleteView(i) { savedViews.splice(i, 1); saveViews(); }
   function openSaveView() {
@@ -1035,11 +1037,11 @@
     o.querySelector("#sv_cancel").onclick = function () { o.remove(); };
     function save() {
       var n = inp.value.trim(); if (!n) { inp.focus(); return; }
-      savedViews.push({ name: n.slice(0, 40), filters: state.filters.slice(), sev: state.sev, sortKey: state.sortKey, sortDir: state.sortDir, input: state.input.trim() });
+      savedViews.push({ name: n.slice(0, 40), filters: state.filters.slice(), sev: state.sev, sortKey: state.sortKey, sortDir: state.sortDir, input: state.input.trim(), denoise: state.denoise, novel: state.newOnly, landed: state.landedOnly });
       saveViews(); o.remove();
     }
     o.querySelector("#sv_save").onclick = save;
-    inp.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); save(); } else if (e.key === "Escape") { o.remove(); } };
+    inp.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); save(); } };
   }
   // set / edit / clear a user alias for an IP (shown beside that IP everywhere it appears)
   function openAlias(ip) {
@@ -1057,7 +1059,7 @@
     o.querySelector("#al_cancel").onclick = close;
     function save() { setAlias(ip, inp.value); close(); }   // empty -> clears
     o.querySelector("#al_save").onclick = save;
-    inp.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); save(); } else if (e.key === "Escape") { e.preventDefault(); close(); } };
+    inp.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); save(); } };
   }
   function openViewsMenu(btn) {
     var m = document.getElementById("ctxmenu"); if (!m) return; m.innerHTML = "";
@@ -1259,6 +1261,7 @@
     var m = document.getElementById("ctxmenu"); if (!m) return;
     var n = viewList().length;
     m.innerHTML = "";
+    if (state._hold) { m.innerHTML = '<div class="ctxnote">Nothing is loaded for this day</div>'; m.style.display = "block"; m.setAttribute("aria-hidden", "false"); _placeBelow(m, btn, 4); return; }
     [["Export CSV · " + n + " threats", "csv"], ["Export JSON", "json"], ["Export defanged IOCs", "ioc"]].forEach(function (it) {
       var b = document.createElement("button"); b.type = "button"; b.className = "ctxitem"; b.textContent = it[0];
       b.onclick = function (e) { e.stopPropagation(); closeCtx(); exportAs(it[1]); }; m.appendChild(b);
@@ -1267,7 +1270,10 @@
     _placeBelow(m, btn, 4);
   }
 
-  function closeCtx() { var m = document.getElementById("ctxmenu"); if (m) { m.style.display = "none"; m.setAttribute("aria-hidden", "true"); m.innerHTML = ""; } var hb = document.getElementById("nav_menu"); if (hb) hb.setAttribute("aria-expanded", "false"); }
+  var _ctxBack = null;       // where the focus returns to from a menu
+  function ctxOpen() { var m = document.getElementById("ctxmenu"); return !!m && m.style.display === "block"; }
+  function focusCtx(back) { _ctxBack = back; var f = document.querySelector("#ctxmenu .ctxitem"); if (f) f.focus({ preventScroll: true }); }
+  function closeCtx() { _ctxBack = null; var m = document.getElementById("ctxmenu"); if (m) { m.style.display = "none"; m.setAttribute("aria-hidden", "true"); m.innerHTML = ""; } var hb = document.getElementById("nav_menu"); if (hb) hb.setAttribute("aria-expanded", "false"); }
   function closeDrawer() {
     var d = document.getElementById("drawer"), sc = document.getElementById("drawer_scrim");
     var wasOpen = d && d.classList.contains("open");
@@ -1394,7 +1400,7 @@
     setTimeout(function () {   // stepping through threats with the arrow keys must not queue a scan for each
       if (!el.isConnected || !d.classList.contains("open")) return;
       fetch("/hunt" + E.quiet("samples=0&budget=2&from=" + from + "&to=" + last + "&q=" + encodeURIComponent(q)), { credentials: "same-origin" })
-        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (r) { if (r.status === 401) sessionOver(); return r.ok ? r.json() : null; })
         .then(function (j) { if (j && j.truncated && j.scanned < 7) _histSlow = true;
           if (j && !j.error && last !== todayStr()) { if (++_histN > 300) { _hist = {}; _histN = 0; } _hist[key] = j; } show(j); }).catch(function () {});
     }, 250);
@@ -1742,7 +1748,7 @@
     document.body.appendChild(o);
     var close = function () { o.remove(); };
     o.onclick = function (e) { if (e.target === o) close(); };
-    o.querySelector("button").onclick = close;
+    o.querySelector("button").onclick = close; o.querySelector("button").focus();
     var out = o.querySelector(".wllist");
     fetch("/ptr?address=" + encodeURIComponent(ip), { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -1767,7 +1773,7 @@
       '<div class="modal-actions"><button class="btn-ghost" id="wl_close">Close</button><button class="btn-primary" id="wl_clear">Clear all</button></div></div>';
     document.body.appendChild(o);
     o.onclick = function (e) { if (e.target === o) o.remove(); };
-    o.querySelector("#wl_close").onclick = function () { o.remove(); };
+    o.querySelector("#wl_close").onclick = function () { o.remove(); }; o.querySelector("#wl_close").focus();
     o.querySelector("#wl_clear").onclick = function () { clearWL(); o.remove(); };
     o.querySelectorAll(".wlrm").forEach(function (b) { b.onclick = function () { unWL(b.getAttribute("data-k"), b.getAttribute("data-v")); o.remove(); showWLManage(); }; });
   }
@@ -2314,9 +2320,11 @@
   }
   // Someone is typing a tag into a row or has text of the table selected: a live event must not take it away.
   // For a minute after the last sign of it, so a selection left behind cannot stop the table.
-  var _rowsUse = 0;
+  // And between a press and its release: a row replaced in between never got the click (one in six, on a live day).
+  var _rowsUse = 0, _rowsPress = -5000;
   function rowsBusy() {
     var tb = document.getElementById("rows"), s = window.getSelection && getSelection(), ae = document.activeElement;
+    if (tb && _now() - _rowsPress < 5000) return true;
     return !!tb && _now() - _rowsUse < 60000 && ((!!ae && ae.classList.contains("taginput") && tb.contains(ae)) || !!(s && !s.isCollapsed && tb.contains(s.anchorNode)));
   }
   function rowsLate() { if (state._late && !rowsBusy()) refresh(); }   // the repaint a busy table put off
@@ -2391,12 +2399,12 @@
     var pageRows = list.slice(startIdx, startIdx + size);
     var cnt = document.getElementById("count");
     var _dropped = state.agg && state.agg._dropped;
-    if (cnt) cnt.textContent = (total === state.all.length ? state.all.length + " threats"
+    if (cnt) cnt.textContent = (total === state.all.length ? state.all.length + (state.all.length === 1 ? " threat" : " threats")
                                                            : total + " of " + state.all.length)
                                + (state.streaming ? " · streaming…" : "")
                                + (_dropped ? " · +" + fmtK(_dropped) + " ungrouped (threat limit)" : "");
     var _tbase = "Maltrail" + (DEMO ? " (demo)" : "");
-    document.title = state.all.length ? _tbase + " \u00b7 " + (total === state.all.length ? state.all.length + " threats" : total + "/" + state.all.length) : _tbase;
+    document.title = state.all.length ? _tbase + " \u00b7 " + (total === state.all.length ? state.all.length + (state.all.length === 1 ? " threat" : " threats") : total + "/" + state.all.length) : _tbase;
     renderHiddenInfo(cnt);
     state._late = !!live && rowsBusy();
     if (!state._late) {
@@ -2971,6 +2979,7 @@
     var f = m.getBoundingClientRect();
     if (f.right > vw - 6) put(Math.max(6, vw - 6 - f.width), r.bottom + gap);
     f = m.getBoundingClientRect(); if (f.bottom > vh - 6) put(f.left, Math.max(6, r.top - gap - f.height));   // lift above the button
+    if (m.id === "ctxmenu") focusCtx(btn);
   }
   function placeTipAt(el) {
     if (!el) return;
@@ -3054,7 +3063,22 @@
   // ---- text size (accessibility): zoom the whole UI in discrete steps, persisted ----
   var FZ_STEPS = [0.9, 1, 1.1, 1.25, 1.4];
   function getScaleIdx() { var v = parseInt((function () { try { return localStorage.getItem("mt_scale"); } catch (e) { return null; } })(), 10); return (v >= 0 && v < FZ_STEPS.length) ? v : 1; }
-  function applyScale(idx) { document.documentElement.style.zoom = FZ_STEPS[idx]; }
+  // CSS zoom enlarges the page but not what the style sheet measures it with: at 140% a laptop kept its
+  // full-width table, whose trail column was then 43px. So the width rules are moved by the same factor.
+  var _media = null;
+  function applyScale(idx) {
+    var z = FZ_STEPS[idx], root = document.documentElement;
+    root.style.zoom = z; root.style.setProperty("--z", z);
+    try {
+      if (!_media) {
+        _media = [];
+        Array.prototype.forEach.call(document.styleSheets, function (s) {
+          Array.prototype.forEach.call(s.cssRules, function (r) { if (r.media && /\dpx/.test(r.media.mediaText)) _media.push([r, r.media.mediaText]); });
+        });
+      }
+      _media.forEach(function (m) { m[0].media.mediaText = m[1].replace(/([\d.]+)px/g, function (_, n) { return n * z + "px"; }); });
+    } catch (e) { }
+  }
   function setScale(idx) { idx = Math.max(0, Math.min(FZ_STEPS.length - 1, idx)); try { localStorage.setItem("mt_scale", idx); } catch (e) { } applyScale(idx); }
   // ONE block above the table holds either the dashboard (cards + drill-down charts) OR the attack map. Two separate,
   // one-click intents: the VIEW toggle flips dashboard <-> map (mutually exclusive, always one of them), and the
@@ -3096,7 +3120,7 @@
   function buildWmShell() {
     var host = document.getElementById("worldmap"); if (!host || _wmBuilt) return;
     host.innerHTML =
-      '<div class="wm-map"><div class="wm-hd">Attack origins <small class="wm-sub"></small></div>' + (window.WORLD_SVG || "") +
+      '<div class="wm-map"><div class="wm-hd">Outside addresses by country <small class="wm-sub"></small></div>' + (window.WORLD_SVG || "") +
       '<div class="wm-leg"><span>events</span><i style="width:5px;height:5px"></i><i style="width:9px;height:9px"></i><i style="width:14px;height:14px"></i></div></div>' +
       '<div class="wm-side"><h4>Threat countries</h4><div class="wm-list"></div></div>';
     var svg = host.querySelector("#wm");
@@ -3135,7 +3159,7 @@
       ? top.map(function (it) { return '<button type="button" class="wm-row" data-cc="' + esc(it[0]) + '" title="Show the threats of ' + esc(it[0]) + '"><span class="wm-cc">' + esc(it[0]) + '</span><span class="wm-bar" style="width:' + (10 + Math.round(86 * it[1] / max)) + '%;background:' + wmColor(it[1]) + '"></span><span class="wm-vn">' + fmtN(it[1]) + '</span></button>'; }).join("")
       : '<div class="wm-empty">No geolocatable sources for this day.</div>';
     var sub = host.querySelector(".wm-sub");
-    if (sub) sub.textContent = "· " + fmtN((data && data.mapped) || 0) + " mapped · " + fmtN((data && data.unmapped) || 0) + " local/unmapped";
+    if (sub) sub.textContent = "· " + fmtN((data && data.mapped) || 0) + " events of the day · " + fmtN((data && data.unmapped) || 0) + " local or unknown";
   }
   function demoCC(ip) { var cc = DEMO_GEO[ip]; return cc ? cc.toUpperCase() : ""; }   // same real table as the flags -> map matches
   function demoGeo() {
@@ -3188,10 +3212,30 @@
       var t = (state._pageRows || [])[+tr.dataset.ri]; if (!t) return;
       e.preventDefault(); hideTip(); openCtx(t, e.clientX, e.clientY);
     });
+    if (_rows) _rows.addEventListener("pointerdown", function () { _rowsPress = _now(); });
+    ["pointerup", "pointercancel"].forEach(function (n) { document.addEventListener(n, function () { var p = _rowsPress; setTimeout(function () { if (_rowsPress === p) _rowsPress = -5000; rowsLate(); }, 60); }); });   // after the click
+    window.addEventListener("pagehide", function () { var a = document.activeElement; if (a && a.blur) a.blur(); });   // a note is saved when it loses the focus, Chromium does not do that on F5
     ["selectionchange", "input", "focusout"].forEach(function (n) { document.addEventListener(n, function () { if (n !== "focusout") _rowsUse = _now(); if (state._late) setTimeout(rowsLate, 0); }); });
     document.addEventListener('click', function () { closeCtx(); closeDatePicker(); });   // datepop stops propagation on internal clicks, so this only fires for outside clicks
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeCtx(); closeDrawer(); closeDatePicker(); } });
-    window.addEventListener('scroll', function () { closeCtx(); closeDatePicker(); }, true);
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      if (document.querySelector('.modal-overlay')) { e.preventDefault(); e.stopPropagation(); closeTopDialog(); return; }     // the top dialog alone, by its own click-outside
+      var back = ctxOpen() && _ctxBack; closeCtx(); if (back) { e.stopPropagation(); back.focus(); return; }
+      closeDrawer(); closeDatePicker();
+    }, true);
+    // a menu is walked with the arrows, and a row's own opens with the Menu key or Shift+F10
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+        var row = document.querySelectorAll('#rows tr[data-ri]')[state.selIdx], ct = (state._pageRows || [])[state.selIdx], a = document.activeElement;
+        if (!row || !ct || (a && /^(INPUT|TEXTAREA)$/.test(a.tagName)) || document.querySelector('.modal-overlay')) return;
+        var rr = row.getBoundingClientRect(); e.preventDefault(); openCtx(ct, rr.left + 60, rr.top + rr.height); focusCtx(a); return;
+      }
+      if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !ctxOpen()) return;
+      var it = Array.prototype.slice.call(document.querySelectorAll('#ctxmenu .ctxitem')), at = it.indexOf(document.activeElement);
+      if (!it.length) return;
+      e.preventDefault(); e.stopPropagation(); it[(at + (e.key === 'ArrowDown' ? 1 : at < 0 ? 0 : -1) + it.length) % it.length].focus();
+    }, true);
+    window.addEventListener('scroll', function (e) { if (e.target.closest && e.target.closest('#datepop,#ctxmenu')) return; closeCtx(); closeDatePicker(); }, true);   // but not by their own
     window.addEventListener('resize', function () { if (state._dpOpen) positionDatePop(); });
     if (_rows) _rows.addEventListener('click', function (e) {
       if (e.target.closest && e.target.closest('button, a, input, [data-hunt], [data-untag], .tx, .rowhide, .tagadd')) return;   // the real buttons; everything else in a row opens it
@@ -3403,7 +3447,6 @@
     o.onclick = function (e) { if (e.target === o) close(); };
     var btn = o.querySelector("#kbd_close"); btn.focus();
     btn.onclick = close;
-    o.onkeydown = function (e) { if (e.key === "Escape") { e.preventDefault(); close(); } };
   }
   // ---- sensor liveness: which sensors are still checking in (server /sensors) ----
   // The event log cannot answer this. A sensor that died and a sensor watching a quiet link both
@@ -3418,7 +3461,6 @@
     var ret = document.activeElement;
     function close() { o.remove(); if (ret && ret.focus) { try { ret.focus(); } catch (e) {} } }
     o.onclick = function (e) { if (e.target === o) close(); };
-    o.onkeydown = function (e) { if (e.key === "Escape") { e.preventDefault(); close(); } };
     o.tabIndex = -1; o.focus(); o.querySelector("#sens_x").onclick = close;
     var res = o.querySelector("#sensors_results");
     if (DEMO) { res.innerHTML = '<div class="hunt-empty">Sensor status needs a running server, so it is not available in the demo.</div>'; return; }
@@ -3522,7 +3564,6 @@
     function close() { o.remove(); if (ret && ret.focus) { try { ret.focus(); } catch (e) {} } }
     o.onclick = function (e) { if (e.target === o) close(); };
     o.querySelector("#hunt_x").onclick = close;
-    o.onkeydown = function (e) { if (e.key === "Escape") { e.preventDefault(); close(); } };
     var inp = o.querySelector("#hunt_q"); inp.value = pre; inp.focus(); inp.select();
     // a textarea, so a pasted IOC list keeps its line breaks (an <input> strips them); Enter still hunts
     function grow() { inp.rows = Math.min(8, Math.max(1, inp.value.split("\n").length)); }
@@ -3558,7 +3599,7 @@
     if (tokens.length === 1 && keys[0]) q = keys[0];
     if (q.length < 3) { err.textContent = "Enter at least 3 characters."; res.innerHTML = ""; return; }
     res.innerHTML = '<div class="hunt-empty">Hunting…</div>';
-    fetch("/hunt" + E.quiet("q=" + encodeURIComponent(q)), { credentials: "same-origin" })
+    fetch("/hunt" + E.quiet("q=" + encodeURIComponent(q)), { credentials: "same-origin" }).then(function (r) { if (r.status === 401) { closeTopDialog(); sessionOver(); } return r; })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         if (!d) { err.textContent = "The search failed."; res.innerHTML = ""; return; }
@@ -3777,7 +3818,7 @@
     var f = document.getElementById("filter"); if (f) f.value = state.input;
     setDate(date); navigate(date);
   }
-  // reflect the current view in the URL (shareable/bookmarkable; replaceState => no history spam, no hashchange event => no loops)
+  // reflect the current view in the URL (shareable/bookmarkable; neither pushState nor replaceState fires hashchange => no loops)
   function syncHash() {
     var p = [];
     if (currentDate() !== todayStr()) p.push('date=' + currentDate());   // without it a reload or a shared link landed on today
@@ -3790,7 +3831,9 @@
     if (state.page > 0) p.push('page=' + (state.page + 1));
     if (state._openChart) p.push('chart=' + encodeURIComponent(state._openChart));
     var h = p.join('&');
-    try { history.replaceState(null, '', h ? ('#' + h) : (location.pathname + location.search)); }
+    // each day is a step of its own for the browser's Back (which reloads, see hashchange)
+    var step = state._hashDay && state._hashDay !== currentDate(); state._hashDay = currentDate();
+    try { history[step ? 'pushState' : 'replaceState'](null, '', h ? ('#' + h) : (location.pathname + location.search)); }
     catch (e) { try { if (h) location.hash = h; } catch (e2) { } }
   }
   function parseHash() {
@@ -3951,6 +3994,7 @@
   }
   function positionDatePop() {
     var pop = document.getElementById("datepop"), anchor = document.getElementById("dateface"); if (!pop || !anchor) return;
+    var months = pop.querySelector('.ch-months'); if (months) months.scrollLeft = 9999;         // narrower than its four months: the latest are the ones to see
     _placeBelow(pop, anchor, 6);   // zoom-safe (A-/A+ CSS zoom on <html>), flips above / clamps to viewport as needed
   }
   function openDatePicker() {
@@ -4104,6 +4148,8 @@
       }).catch(function () { });
   }
 
+  function closeTopDialog() { var o = document.querySelectorAll(".modal-overlay"); if (o.length) o[o.length - 1].click(); }
+  function sessionOver() { closeDrawer(); showLogin(); }
   function showLogin() {
     if (document.getElementById("login_overlay")) return;
     var o = document.createElement("div"); o.id = "login_overlay"; o.className = "modal-overlay";
@@ -4145,7 +4191,13 @@
   var RENDER_DUTY = 4;
   function parseRows(text) { return parseEvents(text); }
   // the message stays until a load succeeds: a late history answer must not put the old day's rows under the new date
-  function loadFailed(msg) { state._hold = { data: false, slow: true }; setStatus(msg); }
+  function loadFailed(msg) {
+    if (state._rowsOf !== currentDate()) {      // nor may its numbers, or an export of it
+      state._hold = null; state.streaming = false; render(aggregateRows([])); state._rowsOf = null;
+      var c = document.querySelector(".count"); if (c) c.textContent = "";
+    }
+    state._hold = { data: false, slow: true }; setStatus(msg);
+  }
   function loadEvents(date, again) {
     if (!again) holdView("Loading events…");
     if (state.newOnly && state._seenFor !== date) loadSeen();   // beside the events, not after them
@@ -4471,7 +4523,7 @@
       // the day is loaded when the page is actually shown. Other browsers never set the flag.
       if (document.prerendering) document.addEventListener("prerenderingchange", start, { once: true }); else start();
     }
-    window.addEventListener("hashchange", function () { if (location.hash.length > 1) location.reload(); });   // a link pasted into the open tab; syncHash() itself never fires this
+    window.addEventListener("hashchange", function () { if (location.hash.length > 1 || state._hashDay !== todayStr()) location.reload(); });   // a link pasted into the open tab; syncHash() itself never fires this
     if (!DEMO && location.hash.indexOf("login") >= 0) showLogin();   // test/deep-link hook (no server to sign in to in a demo)
   }
   // What js/console.js needs from the page; everything else stays private to this file.

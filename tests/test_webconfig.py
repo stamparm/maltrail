@@ -252,6 +252,13 @@ class FirstRunTest(Base):
         self.assertEqual([_.name for _ in users.stored()], ["ana"])
         self.assertEqual(other.ask("GET", "/")[0], 200)
 
+    def test_a_username_that_will_not_do_is_not_a_guess(self):
+        link = users.setup_code()
+        somebody = self.client()
+        for _ in range(12):
+            self.assertEqual(somebody.post("accept", code=link, name="with space", field=FIELD)[0], 400)
+        self.assertEqual(somebody.post("accept", code=link, name="john", field=FIELD)[1], {"name": "john"}, "locked out by typos")
+
     def test_every_open_setup_link_dies_with_the_first_admin(self):
         first, second = users.setup_code(), users.setup_code()
         self.client().post("accept", code=first, name="ana", field=FIELD)
@@ -678,6 +685,20 @@ class ListsTest(Base):
         self.assertIn("'10.0.0.1'", answer["error"])
         self.assertEqual(self.ana.post("list/save", kind="trails", name="../x", entries=["a.example"])[0], 400)
         self.assertEqual(self.ana.post("list/save", kind="users", entries=["a.example"])[0], 400)
+
+    def test_two_admins_with_the_same_list_open(self):
+        save = lambda entries, was: self.ana.post("list/save", kind="whitelist", entries=entries, was=was)[1]
+        both = ["base.example", "old.example"]
+        save(both, [])
+        self.assertEqual(save(["base.example", "second.example"], both)["kept"], 0)
+        answer = save(both + ["first.example"], both)      # still sees the list as it was
+        self.assertEqual((answer["kept"], answer["lists"]["whitelist"]), (1, ["base.example", "first.example", "second.example"]))
+        self.assertEqual(self.ana.post("list/save", kind="whitelist", entries=["only.example"])[1]["count"], 1, "a script that sends no 'was' replaces the list")
+
+    def test_two_admins_name_devices(self):
+        self.ana.post("save", changes={"IP_ALIASES": ["10.0.0.1:one"]}, was={"IP_ALIASES": []})
+        self.ana.post("save", changes={"IP_ALIASES": ["10.0.0.2:two"]}, was={"IP_ALIASES": []})
+        self.assertEqual(sorted(store.load()["IP_ALIASES"]), ["10.0.0.1:one", "10.0.0.2:two"])
 
     def test_a_file_from_elsewhere_is_taken_over_but_never_shown_whole(self):
         path = os.path.join(self.tmp, "mine.txt")
