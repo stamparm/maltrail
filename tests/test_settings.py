@@ -264,6 +264,7 @@ class TestTheFile(_Case):
                 self.skipTest("the folder is root's")
             self.assertTrue(store.drop_privileges())
             self.assertEqual((len(done), os.environ["HOME"]), (3, os.path.abspath(self.dir)))
+            self.assertIn(store.WAS_ROOT, os.environ)       # what `maltrail doctor` turns into has to know it
 
     def test_it_holds_only_what_differs_and_is_private(self):
         store.change({"HTTP_PORT": "8111", "USE_HEURISTICS": "true"}, "test")

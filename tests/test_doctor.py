@@ -247,7 +247,7 @@ class DoctorChecks(unittest.TestCase):
         # 'sudo maltrail doctor' goes on as the service's user, who may capture only when systemd starts the sensor
         alone = "echo '[x] capture privileges: no CAP_NET_RAW'; %s echo '[!] configuration test FAILED'; exit 1"
         self.assertEqual(3, len(says(alone % "echo '[x] log directory: gone';")))
-        with mock.patch.object(doctor.store, "was_root", True):
+        with mock.patch.dict(os.environ, {doctor.store.WAS_ROOT: "1"}):
             self.assertEqual([], says(alone % ""))
             self.assertEqual([(doctor.FAIL, "log directory: gone")], says(alone % "echo '[x] log directory: gone';"))
 

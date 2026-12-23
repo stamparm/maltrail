@@ -164,9 +164,10 @@ def check_sensor_test():
             killer.cancel()
     except OSError as ex:
         return [(WARN, "'%s' does not start (%s)" % (binary, ex.strerror))]
-    root = not hasattr(os, "geteuid") or os.geteuid() == 0 or store.was_root
+    dropped = store.WAS_ROOT in os.environ
+    root = not hasattr(os, "geteuid") or os.geteuid() == 0 or dropped
     lines = output.splitlines()
-    if store.was_root and any(line.startswith("[x] capture privileges") for line in lines):
+    if dropped and any(line.startswith("[x] capture privileges") for line in lines):
         # The service gets that right from systemd and its user has it nowhere else, so it is no finding here.
         # Whether the sensor captures is what check_sensors() knows.
         lines = [line for line in lines if not line.startswith(("[x] capture privileges", "[!] configuration test FAILED"))]
