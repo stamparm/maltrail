@@ -123,7 +123,7 @@ impl Held {
         let mut held = lock(&self.held);
         // A throttled event is in a summary anyway: it never takes the room of one that is not.
         if held.len() >= HELD_MAX / 2 || held.get(&conn).is_some_and(|queue| queue.len() >= THROTTLED_PER_CONN) {
-            events.retain(|e| !e.throttled);
+            events.retain(|e| e.throttled.is_none());
             if events.is_empty() {
                 return None;
             }

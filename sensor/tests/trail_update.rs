@@ -326,7 +326,10 @@ fn the_updater_uses_maltrails_own_code() {
     let script = repo_root().join("sensor").join("tools").join("update_trails.py");
     let text = std::fs::read_to_string(script).expect("tools/update_trails.py");
     assert!(text.contains("from core.update import update_ipcat, update_trails"));
-    assert!(text.contains("update_trails(force=options.force, offline=True)"), "offline mode must rebuild from static trails");
+    assert!(
+        text.contains("update_trails(force=options.force, offline=True)"),
+        "offline mode must rebuild from static trails"
+    );
     assert!(text.contains("check_connection"), "offline fallback when there is no connectivity");
 }
 

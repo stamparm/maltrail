@@ -56,7 +56,7 @@ fn emit(
         trail,
         info: info.to_string(),
         reference: reference.to_string(),
-        throttled: false,
+        throttled: None,
         count: 1,
     };
     if inbound_malware(st, info, reference) {
@@ -78,8 +78,10 @@ fn emit(
         // client's events are counted; only the write waits for the response.
         Some(pending) => {
             let admitted = st.sink.admit_event(&event);
-            event.throttled = admitted == crate::output::Admit::Throttled;
             if admitted != crate::output::Admit::Drop {
+                if let crate::output::Admit::Throttled(answers) = admitted {
+                    event.throttled = Some(answers);
+                }
                 pending.push(event);
             }
         }
@@ -160,8 +162,12 @@ fn hold_answer(
 fn write_annotated(st: &mut WorkerState, events: Vec<Event>, note: Option<&str>) {
     for mut event in events {
         let news = note.is_some_and(|note| st.shared.outcomes.is_new(&event, note));
-        if event.throttled && !(news && note != Some("no answer")) {
-            continue;
+        if let Some(answers) = &event.throttled {
+            let write = news && note != Some("no answer");
+            answers.tell(note, write);
+            if !write {
+                continue;
+            }
         }
         if let (Some(note), Field::Text(trail)) = (note, &event.trail) {
             event.trail = Field::Text(format!("{trail} ({note})"));

@@ -131,11 +131,11 @@ impl OutputConfig {
 }
 
 /// What `EventSink::admit` decided.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Admit {
     Write,
     /// Past the throttle's budget: in the next summary.
-    Throttled,
+    Throttled(Arc<crate::throttle::Answers>),
     /// Ignored, whitelisted or condensed.
     Drop,
 }
@@ -314,11 +314,10 @@ impl EventSink {
         for summary in due {
             self.write_line(&summary);
         }
-        if decision == crate::throttle::Decision::Suppress {
+        if let crate::throttle::Decision::Suppress(answers) = decision {
             self.events_throttled += 1;
             // the legacy mode discards; only a summarized event is still going on in the log
-            let summarized = self.throttle.mode() == crate::throttle::ThrottleMode::Summarize;
-            return if summarized { Admit::Throttled } else { Admit::Drop };
+            return answers.map_or(Admit::Drop, Admit::Throttled);
         }
 
         Admit::Write

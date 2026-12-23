@@ -94,8 +94,8 @@ The sensor shares its files with the Maltrail server, so the formats below are a
   without a verdict.
 * The first answer of each kind a threat gets in a day (UTC) is always written, also when the event itself
   is over the throttle's budget: nine SYNs nobody answered and a tenth that connected end with a
-  `(connected)` line, a scan answered 404 all along with the one `(HTTP 200)`. That event is in the
-  summary as well.
+  `(connected)` line, a scan answered 404 all along with the one `(HTTP 200)`. The summary has
+  the other events, and ends with ` (HTTP 404)` when all of them were seen to get that status.
 * `LOG_DIR/error.log` records problems, each distinct message once. An event log that could not be written
   for a while is told with the number of events it cost, once it works again.
 * The heartbeat ends with `unwritten=`, `workers=<alive>/<total>`, `trails=` and `trails_age=` (seconds). A

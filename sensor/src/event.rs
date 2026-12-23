@@ -105,8 +105,8 @@ pub struct Event {
     pub info: String,
     pub reference: String,
     /// Over the throttle's budget, and in its next summary. Held only for the answer: written if that is
-    /// news of this threat (process.rs:write_annotated).
-    pub throttled: bool,
+    /// news of this threat (process.rs:write_annotated). The summary's copy has the same `Answers`.
+    pub throttled: Option<std::sync::Arc<crate::throttle::Answers>>,
     /// Events this one stands for: more than one after `output::merge_events`.
     pub count: u64,
 }
@@ -138,7 +138,7 @@ impl Event {
             trail: trail.into(),
             info: info.into(),
             reference: reference.into(),
-            throttled: false,
+            throttled: None,
             count: 1,
         }
     }

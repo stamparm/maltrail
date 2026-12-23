@@ -2529,6 +2529,56 @@ fn every_new_status_of_a_throttled_attack_is_written() {
     assert_eq!(seen, ["(HTTP 404)", "(HTTP 404)", "(HTTP 404)", "(HTTP 403)", "(HTTP 200)"]);
 }
 
+/// The event written for its new status is not in the summary as well, and what is left has the status only
+/// when all of it had the same.
+#[test]
+fn a_summary_has_the_events_that_are_no_line_of_their_own() {
+    let summary = |statuses: &[u16]| {
+        let options =
+            HarnessOptions { extra: vec!["EVENT_THROTTLE_MODE summarize".to_string()], ..HarnessOptions::heuristics() };
+        let mut h = Harness::with_options(&[], options);
+        for (i, status) in statuses.iter().enumerate() {
+            let (sec, port) = (1000 + i as u64 / 100, 40000 + i as u16);
+            let request = http_get("/download?f=../../../../etc/passwd", Some("site.example"), "Mozilla/5.0");
+            h.feed_ip(&ipv4(6, "198.51.100.7", "10.0.0.5", &tcp(port, 80, 0x18, &request)), sec);
+            if *status > 0 {
+                let answer = format!("HTTP/1.1 {status} X\r\n\r\n");
+                h.feed_ip(&ipv4(6, "10.0.0.5", "198.51.100.7", &tcp(80, port, 0x18, answer.as_bytes())), sec);
+            }
+        }
+        maltrail_sensor::process::release_held(&mut h.state, 1050, false);
+        let before = h.raw_events().len();
+        h.state.sink.flush_throttled_all();
+        let events = h.raw_events();
+        assert_eq!(before, 3 + usize::from(statuses.contains(&200)), "{events:?}");
+        assert!(events.len() <= before + 1);
+        events.get(before).map(|e| {
+            let status = e.trail.rfind(" (HTTP ").map_or("", |at| &e.trail[at + 1..]);
+            (e.src_port.clone(), status.to_string(), e.info.rsplit_once(" (+").map_or("", |(_, n)| n).to_string())
+        })
+    };
+    let is = |ports: &str, status: &str, more: &str| Some((ports.to_string(), status.to_string(), more.to_string()));
+    assert_eq!(summary(&[404, 404, 404, 200]), None, "the 200 is a line, and there is nothing else");
+    assert_eq!(summary(&[404, 404, 404, 404, 200, 404]), is("40003,40005", "(HTTP 404)", ""));
+    assert_eq!(summary(&[404, 404, 404, 404, 0, 404]), is("40003,40004,40005", "", ""), "one was not seen");
+    assert_eq!(summary(&[404, 404, 404, 404, 200, 200]), is("40003,40005", "", ""), "they differ");
+
+    // More than the summary lists one by one.
+    let ports = |events: Option<(String, String, String)>| {
+        events.map(|(ports, status, more)| (ports.split(',').count(), status, more))
+    };
+    let mut flood = vec![404; 1503];
+    let all = ports(summary(&flood)).unwrap();
+    assert_eq!(all.1, "(HTTP 404)");
+    let more = |n: &str| n.split(' ').next().unwrap().parse::<usize>().unwrap();
+    assert_eq!(all.0 + more(&all.2), 1500);
+    flood[1200] = 200;
+    let rest = ports(summary(&flood)).unwrap();
+    assert_eq!((rest.0 + more(&rest.2), rest.1.as_str()), (1499, "(HTTP 404)"));
+    flood[1201] = 0;
+    assert_eq!(ports(summary(&flood)).unwrap().1, "", "one of the many was not seen");
+}
+
 /// Throttled events never fill the table of held ones, nor one connection's queue.
 #[test]
 fn throttled_events_do_not_fill_the_held_table() {

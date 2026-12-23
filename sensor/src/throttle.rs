@@ -55,6 +55,7 @@
 //! which is what the test harness (`testkit`) runs with.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::event::{Event, Field};
 
@@ -111,9 +112,45 @@ impl Default for ThrottleConfig {
 pub enum Decision {
     /// Write it.
     Write,
-    /// Hold it back; it will come out in a later summary (or not at all, in legacy mode).
-    Suppress,
+    /// Hold it back; it will come out in a later summary (or not at all, in legacy mode: `None`).
+    Suppress(Option<Arc<Answers>>),
 }
+
+/// What became of a held event, told by whichever worker sees its answer (process.rs:write_annotated) to the
+/// summary that has the event. Of several events once the summary is full (`output::collect`).
+#[derive(Debug, Default)]
+pub struct Answers(std::sync::Mutex<Told>);
+
+#[derive(Debug, Default)]
+struct Told {
+    /// written on its own, as its answer was news: no longer the summary's
+    written: u64,
+    /// had an HTTP status that was no news, so one the log has already
+    answered: u64,
+    status: String,
+    differ: bool,
+}
+
+impl Answers {
+    pub fn tell(&self, note: Option<&str>, written: bool) {
+        let mut told = crate::state::lock(&self.0);
+        if written {
+            told.written += 1;
+        } else if let Some(status) = note.filter(|note| note.starts_with("HTTP ")) {
+            told.differ |= told.answered > 0 && told.status != status;
+            told.answered += 1;
+            told.status = status.to_string();
+        }
+    }
+}
+
+/// Not a part of what the event says.
+impl PartialEq for Answers {
+    fn eq(&self, _: &Answers) -> bool {
+        true
+    }
+}
+impl Eq for Answers {}
 
 struct KeyState {
     /// digest of the other endpoint in this key's latest event: only its answers share the budget
@@ -134,6 +171,12 @@ struct KeyState {
 }
 
 impl KeyState {
+    fn hold(&mut self, event: &Event) -> Decision {
+        crate::output::collect(&mut self.held, event);
+        // a full group counts the event with its last one, and so are their answers
+        Decision::Suppress(self.held.last_mut().map(|last| last.throttled.get_or_insert_with(Arc::default).clone()))
+    }
+
     /// The window is over at `now`. At the full hour as well: a summary is one line, counted whole in the
     /// hour (and the day) of its time.
     fn closed(&self, now: u64) -> bool {
@@ -310,7 +353,7 @@ impl Throttle {
         let [src_key, dst_key] = Self::keys_for(event);
         if self.legacy_trails.contains(&src_key) || self.legacy_trails.contains(&dst_key) {
             self.suppressed += 1;
-            return Decision::Suppress;
+            return Decision::Suppress(None);
         }
         self.legacy_trails.insert(src_key);
         self.legacy_trails.insert(dst_key);
@@ -355,8 +398,7 @@ impl Throttle {
                     return (Decision::Write, due);
                 }
                 self.suppressed += 1;
-                crate::output::collect(&mut state.held, event);
-                return (Decision::Suppress, due);
+                return (state.hold(event), due);
             }
 
             state.last_seen = sec;
@@ -366,8 +408,7 @@ impl Throttle {
                 return (Decision::Write, due);
             }
             self.suppressed += 1;
-            crate::output::collect(&mut state.held, event);
-            return (Decision::Suppress, due);
+            return (state.hold(event), due);
         }
 
         // A new key. Make room first: evicting a stale entry can itself produce a summary, which
@@ -416,8 +457,23 @@ impl Throttle {
     ///
     /// It carries the time of the LAST of them: the first ones of a threat are lines of their own, and
     /// with the first one's time whatever goes on was last seen an hour ago.
+    ///
+    /// Without the events that were written after all, for an answer that was news. The status is that of
+    /// every event in it, or none.
     fn summarize(state: &mut KeyState) -> Option<Event> {
-        let held = std::mem::take(&mut state.held);
+        let mut held = std::mem::take(&mut state.held);
+        let (mut status, mut same) = (None, true);
+        held.retain_mut(|event| {
+            let Some(answers) = event.throttled.take() else { return true };
+            let told = crate::state::lock(&answers.0);
+            event.count = event.count.saturating_sub(told.written);
+            if event.count == 0 {
+                return false;
+            }
+            same &= told.answered == event.count && !told.differ;
+            same &= *status.get_or_insert_with(|| told.status.clone()) == told.status;
+            true
+        });
         let mut merged = crate::output::merge_events(&held)?;
         // A group of DIFFERENT names (long domains, one per zone) is named as the group, not as
         // whichever of them happened to be held first.
@@ -426,6 +482,9 @@ impl Throttle {
         }
         let last = held.last()?;
         (merged.sec, merged.usec) = (last.sec, last.usec);
+        if let (true, Some(status), Field::Text(trail)) = (same, status, &mut merged.trail) {
+            trail.push_str(&format!(" ({status})"));
+        }
         Some(merged)
     }
 
@@ -544,7 +603,7 @@ mod tests {
             trail: Field::Text(trail.to_string()),
             info: "malware (test)".to_string(),
             reference: "(static)".to_string(),
-            throttled: false,
+            throttled: None,
             count: 1,
         }
     }

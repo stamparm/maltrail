@@ -44,7 +44,8 @@
     deleted or renamed while the sensor runs is opened again, and a full disk leaves no cut line behind.
 [!] Sensor: a name that was looked up before a trail update was not matched after it, for as long as it was asked for.
 [!] Sensor: a repeated threat shows how it ended. The first '(connected)', '(HTTP 200)' and the like is always written.
-    A C2 that came up later, or the one attempt that worked, looked like all the failed ones before it.
+    A C2 that came up later, or the one attempt that worked, looked like all the failed ones before it. A line for
+    many requests has the status when all of them got the same.
 [!] Sensor: a line for many repeats has their true number, the hour they were in and the time of the last one.
     A beacon from one port was 7 events for 300. Its severity in alerts no longer changes with the number.
 [!] Sensor: listed addresses on UDP port 53 and malware that spoke first are reported. Malware listings in what a
