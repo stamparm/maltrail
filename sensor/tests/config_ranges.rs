@@ -183,3 +183,15 @@ fn a_one_second_heartbeat_is_floored_but_zero_still_means_off() {
     let cfg = load("heartbeat-default", "");
     assert_eq!(cfg.heartbeat_period, 300, "the shipped default");
 }
+
+/// `EVENT_THROTTLE_WINDOW abc` was 60 seconds, and nothing said so.
+#[test]
+fn a_number_that_is_none_is_reported() {
+    for bad in ["SCAN_WINDOW abc", "HEARTBEAT_PERIOD 5m", "CAPTURE_SNAPLEN 9k", "TRAIL_RELOAD_MIN_RATIO 50"] {
+        let cfg = load("no-number", bad);
+        assert_eq!(cfg.clamps.len(), 1, "{bad}: {:?}", cfg.clamps);
+        assert!(cfg.clamps[0].starts_with(bad.split(' ').next().unwrap()), "{:?}", cfg.clamps);
+    }
+    let cfg = load("numbers", "SCAN_WINDOW 40\nHEARTBEAT_PERIOD 0\nTRAIL_RELOAD_MIN_RATIO 0.2");
+    assert!(cfg.clamps.is_empty(), "{:?}", cfg.clamps);
+}

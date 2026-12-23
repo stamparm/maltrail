@@ -1344,6 +1344,28 @@ impl Config {
             }};
         }
 
+        // The default is used for these, and nobody was told.
+        for name in [
+            "SCAN_WINDOW",
+            "EVENT_THROTTLE_WINDOW",
+            "EVENT_THROTTLE_BURST",
+            "EVENT_THROTTLE_MAX_KEYS",
+            "DOMAIN_CACHE_ENTRIES",
+            "CAPTURE_SNAPLEN",
+            "CAPTURE_TIMEOUT",
+            "METRICS_INTERVAL",
+            "HEARTBEAT_PERIOD",
+        ] {
+            let text = get_str(&self.raw, name);
+            if !text.is_empty() && get_u64(&self.raw, name).is_none() {
+                self.clamps.push(format!("{name} '{text}' is not a number, using the default"));
+            }
+        }
+        let ratio = get_str(&self.raw, "TRAIL_RELOAD_MIN_RATIO");
+        if !ratio.is_empty() && !ratio.parse::<f64>().is_ok_and(|v| (0.0..=1.0).contains(&v)) {
+            self.clamps.push(format!("TRAIL_RELOAD_MIN_RATIO '{ratio}' is not between 0 and 1, using the default"));
+        }
+
         if physmem_for_sizing().1 {
             self.clamps.push(format!(
                 "total physical memory could not be determined; sizes given in % are taken of {} MB",
