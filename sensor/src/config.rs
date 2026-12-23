@@ -149,6 +149,8 @@ pub enum TimestampSource {
 pub struct Config {
     pub raw: HashMap<String, Value>,
     pub config_file: PathBuf,
+    /// Why these are not the settings in `config_file`.
+    pub settings_note: Option<String>,
     pub root: PathBuf,
 
     // --- CLI ---
@@ -584,6 +586,23 @@ pub fn read_settings(path: &Path) -> Option<Result<HashMap<String, Value>, Confi
     })
 }
 
+/// The newest earlier version of settings.json that can be read: core/store.py keeps them in
+/// settings.history/ and the server starts from it as well.
+fn last_good_settings(path: &Path, root: &Path) -> Option<(PathBuf, HashMap<String, Value>)> {
+    let copies = std::fs::read_dir(path.with_file_name("settings.history")).ok()?;
+    let mut copies: Vec<PathBuf> = copies.filter_map(|entry| Some(entry.ok()?.path())).collect();
+    // 20261223-101500-123.json
+    copies.retain(|copy| {
+        let name = copy.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_suffix(".json"));
+        name.is_some_and(|name| name.bytes().all(|c| c.is_ascii_digit() || c == b'-'))
+    });
+    copies.sort();
+    copies.into_iter().rev().find_map(|copy| {
+        let raw = parse_settings(&std::fs::read_to_string(&copy).ok()?, root).ok()?;
+        Some((copy, raw))
+    })
+}
+
 pub fn is_settings(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "json")
 }
@@ -929,16 +948,30 @@ impl Config {
         }
         let content = if first_start {
             crate::cprintln!("[i] no settings in '{}' yet, using the defaults", config_file.display());
-            "{}".to_string()
+            b"{}".to_vec()
         } else {
             crate::cprintln!("[i] using configuration file '{}'", config_file.display());
-            std::fs::read_to_string(config_file).map_err(|e| {
+            std::fs::read(config_file).map_err(|e| {
                 ConfigError(format!("unable to read configuration file '{}' ({e})", config_file.display()))
             })?
         };
+        let content = String::from_utf8(content).map_err(|e| ConfigError(e.to_string()));
 
         let root = settings::resolve_root(config_file);
-        let raw = if is_settings(config_file) { parse_settings(&content, &root)? } else { parse_raw(&content, &root)? };
+        let mut settings_note = None;
+        let raw = if is_settings(config_file) {
+            content.and_then(|content| parse_settings(&content, &root)).or_else(|e| {
+                let (copy, raw) = last_good_settings(config_file, &root).ok_or_else(|| ConfigError(e.to_string()))?;
+                settings_note = Some(format!(
+                    "'{}' is broken ({e}), using the last good copy instead: '{}'",
+                    config_file.display(),
+                    copy.display()
+                ));
+                Ok(raw)
+            })?
+        } else {
+            parse_raw(&content?, &root)?
+        };
 
         for option in ["MONITOR_INTERFACE", "LOG_DIR"] {
             if !raw.contains_key(option) {
@@ -1192,6 +1225,7 @@ impl Config {
 
         let mut cfg = Config {
             config_file: config_file.to_path_buf(),
+            settings_note,
             root: root.clone(),
 
             pcap_files: Vec::new(),
@@ -1455,6 +1489,40 @@ mod tests {
         for broken in ["{ broken", "[1]", "", "3"] {
             assert!(parse_settings(broken, &root).is_err(), "{broken}");
         }
+    }
+
+    /// The server went on with the last good copy, the sensor did not start at all.
+    #[test]
+    fn broken_settings_fall_back_to_the_last_good_copy() {
+        let dir = std::env::temp_dir().join(format!("mt-cfg-broken-{}", std::process::id()));
+        let history = dir.join("settings.history");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&history).unwrap();
+        let path = dir.join("settings.json");
+        for (name, content) in [
+            ("20261201-101500-123.json", r#"{"SCAN_WINDOW": 11}"#),
+            ("20261202-101500-123.json", r#"{"SCAN_WINDOW": 22}"#),
+            ("20261203-101500-123.json", r#"{"SCAN_WI"#),
+            ("zzz.json", r#"{"SCAN_WINDOW": 33}"#),
+        ] {
+            std::fs::write(history.join(name), content).unwrap();
+        }
+        for day in 10..30 {
+            std::fs::write(history.join(format!("202611{day}-101500-123.json")), "{}").unwrap();
+        }
+        std::fs::write(&path, r#"{"SCAN_WINDOW": 44}"#).unwrap();
+        let cfg = Config::load(&path).unwrap();
+        assert_eq!((&cfg.raw["SCAN_WINDOW"], cfg.settings_note), (&Value::Int(44), None));
+
+        for broken in [&b""[..], b"[1,2]", b"{\"SCAN_WINDOW\": 4", b"\xff\xfe\x00"] {
+            std::fs::write(&path, broken).unwrap();
+            let cfg = Config::load(&path).unwrap();
+            assert_eq!(cfg.raw["SCAN_WINDOW"], Value::Int(22), "the newest one that can be read");
+            assert!(cfg.settings_note.unwrap().contains("20261202-101500-123.json"));
+        }
+        std::fs::remove_dir_all(&history).unwrap();
+        assert!(Config::load(&path).is_err(), "no copy: the defaults would not be what was asked for");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

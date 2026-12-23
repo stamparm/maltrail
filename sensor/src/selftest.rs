@@ -105,6 +105,9 @@ fn identity() -> String {
 pub fn run(cfg: &Config) -> i32 {
     let mut r = Report { worst: Level::Ok };
     cprintln!("[i] testing configuration '{}'\n", cfg.config_file.display());
+    if let Some(note) = &cfg.settings_note {
+        r.line(Level::Bad, "settings", note);
+    }
 
     // --- log storage -----------------------------------------------------------------
     if cfg.disable_local_log_storage {

@@ -401,6 +401,10 @@ fn run() -> i32 {
         return 1;
     }
     output::init_error_log(&cfg.log_dir, cfg.show_debug);
+    if let Some(note) = &cfg.settings_note {
+        ceprintln!("[x] {note}");
+        output::log_error(note, true);
+    }
 
     // Compiling the heuristic regexes and building the Aho-Corasick automata costs ~75 ms and
     // depends on nothing but the repository root, while the two things that follow — forking the
