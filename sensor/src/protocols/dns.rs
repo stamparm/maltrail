@@ -136,44 +136,6 @@ pub fn question_type_class(dns_data: &[u8], name_end: usize) -> Option<(u16, u16
     Some((u16::from_be_bytes([slice[0], slice[1]]), u16::from_be_bytes([slice[2], slice[3]])))
 }
 
-/// Walk the answer section looking for the first Type A record and return its 4 RDATA
-/// bytes as an IPv4 address, tolerating truncated / malformed sections.
-pub fn first_a_record(dns_data: &[u8], name_end: usize) -> Option<u32> {
-    let mut cursor = name_end.checked_add(5)?;
-    let mut ptr = cursor;
-
-    while cursor < dns_data.len() {
-        ptr = cursor;
-        // skip this record's NAME
-        while ptr < dns_data.len() {
-            let lbl_len = dns_data[ptr];
-            if lbl_len & 0xc0 != 0 {
-                ptr += 2; // compression pointer
-                break;
-            }
-            if lbl_len == 0 {
-                ptr += 1;
-                break;
-            }
-            ptr += lbl_len as usize + 1;
-        }
-
-        // need Type(2)+Class(2)+TTL(4)+RdLen(2)
-        if ptr + 10 > dns_data.len() {
-            break;
-        }
-        if dns_data[ptr] == 0x00 && dns_data[ptr + 1] == 0x01 {
-            break; // Type A
-        }
-        let rd_len = u16::from_be_bytes([dns_data[ptr + 8], dns_data[ptr + 9]]) as usize;
-        cursor = ptr + 10 + rd_len;
-    }
-
-    // A RDATA = name-end(ptr) + type(2) + class(2) + ttl(4) + rdlen(2)
-    let rdata = dns_data.get(ptr.checked_add(10)?..ptr.checked_add(14)?)?;
-    Some(u32::from_be_bytes([rdata[0], rdata[1], rdata[2], rdata[3]]))
-}
-
 /// Most CNAME targets read from one response. A real chain is one or two hops; this bounds what a
 /// crafted response can make the sensor check.
 pub const MAX_CNAMES: usize = 8;
@@ -220,7 +182,7 @@ fn read_name(dns_data: &[u8], mut offset: usize) -> Option<String> {
 /// Calls `f(type, rdata_offset, rdlength)` for each record of the answer section until it
 /// returns false.
 ///
-/// The question is skipped from `name_end` exactly as `first_a_record` does (one question, the
+/// The question is skipped from `name_end` (one question, the
 /// only shape a resolver answers); answers are walked by their RDLENGTH and ANCOUNT bounds the
 /// walk, so a truncated or hostile message ends it rather than being misread.
 fn each_answer(dns_data: &[u8], name_end: usize, mut f: impl FnMut(u16, usize, usize) -> bool) {
@@ -251,16 +213,18 @@ fn each_answer(dns_data: &[u8], name_end: usize, mut f: impl FnMut(u16, usize, u
     }
 }
 
-/// The CNAME targets in a response's answer section, at most `MAX_CNAMES`.
+/// Other names a response's answer section leads to, at most `MAX_CNAMES`: the targets of CNAME records and of
+/// SVCB and HTTPS ones, which browsers ask for (RFC 9460; its target "." is the name itself).
 pub fn cname_targets(dns_data: &[u8], name_end: usize) -> Vec<String> {
     let mut out = Vec::new();
     each_answer(dns_data, name_end, |rtype, rdata, _| {
-        if rtype == 5 {
-            if let Some(target) = read_name(dns_data, rdata) {
-                if !out.contains(&target) {
-                    out.push(target);
-                }
-            }
+        let name = match rtype {
+            5 => rdata,
+            64 | 65 => rdata + 2, // after the priority
+            _ => return true,
+        };
+        if let Some(target) = read_name(dns_data, name).filter(|target| !out.contains(target)) {
+            out.push(target);
         }
         out.len() < MAX_CNAMES
     });
@@ -300,15 +264,21 @@ mod tests {
         let data = [0u8; 64];
         for offset in [usize::MAX, usize::MAX - 1, usize::MAX - 4, usize::MAX - 5, usize::MAX - 6] {
             assert_eq!(question_type_class(&data, offset), None, "question_type_class({offset})");
-            assert_eq!(first_a_record(&data, offset), None, "first_a_record({offset})");
+            assert_eq!(addresses(&data, offset), [], "for_each_addr({offset})");
         }
         // A sane offset past the end is also None, not a panic.
         assert_eq!(question_type_class(&data, 1_000), None);
-        assert_eq!(first_a_record(&data, 1_000), None);
+        assert_eq!(addresses(&data, 1_000), []);
         // ... and a valid offset still works, so the guards did not break the happy path.
         let query =
             super::super::dns::question(&crate::testkit::dns_query("evil.com", 1, 1, 0x0100)).expect("question");
         assert_eq!(query.name, "evil.com");
+    }
+
+    fn addresses(data: &[u8], name_end: usize) -> Vec<crate::addr::Ip> {
+        let mut out = Vec::new();
+        for_each_addr(data, name_end, |addr| out.push(addr));
+        out
     }
 
     fn query_message(name: &str, qtype: u16, qclass: u16, flags: u16) -> Vec<u8> {
@@ -407,7 +377,7 @@ mod tests {
             let _ = qdcount(&m);
             if let Some(q) = question(&m) {
                 let _ = question_type_class(&m, q.name_end);
-                let _ = first_a_record(&m, q.name_end);
+                let _ = addresses(&m, q.name_end);
             }
         }
     }
@@ -430,7 +400,8 @@ mod tests {
         // answer: uncompressed name, type A, class IN, ttl, rdlen 4, 1.2.3.4
         m.extend_from_slice(b"\x04evil\x03com\x00");
         m.extend_from_slice(&[0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 1, 2, 3, 4]);
-        assert_eq!(first_a_record(&m, name_end), Some(0x0102_0304));
+        m[7] = 1;
+        assert_eq!(addresses(&m, name_end), [crate::addr::Ip::V4(0x0102_0304)]);
     }
 
     #[test]
@@ -442,7 +413,8 @@ mod tests {
         m.extend_from_slice(&[0, 5, 0, 1, 0, 0, 0, 60, 0, 2, 0xc0, 0x0c]);
         m.extend_from_slice(&[0xc0, 0x0c]);
         m.extend_from_slice(&[0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 9, 9, 9, 9]);
-        assert_eq!(first_a_record(&m, name_end), Some(0x0909_0909));
+        m[7] = 2;
+        assert_eq!(addresses(&m, name_end), [crate::addr::Ip::V4(0x0909_0909)]);
     }
 
     #[test]
@@ -450,6 +422,6 @@ mod tests {
         // a response with an empty answer section must not crash
         let m = query_message("evil.com", 1, 1, 0x8080);
         let name_end = question(&m).unwrap().name_end;
-        assert_eq!(first_a_record(&m, name_end), None);
+        assert_eq!(addresses(&m, name_end), []);
     }
 }

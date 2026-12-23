@@ -1292,6 +1292,39 @@ fn dns_response_sinkhole_and_parking() {
     assert!(infos.iter().any(|i| i.contains("parked site")), "{infos:?}");
 }
 
+/// Of several addresses in an answer only the first one was looked at, and never an IPv6 one.
+#[test]
+fn a_sinkhole_among_the_addresses_is_the_clients_event() {
+    let events = |addrs: &[[u8; 4]], v6: bool| {
+        let list = [
+            ("198.51.100.90", "sinkhole testsink (malware)", "(static)"),
+            ("2001:db8::90", "sinkhole testsink (malware)", "(static)"),
+            ("198.51.100.92", "emotet (malware)", "(static)"),
+        ];
+        let mut h = Harness::with_options(&list, HarnessOptions::heuristics());
+        let mut packet = answer("gone.org", 0, addrs);
+        if v6 {
+            let mut dns = packet[28..].to_vec();
+            dns[7] += 1;
+            dns.extend_from_slice(&[0xc0, 0x0c, 0, 28, 0, 1, 0, 0, 0, 60, 0, 16]);
+            dns.extend_from_slice(&[0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x90]);
+            packet = ipv4(17, "192.0.2.53", "10.0.0.5", &udp(53, 40000, &dns));
+        }
+        h.feed_ip(&packet, 1);
+        h.events().into_iter().map(|e| (e.src_ip, e.dst_ip, e.dst_port, e.info)).collect::<Vec<_>>()
+    };
+    let row = |src: &str, dst: &str| {
+        (src.to_string(), dst.to_string(), "53".to_string(), "sinkholed by testsink (malware)".to_string())
+    };
+    let want = vec![row("10.0.0.5", "192.0.2.53")];
+    let (fine, sinkhole) = ([93, 184, 216, 34], [198, 51, 100, 90]);
+    assert_eq!(events(&[sinkhole], false), want);
+    assert_eq!(events(&[fine, sinkhole], false), want);
+    assert_eq!(events(&[fine], true), want);
+    // a malware server is reported when somebody connects to it
+    assert_eq!(events(&[[198, 51, 100, 92]], false), []);
+}
+
 #[test]
 fn log_throttling_collapses_repeats_within_a_bucket() {
     let mut h = trails(&[("evil.com", MALWARE.0, MALWARE.1)]);
@@ -2760,4 +2793,22 @@ fn a_request_sent_a_byte_at_a_time_is_matched() {
         }
         assert_eq!(h.trails(), ["files.net/gate.php"], "{request}");
     }
+}
+
+/// An HTTPS record (what browsers ask for beside A and AAAA) can name another host, like a CNAME.
+#[test]
+fn a_listed_target_of_an_https_record_is_reported() {
+    let trail = |priority: u8, target: &[u8]| {
+        let mut h = trails(&[("evil-cname.com", MALWARE.0, MALWARE.1)]);
+        let mut dns = dns_query("innocent.org", 65, 1, 0x8180);
+        dns[7] = 1;
+        dns.extend_from_slice(&[0xc0, 0x0c, 0, 65, 0, 1, 0, 0, 0, 60, 0, 2 + target.len() as u8, 0, priority]);
+        dns.extend_from_slice(target);
+        h.feed_ip(&ipv4(17, "192.0.2.53", "10.0.0.5", &udp(53, 40000, &dns)), 1);
+        h.events().into_iter().map(|e| (e.src_ip, e.trail)).collect::<Vec<_>>()
+    };
+    let want = [("10.0.0.5".to_string(), "evil-cname.com (innocent.org)".to_string())];
+    assert_eq!(trail(0, b"\x0aevil-cname\x03com\x00"), want);
+    assert_eq!(trail(1, b"\x0aevil-cname\x03com\x00"), want);
+    assert_eq!(trail(1, b"\x00"), []);
 }

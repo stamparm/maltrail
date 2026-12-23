@@ -2648,35 +2648,26 @@ fn dns_name(
     // AD and CD (RFC 4035) say how the answer was validated, not what it is.
     let flags_low = flags_low & !0x30;
     if flags_low == 0x80 {
-        // recursion available, no error -> look for a sinkholed / parked A record
-        if let Some(answer) = dns::first_a_record(dns_data, name_end) {
-            let answer_ip = Ip::V4(answer);
-            let hit = st.trails.db().get_ip(answer_ip).map(|v| (v.info.to_string(), v.reference.to_string()));
-            if let Some((info, _reference)) = hit {
-                if !st.check_domain_whitelisted(query) {
-                    let parts = parts();
-                    let trail =
-                        format!("({}).{}", parts[..parts.len() - 1].join("."), parts[parts.len() - 1..].join("."));
-                    if info.contains("sinkhole") {
-                        // e.g. kitro.pl, devomchart.com, jebena.ananikolic.su, vuvet.cn
-                        let by = info.split(' ').nth(1).unwrap_or("");
-                        let text = format!("sinkholed by {by} (malware)");
-                        emit_ep(st, sec, usec, ep, proto, TRAIL::DNS, Field::Text(trail), &text, "(heuristic)");
-                    } else if info.contains("parking") {
-                        emit_ep(
-                            st,
-                            sec,
-                            usec,
-                            ep,
-                            proto,
-                            TRAIL::DNS,
-                            Field::Text(trail),
-                            "parked site (suspicious)",
-                            "(heuristic)",
-                        );
-                    }
-                }
-            }
+        // Recursion available, no error -> look for a sinkhole or a parking site among the addresses. A
+        // malware server among them is reported when the client connects to it.
+        let (db, mut found) = (st.trails.db(), None);
+        dns::for_each_addr(dns_data, name_end, |addr| {
+            let info =
+                || db.get_ip(addr).map(|trail| trail.info).filter(|i| i.contains("sinkhole") || i.contains("parking"));
+            found = found.or_else(info);
+        });
+        // The client asked, the resolver only answered: like the CNAME event above.
+        let ep = Endpoints { src: ep.dst, src_port: ep.dst_port, dst: ep.src, dst_port: ep.src_port };
+        if let Some(info) = found.map(str::to_string).filter(|_| !st.check_domain_whitelisted(query)) {
+            let parts = parts();
+            let trail = format!("({}).{}", parts[..parts.len() - 1].join("."), parts[parts.len() - 1..].join("."));
+            let text = if info.contains("sinkhole") {
+                // e.g. kitro.pl, devomchart.com, jebena.ananikolic.su, vuvet.cn
+                format!("sinkholed by {} (malware)", info.split(' ').nth(1).unwrap_or(""))
+            } else {
+                "parked site (suspicious)".to_string()
+            };
+            emit_ep(st, sec, usec, ep, proto, TRAIL::DNS, Field::Text(trail), &text, "(heuristic)");
         }
         return response;
     }
