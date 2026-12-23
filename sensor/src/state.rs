@@ -227,39 +227,31 @@ pub const HELD_MAX: usize = 4096;
 /// Entries waiting on one connection before its throttled events are no longer held.
 const THROTTLED_PER_CONN: usize = 16;
 
-/// The kinds of answer each threat got today ("connected", "NXDOMAIN", "HTTP 2xx"), so that the first of a
-/// kind is seen even when its event is throttled (process.rs:write_annotated). Shared, as `Held` is.
-pub struct Outcomes(std::sync::Mutex<LruMap<(u64, u64), u16>>);
+/// The answers each threat got today ("connected", "NXDOMAIN", "HTTP 200"), so that the first of each is
+/// written even when its event is throttled (process.rs:write_annotated). Shared, as `Held` is.
+pub struct Outcomes(std::sync::Mutex<LruMap<u64, ()>>);
 
 impl Default for Outcomes {
     fn default() -> Self {
-        Outcomes(std::sync::Mutex::new(LruMap::new(HELD_MAX)))
+        Outcomes(std::sync::Mutex::new(LruMap::new(4 * HELD_MAX)))
     }
 }
 
 impl Outcomes {
-    /// Records the answer `note` to `event`: true for the first of its kind today.
+    /// Records the answer `note` to `event`: true for the first of its kind today. The addresses in it make
+    /// no other kind.
     pub fn is_new(&self, event: &crate::event::Event, note: &str) -> bool {
-        let kind = match note.split(' ').next().unwrap_or_default() {
-            "connected" => 0b11, // so it was resolved as well
-            "resolved" => 0b1,
-            "refused" => 1 << 2,
-            "no" => 1 << 3,
-            "NXDOMAIN" => 1 << 4,
-            "SERVFAIL" => 1 << 5,
-            "REFUSED" => 1 << 6,
-            "sinkholed" => 1 << 7,
-            "HTTP" => 1 << (8 + note.as_bytes().get(5).map_or(0, |d| d & 7)),
-            _ => 1 << 14,
-        };
-        let key = (crate::throttle::threat(event), event.sec / 86_400);
+        use std::hash::{Hash, Hasher};
+        let kind = if note.starts_with("HTTP ") { note } else { note.split(' ').next().unwrap_or(note) };
+        let mut h = crate::fasthash::FxHasher::default();
+        (crate::throttle::threat(event), event.sec / 86_400, kind).hash(&mut h);
         let mut outcomes = lock(&self.0);
-        let seen = outcomes.get(&key).copied().unwrap_or(0);
-        if seen & kind == kind {
-            return false;
+        let key = h.finish();
+        let new = outcomes.get(&key).is_none();
+        if new {
+            outcomes.insert(key, ());
         }
-        outcomes.insert(key, seen | kind);
-        true
+        new
     }
 }
 

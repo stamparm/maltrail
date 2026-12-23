@@ -195,7 +195,7 @@
   setSeverity("");
   function severityOf(info, ref) {
     if (!_sevRe) return 2;
-    var m = ("" + (info || "") + " " + (ref || "")).match(_sevRe);
+    var m = (("" + (info || "")).replace(/ \(\+\d+ more\)$/, "") + " " + (ref || "")).match(_sevRe);   // the count is no part of the verdict
     if (!m || !m.groups) return 2;                 // unmatched is MEDIUM, as the server has it
     // truthy, as core/log.py has it: a group that matched the empty string counts as no match
     if (m.groups.low) return 1;

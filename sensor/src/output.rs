@@ -290,10 +290,7 @@ impl EventSink {
             if self.condensed.len() >= settings::MAX_CONDENSED_KEYS && !self.condensed.contains_key(&key) {
                 self.condense_saturations += 1;
             } else {
-                let bucket = self.condensed.entry(key).or_default();
-                if bucket.len() < settings::MAX_CONDENSED_EVENTS {
-                    bucket.push(event.clone());
-                }
+                collect(self.condensed.entry(key).or_default(), event);
                 self.events_condensed += 1;
                 return Admit::Drop;
             }
@@ -523,7 +520,7 @@ impl EventSink {
             product = "sensor",
             version = settings::VERSION,
             signature_id = signature_id,
-            name = cef_escape(&event.info, false),
+            name = cef_escape(&event.info_text(), false),
             severity = severity.cef_value(),
             extension = extension
         )
@@ -681,6 +678,19 @@ impl EventSink {
     }
 }
 
+/// Adds `event` to a group that becomes one line. Past `MAX_CONDENSED_EVENTS` only its time and its count are
+/// kept, on the last one.
+pub fn collect(group: &mut Vec<Event>, event: &Event) {
+    let full = group.len() >= settings::MAX_CONDENSED_EVENTS;
+    match group.last_mut() {
+        Some(last) if full => {
+            (last.sec, last.usec) = (event.sec, event.usec);
+            last.count += event.count;
+        }
+        _ => group.push(event.clone()),
+    }
+}
+
 /// Collapse several events for one `(src_ip, trail)` into a single event, the way
 /// `core/log.py:flush_condensed_events()` does: fields that differ across the group become a
 /// comma-joined, sorted list IN PLACE. The line keeps its eleven columns, so nothing downstream
@@ -690,6 +700,7 @@ impl EventSink {
 pub fn merge_events(events: &[Event]) -> Option<Event> {
     let first = events.first()?;
     let mut merged = first.clone();
+    merged.count = events.iter().map(|e| e.count).sum();
     let mut sets: [std::collections::BTreeSet<Field>; 4] = Default::default();
     let mut condensed = false;
 
@@ -798,7 +809,7 @@ fn json_event(event: &Event, severity: Severity, sensor: &str, localtime: Option
     json_kv_field(&mut out, "proto", &event.proto);
     json_kv_str(&mut out, "type", event.trail_type, false);
     json_kv_field(&mut out, "trail", &event.trail);
-    json_kv_str(&mut out, "info", &event.info, false);
+    json_kv_str(&mut out, "info", &event.info_text(), false);
     json_kv_str(&mut out, "reference", &event.reference, false);
     out.push('}');
     out

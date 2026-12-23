@@ -57,7 +57,6 @@
 use std::collections::HashMap;
 
 use crate::event::{Event, Field};
-use crate::settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThrottleMode {
@@ -123,10 +122,8 @@ struct KeyState {
     window_start: u64,
     /// events written verbatim in this window
     written: u32,
-    /// events held for the summary (capped at `MAX_CONDENSED_EVENTS`)
+    /// events held for the summary (capped at `MAX_CONDENSED_EVENTS`, see `output::collect`)
     held: Vec<Event>,
-    /// how many were held in total, including those past the cap
-    held_total: u64,
     /// last time this key saw anything, for eviction
     last_seen: u64,
     /// events in the current window, written or held
@@ -134,6 +131,14 @@ struct KeyState {
     /// this key's window length: `window`, doubled each time a window closes on a key that is
     /// still busy, up to `MAX_SPAN` (see `close_window`)
     span: u64,
+}
+
+impl KeyState {
+    /// The window is over at `now`. At the full hour as well: a summary is one line, counted whole in the
+    /// hour (and the day) of its time.
+    fn closed(&self, now: u64) -> bool {
+        now < self.window_start || now - self.window_start >= self.span || now / 3600 != self.window_start / 3600
+    }
 }
 
 /// The longest a still-busy key's window grows to: one summary line an hour.
@@ -334,7 +339,7 @@ impl Throttle {
             // The window is measured on the packet clock, so a replay behaves like live traffic.
             // `sec < window_start` (a pcap that goes backwards, a clock step) closes the window
             // too: better to summarize early than to hold events indefinitely.
-            let expired = sec.saturating_sub(state.window_start) >= state.span || sec < state.window_start;
+            let expired = state.closed(sec);
             if expired {
                 if let Some(summary) = Self::summarize(state) {
                     due.push(summary);
@@ -349,9 +354,8 @@ impl Throttle {
                     state.written = 1;
                     return (Decision::Write, due);
                 }
-                state.held_total += 1;
                 self.suppressed += 1;
-                state.held.push(event.clone());
+                crate::output::collect(&mut state.held, event);
                 return (Decision::Suppress, due);
             }
 
@@ -361,11 +365,8 @@ impl Throttle {
                 state.written += 1;
                 return (Decision::Write, due);
             }
-            state.held_total += 1;
             self.suppressed += 1;
-            if state.held.len() < settings::MAX_CONDENSED_EVENTS {
-                state.held.push(event.clone());
-            }
+            crate::output::collect(&mut state.held, event);
             return (Decision::Suppress, due);
         }
 
@@ -381,7 +382,6 @@ impl Throttle {
                 window_start: sec,
                 written: 1,
                 held: Vec::new(),
-                held_total: 0,
                 last_seen: sec,
                 seen: 1,
                 span: self.cfg.window,
@@ -414,26 +414,18 @@ impl Throttle {
 
     /// Turn a key's held events into one aggregated event, resetting its buffer.
     ///
-    /// `held` is capped at MAX_CONDENSED_EVENTS while `held_total` counts everything the burst
-    /// absorbed, so without the "(+N more)" suffix a long flood would summarise as if only the
-    /// cap had arrived - 5000 hits reading as 1000. The suffix keeps the line honest about the
-    /// volume while still bounding its size.
+    /// It carries the time of the LAST of them: the first ones of a threat are lines of their own, and
+    /// with the first one's time whatever goes on was last seen an hour ago.
     fn summarize(state: &mut KeyState) -> Option<Event> {
         let held = std::mem::take(&mut state.held);
-        let total = std::mem::replace(&mut state.held_total, 0);
-        if held.is_empty() {
-            return None;
-        }
         let mut merged = crate::output::merge_events(&held)?;
         // A group of DIFFERENT names (long domains, one per zone) is named as the group, not as
         // whichever of them happened to be held first.
         if held.iter().any(|e| e.trail != held[0].trail) {
             merged.trail = throttle_subject(&held[0]).into_owned();
         }
-        let overflow = total.saturating_sub(held.len() as u64);
-        if overflow > 0 {
-            merged.info = format!("{} (+{} more)", merged.info, overflow);
-        }
+        let last = held.last()?;
+        (merged.sec, merged.usec) = (last.sec, last.usec);
         Some(merged)
     }
 
@@ -497,7 +489,7 @@ impl Throttle {
         let (window, burst) = (self.cfg.window, self.cfg.burst);
         let mut idle: Vec<u64> = Vec::new();
         for (key, state) in self.keys.iter_mut() {
-            if now.saturating_sub(state.window_start) < state.span && now >= state.window_start {
+            if !state.closed(now) {
                 continue;
             }
             if let Some(summary) = Self::summarize(state) {
@@ -553,6 +545,7 @@ mod tests {
             info: "malware (test)".to_string(),
             reference: "(static)".to_string(),
             throttled: false,
+            count: 1,
         }
     }
 
@@ -734,8 +727,7 @@ mod tests {
     #[test]
     fn a_flood_past_the_held_cap_reports_its_true_volume() {
         let mut t = Throttle::new(cfg(ThrottleMode::Summarize));
-        // burst + the full held cap + extra: `held` stops growing at the cap but `held_total`
-        // keeps counting, so the summary must say how many hits the buffer could not carry.
+        // burst + the full held cap + extra: `held` stops growing at the cap, the count goes on
         let total = 3 + crate::settings::MAX_CONDENSED_EVENTS as u16 + 137;
         for i in 0..total {
             t.admit(&event(1000, 40000 + i % 10, "evil.example"));
@@ -743,9 +735,54 @@ mod tests {
         let due = t.flush_due(1000 + 60);
         assert_eq!(due.len(), 1);
         assert_eq!(
-            due[0].info,
-            format!("malware (test) (+{} more)", total - 3 - crate::settings::MAX_CONDENSED_EVENTS as u16)
+            (due[0].count, due[0].info_text().into_owned()),
+            (u64::from(total) - 3, format!("malware (test) (+{} more)", total - 3 - 10)),
+            "ten ports are named, the rest are counted"
         );
+    }
+
+    /// Lines written for `seconds`, one event from one port each: (time, count).
+    fn beacon(seconds: impl Iterator<Item = u64>) -> Vec<Event> {
+        let mut t = Throttle::new(ThrottleConfig::default());
+        let mut lines = Vec::new();
+        for sec in seconds {
+            lines.extend(t.flush_due(sec));
+            let e = event(sec, 13081, "evil.example");
+            if t.admit(&e).0 == Decision::Write {
+                lines.push(e);
+            }
+        }
+        lines.extend(t.flush_all());
+        lines
+    }
+
+    #[test]
+    fn repeats_from_one_port_are_counted() {
+        // a beacon from one socket: nothing differs, so no comma list says how many there were
+        let lines = beacon((0..300).map(|i| 1_000_000 + 2 * i));
+        assert_eq!(lines.iter().map(|e| e.count).sum::<u64>(), 300);
+        assert!(lines.last().is_some_and(|e| e.src_port == Field::Int(13081) && e.info_text().ends_with(" more)")));
+        assert_eq!(lines[0].info_text(), "malware (test)");
+    }
+
+    #[test]
+    fn a_summary_has_the_hour_and_the_last_time_of_its_events() {
+        // one every 30 s, 11:35 to 16:14:30
+        let start = 11 * 3600 + 35 * 60;
+        let seconds: Vec<u64> = (0..560).map(|i| start + 30 * i).collect();
+        let lines = beacon(seconds.iter().copied());
+        let hours = |of: &mut dyn Iterator<Item = (u64, u64)>| {
+            let mut hours = std::collections::BTreeMap::new();
+            of.for_each(|(sec, count)| *hours.entry(sec / 3600).or_insert(0) += count);
+            hours
+        };
+        assert_eq!(
+            hours(&mut lines.iter().map(|e| (e.sec, e.count))),
+            hours(&mut seconds.iter().map(|&sec| (sec, 1))),
+            "every event in its own hour"
+        );
+        assert_eq!(lines.last().map(|e| e.sec), seconds.last().copied(), "last seen");
+        assert!(lines.len() < 20, "still a handful of lines: {}", lines.len());
     }
 
     #[test]

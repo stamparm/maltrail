@@ -107,6 +107,8 @@ pub struct Event {
     /// Over the throttle's budget, and in its next summary. Held only for the answer: written if that is
     /// news of this threat (process.rs:write_annotated).
     pub throttled: bool,
+    /// Events this one stands for: more than one after `output::merge_events`.
+    pub count: u64,
 }
 
 impl Event {
@@ -137,6 +139,25 @@ impl Event {
             info: info.into(),
             reference: reference.into(),
             throttled: false,
+            count: 1,
+        }
+    }
+
+    /// The info as written. A reader takes the longest comma list of a line for the number of events it stands
+    /// for (engine.js:rowWeight), and " (+N more)" for those that added nothing to a list: a beacon from one
+    /// port was one event to it, however long it went on.
+    pub fn info_text(&self) -> std::borrow::Cow<'_, str> {
+        let listed = [&self.src_port, &self.dst_ip, &self.dst_port, &self.proto]
+            .iter()
+            .map(|field| match field {
+                Field::Text(text) => 1 + text.bytes().filter(|&b| b == b',').count() as u64,
+                Field::Int(_) => 1,
+            })
+            .max()
+            .unwrap_or(1);
+        match self.count.saturating_sub(listed) {
+            0 => std::borrow::Cow::Borrowed(&self.info),
+            more => std::borrow::Cow::Owned(format!("{} (+{more} more)", self.info)),
         }
     }
 
@@ -191,7 +212,7 @@ impl Event {
         out.push(' ');
         push_safe_field(&mut out, &self.trail);
         out.push(' ');
-        push_safe_value(&mut out, &self.info);
+        push_safe_value(&mut out, &self.info_text());
         out.push(' ');
         push_safe_value(&mut out, &self.reference);
         out.push('\n');

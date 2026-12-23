@@ -57,6 +57,7 @@ fn emit(
         info: info.to_string(),
         reference: reference.to_string(),
         throttled: false,
+        count: 1,
     };
     if inbound_malware(st, info, reference) {
         return;

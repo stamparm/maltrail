@@ -46,6 +46,7 @@ CASES = [
     ("potential infection (suspicious)", "(heuristic)"),
     ("potential port scanning (suspicious)", "(heuristic)"),
     ("long domain (suspicious)", "(heuristic)"),
+    ("long domain (suspicious) (+5 more)", "(heuristic)"),   # a summary: the count is no part of the verdict
     ("sinkhole response (malware)", "(heuristic)"),
     ("malware", "abuse.ch"),
     ("phishing", "openphish"),

@@ -339,7 +339,10 @@ def severity_of(info, reference=""):
     retval = "medium"
 
     if config.REMOTE_SEVERITY_REGEX:
-        match = re.search(config.REMOTE_SEVERITY_REGEX, "%s %s" % (info or "", reference or ""))
+        # " (+N more)" is a count (sensor/src/event.rs:info_text): between info and reference it hid the
+        # "(suspicious) (heuristic)" of every long summary, which was then medium
+        info = re.sub(r" \(\+\d+ more\)\Z", "", info or "")
+        match = re.search(config.REMOTE_SEVERITY_REGEX, "%s %s" % (info, reference or ""))
         if match:
             groups = match.groupdict()   # NOTE: groupdict().get() (not match.group(name)) - a custom REMOTE_SEVERITY_REGEX that omits a low/medium/high group would otherwise raise IndexError ("no such group") per event
             for _ in ("low", "medium", "high"):

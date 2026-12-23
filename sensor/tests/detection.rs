@@ -2477,6 +2477,25 @@ fn the_first_answer_of_a_throttled_threat_is_written() {
     assert_eq!(lines(0..5).len(), 3, "nor is the server going down");
 }
 
+/// Nine attempts turned away and one that worked: the 200 is what matters, and it is the tenth.
+#[test]
+fn every_new_status_of_a_throttled_attack_is_written() {
+    let options =
+        HarnessOptions { extra: vec!["EVENT_THROTTLE_MODE summarize".to_string()], ..HarnessOptions::heuristics() };
+    let mut h = Harness::with_options(&[], options);
+    let statuses = [404, 404, 404, 404, 404, 404, 404, 404, 403, 200, 200, 404];
+    for (i, status) in statuses.iter().enumerate() {
+        let (sec, port) = (1000 + i as u64, 40000 + i as u16);
+        let request =
+            http_get(&format!("/download?f=../../../../etc/passwd&n={i}"), Some("site.example"), "Mozilla/5.0");
+        h.feed_ip(&ipv4(6, "198.51.100.7", "10.0.0.5", &tcp(port, 80, 0x18, &request)), sec);
+        let answer = format!("HTTP/1.1 {status} X\r\n\r\n");
+        h.feed_ip(&ipv4(6, "10.0.0.5", "198.51.100.7", &tcp(80, port, 0x18, answer.as_bytes())), sec);
+    }
+    let seen: Vec<String> = h.raw_events().iter().map(|e| e.trail[e.trail.rfind('(').unwrap()..].to_string()).collect();
+    assert_eq!(seen, ["(HTTP 404)", "(HTTP 404)", "(HTTP 404)", "(HTTP 403)", "(HTTP 200)"]);
+}
+
 /// Throttled events never fill the table of held ones, nor one connection's queue.
 #[test]
 fn throttled_events_do_not_fill_the_held_table() {

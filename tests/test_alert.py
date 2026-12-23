@@ -57,6 +57,7 @@ class SeverityTest(unittest.TestCase):
                      "excessive no such domain (suspicious)", "potential dns tunneling (suspicious)",
                      "potential sql injection (suspicious)", "parked site (suspicious)"):
             self.assertEqual(severity_of(info, "(heuristic)"), "low", info)
+            self.assertEqual(severity_of(info + " (+5 more)", "(heuristic)"), "low", "the count is no part of the verdict")
 
     def test_the_same_class_from_a_feed_is_not_demoted(self):
         # ... and the reverse: a feed saying "(suspicious)" keeps the legacy MEDIUM. Demoting these
