@@ -79,7 +79,7 @@ def check_trails_freshness():
     """A stale trails.csv looks perfectly healthy while quietly missing every new IOC."""
     path = config.TRAILS_FILE
     if not os.path.isfile(path):
-        return [(FAIL, "trails file '%s' does not exist (run once online, or 'python3 sensor/tools/update_trails.py')" % path)]
+        return [(FAIL, "trails file '%s' does not exist, so nothing is detected\n[?] (hint: the first download takes a few minutes after the start. 'maltrail trails update' does it now)" % path)]
     # The age of the trail CONTENT: the older of trails.csv and the static cache it was built from
     # (whose mtime is the last successful static refresh). Every rebuild rewrites trails.csv, also
     # one around a cache that could not be refreshed. When the file is not built here (UPDATE_SERVER,
@@ -173,8 +173,16 @@ def check_sensor_test():
     return findings
 
 
+def _sensor_only():
+    """A computer with a sensor whose events go to a server elsewhere, and no server of its own."""
+
+    return bool(config.LOG_SERVER) and not _answers()
+
+
 def check_users():
     """Is it open to anyone, and is there somebody who can change the settings?"""
+    if _sensor_only():
+        return []
     from core.httpd import _is_loopback, open_viewing
     users = config.USERS or []
     if not open_viewing() and not users:
@@ -236,6 +244,8 @@ def _port_free(kind, family, address, port):
 
 
 def check_http_endpoint():
+    if _sensor_only():
+        return [(OK, "no dashboard runs here, events go to %s" % config.LOG_SERVER)]
     if config.HTTP_ADDRESS in (None, "0.0.0.0"):
         family = socket.AF_INET
     elif ":" in str(config.HTTP_ADDRESS):
@@ -259,7 +269,9 @@ def _answers():
 def check_udp_intake():
     """The sensor ships events to UDP_ADDRESS:UDP_PORT - if nothing can bind there, the dashboard stays empty."""
     if not (config.UDP_ADDRESS and config.UDP_PORT):
-        return []
+        if _sensor_only():
+            return []
+        return [(OK, "off, so a sensor on another computer cannot send events here\n[?] (hint: 'maltrail set UDP_ADDRESS 0.0.0.0' accepts them)")]
     family = socket.AF_INET6 if ":" in str(config.UDP_ADDRESS) else socket.AF_INET
     problem = _port_free(socket.SOCK_DGRAM, family, str(config.UDP_ADDRESS), int(config.UDP_PORT))
     if problem and "server.py" in problem and _answers():

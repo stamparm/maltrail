@@ -138,7 +138,7 @@ judge() {
 
     local expected=(tree unpacker settings user logdir logdir-writable
                     unit-server unit-server-settings server-ping first-admin-by-link
-                    rerun-ok settings-preserved rerun-asks-no-new-admin upgrade-took-over-conf upgrade-left-the-file old-tree-replaced old-tree-kept-custom-trail old-tree-files-taken-over old-tree-kept-beside tree-after-rerun tree-not-writable planted-record-ignored rerun-restarts-unit
+                    rerun-ok settings-preserved trails-update-by-hand rerun-asks-no-new-admin upgrade-took-over-conf upgrade-left-the-file old-tree-replaced old-tree-kept-custom-trail old-tree-files-taken-over old-tree-kept-beside tree-after-rerun tree-not-writable planted-record-ignored rerun-restarts-unit
                     inplace-adopted inplace-kept-edit inplace-kept-custom-trail
                     inplace-cloned-nothing inplace-uninstall-kept-tree
                     dirty-tree-refused dirty-tree-edit-kept force-upgraded force-kept-custom-trail

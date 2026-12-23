@@ -119,6 +119,9 @@ CASES = [
     row(OUT, IN, "80", "TCP", "URL", "b.example(/2) (HTTP 200)", ref="(heuristic)"),            # the one that worked, later
     row(OUT, IN, "80", "TCP", "URL", "c.example(/1) (HTTP 404)", ref="(heuristic)"),
     row(OUT, IN, "80", "TCP", "URL", "c.example(/2) (HTTP 500)", ref="(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "c2.example(/1) (HTTP 403)", ref="(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "c2.example(/upload/view.php)", ref="(heuristic)"),        # the one nobody saw the answer to
+    row("10.0.0.5", "10.0.0.1", "445", "TCP", "PORT", "445", "potential infection (suspicious)", "(heuristic)"),    # a SYN, not a connection
     row(OUT, IN, "80", "TCP", "URL", "d.example(/1) (HTTP 302)", ref="(heuristic)"),
     row(OUT, IN, "80", "TCP", "URL", "d2.example(/1) (HTTP 404)", ref="(heuristic)"),
     row(OUT, IN, "80", "TCP", "URL", "e.example(/1)", ref="(heuristic)"),
@@ -227,6 +230,8 @@ class VerdictParity(unittest.TestCase):
         said = [_[2] for lines in (CASES, RESOLVER) for _ in python(lines)[-1].values()]
         self.assertEqual([], sorted(_ for _ in wanted if not any(s.startswith(_) for s in said)))
         self.assertTrue(any(" connected to it. " in _ for _ in said))
+        ended = dict((repr(key), _[0]) for key, _ in python(CASES)[-1].items())
+        self.assertEqual([_ for key, _ in ended.items() if "c2.example" in key or "~>445" in key], [None, None], sorted(ended))
         answers = set(_[0] for _ in python(CASES)[-1].values())
         self.assertEqual(answers, {True, False, None})
 

@@ -1596,7 +1596,7 @@ class TestThreatGrouping(unittest.TestCase):
     """
 
     NAMES = ("charTrim", "unescParen", "normTrail", "infoKey", "rowWeight", "floodKey", "isFull", "torVisit", "padz", "murmur3", "threatUID", "hourOf",
-             "newSet", "accum", "fwdClient", "factOf", "spokeOf", "addFact", "aggregateRows")
+             "newSet", "accum", "fwdClient", "factOf", "spokeOf", "addFact", "addFacts", "aggregateRows")
 
     def setUp(self):
         self.js = _read(ENGINE_JS)
@@ -2555,6 +2555,8 @@ class TestRetro(unittest.TestCase):
         found = rx.search(info)
         self.assertTrue(found, "RETRO_RX must match %r" % info)
         self.assertRegex(found.group(1), r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$", "the date carries the time of day")
+        several = rx.search(listing._event(dict(hit, names=600), 1797700000)[9])
+        self.assertEqual((several.group(1), several.group(2)), (found.group(1), "600"))
         self.assertIsNone(rx.search("x (malware)"), "positive control: a live detection is not retro")
         self.assertIn("RETRO_RX.exec(t.info)", js, "the row and drawer use it")
 
@@ -2652,20 +2654,32 @@ function isPrivIP(ip) { return /^(10|192\\.168)\\./.test(ip); } function isPubIP
 function outcomes() { return []; }
 function t(type, src, dst, trail, ref) { return { type: type, src: src, trail: trail, ref: ref, srcS: { vals: new Set([src]) }, dstS: { vals: new Set([dst]) } }; }
 console.log([iocsOf(t("DNS", "10.0.0.2", "8.8.8.8", "(btmaq).com", "(heuristic)")), iocsOf(t("URL", "91.92.4.1", "10.0.0.5", "10.0.0.5(/.env) (HTTP 404)", "(heuristic)")),
-  iocsOf(t("IP", "10.0.0.2", "2a02:6b8::1", "2a02:6b8::1", "(static)")), iocsOf(t("IPORT", "10.0.0.2", "45.9.148.99", "45.9.148.99:4444", "(static)"))].map(function (x) { return x.join("+"); }).join(" "));
+  iocsOf(t("IP", "10.0.0.2", "2a02:6b8::1", "2a02:6b8::1", "(static)")), iocsOf(t("IPORT", "10.0.0.2", "45.9.148.99", "45.9.148.99:4444", "(static)")),
+  iocsOf(t("PORT", "10.0.0.2", "10.0.0.1", "445", "(heuristic)")), iocsOf(t("IPORT", "10.0.0.2", "45.9.148.99", "45.9.148.99:443 (cdn.evil.example)", "(heuristic)"))].map(function (x) { return x.join("+"); }).join(" "));
 """, engine=True)
-        self.assertEqual("btmaq.com 91.92.4.1 2a02:6b8::1 45.9.148.99:4444+45.9.148.99", out)
+        self.assertEqual("btmaq.com 91.92.4.1 2a02:6b8::1 45.9.148.99:4444+45.9.148.99  cdn.evil.example", out)
 
     def test_an_export_has_the_analysts_work(self):
         out = self._eval(("csvCell", "buildCSV", "buildJSON"), """
 var t = { sev: 3, uidc: "xyz", count: 2, first: "f", last: "l", type: "DNS", trail: "evil.example", info: "x (malware)", ref: "(static)" };
 var state = { tags: {}, triage: { xyz: "resolved" }, notes: {} };
-function viewList() { return [t, { sev: 1, uidc: "b" }]; } function setList(s) { return s || []; } function sevName(s) { return s === 3 ? "high" : "low"; } function tagsOf() { return []; }
+function zoned(s) { return s; } function viewList() { return [t, { sev: 1, uidc: "b" }]; } function setList(s) { return s || []; } function sevName(s) { return s === 3 ? "high" : "low"; } function tagsOf() { return []; }
 function verdictOf() { return ["bad", "The connection was made", ""]; } function getNote(u) { return u === "b" ? "" : "wiped, =new disk"; }
 var rows = buildCSV().split("\\n"), json = JSON.parse(buildJSON());
 console.log([rows[0].split(",").length, rows[2].split(",").length, rows[0].slice(-23).replace(/^,/, ""), rows[1].slice(rows[1].indexOf(",resolved")), json[0].status, json[0].note, json[1].status].join(" | "));
 """)
         self.assertEqual('18 | 18 | tags,status,result,note | ,resolved,The connection was made,"wiped, =new disk" | resolved | wiped, =new disk | new', out)
+
+    def test_times_carry_the_offset_of_their_day(self):
+        # summer time ended on 25 October: a September event is +02:00, also when it is exported in December
+        out = self._eval(("srvTz", "tzAt", "zoned", "parseTs", "srvDateTime"), """
+var _srvTz, _tzs, a = { "data-tz": "60", "data-tzs": "1734048000:60,1774746000:120,1792890000:60" }, document = { body: { getAttribute: function (n) { return a[n]; } } };
+function pad2(n) { return (n < 10 ? "0" : "") + n; }
+var s = parseTs("2026-09-01 12:00:00") / 1000;
+console.log([zoned("2026-09-01 12:00:00.5"), zoned("2026-12-21 09:12:41"), new Date(s * 1000).toISOString().slice(0, 16), srvDateTime(s)].join(" | "));
+_tzs = []; _srvTz = -210; console.log(zoned("2026-12-21 09:12:41")); _srvTz = null; console.log(zoned("2026-12-21 09:12:41"));
+""")
+        self.assertEqual("2026-09-01 12:00:00.5+02:00 | 2026-12-21 09:12:41+01:00 | 2026-09-01T10:00 | 2026-09-01 12:00:00\n2026-12-21 09:12:41-03:30\n2026-12-21 09:12:41", out)
 
     def test_only_this_trail_on_a_list_of_paths(self):
         # it made "trail:*", which every threat matches

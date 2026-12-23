@@ -7,6 +7,7 @@ See the file 'LICENSE' for copying permission
 
 import base64
 import binascii
+import calendar
 import collections
 import datetime
 import glob
@@ -1243,6 +1244,26 @@ def _readable(path):
     return False
 
 
+_tz_cache = [None, ""]
+
+
+def _tz_changes(day):
+    """'epoch:minutes east of UTC' for the last two years: the offset then, and each change of the clock since."""
+
+    if _tz_cache[0] != day:
+        offset = lambda at: (calendar.timegm(time.localtime(at)) - at) // 60
+        at, changes = (day - 740) * 86400, []
+        while at <= (day + 1) * 86400:
+            if not changes or changes[-1][1] != offset(at):
+                if changes:
+                    at = next(_ for _ in range(at - 86400 + 900, at + 1, 900) if offset(_) == offset(at))
+                changes.append((at, offset(at)))
+                at -= at % 86400
+            at += 86400
+        _tz_cache[:] = [day, ",".join("%d:%d" % _ for _ in changes)]
+    return _tz_cache[1]
+
+
 def _selected_days(value):
     """The day(s) a `date` parameter selects: ["YYYY-MM-DD", ...], oldest first.
 
@@ -1818,7 +1839,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
 
             splitpath = path.split('/', 1)
             # dispatch ONLY to the designated URL endpoints. The old `hasattr(self, "_<seg>")` also matched internal /
-            # display helpers (_version, _logo, _assetver, _tzoffset, _statics, _format, _build_netfilters, _filter_events)
+            # display helpers (_version, _logo, _assetver, _tzoffset, _tzchanges, _statics, _format, _build_netfilters, _filter_events)
             # whose signature is NOT (self, params), so e.g. "GET /version" -> self._version(params) -> uncaught TypeError
             # (request crash) reachable by any client. Endpoints are an explicit allowlist, not "any _-prefixed method".
             if splitpath[0] in ENDPOINTS:
@@ -1914,7 +1935,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                     # getattr(self, "_<name>") for ANY token, so a "<!login!>"/"<!events!>"-style token reaching
                     # `content` (a reflected path, an injected IP_ALIASES value, ...) would invoke a request handler
                     # that needs `params` -> uncaught TypeError. Tokens are a fixed template vocabulary, not a method dispatch.
-                    if name.lower() not in ("version", "logo", "assetver", "tzoffset", "statics", "severity"):
+                    if name.lower() not in ("version", "logo", "assetver", "tzoffset", "tzchanges", "statics", "severity"):
                         continue
                     _ = getattr(self, "_%s" % name.lower(), None)
                     if _:
@@ -2134,6 +2155,9 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 return str(offset_seconds // 60)
             except Exception:
                 return "0"
+
+        def _tzchanges(self):
+            return _tz_changes(int(time.time()) // 86400)
 
         def _format(self, content, **params):
             if content:
@@ -2517,7 +2541,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                     values = [_ for _ in re.split(r"[\s,;]+", batch[:256 * 1024]) if _]
                     return json.dumps({"available": meta.available(), "results": meta.lookup_many(values)})
                 observable = meta.normalize(params.get("observable") or "")
-                row = meta.lookup(observable) if observable else None
+                row = meta.lookup(observable, params.get("under") == "1") if observable else None
                 if row:
                     # local passive DNS: the addresses a name resolved to, the names an address served
                     relations = meta.related(observable, limit=8)
@@ -2858,7 +2882,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 rejected = []
 
             # Events the receiver received but could not write: lost, while every sensor looks healthy.
-            return json.dumps({"now": int(time.time()), "tz": int(self._tzoffset()), "sensors": sensors, "rejected": rejected, "write": _log.write_status(), "stale_after": SENSOR_STALE_AFTER,
+            return json.dumps({"now": int(time.time()), "tz": int(self._tzoffset()), "building": bool(config.USE_SERVER_UPDATE_TRAILS and config.TRAILS_FILE and not os.path.isfile(config.TRAILS_FILE)), "sensors": sensors, "rejected": rejected, "write": _log.write_status(), "stale_after": SENSOR_STALE_AFTER,
                                "skewed": [] if getattr(session, "netfilters", None) is not None else _log.skew_status(), "alert": _alert.delivery_status()})
 
         def _ping(self, params):

@@ -59,10 +59,23 @@ def _pack_lookup(observable):
     return observable, "dns"
 
 
+MAX_NAMES_UNDER = 2000      # looked at one by one for a domain, a tunnel has thousands
+
 _REFANG = ((re.compile(r"\[\s*(?:\.|dot)\s*\]|\(\s*(?:\.|dot)\s*\)|\{\s*(?:\.|dot)\s*\}", re.I), "."),
            (re.compile(r"\[:\]|\[://\]", re.I), lambda m: m.group(0)[1:-1]),
            (re.compile(r"\Ah(?:xx|\*\*|00)p(s?)(?=\[?:)", re.I), r"http\1"))
 _DOMAIN_RE = re.compile(r"\A(?=.{1,253}\Z)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}\Z")
+
+
+def refang(value):
+    """
+    >>> refang("hxxps://evil[.]com/x")
+    'https://evil.com/x'
+    """
+
+    for regex, replacement in _REFANG:
+        value = regex.sub(replacement, value)
+    return value
 
 
 def normalize(observable):
@@ -76,9 +89,7 @@ def normalize(observable):
     >>> [normalize(_) for _ in ("OAST.fun", "oast[.]fun", "hxxps://oast[.]fun/x?a=1", "<1.2.3[.]4>", "[2001:db8::1]:443", "evil.com:8080", "not an ioc", "5.6.0.0/16")]
     ['oast.fun', 'oast.fun', 'oast.fun', '1.2.3.4', '2001:db8::1', 'evil.com', None, None]
     """
-    value = (observable or "").strip().strip("<>\"'`,;")
-    for regex, replacement in _REFANG:
-        value = regex.sub(replacement, value)
+    value = refang((observable or "").strip().strip("<>\"'`,;"))
     if "://" in value:
         value = value.split("://", 1)[1]
         value = re.split(r"[/?#]", value, 1)[0]
@@ -208,14 +219,16 @@ def _read(con, key):
     return retval
 
 
-def lookup(observable):
-    """Read side (/meta): O(1) PK lookup. Returns dict or None.
+def lookup(observable, under=False):
+    """Read side (/meta): O(1) PK lookup. Returns dict or None. `under` counts the names below a domain in.
 
     A store the sensor wrote with schema 2 also answers `days` (distinct UTC days seen on) and `peer`
     (the latest local host on the other side); a v1 store keeps answering the v1 shape."""
     observable = normalize(observable)
     if not observable:
         return None
+    if under:
+        return lookup_many([observable])[0]["row"]
     return _query(None, None, lambda con: _lookup_with(con, observable))
 
 
@@ -225,7 +238,10 @@ def available():
 
 
 def lookup_many(observables, limit=1000):
-    """Batch lookup in one snapshot: [{"observable": as given, "key": normalized or None, "row": dict or None}]."""
+    """Batch lookup: [{"observable": as given, "key": normalized or None, "row": dict or None}].
+
+    A listed domain also matches every name below it, so those count too: a report says evil.com where the
+    network talked to cdn.evil.com. Such a row has the latest of them in "names" and how many in "names_total"."""
     wanted, seen = [], set()
     for raw in observables:
         if len(wanted) >= limit:
@@ -236,9 +252,47 @@ def lookup_many(observables, limit=1000):
             wanted.append((raw, normalize(raw)))
 
     def _all(con):
-        return [{"observable": raw, "key": key, "row": _lookup_with(con, key) if key else None} for raw, key in wanted]
+        below = _names_under(con, set(key for _, key in wanted if key and "." in key and ":" not in key and not _V4_RE.match(key)))
+        return [{"observable": raw, "key": key, "row": _with_names(con, key, below.get(key)) if key else None} for raw, key in wanted]
 
     return _query(None, None, _all) or [{"observable": raw, "key": key, "row": None} for raw, key in wanted]
+
+
+def _names_under(con, domains):
+    """{domain: [names seen below it]}. One pass over the names, in pages: the sensor waits to write while a read is open."""
+
+    retval, tails = {}, {}
+    for domain in domains:
+        tails.setdefault(".".join(domain.split(".")[-2:]), []).append(domain)
+    if not tails:
+        return retval
+    con.execute("COMMIT")       # _connect() opened one read around everything
+    for table in ("observables", "observables_delta"):
+        last = "" if _columns(con, table) else None
+        while last is not None:
+            page = [_[0] for _ in con.execute("SELECT DISTINCT observable FROM %s WHERE observable > ? AND typeof(observable) = 'text' ORDER BY observable LIMIT 50000" % table, (last,))]  # nosec B608 (table from a literal tuple)
+            for name in page:
+                for domain in tails.get(name[name.rfind(".", 0, max(0, name.rfind("."))) + 1:], ()):
+                    if name.endswith("." + domain):
+                        retval.setdefault(domain, set()).add(name)
+            last = page[-1] if len(page) == 50000 else None
+    return retval
+
+
+def _with_names(con, observable, names):
+    retval = _lookup_with(con, observable)
+    if names:
+        rows = [_ for _ in (_lookup_with(con, name) for name in sorted(names)[:MAX_NAMES_UNDER]) if _]
+        if rows:
+            rows.sort(key=lambda _: -_["last_seen"])
+            every = rows + ([retval] if retval else [])
+            latest = max(every, key=lambda _: _["last_seen"])
+            retval = {"observable": observable, "kind": "dns", "scope": latest["scope"], "first_seen": min(_["first_seen"] for _ in every),
+                      "last_seen": latest["last_seen"], "count": sum(_["count"] for _ in every),
+                      "names": [_["observable"] for _ in rows[:3]], "names_total": len(names)}
+            if latest.get("peer"):
+                retval["peer"] = latest["peer"]
+    return retval
 
 
 def _lookup_with(con, observable):

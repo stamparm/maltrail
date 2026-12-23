@@ -414,6 +414,7 @@ body.light .modal-overlay{background:rgba(120,140,170,.45)}
 .hunt-samp.ioc-row{width:100%;background:none;border:0;cursor:pointer;text-align:left;justify-content:space-between;color:inherit}
 .hunt-samp.ioc-row:hover .ioc-key{color:var(--accent)}
 .ioc-row .ioc-key{color:var(--text);font-weight:600}
+.ioc-row .ioc-key i{color:var(--muted);font-weight:400;font-style:normal}
 .hunt-results{margin-top:14px;max-height:calc(52vh / var(--z,1));overflow:auto}
 .hunt-results:empty,.hunt-modal .modal-err:empty{margin:0;min-height:0}   /* before a hunt: no empty block under the input */
 .hunt-modal .modal-h{display:flex;align-items:baseline}

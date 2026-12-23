@@ -314,11 +314,25 @@
   // Unknown (demo / file:// / pre-token build) -> interpret as the viewer's local time (prior behavior, no drift vs itself).
   var _srvTz;
   function srvTz() { if (_srvTz !== undefined) return _srvTz; var v = null; try { var b = document.body && document.body.getAttribute("data-tz"); if (b && /^-?\d+$/.test(b.trim())) v = parseInt(b, 10); } catch (e) {} _srvTz = v; return v; }
+  // The offset at that moment, not today's: data-tzs lists the clock changes of the last two years, "epoch:minutes,..."
+  var _tzs;
+  function tzAt(sec) {
+    if (_tzs === undefined) { _tzs = []; try { _tzs = (document.body.getAttribute("data-tzs") || "").split(",").filter(function (x) { return /^\d+:-?\d+$/.test(x); }).map(function (x) { return x.split(":").map(Number); }); } catch (e) {} }
+    for (var i = _tzs.length - 1; i > 0; i--) if (sec >= _tzs[i][0]) return _tzs[i][1];
+    return _tzs.length && sec >= _tzs[0][0] ? _tzs[0][1] : srvTz();
+  }
+  // a time as the log has it -> with its offset, so that it can be read anywhere
+  function zoned(t) {
+    var ms = parseTs(t); if (ms == null || srvTz() == null) return t;
+    var tz = tzAt(ms / 1000), m = Math.abs(tz);
+    return t + (tz < 0 ? "-" : "+") + ("0" + Math.floor(m / 60)).slice(-2) + ":" + ("0" + m % 60).slice(-2);
+  }
   function parseTs(t) {
     var m = ("" + t).match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/); if (!m) return null;
     var tz = srvTz();
     if (tz == null) return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();   // unknown -> viewer-local
-    return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) - tz * 60000;                // sensor-local components -> true UTC epoch
+    var utc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+    return utc - tzAt(utc / 1000 - tz * 60) * 60000;                // sensor-local components -> true UTC epoch
   }
   function durationStr(a, b) {
     var pa = parseTs(a), pb = parseTs(b); if (pa == null || pb == null) return "";
@@ -963,14 +977,14 @@
     var rows = viewList();
     var out = ["severity,uid,events,first_seen,last_seen,sensors,sources,destinations,ports,protocols,type,trail,info,reference,tags,status,result,note"];
     rows.forEach(function (t) {
-      out.push([sevName(t.sev), t.uidc, t.count, t.first, t.last, setList(t.sensorS).join("|"), setList(t.srcS).join("|"), setList(t.dstS).join("|"),
+      out.push([sevName(t.sev), t.uidc, t.count, zoned(t.first), zoned(t.last), setList(t.sensorS).join("|"), setList(t.srcS).join("|"), setList(t.dstS).join("|"),
         setList(t.dportS).join("|"), setList(t.protoS).join("|"), t.type, t.trail, t.info, t.ref, (state.tags[t.uidc] || ""), state.triage[t.uidc] || "new", verdictOf(t)[1], getNote(t.uidc)].map(csvCell).join(","));
     });
     return out.join("\n");
   }
   function buildJSON() {
     return JSON.stringify(viewList().map(function (t) {
-      return { severity: sevName(t.sev), uid: t.uidc, events: t.count, first_seen: t.first, last_seen: t.last,
+      return { severity: sevName(t.sev), uid: t.uidc, events: t.count, first_seen: zoned(t.first), last_seen: zoned(t.last),
         sensors: setList(t.sensorS), sources: setList(t.srcS), destinations: setList(t.dstS), ports: setList(t.dportS), protocols: setList(t.protoS),
         type: t.type, trail: t.trail, info: t.info, reference: t.ref, tags: tagsOf(t.uidc),
         status: state.triage[t.uidc] || "new", result: verdictOf(t)[1], note: getNote(t.uidc) };
@@ -989,7 +1003,9 @@
     // remove-parens-AND-content turned "(btmaq).com" into the useless bare suffix "com".
     var bare = charTrim(charTrim(("" + t.trail).replace(HTTP_CODE_RE, "").replace(/\\\(/g, "(").replace(/\\\)/g, ")").replace(/\s*\([^()]*\)\s*$/, "").replace(/[()]/g, ""), " "), ".");
     // a heuristic's trail on a request from outside is your own host and path; the attacker is the source
-    if (bare && t.type !== "UA" && !(heur && (inbound || t.type !== "DNS")) && !isPrivIP(bare.split(/[:\/]/)[0])) out.push(bare);
+    if (bare && t.type !== "UA" && t.type !== "PORT" && !(heur && (inbound || t.type !== "DNS")) && !isPrivIP(bare.split(/[:\/]/)[0])) out.push(bare);
+    var named = t.type === "IPORT" && !inbound && / \(([a-z0-9_-]+(?:\.[a-z0-9_-]+)+)\)$/i.exec(t.trail);   // "1.2.3.4:443 (cdn.example)": the name it was reached by
+    if (named && !/^[\d.]+$/.test(named[1])) out.push(named[1].toLowerCase());
     if (inbound || (t.type !== "DNS" && !heur)) setList(inbound ? t.srcS : t.dstS).forEach(function (ip) { if (_pub(ip) && !CDN_RE.test((ripe[ip] || {}).holder || "") && out.indexOf(ip) < 0) out.push(ip); });
     return out;
   }
@@ -1011,6 +1027,7 @@
     var date = currentDate() || todayStr();
     if (kind === "csv") download("maltrail-threats-" + date + ".csv", buildCSV(), "text/csv");
     else if (kind === "json") download("maltrail-threats-" + date + ".json", buildJSON(), "application/json");
+    else if (kind === "raw") { var a = document.createElement("a"); a.href = "/events?date=" + encodeURIComponent(date); a.download = "maltrail-events-" + date + ".log"; document.body.appendChild(a); a.click(); a.remove(); }
     else if (kind === "ioc") download("maltrail-iocs-" + date + ".txt", buildIOC(), "text/plain");
   }
   // ===== Saved views / filter presets (localStorage) =====
@@ -1263,7 +1280,7 @@
     var n = viewList().length;
     m.innerHTML = "";
     if (state._hold) { m.innerHTML = '<div class="ctxnote">Nothing is loaded for this day</div>'; m.style.display = "block"; m.setAttribute("aria-hidden", "false"); _placeBelow(m, btn, 4); return; }
-    [["Export CSV · " + n + " threats", "csv"], ["Export JSON", "json"], ["Export defanged IOCs", "ioc"]].forEach(function (it) {
+    [["Export CSV · " + n + " threats", "csv"], ["Export JSON", "json"], ["Export defanged IOCs", "ioc"]].concat(DEMO ? [] : [["Raw events (.log)", "raw"]]).forEach(function (it) {
       var b = document.createElement("button"); b.type = "button"; b.className = "ctxitem"; b.textContent = it[0];
       b.onclick = function (e) { e.stopPropagation(); closeCtx(); exportAs(it[1]); }; m.appendChild(b);
     });
@@ -1303,7 +1320,7 @@
     var f = facts(t), codes = httpCodes(t);
     if (fromOutside(t)) {   // at your server: 2xx is the only answer that gives something away, 5xx says it got as far as breaking
       if (codes.some(function (c) { return c.charAt(0) === "2"; })) return true;
-      return codes.length && !codes.some(function (c) { return c.charAt(0) === "5"; }) ? false : null;
+      return codes.length && f.indexOf("unseen") < 0 && !codes.some(function (c) { return c.charAt(0) === "5"; }) ? false : null;
     }
     if (codes.length || f.indexOf("connected") > -1 || spoke(t)) return true;
     if (isResolver(t) && f.indexOf("no-connection") > -1) return (state._askedBy || {})[t.uidc] ? true : null;   // the client connects, not the resolver
@@ -1318,6 +1335,7 @@
       if (codes.length) {
         var l = landed(t), c = codes.join(", ");
         return l ? ["bad", "Your server answered " + c, "Look at what it gave back. Many servers say 200 to anything, so this is a question, not a verdict."]
+          : facts(t).indexOf("unseen") > -1 && !/\b5/.test(c) ? ["unk", "Not every answer was seen", "Your server answered " + c + " to some of the requests. How the others ended is not on record, look in its access log."]
           : l === null ? ["unk", "Your server failed on it: " + c, "The request reached the application and broke something. Worth a look in its error log."]
           : ["ok", "Your server turned it away: " + c, /^3/.test(codes[codes.length - 1]) ? "It was sent elsewhere (a redirect), not served." : "What was asked for was not served."];
       }
@@ -1373,8 +1391,8 @@
              (list.length > top.length ? '<button class="relbtn" data-rel="' + what + '">All ' + fmtN(list.length + 1) + ' in the table</button>' : '');
     };
     var bySrc = isResolver(t) || t.kind === "flood" || t.src === "-" ? "" : group(rel.src.get(t.src), "Also from " + esc(aliasOf(t.src) || t.src), "src", function (x) { return plain(x) + " \u00b7 " + readableTrail(x.trail); });
-    // a heuristic's bare part is often your own server ("www.example.com(/.env)"): everybody who ever scanned it is not "related"
-    var byTrail = nt.length < 3 || /heuristic/i.test(t.ref) ? "" : group(rel.trail.get(nt), "Also on " + esc(nt), "trail", function (x) { return aliasOf(x.src) || x.src; });
+    // what a request from outside names is often your own server ("www.example.com(/.env)"): everybody who ever scanned it is not "related"
+    var byTrail = nt.length < 3 || t.type === "PORT" || (/heuristic/i.test(t.ref) && fromOutside(t)) ? "" : group(rel.trail.get(nt), "Also on " + esc(nt), "trail", function (x) { return aliasOf(x.src) || x.src; });
     return laneHtml(t, "", "This threat") + '<div class="lane-ax" aria-hidden="true"><span></span><span><i>00</i><i>06</i><i>12</i><i>18</i><i>24</i></span></div>' + bySrc + byTrail;
   }
   // ---- history: the last 30 days in one row, a retro-hunt in miniature ----
@@ -1442,7 +1460,7 @@
     l.push("What:   " + readableTrail(t.trail) + " [" + t.type + "]");
     l.push("From:   " + setList(t.srcS).slice(0, 10).join(", "));
     l.push("To:     " + setList(t.dstS).slice(0, 10).join(", ") + "  port " + setList(t.dportS).slice(0, 10).join(", ") + " " + setList(t.protoS).join("/"));
-    l.push("When:   " + ("" + t.first).slice(0, 19) + " to " + ("" + t.last).slice(0, 19) + ", " + t.count + " event" + (t.count === 1 ? "" : "s") + ", sensor " + setList(t.sensorS).join(", "));
+    l.push("When:   " + zoned(("" + t.first).slice(0, 19)) + " to " + zoned(("" + t.last).slice(0, 19)) + ", " + t.count + " event" + (t.count === 1 ? "" : "s") + ", sensor " + setList(t.sensorS).join(", "));
     l.push("Result: " + v[1] + ". " + v[2]);
     if (g && g.cc) l.push("Where:  " + ip + ", " + countryName(g.cc) + (g.asn ? ", " + g.asn + (g.holder ? " " + g.holder : "") : ""));
     if (getNote(t.uidc)) l.push("Note:   " + getNote(t.uidc));
@@ -1571,7 +1589,7 @@
         '<div class="dwr-info">' + esc(("" + t.info).replace(RETRO_RX, "")) + (t.ref ? '  <span class="dwr-ref">' + esc(t.ref) + '</span>' : '') + ' <span class="dwr-source" id="dwr_source"></span></div>' +
         (aka.length ? '<div class="dwr-aka" title="' + esc(aka.join(", ")) + '">also known as ' + esc(aka.slice(0, 8).join(", ")) + (aka.length > 8 ? ' <span class="dwr-ref">+' + (aka.length - 8) + '</span>' : '') + '</div>' : '') +
         attackChipsHTML(t.info) +
-        (RETRO_RX.test(t.info) ? '<div class="dwr-retro"><b>RETRO detection.</b> This was seen on your network on <b>' + esc(RETRO_RX.exec(t.info)[1]) + '</b>, before the trail was listed. The event time is when the trail update found it. The source is the host that did it.</div>' : '') +
+        (RETRO_RX.test(t.info) ? '<div class="dwr-retro"><b>RETRO detection.</b> This was first seen on your network on <b>' + esc(RETRO_RX.exec(t.info)[1]) + '</b>, before the trail was listed' + (RETRO_RX.exec(t.info)[2] ? ', under ' + RETRO_RX.exec(t.info)[2] + ' names' : '') + '. The event time is when the trail update found it.' + (t.src === "-" ? '' : ' The source is the last device that contacted it, others may have too.') + '</div>' : '') +
         '<div class="dwr-verdict v-' + v[0] + '"><b>' + esc(v[1]) + '</b><span>' + esc(v[2]) + '</span></div>' +
         '<div class="dwr-flow">' + end(srcs, role(srcs[0]), "") +
           '<div class="fl-mid' + (back ? ' back' : '') + '"' + (back ? ' title="' + REPLY_TIP + '"' : '') + '><b>' + fmtN(t.count) + '\u00d7</b><i></i><span' + (rk.length ? ' class="risky" title="' + esc(rk.join("; ")) + '"' : '') + '>' +
@@ -2209,6 +2227,7 @@
       tb.innerHTML = '<tr><td colspan="11" class="emptystate">' +
         (active ? 'No threats match the current filter. <a href="#" data-clear="1">Clear the filters</a>'
                 : why.length ? 'All of this day\'s threats are hidden: ' + why.join(", ") + ' - see the count line above.'
+                : state._building ? 'The trails are being downloaded, so nothing is detected yet. This takes a few minutes.'
                 : 'No threats recorded for this day.' + (DEMO ? '' : ' <a href="#" data-prev="1">Previous day</a>')) + '</td></tr>';
       var cl = tb.querySelector("[data-clear]");
       if (cl) cl.onclick = function (e) { e.preventDefault(); state.filters = []; state.input = ""; state.sev = null; var f = document.getElementById("filter"); if (f) f.value = ""; state.page = 0; refresh(); };
@@ -3481,6 +3500,7 @@
   var _staleSensors = 0;
   function _isStale(d, s) { return typeof s.stale === "boolean" ? s.stale : (d.now || Math.floor(Date.now() / 1000)) - (s.last_seen || 0) > d.stale_after; }
   function markSensors(d) {
+    if (!!d.building !== !!state._building) { state._building = !!d.building; refresh(); }
     _staleSensors = (d.sensors || []).filter(function (s) { return _isStale(d, s); }).length;
     var off = _staleSensors, bad = (d.sensors || []).filter(function (s) { return !_isStale(d, s) && s.problem; }).length; _staleSensors += bad;
     var nm = document.getElementById("nav_menu"); if (!nm) return;
@@ -3633,17 +3653,19 @@
         var now = Date.now() / 1000, h = "";
         if (!d.available) { res.innerHTML = '<div class="hunt-trunc">⚠ this server has no network memory (meta.sqlite) to check against: is USE_CONDENSED_STORAGE on, and does the sensor run on this host?</div>'; return; }   // no answer is not "not seen"
         h += '<div class="hunt-sum"><b>' + fmtN(hits.length) + '</b> of ' + fmtN(wanted.length) + ' seen on this network' +
-             (skipped.length ? ' &middot; ' + fmtN(skipped.length) + ' not a domain or IP, skipped' : '') + '</div>';
+             (skipped.length ? ' &middot; ' + fmtN(skipped.length) + ' skipped' : '') + '</div>';
         if (hits.length) {
           h += '<div class="hunt-samples ioc-rows">' + hits.map(function (r) {
             var m = r.row;
-            return '<button class="hunt-samp ioc-row" data-k="' + esc(r.key) + '" title="Hunt the full log history for ' + esc(r.key) + '">' +
-              '<span class="hs-line ioc-key">' + esc(r.key) + '</span>' +
+            return '<button class="hunt-samp ioc-row" data-k="' + esc(r.key) + '" title="Hunt the full log history for ' + esc(r.key) + (m.names ? '\nSeen as ' + esc(m.names.join(", ")) : '') + '">' +
+              '<span class="hs-line ioc-key">' + esc(r.key) + _namesTxt(m) + '</span>' +
               '<span class="hs-date">first ' + _agoTxt(_daysAgo(m.first_seen)) + ' &middot; last ' + _agoTxt(_daysAgo(m.last_seen)) +
-              ' &middot; ' + fmtN(m.count) + ' obs' + (m.days ? ' on ' + fmtN(m.days) + ' day(s)' : '') + (m.peer ? ' &middot; by ' + esc(m.peer) : '') + '</span></button>';
+              ' &middot; ' + fmtN(m.count) + ' packet(s)' + (m.days ? ' on ' + fmtN(m.days) + ' day(s)' : '') + (m.peer ? ' &middot; last by ' + esc(m.peer) : '') + '</span></button>';
           }).join("") + '</div>';
         }
         if (misses.length) h += '<div class="hunt-meta"><span class="hm-tag">Not seen</span>' + misses.map(function (r) { return esc(r.key || r.observable); }).join(", ") + '</div>';
+        if (skipped.length) h += '<div class="hunt-meta"><span class="hm-tag">Skipped</span>' + skipped.slice(0, 50).map(esc).join(", ") + (skipped.length > 50 ? " and " + fmtN(skipped.length - 50) + " more" : "") +
+          '. Only domains and IP addresses are checked here, a network can be searched on its own.</div>';
         res.innerHTML = h;
         res.querySelectorAll(".ioc-row").forEach(function (b) {
           b.onclick = function () { var inp = o.querySelector("#hunt_q"); inp.value = b.getAttribute("data-k"); inp.rows = 1; runHunt(o); };
@@ -3674,11 +3696,12 @@
       })
       .catch(function (e) { err.textContent = e === 403 ? "Network memory covers the whole network, so it is not available to a user who sees only a part of it." : "Cannot reach the server."; res.innerHTML = ""; });
   }
+  function _namesTxt(m) { return m.names ? ' <i>as ' + esc(m.names[0]) + (m.names_total > 1 ? ' +' + fmtN(m.names_total - 1) : '') + '</i>' : ''; }   // core/meta.py: a domain seen through the names below it
   function _memoryTxt(m) {
     // the schema-2 extras of a /meta row: by which local host, resolved to / from what. Not `days`: a store from
     // before that column started every row over at 1 or 2, and nothing tells those rows from the rest
     var s = "";
-    if (m.peer) s += " &middot; by " + esc(m.peer);
+    if (m.peer) s += " &middot; last by " + esc(m.peer);
     var rel = m.resolved || m.resolved_from;
     if (rel && rel.length) {
       s += " &middot; " + (m.resolved ? "resolved to " : "served ") + rel.slice(0, 3).map(function (r) { return esc(r.observable); }).join(", ") +
@@ -3710,7 +3733,7 @@
         // the store counts every contact, event or not: how long this network has known it, and how well
         el.innerHTML = esc(label || "it") + " was first seen on this network <b>" + _agoTxt(_daysAgo(m.first_seen)) + "</b>, " + srvDateTime(m.first_seen).slice(0, 16) +
           (m.last_seen && m.last_seen !== m.first_seen ? ", last " + _agoTxt(_daysAgo(m.last_seen)) + " at " + srvDateTime(m.last_seen).slice(11, 16) : "") +
-          ". " + fmtN(m.count) + " contact" + (m.count === 1 ? "" : "s") +
+          ". " + fmtN(m.count) + " packet" + (m.count === 1 ? "" : "s") +
           (rel && rel.length ? (m.resolved ? ", resolved to " : ", served ") + rel.slice(0, 3).map(function (r) { return esc(r.observable); }).join(", ") + (rel.length > 3 ? " +" + (rel.length - 3) : "") : "") +
           "." + (isNew ? ' <span class="nf-new">NEW</span>' : "");
       }).catch(function () {});
@@ -3758,14 +3781,12 @@
     // seen this, since when, how often" — including traffic that was never an event (so it can show even with 0 hits)
     if (DEMO) return;
     var obs = _huntObservable(q); if (!obs) return;
-    fetch("/meta" + E.quiet("observable=" + encodeURIComponent(obs)), { credentials: "same-origin" })
+    fetch("/meta" + E.quiet("under=1&observable=" + encodeURIComponent(obs)), { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (m) {
         if (!m || !m.first_seen) return;
         var res = o.querySelector("#hunt_results"); if (!res) return;
-        var now = Date.now() / 1000;
-        var ageD = _daysAgo(m.first_seen);
-        var lastD = Math.max(0, Math.floor((now - m.last_seen) / 86400));
+        var ageD = _daysAgo(m.first_seen), lastD = _daysAgo(m.last_seen);
         var isNew = ageD === 0;
         if (res.querySelector(".hunt-meta")) return;   // already appended for this render
         var div = document.createElement("div");
@@ -3774,7 +3795,7 @@
         div.innerHTML = '<span class="hm-tag">' + (isNew ? "New to this network" : "Network memory") + '</span>' +
           '<div class="hm-grid"><span>First seen</span><span><b>' + srvDateTime(m.first_seen) + '</b> <i>' + _agoTxt(ageD) + '</i></span>' +
           '<span>Last seen</span><span><b>' + srvDateTime(m.last_seen) + '</b> <i>' + _agoTxt(lastD) + '</i></span>' +
-          '<span>Seen</span><span>' + fmtN(m.count) + " obs" + _memoryTxt(m) + (m.scope ? " · " + esc(m.scope) : "") + _metaEnrich(m) + '</span></div>';
+          '<span>Seen</span><span>' + fmtN(m.count) + " packet(s)" + _namesTxt(m) + _memoryTxt(m) + (m.scope ? " · " + esc(m.scope) : "") + _metaEnrich(m) + '</span></div>';
         res.insertBefore(div, res.firstChild);
       }).catch(function () {});
   }
@@ -3860,10 +3881,10 @@
   // demo.js <script>, so getDemoCSV is undefined there -> live /events path.
   var DEMO = (typeof window.getDemoCSV === "function");
   if (DEMO && document.getElementById("settings_link")) document.getElementById("settings_link").remove();   // no server, nothing to set
-  var RETRO_RX = /\s*\(retro, seen since ([^)]+)\)/;   // core/listing.py:_event() writes it
+  var RETRO_RX = /\s*\(retro, seen since ([^),]+)(?:, (\d+) names)?\)/;   // core/listing.py:_event() writes it
   function pad2(n) { return (n < 10 ? "0" : "") + n; }
   function srvDateTime(sec) {
-    var tz = srvTz(), d = new Date(sec * 1000 + (tz == null ? 0 : tz * 60000)), u = tz != null;
+    var tz = tzAt(sec), d = new Date(sec * 1000 + (tz == null ? 0 : tz * 60000)), u = tz != null;
     return (u ? d.getUTCFullYear() : d.getFullYear()) + "-" + pad2((u ? d.getUTCMonth() : d.getMonth()) + 1) + "-" + pad2(u ? d.getUTCDate() : d.getDate()) + " " +
            pad2(u ? d.getUTCHours() : d.getHours()) + ":" + pad2(u ? d.getUTCMinutes() : d.getMinutes()) + ":" + pad2(u ? d.getUTCSeconds() : d.getSeconds());
   }

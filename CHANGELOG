@@ -84,6 +84,18 @@
 [!] Dashboard: a retro detection without a known device says so. It read 'a listed address came to you'.
 [!] Dashboard: with larger text the table changes its layout like on a smaller screen. The trail column was
     43 pixels wide at 140%.
+[!] Dashboard: 'turned it away' needs an answer to every request. An attack that was refused once and then
+    worked, with no answer on record, read as refused. An unanswered port scan read as a connection.
+[!] Dashboard: the details of a beacon name the other devices that contact the same address. The IOC export
+    has the name behind an address with a port, and no longer a bare port.
+[+] Dashboard: exported times carry their offset from UTC, and the raw events of a day can be downloaded.
+[!] Retro-hunt: a domain counts as seen when a name below it was (cdn.evil.com for evil.com), and what was
+    skipped in a pasted list is named. Own lists take defanged entries (evil[.]com, hxxp://).
+[!] Retro detection: one event per trail and device. A DNS tunnel with 600 names used up all events of an
+    update, and other trails were never reported. The device is called the last one that made contact.
+[!] Command line: 'sudo maltrail trails update' failed on every installed system. Without sudo, 'maltrail get'
+    and 'maltrail users' answered with the defaults instead of saying that they may not read the settings.
+[!] Docker: a container with only a sensor never started, since there was no settings.json yet.
 [!] Settings: what two admins change in the same list is merged, the later one deleted the other's entries.
     Text that is not saved yet survives a look at another section and a new login. A username that is not
     allowed no longer counts as a guess of the invitation link.

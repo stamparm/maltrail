@@ -121,6 +121,25 @@ class TestHunt(ListingTestCase):
         self.assertEqual((hits[0]["count"], hits[0]["peer"], hits[0]["days"]), (6, "192.168.0.8", 4))
         self.assertNotIn("evil.com.example.org", [_["observable"] for _ in hits], "a suffix match, not a substring one")
 
+    def test_one_tunnel_does_not_use_up_the_events(self):
+        dns = M.FLAG_DNS
+        os.remove(self.db)
+        write_store_v2(self.db, [("x%d.tunnel.top" % i, dns, 10 * DAY + i, 11 * DAY, 1, "192.168.0.7", 1) for i in range(600)] +
+                       [("up.box.top", dns, 12 * DAY, 12 * DAY, 1, "192.168.0.13", 1), ("y.tunnel.top", dns, 13 * DAY, 13 * DAY, 1, "192.168.0.8", 1)], [])
+        hits = L.hunt([("tunnel.top", "x (malware)", "f"), ("box.top", "y (malware)", "f")], 20 * DAY, self.db)
+        self.assertEqual([(_["trail"], _["peer"], _["names"]) for _ in hits], [("tunnel.top", "192.168.0.7", 600), ("box.top", "192.168.0.13", 1), ("tunnel.top", "192.168.0.8", 1)])
+        self.assertIn(", 600 names)", L._event(hits[0], 20 * DAY)[9])
+        saved, L.MAX_EVENTS, said = L.MAX_EVENTS, 1, []
+        self.write_trails([("old.com", "a (malware)", "f")])
+        L.after_update()
+        self.write_trails([("old.com", "a (malware)", "f"), ("tunnel.top", "x (malware)", "f"), ("box.top", "y (malware)", "f")])
+        original, L._log.log_error = L._log.log_error, said.append
+        try:
+            self.assertEqual(L.after_update(), 1)
+        finally:
+            L.MAX_EVENTS, L._log.log_error = saved, original
+        self.assertTrue(said and said[0].endswith("Trails without any: box.top"), said)
+
     def test_an_address_resolved_only_in_the_unfolded_delta_counts(self):
         remote = M.SCOPE_REMOTE << 1
         os.remove(self.db)

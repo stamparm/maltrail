@@ -378,6 +378,7 @@ class TestHttpd(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertIn(b'name="mt-severity"', body,
                       "the severity policy meta tag is gone from the served page")
+        self.assertRegex(body, br'data-tz="-?\d+" data-tzs="\d+:-?\d+')
         self.assertNotIn(b"<!SEVERITY!>", body,
                          "the <!SEVERITY!> token was served unsubstituted - it is missing from the "
                          "allowlist in the token loop, or _severity() is gone")

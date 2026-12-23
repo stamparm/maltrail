@@ -115,13 +115,15 @@ which asks the dashboard and needs none of them.
 ```bash
 docker run -d --name maltrail-sensor \
   --network host --cap-add NET_RAW --cap-add NET_ADMIN \
+  --health-cmd '/usr/local/bin/maltrail-entrypoint maltrail-sensor -T' \
   -e MALTRAIL_LOG_SERVER=192.0.2.10:8337 \
   -v maltrail-state:/var/lib/maltrail \
   maltrail:latest maltrail-sensor
 ```
 
 `MALTRAIL_LOG_SERVER` is the address of the server's 8337/udp port. Open that port on the server with
-`maltrail set UDP_ADDRESS 0.0.0.0`.
+`maltrail set UDP_ADDRESS 0.0.0.0`. The health check of the image asks the dashboard, which a sensor does
+not have, so this one runs the sensor's own test.
 
 ## Checking a deployment
 

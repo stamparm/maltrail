@@ -21,6 +21,7 @@ See the file 'LICENSE' for copying permission
 #   * A trail that leaves the set and comes back within GRACE is not new again (feeds flap).
 #   * The first run ever is a baseline: an upgrade must not call the whole existing set "new".
 
+import collections
 import csv
 import hashlib
 import os
@@ -224,8 +225,14 @@ def hunt(new, listed_at, db_path=None):
                                  resolved=resolved[0]["observable"] if resolved else None))
     finally:
         con.close()
+    # One event per trail and device, the earliest contact, with how many names it stands for: every
+    # label of a DNS tunnel is a name, and 600 of those pushed the other trails out of MAX_EVENTS.
     hits.sort(key=lambda _: _["first_seen"])
-    return hits
+    merged = collections.OrderedDict()
+    for hit in hits:
+        first = merged.setdefault((hit["trail"], hit.get("peer")), hit)
+        first["names"] = first.get("names", 0) + 1
+    return sorted(merged.values(), key=lambda _: ({"high": 0, "medium": 1}.get(_log.severity_of(_["info"], _["reference"]), 2), _["first_seen"]))
 
 
 def _event(hit, sec):
@@ -238,7 +245,8 @@ def _event(hit, sec):
         dst = hit.get("resolved") or "-"
         shown = observable if observable == trail.lower() else "(%s).%s" % (observable[:-len(trail) - 1], trail)
         trail_type = "DNS"
-    info = "%s (retro, seen since %s)" % (hit["info"], time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(hit["first_seen"])))
+    names = hit.get("names", 1)
+    info = "%s (retro, seen since %s%s)" % (hit["info"], time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(hit["first_seen"])), ", %d names" % names if names > 1 else "")
     return (sec, 0, hit.get("peer") or "-", "-", dst, "-", "-", trail_type, shown, info, hit["reference"])
 
 
@@ -304,8 +312,11 @@ def after_update(trails_file=None):
             return 0
         written = emit(hits, result["listed_at"])
         if hits:
-            print("[!] %d newly listed trail(s) had been seen on this network before they were listed (written as events%s)" %
-                  (len(hits), "" if len(hits) <= MAX_EVENTS else ", first %d" % MAX_EVENTS))
+            print("[!] %d newly listed trail(s) had been seen on this network before they were listed (written as events)" % len(set(_["trail"] for _ in hits)))
+        if len(hits) > MAX_EVENTS:
+            cut = sorted(set(_["trail"] for _ in hits[MAX_EVENTS:]) - set(_["trail"] for _ in hits[:MAX_EVENTS]))
+            _log.log_error("%d retro detections are over the limit of %d for one update and were not written as events. Trails without any: %s" %
+                           (len(hits) - MAX_EVENTS, MAX_EVENTS, " ".join(cut) or "none"))
         return written
     except Exception as ex:
         print("[!] retro check after the trail update failed ('%s')" % ex)

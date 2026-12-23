@@ -509,8 +509,10 @@ sudo maltrail undo                            # the settings before the last cha
 * [Behind a reverse proxy](docs/reverse-proxy.md)
 * [Upgrading to 4.0](docs/upgrading.md)
 
-A sensor on another machine has settings of its own. There `sudo maltrail set LOG_SERVER 192.0.2.10:8337`
-sends its events to the server.
+A sensor on another machine has settings of its own, and two commands connect it. On the server,
+`sudo maltrail set UDP_ADDRESS 0.0.0.0` accepts events from other machines. On the sensor,
+`sudo maltrail set LOG_SERVER 192.0.2.10:8337` sends them there. The server's firewall has to let UDP port
+8337 in.
 
 To check a sensor:
 
@@ -641,7 +643,7 @@ as `ExecStartPre`.
 To confirm that detection itself works — not just that the processes start — run:
 
 ```bash
-python3 server.py --detect-test
+cd /opt/maltrail && python3 server.py --detect-test
 ```
 
 It replays a crafted pcap of emulated malicious traffic (trail hits on a DNS query, an IP, an

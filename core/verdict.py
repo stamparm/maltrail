@@ -145,7 +145,7 @@ class Threat(object):
     """What the answers below need, not the events: its size does not grow with them."""
 
     __slots__ = ("day", "key", "src", "trail", "norm", "info", "ref", "type", "low", "medium", "facts",
-                 "dst", "spoke", "tcp_to", "connected_to", "asks", "lans", "hit")
+                 "dst", "spoke", "unseen", "tcp_to", "connected_to", "asks", "lans", "hit")
 
     def __init__(self, day, key, event):
         self.day, self.key = day, key
@@ -158,6 +158,7 @@ class Threat(object):
         self.facts = set()
         self.dst = ""               # the first destination
         self.spoke = False          # a TCP event that was not DNS
+        self.unseen = False         # one of those has no answer on record
         self.tcp_to = ""            # where the first of those went
         self.connected_to = ""      # "(connected 1.2.3.4:443)"
         self.asks = False           # a lookup on port 53 by a local host: a resolver, maybe
@@ -199,9 +200,11 @@ class Day(object):
                 threat.connected_to = match.group(1) if match else ""
         if not threat.dst:
             threat.dst = next((_ for _ in dst.split(",") if _), "")
-        if tcp and dport != "53" and event["src_port"] != "53":
+        # an address or a port alone is flagged on the first packet, answered or not
+        if tcp and dport != "53" and event["src_port"] != "53" and threat.type not in ("IP", "IPORT", "PORT"):
             threat.tcp_to = threat.tcp_to or _host(dst, dport)
             threat.spoke = True
+            threat.unseen = threat.unseen or not fact
         if _is_private(threat.src):
             if not threat.asks and threat.type == "DNS" and "53" in dport.split(","):
                 threat.asks = True
@@ -279,7 +282,7 @@ def _is_resolver(threat):
 
 def _spoke(threat):
     # What a client says once its TCP connection stands (a name, URL, user agent) proves the other side was there
-    return threat.spoke and threat.type not in ("IP", "IPORT") and not from_outside(threat)
+    return threat.spoke and not from_outside(threat)
 
 
 def _codes(threat):
@@ -293,7 +296,7 @@ def landed(threat):
     if from_outside(threat):
         if any(_[0] == "2" for _ in codes):
             return True
-        return False if codes and not any(_[0] == "5" for _ in codes) else None
+        return False if codes and not threat.unseen and not any(_[0] == "5" for _ in codes) else None
     if codes or "connected" in threat.facts or _spoke(threat):
         return True
     if _is_resolver(threat) and "no-connection" in threat.facts:
@@ -333,6 +336,8 @@ def _verdict(threat, names):
             through = landed(threat)
             if through:
                 return "Your server answered %s" % code, "Look at what it gave back. Many servers say 200 to anything, so this is a question, not a verdict."
+            if threat.unseen and not any(_[0] == "5" for _ in codes):
+                return "Not every answer was seen", "Your server answered %s to some of the requests. How the others ended is not on record, look in its access log." % code
             if through is None:
                 return "Your server failed on it: %s" % code, "The request reached the application and broke something. Worth a look in its error log."
             return "Your server turned it away: %s" % code, "It was sent elsewhere (a redirect), not served." if codes[-1][0] == "3" else "What was asked for was not served."

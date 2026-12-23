@@ -113,6 +113,21 @@ class TestDelta(MetaTestCase):
 
 
 
+class TestNamesBelow(MetaTestCase):
+    def test_a_domain_is_seen_through_the_names_below_it(self):
+        # a report lists evil.com, the network talked to cdn.evil.com: "not seen" is the wrong answer
+        dns = M.FLAG_DNS
+        write_store_v2(self.db, [("cdn.evil.com", dns, 100, 200, 5, "10.0.0.7", 1), ("notevil.com", dns, 1, 2, 1, None, 1), ("own.example", dns, 50, 60, 1, "10.0.0.9", 1)],
+                       [("a.b.evil.com", dns, 150, 300, 2, "10.0.0.8"), ("x.own.example", dns, 70, 80, 1, None)])
+        evil, own, missing, address = [_["row"] for _ in M.lookup_many(["evil[.]com", "own.example", "vil.com", "1.2.3.4"])]
+        self.assertEqual((evil["first_seen"], evil["last_seen"], evil["count"], evil["peer"]), (100, 300, 7, "10.0.0.8"))
+        self.assertEqual((evil["names"], evil["names_total"]), (["a.b.evil.com", "cdn.evil.com"], 2))
+        self.assertEqual((own["first_seen"], own["last_seen"], own["names_total"]), (50, 80, 1))
+        self.assertEqual((missing, address), (None, None), "notevil.com is not below vil.com or evil.com")
+        self.assertIsNone(M.lookup("evil.com"), "an exact question stays one")
+        self.assertEqual(M.lookup("evil.com", under=True), evil)
+
+
 def write_store_v2(path, main, delta, pairs=(), pairs_delta=()):
     """Schema 2 as sensor/src/meta.rs creates it. main: (observable, flags, first, last, count, peer, days);
     delta: (observable, flags, first, last, count, peer); pairs: (name, address, first, last, count)."""

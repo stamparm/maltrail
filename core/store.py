@@ -141,7 +141,11 @@ def load(path=None):
 
 
 def load_or_empty():
-    return load() if os.path.isfile(settings_path()) else collections.OrderedDict()
+    # not isfile(): that is also False for one this user may not see, and the defaults are the wrong answer then
+    try:
+        return load()
+    except FileNotFoundError:
+        return collections.OrderedDict()
 
 
 def read(path):
@@ -159,7 +163,7 @@ def read(path):
         return raw
 
     try:
-        stored = load(path)
+        stored = load_or_empty() if os.path.abspath(path) == settings_path() else load(path)
     except ValueError as ex:
         print("[!] %s" % ex)
         copy, stored = last_good(path)
@@ -579,6 +583,9 @@ def drop_privileges():
         return False
     owner = os.stat(state_dir())
     if owner.st_uid:
+        # root's own home cannot be written any more, and what the service keeps "at home" is in its state directory
+        where = state_dir()
+        os.environ["HOME"] = os.path.dirname(where) if os.path.basename(where) == ".maltrail" else where
         os.setgroups([])
         os.setgid(owner.st_gid)
         os.setuid(owner.st_uid)

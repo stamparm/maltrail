@@ -11,8 +11,8 @@ This page is written by `python3 core/options.py > docs/settings.md`, do not edi
 | --- | --- | --- |
 | `HTTP_ADDRESS` | **Listen address.** The IP address the dashboard answers on. 0.0.0.0 means every network interface, 127.0.0.1 means only this computer, :: means IPv6. Example: `192.168.1.10` | `0.0.0.0` |
 | `HTTP_PORT` | **Port.** The TCP port of the dashboard. | `8338` |
-| `USE_SSL` | **Use HTTPS.** Encrypts the connection to the dashboard. Needs a certificate. | `false` |
-| `SSL_PEM` | **Certificate file.** A PEM file with the certificate and its private key. Example: `/etc/ssl/private/maltrail.pem` | none |
+| `USE_SSL` | **Use HTTPS.** Encrypts the connection to the dashboard with TLS. Needs a certificate. | `false` |
+| `SSL_PEM` | **Certificate file.** A PEM file with the TLS certificate and its private key. Example: `/etc/ssl/private/maltrail.pem` | none |
 | `USE_LOGIN` | **Require a login to view the dashboard.** When this is off, anyone who can open the dashboard sees all events. Changing settings always needs an admin login. | `true` |
 | `SESSION_EXPIRATION_HOURS` | **Session timeout.** Users have to log in again after this time. | 24 hours |
 | `TRUSTED_PROXIES` | **Reverse proxies.** Fill this in when the dashboard is behind a reverse proxy such as nginx, Caddy or Traefik. From these addresses Maltrail believes the X-Forwarded-For header, so that a visitor's own address counts for logins and for the lists of allowed addresses. The proxy has to set that header. Example: `127.0.0.1` | none |

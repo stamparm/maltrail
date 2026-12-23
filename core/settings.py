@@ -409,7 +409,8 @@ def use_proxy(address):
 def read_config(config_file):
     global config
 
-    if not os.path.isfile(config_file):
+    # nothing changed yet, so there is no settings.json: that means the defaults
+    if not os.path.isfile(config_file) and os.path.abspath(config_file) != store.settings_path():
         sys.exit("[!] missing configuration file '%s'" % config_file)
     else:
         print("[i] using configuration file '%s'" % config_file)

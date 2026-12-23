@@ -181,7 +181,8 @@ class DoctorChecks(unittest.TestCase):
     def test_free_udp_intake_is_silent(self):
         settings.config.UDP_ADDRESS = "127.0.0.1"
         settings.config.UDP_PORT = 0
-        self.assertEqual([], doctor.check_udp_intake())
+        self.assertEqual([doctor.OK], [_[0] for _ in doctor.check_udp_intake()])
+        self.assertIn("another computer cannot send", doctor.check_udp_intake()[0][1])
 
     # --- would anybody be told? ------------------------------------------------------
 

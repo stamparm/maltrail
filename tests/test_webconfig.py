@@ -694,6 +694,10 @@ class ListsTest(Base):
         self.assertEqual(self.ana.post("list/save", kind="trails", name="../x", entries=["a.example"])[0], 400)
         self.assertEqual(self.ana.post("list/save", kind="users", entries=["a.example"])[0], 400)
 
+    def test_a_list_out_of_a_report_is_taken(self):
+        self.ana.post("list/save", kind="trails", name="own", entries=["evil[.]example", "hxxps://bad[.]example/x.php", "203.0.113[.]9"])
+        self.assertEqual(lists.read("trails")["lists"]["own"], ["evil.example", "https://bad.example/x.php", "203.0.113.9"])
+
     def test_two_admins_with_the_same_list_open(self):
         save = lambda entries, was: self.ana.post("list/save", kind="whitelist", entries=entries, was=was)[1]
         both = ["base.example", "old.example"]

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
@@ -237,6 +238,33 @@ class TestImport(_Case):
 
 
 class TestTheFile(_Case):
+    def test_no_file_yet_means_the_defaults(self):
+        # a container with only a sensor: its trail update ended here, and with it the sensor, forever
+        config, _ = self.config(store.settings_path())
+        self.assertEqual(config["HTTP_PORT"], 8338)
+        self.assertRaises(SystemExit, self.config, os.path.join(self.dir, "other.json"))
+
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "root reads everything")
+    def test_a_file_this_user_may_not_read_is_not_the_defaults(self):
+        store.change({"HTTP_PORT": "8555"}, "test")
+        os.chmod(self.dir, 0o600)           # as /var/lib/maltrail is for everybody else
+        try:
+            for command in (("get", "HTTP_PORT"), ("users",), ("settings",)):
+                code, said = self.run_cli(*command)
+                self.assertEqual((code, "Try it with sudo" in said, "8338" in said), (1, True, False), said)
+        finally:
+            os.chmod(self.dir, 0o700)
+        self.assertEqual(self.run_cli("get", "HTTP_PORT"), (0, "8555\n"))
+
+    def test_root_leaves_its_home_behind(self):
+        done = []
+        with mock.patch.object(os, "geteuid", lambda: 0), mock.patch.object(os, "setgroups", done.append), mock.patch.object(os, "setgid", done.append), \
+                mock.patch.object(os, "setuid", done.append), mock.patch.dict(os.environ, {"HOME": "/root"}):
+            if not os.stat(self.dir).st_uid:
+                self.skipTest("the folder is root's")
+            self.assertTrue(store.drop_privileges())
+            self.assertEqual((len(done), os.environ["HOME"]), (3, os.path.abspath(self.dir)))
+
     def test_it_holds_only_what_differs_and_is_private(self):
         store.change({"HTTP_PORT": "8111", "USE_HEURISTICS": "true"}, "test")
         self.assertEqual(dict(store.load()), {"HTTP_PORT": "8111"})

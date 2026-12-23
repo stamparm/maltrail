@@ -386,4 +386,4 @@ def dashboard(raw=None):
             host = "127.0.0.1"
     elif ":" in host:
         host = "[%s]" % host
-    return "%s://%s:%s" % ("https" if options.truth("%s" % raw.get("USE_SSL")) else "http", host, raw.get("HTTP_PORT"))
+    return "%s://%s:%s" % ("https" if options.truth("%s" % raw.get("USE_SSL")) else "http", host, raw.get("HTTP_PORT") or options.get("HTTP_PORT").default)

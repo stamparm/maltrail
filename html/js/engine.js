@@ -93,7 +93,12 @@
   }
   // A name, URL or user agent is read from what a client says once its TCP connection stands, so such a hit is
   // itself the proof that the other side was there (TLS SNI, HTTP Host). Not over UDP, nor a DNS question (:53).
-  function spokeOf(t, proto, sport, dport) { return proto === "TCP" && sport !== "53" && dport !== "53" && t.type !== "IP" && t.type !== "IPORT" ? "spoke" : ""; }
+  function spokeOf(t, proto, sport, dport) { return proto === "TCP" && sport !== "53" && dport !== "53" && t.type !== "IP" && t.type !== "IPORT" && t.type !== "PORT" ? "spoke" : ""; }
+  // "unseen": a request without an answer on record. One of those beside a 403 is no "turned away"
+  function addFacts(t, trail, proto, sport, dport) {
+    var f = factOf(trail), s = spokeOf(t, proto, sport, dport);
+    addFact(t, f); addFact(t, s); if (s && !f) addFact(t, "unseen");
+  }
   function addFact(t, c) { if (c && ("," + t.facts + ",").indexOf("," + c + ",") < 0) t.facts += (t.facts ? "," : "") + c; }
   function charTrim(s, ch) { while (s.substr(0, 1) === ch) s = s.substr(1); while (s.substr(s.length - 1) === ch) s = s.substr(0, s.length - 1); return s; }
   // normTrail runs per EVENT (×2 passes) but a trail is one of relatively few distinct values -> memoize (huge at 100MB scale)
@@ -316,7 +321,7 @@
       t.count += w; t.hours[hr] += w;
       // a threat compacts many events: collect the distinct values seen per column
       accum(t.srcS, src); accum(t.sportS, sport); accum(t.dstS, dst); accum(t.dportS, dport); accum(t.protoS, proto); accum(t.sensorS, sensor);
-      addFact(t, factOf(trail)); addFact(t, spokeOf(t, proto, sport, dport));
+      addFacts(t, trail, proto, sport, dport);
       if (evStored < MAX_STORED_EVENTS && t.events.length < 500) { t.events.push(row); evStored++; }   // bounded total raw rows (drawer)
       if (time < t.first) t.first = time;
       if (time > t.last) t.last = time;
@@ -418,7 +423,7 @@
       }
       t.count += w; t.hours[hr] += w; agg.sevHours[t.sev][hr] += w;
       accum(t.srcS, src); accum(t.sportS, sport); accum(t.dstS, dst); accum(t.dportS, dport); accum(t.protoS, proto); accum(t.sensorS, sensor);
-      addFact(t, factOf(trail)); addFact(t, spokeOf(t, proto, sport, dport));
+      addFacts(t, trail, proto, sport, dport);
       if ((agg._evN || 0) < MAX_STORED_EVENTS && t.events.length < 500) { t.events.push(row); agg._evN = (agg._evN || 0) + 1; }
       if (time < t.first) t.first = time;
       if (time > t.last) t.last = time;

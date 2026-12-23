@@ -16,6 +16,7 @@ import os
 import re
 import time
 
+from core import meta
 from core import options
 from core import store
 
@@ -142,7 +143,7 @@ def _check_locked(kind):
 def checked(kind, entries):
     """The entries as they are stored, or a ValueError that names the wrong ones."""
 
-    seen = collections.OrderedDict((re.sub(r"\s+", " ", _).strip(), None) for _ in entries)
+    seen = collections.OrderedDict((re.sub(r"\s+", " ", meta.refang(_) if kind != "ignore" else _).strip(), None) for _ in entries)
     entries = [_ for _ in seen if _ and not _.startswith("#")]
     if len(entries) > MAX_ENTRIES:
         raise ValueError("a list can have at most %d entries" % MAX_ENTRIES)

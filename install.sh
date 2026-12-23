@@ -653,7 +653,7 @@ install_sensor_binary() {
 link_libpcap_soname() {
     have ldd || return 0
     [ "$DRY" = 1 ] && return 0
-    missing=$(ldd "$1" 2>/dev/null | awk '/not found/ {print $1}')
+    missing=$(ldd "$1" 2>/dev/null | awk '/=> not found/ {print $1}')
     for lib in $missing; do
         case $lib in
             libpcap.so.*) ;;
@@ -1088,6 +1088,8 @@ do_uninstall() {
     old=""; [ -f "$CONF" ] && old=" $CONF"
     info "kept: $LOG_DIR (events), $STATE_DIR (settings and trails)$old, user $RUN_USER"
     info "remove them yourself if you mean to: rm -rf $LOG_DIR $STATE_DIR$old"
+    for tree in "$PREFIX".old-*; do [ -d "$tree" ] && info "an earlier version is still in $tree"; done
+    return 0
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -1108,6 +1110,8 @@ summary() {
     case $roles in *sensor*)
         if [ "$DRY" = 0 ] && [ ! -x "$PREFIX/sensor/target/release/maltrail-sensor" ]; then
             warn "Maltrail is installed WITHOUT a sensor: nothing is detected on this machine until there is one"
+        elif [ "$DRY" = 0 ] && ! why=$("$PREFIX/sensor/target/release/maltrail-sensor" --version 2>&1); then
+            warn "Maltrail is installed, but its sensor does not start here, so nothing is detected: $(printf '%s\n' "$why" | tail -1)"
         else
             say "Maltrail installed"
         fi ;;
@@ -1119,7 +1123,8 @@ summary() {
     info "events   $LOG_DIR"
     info "trails   $STATE_DIR/trails.csv"
     if has_settings; then
-        case $roles in *server*) dashboard_info ;; *) info "events to a server elsewhere: maltrail set LOG_SERVER host:port" ;; esac
+        case $roles in *server*) dashboard_info ;; *) info "events to a server elsewhere: maltrail set LOG_SERVER host:port"
+           info "         and on that server:   maltrail set UDP_ADDRESS 0.0.0.0" ;; esac
     else case $roles in *server*)
         port=$(sed -n 's/^HTTP_PORT[[:space:]]\{1,\}\([0-9]\{1,\}\).*/\1/p' "$CONF" 2>/dev/null | tail -1)
         if [ -n "$GENERATED_PASSWORD" ]; then
