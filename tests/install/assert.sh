@@ -318,7 +318,7 @@ PROBE
                 echo "interfaces the sensor opened:"
                 grep -E "opening interface|interface\(s\)|not a capture device|skipping|unable to open" \
                     /tmp/live.log || echo "  (the log names no interface at all)"
-                echo "live log:"; tail -20 /tmp/live.log
+                echo "live log:"; tail -20 /tmp/live.log; echo
             fi
         else
             # No escape hatch. If the sensor cannot get to the point of capturing, that IS the
@@ -326,6 +326,7 @@ PROBE
             # stand in for capture in the first place.
             echo "F the sensor never reached 'running', so it captured nothing"
             tail -8 /tmp/live.log 2>/dev/null || true
+            echo        # it can end inside a line, and the next mark was lost in it
         fi
         kill "$live_pid" 2>/dev/null || true
         wait "$live_pid" 2>/dev/null || true
