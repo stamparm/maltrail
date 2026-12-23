@@ -19,7 +19,7 @@ use crate::config::Config;
 use crate::whitelist::Whitelist;
 use crate::{ceprintln, cprintln};
 
-#[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Copy)]
+#[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Debug)]
 enum Level {
     Ok,
     Warn,
@@ -143,19 +143,9 @@ pub fn run(cfg: &Config) -> i32 {
     if !cfg.disable_local_log_storage && cfg.log_dir.is_dir() {
         match crate::output::free_bytes(&cfg.log_dir) {
             Some(free) => {
-                const GB: u64 = 1024 * 1024 * 1024;
+                let (level, note) = storage_verdict(free);
                 let human = format!("{:.1} GB free on '{}'", free as f64 / GB as f64, cfg.log_dir.display());
-                if free < GB {
-                    r.line(Level::Fail, "log storage", &format!("{human} — detections will be LOST shortly"));
-                } else if free < 10 * GB {
-                    r.line(
-                        Level::Warn,
-                        "log storage",
-                        &format!("{human} — Maltrail never deletes evidence; ship to LOG_SERVER or archive off-box"),
-                    );
-                } else {
-                    r.line(Level::Ok, "log storage", &human);
-                }
+                r.line(level, "log storage", &format!("{human}{note}"));
             }
             None => r.line(Level::Warn, "log storage", "free space could not be determined"),
         }
@@ -205,6 +195,9 @@ pub fn run(cfg: &Config) -> i32 {
         let devices: Vec<String> =
             pcap::Device::list().map(|l| l.into_iter().map(|d| d.name).collect()).unwrap_or_default();
         let (resolved, expanded) = crate::capture::resolve_interfaces(&cfg.monitor_interfaces(), &devices);
+        if !expanded && cfg.monitor_interfaces().iter().any(|name| !resolved.contains(name)) {
+            r.line(Level::Warn, "interface", crate::capture::ANY_IS_ALL);
+        }
         if expanded {
             // Say so, rather than silently reporting interfaces the operator never configured.
             r.line(
@@ -504,6 +497,20 @@ pub fn run(cfg: &Config) -> i32 {
     }
 }
 
+const GB: u64 = 1024 * 1024 * 1024;
+
+/// A home network writes less than a megabyte a day: 0.9 GB is years. `-T` runs before every start, so a
+/// failure here is a sensor that does not start.
+fn storage_verdict(free: u64) -> (Level, &'static str) {
+    if free < 20 * 1024 * 1024 {
+        (Level::Fail, " — detections will be LOST shortly")
+    } else if free < GB {
+        (Level::Warn, " — Maltrail never deletes evidence; ship to LOG_SERVER or archive off-box")
+    } else {
+        (Level::Ok, "")
+    }
+}
+
 fn truncate(value: &str, max: usize) -> String {
     match value.char_indices().nth(max) {
         Some((end, _)) => format!("{}...", &value[..end]),
@@ -680,6 +687,14 @@ mod tests {
     }
 
     #[test]
+    fn a_small_disk_is_a_warning_and_a_full_one_a_failure() {
+        assert_eq!(storage_verdict(2 * GB).0, Level::Ok);
+        assert_eq!(storage_verdict(GB - GB / 10).0, Level::Warn, "0.9 GB on a Pi's /var/log");
+        assert_eq!(storage_verdict(30 << 20).0, Level::Warn);
+        assert_eq!(storage_verdict(10 << 20).0, Level::Fail);
+    }
+
+    #[test]
     fn a_long_value_is_cut_between_characters() {
         assert_eq!(truncate("ééééé", 3), "ééé...");
         assert_eq!(truncate("abc", 3), "abc");
@@ -747,6 +762,10 @@ mod tests {
         let (got, expanded) = resolve_interfaces(&want("any"), &windows);
         assert_eq!(got, windows, "'any' must become every device the platform has");
         assert!(expanded, "the caller has to know this was substituted, to tolerate an adapter that will not open");
+
+        // Beside Linux's 'any' a named one is a second copy of its packets.
+        let (got, expanded) = resolve_interfaces(&["eth0".to_string(), "any".to_string()], &linux);
+        assert_eq!((got, expanded), (vec!["any".to_string()], false));
 
         // An explicitly named interface is never touched, and duplicates collapse.
         let (got, expanded) = resolve_interfaces(&want(r"\Device\NPF_{A}"), &windows);

@@ -84,8 +84,14 @@ pub struct LiveHandleInfo {
 /// Returns the resolved list and whether any expansion happened - the caller needs to know,
 /// because a name the OPERATOR typed that will not open is an error, while one of a dozen
 /// adapters that `any` happened to include is not.
+///
+/// Beside a real `any`, the named interfaces are dropped (`ANY_IS_ALL`).
 pub fn resolve_interfaces(wanted: &[String], devices: &[String]) -> (Vec<String>, bool) {
     let platform_has_any = devices.iter().any(|d| d.eq_ignore_ascii_case("any"));
+    // 'any' already has what a named interface sees: beside it, every event was logged twice.
+    if let (true, Some(any)) = (platform_has_any, wanted.iter().find(|w| w.eq_ignore_ascii_case("any"))) {
+        return (vec![any.clone()], false);
+    }
     let mut out: Vec<String> = Vec::new();
     let mut expanded = false;
     for want in wanted {
@@ -102,6 +108,8 @@ pub fn resolve_interfaces(wanted: &[String], devices: &[String]) -> (Vec<String>
     }
     (out, expanded)
 }
+
+pub const ANY_IS_ALL: &str = "'MONITOR_INTERFACE' has 'any' and other names; 'any' is all of them, so the others are left out";
 
 /// Should promiscuous mode be requested for this interface?
 ///

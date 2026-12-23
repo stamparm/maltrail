@@ -527,6 +527,9 @@ fn run() -> i32 {
         // `any` is a Linux pseudo-device; elsewhere it is substituted with the real interface
         // names.
         let (interfaces, expanded) = maltrail_sensor::capture::resolve_interfaces(&interfaces, &devices);
+        if !expanded && cfg.monitor_interfaces().iter().any(|name| !interfaces.contains(name)) {
+            ceprintln!("[!] {}", maltrail_sensor::capture::ANY_IS_ALL);
+        }
         if expanded && !args.quiet {
             cprintln!("[i] 'any' is not a capture device here; monitoring {} interface(s)", interfaces.len());
         }
@@ -606,7 +609,7 @@ fn run() -> i32 {
                     }
                     Err(e) => {
                         ceprintln!("[!] unable to open capture on '{interface}': {e}");
-                        if group.is_some() {
+                        if group.is_some() && !defrag_only {
                             ceprintln!(
                                 "[?] PACKET_FANOUT was requested ({workers} workers). Refusing to fall back to \
                                  independent sockets, which would deliver every packet to every worker \
@@ -1118,7 +1121,7 @@ fn print_diagnostics(
     // packet and stateless, so IOC detection is unaffected at any worker count — the same test
     // asserts that. `source` (the multi-worker default) keeps every packet of a host on one worker
     // and loses none of them, so the warning is only for the modes that split a source.
-    if handles.len() > 1
+    if cfg.capture_workers > 1
         && cfg.capture_fanout_mode != FanoutMode::Source
         && cfg.use_heuristics
         && scan_heuristics_enabled(cfg)
