@@ -84,6 +84,8 @@
     from the public address.
 [+] Users: invite somebody with a link where they choose a password, limit them to networks, log them out at
     once. The first admin is created with a one-time link that the installer and the server print.
+[=] 'ipinfo (suspicious)' and plain 'domain (suspicious)' are low severity, they were most of the medium rows and
+    led to nothing. A severity rule of your own stays as it is. 'maltrail set REMOTE_SEVERITY_REGEX' changes it.
 [+] Alerts: email, Slack, Teams, Telegram, Discord and webhooks, each with its own severity and a test button.
     Also what is new and got through, a sensor that goes offline or drops packets, a daily summary, and
     muting from the message. ALERT_WEBHOOK_URL is taken over as a channel, and its certificate is checked now.

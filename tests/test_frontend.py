@@ -169,7 +169,8 @@ class TestSeverity(unittest.TestCase):
         ("potential web scanning (suspicious)", "(heuristic)", 1),
         ("potential udp scanning (suspicious)", "(heuristic)", 1),
         ("potential port scanning", "(heuristic)", 1),
-        ("ipinfo (suspicious)", "(static)", 2),                   # a feed said so: legacy MEDIUM
+        ("ipinfo (suspicious)", "(static)", 1),                   # 60% of the medium rows with plain "domain", and nothing in them
+        ("pua (suspicious)", "(static)", 2),                      # a feed said so: legacy MEDIUM
         ("pua (suspicious)", "(static)", 2),
         ("cobaltstrike (malware)", "(feed)", 3),
         ("gophish (malicious)", "(feed)", 2),

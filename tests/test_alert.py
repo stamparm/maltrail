@@ -61,8 +61,9 @@ class SeverityTest(unittest.TestCase):
 
     def test_the_same_class_from_a_feed_is_not_demoted(self):
         # ... and the reverse: a feed saying "(suspicious)" keeps the legacy MEDIUM. Demoting these
-        # too would have been the easy way to make the two agree, and the wrong one.
-        for info in ("ipinfo (suspicious)", "pua (suspicious)", "crypto mining (suspicious)"):
+        # too would have been the easy way to make the two agree, and the wrong one. The two that led to
+        # nothing in 52 days are in test_severity_parity.
+        for info in ("dynamic domain (suspicious)", "pua (suspicious)", "crypto mining (suspicious)"):
             self.assertEqual(severity_of(info, "(static)"), "medium", info)
 
     def test_inbound_noise_is_low(self):

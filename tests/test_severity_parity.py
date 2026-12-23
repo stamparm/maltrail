@@ -59,6 +59,10 @@ CASES = [
     ("gophish (malicious)", "(feed)"),
     ("ek clearfake (malicious)", "(static)"),
     ("ipinfo (suspicious)", "(static)"),
+    ("domain (suspicious)", "(static)"),
+    ("domain (suspicious) (+7 more)", "(static)"),
+    ("dynamic domain (suspicious)", "(static)"),
+    ("ipinfo (suspicious)", "(remote custom)"),
     ("pua (suspicious)", "(static)"),
     ("crypto mining (suspicious)", "(static)"),
     ("mass scanner", "(static)"),
@@ -132,6 +136,11 @@ console.log(JSON.stringify(out));
                          "the dashboard and REMOTE_SEVERITY_REGEX disagree on %d verdict(s). An "
                          "event that reads LOW on screen and pages as MEDIUM is the bug this file "
                          "exists to catch:\n  %s" % (len(rows), "\n  ".join(rows)))
+
+    def test_a_lookup_of_the_own_address_or_a_cheap_ending_is_low(self):
+        for info, expected in (("ipinfo (suspicious)", "low"), ("domain (suspicious) (+7 more)", "low"), ("dynamic domain (suspicious)", "medium"),
+                               ("pua (suspicious)", "medium"), ("c2 domain (malware)", "high")):
+            self.assertEqual((info, severity_of(info, "(static)")), (info, expected))
 
     def test_every_heuristic_the_sensor_emits_agrees(self):
         # Discovered from sensor/src, so a heuristic added on one side shows up here rather than in

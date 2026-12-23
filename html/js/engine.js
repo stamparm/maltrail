@@ -155,8 +155,9 @@
   }
 
   // Severity — the legacy Maltrail ladder (main.js), with one deliberate addition below for the sensor's
-  // own heuristics. Order matters; default is MEDIUM. Feed trails keep the legacy verdict, so
-  // "ipinfo (suspicious)" is still MEDIUM (an earlier v2 demoted a whole invented list of them to LOW).
+  // own heuristics. Order matters; default is MEDIUM. Feed trails keep the legacy verdict,
+  // but for two: in 52 days of real traffic "ipinfo (suspicious)" and "domain (suspicious)" (a name under
+  // .xyz, .cc ..) were 60% of the medium rows and led to nothing, so they are LOW.
   // Severity is a POLICY, not a property of the event: it is whatever maltrail.conf's
   // REMOTE_SEVERITY_REGEX says, and an operator tunes that. This used to be a second
   // implementation of the same policy - a keyword table plus a handful of special cases - and the
@@ -169,7 +170,7 @@
   // Matched against "<info> <reference>": whether a verdict was corroborated lives in the
   // reference - "(heuristic)" is the sensor's own guess, "(static)" is a feed hit - and the rule
   // that a guess ranks below a feed hit cannot be written without it.
-  var SEVERITY_FALLBACK = "(?P<high>(remote )?custom\\)|malwaredomainlist|malware(?! (distribution|site))|adversary|ransomware)|(?P<medium>potential malware site|malware distribution|c2 cert|iot-malware|potential infection)|(?P<low>mass scanner|reputation|attacker|spammer|compromised|crawler|scanning|\\(suspicious\\) \\(heuristic\\))";
+  var SEVERITY_FALLBACK = "(?P<high>(remote )?custom\\)|malwaredomainlist|malware(?! (distribution|site))|adversary|ransomware)|(?P<medium>potential malware site|malware distribution|c2 cert|iot-malware|potential infection)|(?P<low>mass scanner|reputation|attacker|spammer|compromised|crawler|scanning|^(ipinfo|domain) \\(suspicious\\)|\\(suspicious\\) \\(heuristic\\))";
   var _sevRe = null;
   // The page hands over the regex it was served (<meta name="mt-severity">, read in main.js), and
   // the worker gets the same string in its first message. Python named groups (?P<x>) are a
