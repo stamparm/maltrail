@@ -1385,6 +1385,8 @@ impl Config {
             file_backed: file_backed_trails(store.is_some()),
             store,
             parse_threads,
+            // A set emptied on purpose is not a damaged one.
+            min_ratio: if self.allow_empty_trails { 0.0 } else { self.trail_reload_min_ratio },
         }
     }
 

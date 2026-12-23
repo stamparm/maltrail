@@ -93,6 +93,9 @@ fn an_outage_of_the_event_log_is_counted_and_told() {
     assert_eq!((h.state.sink.events_written, h.state.sink.events_unwritten), (2, 3));
     let told: Vec<String> = h.errors().into_iter().filter(|line| line.contains("events were not written")).collect();
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains("3 events were not written between ") && told[0].contains("(Permission denied"), "{told:?}");
+    assert!(
+        told[0].contains("3 events were not written between ") && told[0].contains("(Permission denied"),
+        "{told:?}"
+    );
     assert_eq!(h.raw_events().len(), 2);
 }

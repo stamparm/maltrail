@@ -32,6 +32,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-c", dest="config_file", required=True, help="Maltrail configuration file")
     parser.add_argument("--offline", action="store_true", help="do not use the network (static/custom only)")
+    parser.add_argument("--force", action="store_true", help="also when TRAILS_FILE is younger than UPDATE_PERIOD (it is damaged)")
     options = parser.parse_args()
 
     from core import store
@@ -63,10 +64,12 @@ def main():
             offline = True
 
     try:
+        if options.force and os.path.isfile(config.TRAILS_FILE + ".etag"):
+            os.remove(config.TRAILS_FILE + ".etag")     # or UPDATE_SERVER answers "you have it already"
         if offline:
-            update_trails(offline=True)
+            update_trails(force=options.force, offline=True)
         else:
-            update_trails()
+            update_trails(force=options.force)
             update_ipcat()
     except KeyboardInterrupt:
         print("[x] trail update interrupted")

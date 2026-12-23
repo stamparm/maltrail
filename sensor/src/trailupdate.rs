@@ -191,7 +191,9 @@ pub enum Outcome {
 /// added static IOCs.
 /// `background`: the sensor is already running, so the updater's progress is not shown (see
 /// `worth_showing`), only what it warns about.
-pub fn run(cfg: &Config, background: bool) -> Outcome {
+///
+/// `force`: `TRAILS_FILE` is damaged, so build it anew whatever its age.
+pub fn run(cfg: &Config, background: bool, force: bool) -> Outcome {
     if cfg.disable_trail_updates {
         return Outcome::Disabled;
     }
@@ -224,6 +226,9 @@ pub fn run(cfg: &Config, background: bool) -> Outcome {
     command.arg(&script).arg("-c").arg(&cfg.config_file);
     if cfg.offline {
         command.arg("--offline");
+    }
+    if force {
+        command.arg("--force");
     }
     die_with_parent(&mut command);
     if background {

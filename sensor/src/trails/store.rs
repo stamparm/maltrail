@@ -396,13 +396,8 @@ fn read_header(bytes: &[u8]) -> Result<[u64; HEADER_WORDS], Miss> {
     Ok(words)
 }
 
-/// The checks that need neither the CSV's content nor the store's body.
-fn check_identity(
-    h: &[u64; HEADER_WORDS],
-    cfg: &StoreConfig,
-    csv_meta: &std::fs::Metadata,
-    repair: bool,
-) -> Result<(), Miss> {
+/// Can this sensor, with these settings, use the store at all?
+fn check_build(h: &[u64; HEADER_WORDS], cfg: &StoreConfig, repair: bool) -> Result<(), Miss> {
     if h[W_VERSION..W_VERSION + 4] != version_words() {
         return reject("built by another sensor version");
     }
@@ -415,6 +410,17 @@ fn check_identity(
     if h[W_WL_HASH] != cfg.whitelist_hash {
         return reject("the whitelist changed");
     }
+    Ok(())
+}
+
+/// The checks that need neither the CSV's content nor the store's body.
+fn check_identity(
+    h: &[u64; HEADER_WORDS],
+    cfg: &StoreConfig,
+    csv_meta: &std::fs::Metadata,
+    repair: bool,
+) -> Result<(), Miss> {
+    check_build(h, cfg, repair)?;
     let (secs, nanos) = mtime_parts(csv_meta);
     if h[W_SRC_LEN] != csv_meta.len() || h[W_SRC_MTIME_S] != secs || h[W_SRC_MTIME_NS] != nanos {
         return reject("the trails file changed");
@@ -452,6 +458,23 @@ pub fn try_load(
             Err(e) => return reject(format!("could not hash the trails file ({e})")),
         }
     }
+    assemble(&map, &header, repair)
+}
+
+/// The number of trails in the store, whatever its CSV says now: that of the last good set.
+pub fn last_count(cfg: &StoreConfig) -> Option<usize> {
+    let mut header = vec![0u8; PAGE];
+    std::fs::File::open(&cfg.path).ok()?.read_exact(&mut header).ok()?;
+    let header = read_header(&header).ok()?;
+    // Another whitelist can be the reason for fewer trails.
+    (header[W_WL_HASH] == cfg.whitelist_hash).then_some(header[W_DB_LEN] as usize)
+}
+
+/// Load the store without asking if it was built from the CSV of now, which is damaged.
+pub fn load_anyway(cfg: &StoreConfig, repair: bool) -> Result<(TrailDb, LoadStats), Miss> {
+    let map = FileMap::open(&cfg.path).map_err(|e| Miss::Rejected(format!("unreadable ({e})")))?;
+    let header = read_header(map.bytes())?;
+    check_build(&header, cfg, repair)?;
     assemble(&map, &header, repair)
 }
 

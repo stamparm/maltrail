@@ -431,11 +431,11 @@ fn run() -> i32 {
     // it, on every start. An offline replay still updates first, so its result is the same
     // however long the update takes.
     let have_trails = std::fs::metadata(&cfg.trails_file).map(|m| m.len() > 0).unwrap_or(false);
-    let update_in_background = have_trails && !cfg.is_offline_replay() && !cfg.disable_trail_updates;
+    let mut update_in_background = have_trails && !cfg.is_offline_replay() && !cfg.disable_trail_updates;
     if update_in_background {
         warn_if_trails_are_stale(&cfg);
     } else {
-        refresh_trails(&cfg, args.quiet, true);
+        refresh_trails(&cfg, args.quiet, true, false);
     }
 
     let (db, stats) = match trails::load_with(&cfg.trails_file, &whitelist, load_options(&cfg, false)) {
@@ -458,7 +458,14 @@ fn run() -> i32 {
         return 1;
     }
     if !args.quiet {
-        cprintln!("[i] {} trails loaded", thousands(stats.loaded as u64));
+        cprintln!("[i] {} trails loaded", thousands(db.len() as u64));
+    }
+    let damaged = stats.shrunk.is_some();
+    if let Some(shrunk) = &stats.shrunk {
+        let message = shrunk.message(&cfg.trails_file, cfg.disable_trail_updates);
+        ceprintln!("[x] {message}");
+        output::log_error(&message, true);
+        update_in_background = !cfg.is_offline_replay() && !cfg.disable_trail_updates;
     }
     if let Some(note) = &stats.store_note {
         // A rejected or unwritable store is not fatal - the CSV was parsed as before - but a store
@@ -718,15 +725,17 @@ fn run() -> i32 {
                 let update_period = Duration::from_secs(cfg_reload.update_period.max(1));
                 let mut next_update =
                     if update_in_background { Instant::now() } else { Instant::now() + update_period };
+                // A damaged file is young, so the updater would leave it for a day.
+                let mut force = damaged;
                 loop {
                     std::thread::sleep(tick);
                     if shutdown_reload.load(Ordering::Relaxed) {
                         break;
                     }
                     if Instant::now() >= next_update {
-                        refresh_trails(&cfg_reload, cfg_reload.quiet, false);
-                        next_update =
-                            Instant::now() + trailupdate::until_next_update(&cfg_reload.trails_file, update_period);
+                        force &= !refresh_trails(&cfg_reload, cfg_reload.quiet, false, force);
+                        let wait = trailupdate::until_next_update(&cfg_reload.trails_file, update_period);
+                        next_update = Instant::now() + if force { wait.min(Duration::from_secs(3600)) } else { wait };
                         // Pruned on the update cycle: off the packet path and a no-op under
                         // budget, so it costs a COUNT(*) per period.
                         prune_condensed_store(&cfg_reload);
@@ -749,15 +758,16 @@ fn run() -> i32 {
                             // last known-good store: detection continues on slightly stale trails,
                             // which beats continuing on almost none.
                             let current = reg_reload.trail_count.load(Ordering::Relaxed);
-                            let incoming = db.len() as u64;
+                            let incoming = stats.shrunk.map_or(db.len(), |shrunk| shrunk.now) as u64;
                             let floor = (current as f64 * cfg_reload.trail_reload_min_ratio) as u64;
-                            if cfg_reload.trail_reload_min_ratio > 0.0 && current > 0 && incoming < floor {
+                            let below = cfg_reload.trail_reload_min_ratio > 0.0 && current > 0 && incoming < floor;
+                            if stats.shrunk.is_some() || below {
                                 reg_reload.reloads_rejected.fetch_add(1, Ordering::Relaxed);
                                 output::log_error(
                                     &format!(
                                         "trail reload REJECTED: {} trails would replace {} (below the \
-                                         {:.0}% floor); keeping the current set. If this drop is real, \
-                                         restart the sensor or lower 'TRAIL_RELOAD_MIN_RATIO'",
+                                         {:.0}% floor); keeping the current set. If this drop is meant, \
+                                         lower 'TRAIL_RELOAD_MIN_RATIO'",
                                         thousands(incoming),
                                         thousands(current),
                                         cfg_reload.trail_reload_min_ratio * 100.0
@@ -774,7 +784,7 @@ fn run() -> i32 {
                                 if !cfg_reload.quiet {
                                     cprintln!(
                                         "[^] running... ({} trails, reloaded{})",
-                                        thousands(stats.loaded as u64),
+                                        thousands(incoming),
                                         if stats.from_store { " from the prebuilt store" } else { "" }
                                     );
                                 }
@@ -1252,11 +1262,14 @@ fn prune_condensed_store(cfg: &Config) {
 /// `startup` distinguishes the synchronous refresh before the first load from the periodic one.
 /// A failure is never fatal: the sensor continues with whatever trails it already has, but says
 /// so loudly, because running on stale trails means silently missing detections.
-fn refresh_trails(cfg: &Config, quiet: bool, startup: bool) {
+/// True when the updater ran to its end.
+fn refresh_trails(cfg: &Config, quiet: bool, startup: bool, force: bool) -> bool {
     if !quiet && !startup && !cfg.disable_trail_updates {
         cprintln!("[i] updating trails in the background (detecting with the current ones meanwhile)");
     }
-    match trailupdate::run(cfg, !startup) {
+    let outcome = trailupdate::run(cfg, !startup, force);
+    let updated = matches!(outcome, trailupdate::Outcome::Updated);
+    match outcome {
         trailupdate::Outcome::Updated => {}
         trailupdate::Outcome::Disabled => {
             if !quiet && startup {
@@ -1285,6 +1298,7 @@ fn refresh_trails(cfg: &Config, quiet: bool, startup: bool) {
             warn_if_trails_are_stale(cfg);
         }
     }
+    updated
 }
 
 /// Loudly flag a trails file older than one update period — the failure mode that cost a live

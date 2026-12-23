@@ -474,3 +474,61 @@ fn sighup_requests_a_reload_instead_of_killing_the_sensor() {
 
     assert!(still_running, "SIGHUP must not terminate the sensor — its default action would");
 }
+
+/// A trails.csv cut to a tenth was loaded without a word at the next start, and the updater left it for a
+/// day because it was new. The store beside it still has the last good set.
+#[test]
+#[cfg(unix)]
+fn a_damaged_trails_file_does_not_replace_the_last_good_set() {
+    let fixture = Fixture::new("damaged", "DISABLE_TRAIL_UPDATES true");
+    let rows: Vec<String> = (0..1000).map(|i| format!("name{i}.evilcontrol.org,malware (test),(static)\n")).collect();
+    std::fs::write(&fixture.trails, rows.concat()).unwrap();
+    let pcap = dns_query_pcap(&fixture.dir, "name5.evilcontrol.org");
+    let count = |events: Vec<String>| events.iter().filter(|line| line.contains("name5.evilcontrol.org")).count();
+    fixture.run(&pcap);
+    assert_eq!(count(fixture.events()), 1, "the control: a whole file");
+
+    for damage in [rows[900..].concat(), "<html>log in, please, here</html>\n".repeat(5000), String::new()] {
+        std::fs::write(&fixture.trails, damage).unwrap();
+        let before = count(fixture.events());
+        let (passed, text) = config_test(&fixture);
+        assert!(text.contains("[x] trails:") && text.contains("the last good one had 1000"), "{text}");
+        assert!(passed, "it is no reason not to start: there are good trails to use\n{text}");
+        let text = fixture.run(&pcap);
+        assert!(text.contains("1,000 trails loaded"), "{text}");
+        assert_eq!(count(fixture.events()), before + 1, "{text}");
+        let log = std::fs::read_to_string(fixture.dir.join("logs").join("error.log")).unwrap();
+        assert!(log.contains("it is damaged"), "{log}");
+        assert!(config_test(&fixture).1.contains("[x] trails:"), "the store was made to match the damaged file");
+    }
+
+    // Meant to be this small.
+    std::fs::write(&fixture.trails, rows[900..].concat()).unwrap();
+    let mut config = std::fs::read_to_string(&fixture.config).unwrap();
+    config.push_str("TRAIL_RELOAD_MIN_RATIO 0.05\n");
+    std::fs::write(&fixture.config, config).unwrap();
+    let text = fixture.run(&pcap);
+    assert!(text.contains("[i] 100 trails loaded"), "{text}");
+}
+
+/// What the sensor asks for then: the updater leaves a file younger than UPDATE_PERIOD alone.
+#[test]
+fn a_damaged_trails_file_is_built_anew_whatever_its_age() {
+    let fixture = Fixture::new("force", "");
+    std::fs::write(format!("{}.static", fixture.trails.display()), "a.evil.org,b,(static)\nc.evil.org,d,(static)\n")
+        .unwrap();
+    std::fs::write(&fixture.trails, "c.evil.org,d,(static)\n").unwrap();
+    let update = |force: &[&str]| {
+        let out = Command::new("python3")
+            .current_dir(repo_root())
+            .args(["sensor/tools/update_trails.py", "--offline", "-c"])
+            .arg(&fixture.config)
+            .args(force)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        std::fs::read_to_string(&fixture.trails).unwrap().contains("a.evil.org")
+    };
+    assert!(!update(&[]), "the control: it is a minute old");
+    assert!(update(&["--force"]));
+}

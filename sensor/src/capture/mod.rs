@@ -109,7 +109,8 @@ pub fn resolve_interfaces(wanted: &[String], devices: &[String]) -> (Vec<String>
     (out, expanded)
 }
 
-pub const ANY_IS_ALL: &str = "'MONITOR_INTERFACE' has 'any' and other names; 'any' is all of them, so the others are left out";
+pub const ANY_IS_ALL: &str =
+    "'MONITOR_INTERFACE' has 'any' and other names; 'any' is all of them, so the others are left out";
 
 /// Should promiscuous mode be requested for this interface?
 ///

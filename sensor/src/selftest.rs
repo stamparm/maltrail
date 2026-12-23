@@ -23,6 +23,8 @@ use crate::{ceprintln, cprintln};
 enum Level {
     Ok,
     Warn,
+    /// Wrong, but not the start of the sensor: `ExecStartPre=-T` must not turn less detection into none.
+    Bad,
     Fail,
 }
 
@@ -35,7 +37,7 @@ impl Report {
         let marker = match level {
             Level::Ok => "[o]",
             Level::Warn => "[!]",
-            Level::Fail => "[x]",
+            Level::Bad | Level::Fail => "[x]",
         };
         if detail.is_empty() {
             cprintln!("{marker} {what}");
@@ -344,7 +346,10 @@ pub fn run(cfg: &Config) -> i32 {
         match crate::trails::load_with(&cfg.trails_file, &whitelist, options.clone()) {
             Err(e) => r.line(Level::Fail, "trails", &format!("'{}' unreadable ({e})", cfg.trails_file.display())),
             Ok((db, stats)) => {
-                if stats.loaded == 0 {
+                if let Some(shrunk) = &stats.shrunk {
+                    r.line(Level::Bad, "trails", &shrunk.message(&cfg.trails_file, cfg.disable_trail_updates));
+                }
+                if db.is_empty() {
                     // Must agree with the startup check in main(), or `ExecStartPre=-T` blocks a
                     // sensor that the operator has deliberately configured to run trail-less.
                     if cfg.allow_empty_trails {
@@ -358,7 +363,7 @@ pub fn run(cfg: &Config) -> i32 {
                         "trails",
                         &format!(
                             "{} loaded ({} malformed row(s)), ipv4={} ipv4:port={} ipv6={} wildcard={}",
-                            stats.loaded,
+                            db.len(),
                             stats.malformed,
                             db.ip4_count(),
                             db.ip4_port_count(),
@@ -488,6 +493,10 @@ pub fn run(cfg: &Config) -> i32 {
         }
         Level::Warn => {
             cprintln!("[i] configuration test PASSED with warnings");
+            0
+        }
+        Level::Bad => {
+            ceprintln!("[!] the sensor starts, but what is marked with [x] needs you");
             0
         }
         Level::Fail => {

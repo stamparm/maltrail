@@ -92,11 +92,20 @@ pub struct LoadOptions {
     /// Parse threads. None: `min(cores, MAX_PARSE_THREADS)`. The reload thread asks for one fewer
     /// than the cores, because it shares the box with capture workers that must keep draining.
     pub parse_threads: Option<usize>,
+    /// `TRAIL_RELOAD_MIN_RATIO`: a CSV with less than this share of the trails of the store beside it lost
+    /// them (`LoadStats::shrunk`). 0: any CSV is taken as it is.
+    pub min_ratio: f64,
 }
 
 impl Default for LoadOptions {
     fn default() -> LoadOptions {
-        LoadOptions { repair_truncated_trails: true, file_backed: true, store: None, parse_threads: None }
+        LoadOptions {
+            repair_truncated_trails: true,
+            file_backed: true,
+            store: None,
+            parse_threads: None,
+            min_ratio: 0.0,
+        }
     }
 }
 
@@ -111,6 +120,32 @@ pub struct LoadStats {
     /// What happened to the store, when it is worth a line: a store that existed and was rejected,
     /// or one that could not be written. None for a hit, a first build, or no store configured.
     pub store_note: Option<String>,
+    /// The CSV is cut, or not a trail list at all.
+    pub shrunk: Option<Shrunk>,
+}
+
+/// A CSV with a fraction of the trails the store beside it was built with. The store is left alone, it is
+/// the only trace of the last good set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shrunk {
+    pub now: usize,
+    pub before: usize,
+    /// What was loaded is the store. Otherwise the CSV: the store is not one this sensor can use.
+    pub kept: bool,
+}
+
+impl Shrunk {
+    pub fn message(&self, csv: &Path, no_updates: bool) -> String {
+        format!(
+            "'{}' has {} trails, the last good one had {}: it is damaged. {}, and {}. If it is meant to be \
+             this small, lower 'TRAIL_RELOAD_MIN_RATIO'",
+            csv.display(),
+            self.now,
+            self.before,
+            if self.kept { "The last good trails are used instead" } else { "Nearly all trails are missing" },
+            if no_updates { "updates are off, so put back a good one" } else { "a new one is built at the start" }
+        )
+    }
 }
 
 /// Bytes read per round. Big enough to give every thread a worthwhile slice, small enough that
@@ -341,7 +376,7 @@ pub fn load_trails(path: &Path, whitelist: &Whitelist, options: LoadOptions) -> 
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             // Like core/common.py:load_trails(), a missing trails file yields an empty store (the
             // sensor still runs).
-            return Ok((TrailDb::empty(), LoadStats::default()));
+            return Ok(or_last_good(TrailDb::empty(), LoadStats::default(), &options));
         }
         Err(e) => return Err(e),
     };
@@ -480,6 +515,10 @@ pub fn load_trails(path: &Path, whitelist: &Whitelist, options: LoadOptions) -> 
     }
 
     let db = builder.finish(regex_builder.build());
+    let (db, mut stats) = or_last_good(db, stats, &options);
+    if stats.shrunk.is_some() {
+        return Ok((db, stats));
+    }
     let Some(store) = usable_store.filter(|s| s.write) else {
         stats.store_note = store_note;
         return Ok((db, stats));
@@ -494,6 +533,27 @@ pub fn load_trails(path: &Path, whitelist: &Whitelist, options: LoadOptions) -> 
     );
     stats.store_note = note.or(store_note);
     Ok((db, stats))
+}
+
+/// What the store beside the CSV has, when the CSV lost its trails: cut to a tenth, or a web page in its place.
+fn or_last_good(db: TrailDb, mut stats: LoadStats, options: &LoadOptions) -> (TrailDb, LoadStats) {
+    let store = options.store.as_ref().filter(|_| cfg!(unix) && options.min_ratio > 0.0);
+    let last = store.and_then(|store| Some((store, super::store::last_count(store)?)));
+    let Some((store, before)) = last.filter(|(_, n)| (db.len() as f64) < *n as f64 * options.min_ratio) else {
+        return (db, stats);
+    };
+    let now = db.len();
+    match super::store::load_anyway(store, options.repair_truncated_trails) {
+        Ok((good, mut good_stats)) => {
+            good_stats.from_store = true;
+            good_stats.shrunk = Some(Shrunk { now, before, kept: true });
+            (good, good_stats)
+        }
+        Err(_) => {
+            stats.shrunk = Some(Shrunk { now, before, kept: false });
+            (db, stats)
+        }
+    }
 }
 
 #[cfg(test)]
