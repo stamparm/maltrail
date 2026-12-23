@@ -95,6 +95,7 @@ mod mts_tests {
     }
 }
 
+#[derive(Default)]
 pub struct OutputConfig {
     pub sensor_name: String,
     pub log_dir: PathBuf,
@@ -170,6 +171,8 @@ pub struct EventSink {
     outage: Option<(u64, String, String, String)>,
     /// Why the last write to the event log failed.
     log_failure: String,
+    /// `-T`: the trails of the events that would have been written. Nothing is.
+    pub tried: Option<Vec<String>>,
     /// Local event-log open/write failures. Non-zero means detections were produced and LOST.
     pub log_write_errors: u64,
     /// Remote-sink (LOG_SERVER / SYSLOG_SERVER / LOGSTASH_SERVER) delivery failures: an endpoint
@@ -224,6 +227,7 @@ impl EventSink {
             events_unwritten: 0,
             outage: None,
             log_failure: String::new(),
+            tried: None,
             log_write_errors: 0,
             remote_log_errors: 0,
             events_ignored: 0,
@@ -322,6 +326,9 @@ impl EventSink {
 
     /// Render and emit one event line to every configured sink.
     fn write_line(&mut self, event: &Event) {
+        if let Some(tried) = &mut self.tried {
+            return tried.push(event.trail.as_plain());
+        }
         let localtime = local_time_string(event.sec, event.usec);
         let line = event.render_line(&self.cfg.sensor_name, localtime.as_str());
 

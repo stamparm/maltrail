@@ -532,3 +532,25 @@ fn a_damaged_trails_file_is_built_anew_whatever_its_age() {
     assert!(!update(&[]), "the control: it is a minute old");
     assert!(update(&["--force"]));
 }
+
+/// `IGNORE_EVENTS_REGEX .` found nothing and passed every check.
+#[test]
+fn config_test_tries_the_detection() {
+    let trails = "evilcontrol.org,malware (test),(static)\n5.6.7.8,malware (test),(static)\n";
+    for (setting, passes, said) in [
+        ("", true, "[o] detection: tried with 'evilcontrol.org' and '5.6.7.8'"),
+        (
+            "IGNORE_EVENTS_REGEX .",
+            false,
+            "[x] detection: the trail 'evilcontrol.org' would not be reported, because of",
+        ),
+        ("CAPTURE_FILTER tcp", true, "[x] detection: the trail 'evilcontrol.org' would not be reported, because of"),
+        ("IGNORE_EVENTS_REGEX (a", true, "[x] ignore rules:"),
+    ] {
+        let fixture = Fixture::new("trial", &format!("DISABLE_TRAIL_UPDATES true\n{setting}"));
+        std::fs::write(&fixture.trails, trails).unwrap();
+        let (passed, text) = config_test(&fixture);
+        assert_eq!((passed, text.contains(said)), (passes, true), "{setting}\n{text}");
+        assert_eq!(fixture.events(), Vec::<String>::new());
+    }
+}

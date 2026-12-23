@@ -30,6 +30,7 @@ pub mod testkit;
 pub mod throttle;
 pub mod trails;
 pub mod trailupdate;
+pub mod trial;
 pub mod whitelist;
 pub mod worker;
 

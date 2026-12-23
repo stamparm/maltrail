@@ -168,6 +168,15 @@ impl TrailDb {
         self.prebuilt
     }
 
+    /// Every key as text, in the order of the table.
+    pub fn keys(&self) -> impl Iterator<Item = &str> + '_ {
+        self.strings.iter().map(|(key, _)| key)
+    }
+
+    pub fn addresses(&self) -> impl Iterator<Item = std::net::Ipv4Addr> + '_ {
+        self.ip4.iter().map(|(ip, _)| std::net::Ipv4Addr::from(ip))
+    }
+
     pub fn ip4_count(&self) -> usize {
         self.ip4.len()
     }

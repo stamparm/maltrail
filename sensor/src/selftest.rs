@@ -285,7 +285,7 @@ pub fn run(cfg: &Config) -> i32 {
     );
 
     // --- whitelist -------------------------------------------------------------------
-    let whitelist = Whitelist::load(&cfg.root, cfg.user_whitelist.as_deref());
+    let whitelist = std::sync::Arc::new(Whitelist::load(&cfg.root, cfg.user_whitelist.as_deref()));
     if whitelist.is_empty() {
         r.line(Level::Warn, "whitelist", "empty — data/whitelist.txt missing or unreadable?");
     } else {
@@ -403,6 +403,7 @@ pub fn run(cfg: &Config) -> i32 {
                     Some(age) => r.line(Level::Ok, "trails age", &format!("{:.1} day(s)", age as f64 / 86400.0)),
                     None => {}
                 }
+                try_detection(&mut r, cfg, &whitelist, db);
             }
         }
     }
@@ -506,6 +507,34 @@ pub fn run(cfg: &Config) -> i32 {
             ceprintln!("[!] configuration test FAILED — the sensor would not work as configured");
             1
         }
+    }
+}
+
+fn try_detection(r: &mut Report, cfg: &Config, whitelist: &std::sync::Arc<Whitelist>, db: crate::trails::TrailDb) {
+    use crate::trial::Verdict;
+    if !cfg.ignore_events_regex.is_empty() {
+        if let Err(e) = crate::pyre::build_fancy(&cfg.ignore_events_regex) {
+            r.line(Level::Bad, "ignore rules", &format!("'IGNORE_EVENTS_REGEX' is not used, it is invalid ({e})"));
+        }
+    }
+    if crate::trial::disabled_all(cfg, &db) {
+        r.line(Level::Bad, "detection", "no trail is left at the next update, because of DISABLED_TRAILS_INFO_REGEX");
+    }
+    match crate::trial::run(cfg, whitelist, db) {
+        Verdict::Heard(trails) => r.line(Level::Ok, "detection", &format!("tried with '{}'", trails.join("' and '"))),
+        Verdict::OnlyFor(source) => r.line(
+            Level::Warn,
+            "detection",
+            &format!("only for the traffic 'CAPTURE_FILTER' names, like that of {source}"),
+        ),
+        // With both gone it is a sensor without trails, and that one does not start either.
+        Verdict::Swallowed(lost, deaf) => {
+            for (culprit, what) in lost {
+                let level = if deaf && culprit != "CAPTURE_FILTER" { Level::Fail } else { Level::Bad };
+                r.line(level, "detection", &format!("{what} would not be reported, because of {culprit}"));
+            }
+        }
+        Verdict::Nothing => {}
     }
 }
 
