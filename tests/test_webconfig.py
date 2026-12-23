@@ -240,6 +240,14 @@ class FirstRunTest(Base):
         self.assertEqual(client.ask("GET", "/events?date=2026-01-01")[0], 401)
         self.assertEqual(client.get("me")[1]["has_admin"], False)
 
+    def test_a_broken_settings_file_does_not_stop_a_start_without_an_admin(self):
+        store.change({"SCAN_WINDOW": "61"}, "test")
+        store.change({"SCAN_WINDOW": "62"}, "test")
+        with open(store.settings_path(), "w") as f:
+            f.write('{"LOG_DIR": ')
+        self.assertEqual(users.stored(), [])
+        self.assertRegex(users.setup_code(), r"^[A-Z0-9-]{14}$")
+
     def test_the_link_makes_one_admin(self):
         code = users.setup_code()
         client = self.client()

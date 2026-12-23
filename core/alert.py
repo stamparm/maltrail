@@ -22,6 +22,8 @@ from core.log import load_sensor_status
 from core.log import read_local_heartbeats
 from core.log import log_error
 from core.log import save_sensor_status
+from core.log import sensor_problem
+from core.log import sensor_stale
 from core.log import sensor_status
 from core.log import severity_of
 from core.settings import config
@@ -29,7 +31,6 @@ from core.settings import ALERT_POLL_PERIOD
 from core.settings import SENSOR_DROP_ALERT
 from core.settings import SENSOR_DROP_WINDOW
 from core.settings import SENSOR_FORGET_AFTER
-from core.settings import SENSOR_STALE_AFTER
 from core.settings import MAX_ALERT_QUEUE
 from core.settings import ALERT_SEVERITY_ORDER
 from core.settings import MAX_ALERT_THROTTLE_KEYS
@@ -702,6 +703,7 @@ _liveness = {"saved": 0, "known": set()}
 # the (time, captured, dropped) its current SENSOR_DROP_WINDOW started from, and who is alerted on.
 _drops = {}
 _dropping = set()
+_problems = {}      # {sensor: what sensor_problem() last said}
 
 
 def _sensor_alert(row, silent, now, info=None):
@@ -709,7 +711,7 @@ def _sensor_alert(row, silent, now, info=None):
     Without `info` the problem is silence."""
 
     if not info and silent:
-        info = "sensor silent since %s (no heartbeat for %d min)" % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(row["last_seen"])), (now - row["last_seen"]) // 60)
+        info = "sensor silent since %s (no heartbeat for %d min)" % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(row["last_seen"])), max(0, now - row["last_seen"]) // 60)
     elif not info:
         info = "sensor reporting again"
     log_error("sensor '%s' (%s): %s" % (row["sensor"], row.get("address") or "-", info))
@@ -744,21 +746,34 @@ def check_sensors(now=None):
     rows = [_ for _ in sensor_status() if now - _.get("last_seen", 0) < SENSOR_FORGET_AFTER]
     names, alerts = set(_["sensor"] for _ in rows), 0
     for row in rows:
-        stale = now - row["last_seen"] > SENSOR_STALE_AFTER
+        stale = sensor_stale(row, now)
         if stale != (row["sensor"] in _silent):
             (_silent.add if stale else _silent.discard)(row["sensor"])
             _sensor_alert(row, stale, now)
             alerts += 1
         # A silent sensor's counters are frozen, which would read as "no longer dropping".
         if not stale:
-            alerts += _check_drops(row, now)
+            alerts += _check_drops(row, now) + _check_problem(row, now)
     _silent.intersection_update(names)
     _dropping.intersection_update(names)
+    for name in set(_problems) - names:
+        del _problems[name]
 
     if alerts or names != _liveness["known"] or (rows and now - _liveness["saved"] >= 60):
         save_sensor_status(rows, _silent)
         _liveness.update(saved=now, known=names)
     return alerts
+
+
+def _check_problem(row, now):
+    """Alert once when a sensor reports but cannot do its job, and once when it can again. Returns the alerts sent."""
+
+    what, info = sensor_problem(row) or (None, None)
+    if what == _problems.get(row["sensor"]):
+        return 0
+    _problems[row["sensor"]] = what
+    _sensor_alert(row, bool(what), now, info or "sensor works normally again")
+    return 1
 
 
 def _check_drops(row, now):

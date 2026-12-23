@@ -433,8 +433,9 @@ body.light .modal-overlay{background:rgba(120,140,170,.45)}
 .hm-grid i{font-style:normal;color:var(--faint);margin-left:4px}
 .hunt-empty{color:var(--muted);font-size:13px;padding:10px 2px}
 /* sensor liveness modal: one row per sensor, stale ones flagged */
+.sens-why{grid-column:1/-1;font-family:var(--sans);font-size:12px;color:var(--sev-med)}
 .sens-rows{display:flex;flex-direction:column;gap:2px}
-.sens-row{display:grid;grid-template-columns:minmax(0,1fr) 62px 44px minmax(130px,max-content) 200px;gap:10px;align-items:center;
+.sens-row{display:grid;grid-template-columns:minmax(0,1fr) 68px 44px minmax(130px,max-content) 200px;gap:10px;align-items:center;
   padding:5px 7px;border-radius:6px;font-family:var(--mono);font-size:12px;color:var(--text)}
 .sens-row:nth-child(odd){background:var(--surface-2)}
 .sens-row.say{display:flex} .sens-row.say .sens-name{flex:1;white-space:normal}

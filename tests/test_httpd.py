@@ -1053,6 +1053,12 @@ class TestHttpd(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(body.strip(), b"pong")
 
+    def test_head(self):
+        for path, expected in (("/ping", 200), ("/js/main.js", 200), ("/", 200), ("/nothing-here", 404), ("/live", 405), ("/events?date=2026-01-01", 405)):
+            st, headers, body = _http(self.port, "HEAD", path)
+            self.assertEqual((st, body), (expected, b""), path)
+        self.assertEqual(_http(self.port, "GET", "/ping")[2].strip(), b"pong", "the control")
+
     def test_sensors_endpoint(self):
         import json as _json
 

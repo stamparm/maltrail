@@ -28,6 +28,10 @@ from core.addr import resolve_address
 from core.settings import config
 from core.settings import DEFAULT_ERROR_LOG_PERMISSIONS
 from core.settings import DEFAULT_EVENT_LOG_PERMISSIONS
+from core.settings import MIN_TRAILS
+from core.settings import SENSOR_IDLE_AFTER
+from core.settings import SENSOR_STALE_AFTER
+from core.settings import SENSOR_UNWRITTEN_FOR
 from core.settings import TIME_FORMAT
 from core.settings import UNICODE_ENCODING
 from collections import OrderedDict
@@ -526,7 +530,8 @@ def _sensor_field(value):
 def heartbeat_event(data, source, seen=None):
     """Record a liveness datagram, and report whether that is what this was.
 
-    The payload is `<epoch_sec> !HB <sensor> <version> <uptime_s> [<sent> [<captured> <dropped>]]`. It leads with the epoch second
+    The payload is `<epoch_sec> !HB <sensor> <version> <uptime_s> [<sent> [<captured> <dropped> [name=value ...]]]`
+    (unwritten=, workers=alive/all, trails=, trails_age= seconds). It leads with the epoch second
     because mts_open() requires that of anything signed - so a heartbeat gets the same replay
     bound as an event - and `!HB` cannot be confused with an event, whose second token is always a
     quoted local timestamp.
@@ -535,9 +540,9 @@ def heartbeat_event(data, source, seen=None):
     not a detection, and writing it to the log would put it in /events, /counts and /fail2ban.
     """
 
-    # maxsplit: a heartbeat has at most eight fields, and a 64 KB datagram of spaces should not
+    # maxsplit: a heartbeat has at most eight fields and a tail of named ones, and a 64 KB datagram of spaces should not
     # become a 32,000-element list on the receive loop's only thread.
-    parts = data.split(b' ', 7)
+    parts = data.split(b' ', 8)
     if len(parts) < 3 or parts[1] != HEARTBEAT_MARK:
         if source in _received:
             _received[source] += 1
@@ -569,6 +574,22 @@ def heartbeat_event(data, source, seen=None):
     if number(6) is not None and number(7) is not None:
         status["captured"], status["dropped"] = number(6), number(7)
 
+    named = dict(re.findall(r"\b(unwritten|workers|trails|trails_age)=(\d{1,18}(?:/\d{1,6})?)(?= |$)", parts[8][:256].decode("ascii", "replace").strip())) if len(parts) > 8 else {}
+    for name in ("unwritten", "trails", "trails_age"):
+        if named.get(name, "").isdigit():
+            status[name] = int(named[name])
+    if "/" in named.get("workers", ""):
+        status["workers"] = [int(_) for _ in named["workers"].split("/")]
+
+    # Since when no packet came in, and when an event was last lost: see sensor_problem()
+    before = _sensor_status.get(sensor) or {}
+    if "captured" in status:
+        same = before.get("captured") == status["captured"] and status["last_seen"] - before["last_seen"] <= SENSOR_STALE_AFTER and (before.get("uptime") or 0) <= (status["uptime"] or 0)
+        status["captured_at"] = before.get("captured_at", before["last_seen"]) if same else status["last_seen"]
+    if status.get("unwritten"):
+        same = before.get("unwritten") == status["unwritten"] and "unwritten_at" in before
+        status["unwritten_at"] = before["unwritten_at"] if same else status["last_seen"]
+
     with _sensor_status_lock:
         # move_to_end makes the dict ordered by recency, so popitem(last=False) drops the sensor
         # that has been quiet longest - the one whose slot is worth least.
@@ -580,6 +601,33 @@ def heartbeat_event(data, source, seen=None):
     _status_dirty.set()
 
     return True
+
+
+def sensor_stale(row, now):
+    """Has this sensor stopped reporting? One dated ahead of our clock too: that was set back, and says nothing about now."""
+
+    return not -LOG_SERVER_SKEW <= now - row.get("last_seen", 0) <= SENSOR_STALE_AFTER
+
+
+def sensor_problem(row):
+    """
+    (what, sentence) when a sensor that does report cannot do its job, or None. The one place that decides
+    it, for the dashboard, the alerts and `maltrail doctor`. Older sensors do not send all of it.
+    """
+
+    seen, workers = row.get("last_seen", 0), row.get("workers") or [0, 0]
+    if workers[0] < workers[1]:
+        return "workers", "%d of %d capture workers stopped, a part of the traffic is not monitored" % (workers[1] - workers[0], workers[1])
+    if row.get("unwritten") and seen - row.get("unwritten_at", 0) < SENSOR_UNWRITTEN_FOR:
+        return "unwritten", "%d event%s could not be saved, the sensor's error.log says why" % (row["unwritten"], "" if row["unwritten"] == 1 else "s")
+    if "trails" in row and row["trails"] < (MIN_TRAILS if config.STATIC_TRAILS_URL else 1):
+        return "trails", "only %d trails are loaded, almost nothing can be detected" % row["trails"] if row["trails"] else "no trails are loaded, almost nothing can be detected"
+    if "captured_at" in row and seen - row["captured_at"] >= SENSOR_IDLE_AFTER:
+        return "idle", "no network traffic for %d minutes, check the interface and the cable" % ((seen - row["captured_at"]) // 60)
+    period = config.UPDATE_PERIOD if isinstance(config.UPDATE_PERIOD, int) else 0
+    if period > 0 and not config.DISABLE_TRAIL_UPDATES and row.get("trails_age", 0) > max(4 * period, 3 * 86400):
+        return "age", "the trails are %d days old, updates do not work" % (row["trails_age"] // 86400)
+    return None
 
 
 def read_local_heartbeats():

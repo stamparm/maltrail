@@ -1231,6 +1231,9 @@ def estimate_event_count(filepath, size):
 # and the endpoint becomes a cheap way to occupy a worker.
 MAX_RANGE_DAYS = 92
 
+ENDPOINTS = ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "triage", "reference", "aliases", "names", "countries", "ripe", "ptr", "sensors", "config")
+
+
 def _readable(path):
     """Can this day's log be read? One that cannot must cost its own day, not the answer about all of them."""
 
@@ -1818,7 +1821,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             # display helpers (_version, _logo, _assetver, _tzoffset, _statics, _format, _build_netfilters, _filter_events)
             # whose signature is NOT (self, params), so e.g. "GET /version" -> self._version(params) -> uncaught TypeError
             # (request crash) reachable by any client. Endpoints are an explicit allowlist, not "any _-prefixed method".
-            if splitpath[0] in ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "triage", "reference", "aliases", "names", "countries", "ripe", "ptr", "sensors", "config"):
+            if splitpath[0] in ENDPOINTS:
                 if len(splitpath) > 1:
                     params["subpath"] = splitpath[1]
                 content = getattr(self, "_%s" % splitpath[0])(params)
@@ -1940,12 +1943,23 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             self.end_headers()
 
             try:
-                if content:
+                if content and self.command != "HEAD":
                     self.wfile.write(content)
 
                 self.wfile.flush()
             except Exception:
                 pass
+
+        def do_HEAD(self):
+            """What uptime monitors and load balancers ask. Pages and /ping only, data has no head to look at."""
+
+            if self.path.split("?")[0].strip("/").split("/")[0] in set(ENDPOINTS) - set(("ping",)):
+                self.send_response(_http_client.METHOD_NOT_ALLOWED)
+                self.send_header("Allow", "GET")
+                self.send_header(HTTP_HEADER.CONNECTION, "close")
+                self.end_headers()
+                return
+            self.do_GET()
 
         def do_POST(self):
             self._arrived()
@@ -2829,7 +2843,10 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             self.send_header(HTTP_HEADER.CONNECTION, "close")
             self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
 
-            sensors = _log.sensor_status()
+            now, sensors = time.time(), []
+            for row in _log.sensor_status():
+                stale = _log.sensor_stale(row, now)
+                sensors.append(dict(row, stale=stale, problem="" if stale else (_log.sensor_problem(row) or ("", ""))[1]))
             # Senders whose datagrams were refused (bad secret, clock skew): a sensor in that state
             # sends nothing that gets through, heartbeats included, so it is not in `sensors` at all.
             rejected = _log.rejected_status()
@@ -3298,7 +3315,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 log_exists = True
             else:
                 event_log_path = os.path.join(config.LOG_DIR, "%s.log" % days[0])
-                if os.path.exists(event_log_path):
+                if os.path.isfile(event_log_path):      # a FIFO would hold the thread for good
                     range_handle = open(event_log_path, "rb")
                     log_exists = True
 

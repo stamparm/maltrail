@@ -503,7 +503,7 @@
       var list = (sensors && sensors.sensors) || [];
       return [h("p", { "class": "lead" }, "Sensors monitor network traffic and report what they find. The settings below apply only to the sensor on this computer."),
         box("Connected sensors", null, list.length ? h("table", { "class": "list" }, h("tr", null, h("th", null, "Sensor"), h("th", null, "Status"), h("th", null, "Last contact")),
-          list.map(function (s) { var silent = sensors.now - s.last_seen > (sensors.stale_after || 900); return h("tr", null, h("td", null, s.sensor), h("td", null, h("span", { "class": "badge " + (silent ? "bad" : "ok") }, silent ? "Offline" : "Online")), h("td", { "class": "sub" }, ago(s.last_seen, sensors.now))); }))
+          list.map(function (s) { return h("tr", null, h("td", null, s.sensor, s.problem && h("div", { "class": "sub" }, s.problem.charAt(0).toUpperCase() + s.problem.slice(1))), h("td", null, h("span", { "class": "badge " + (s.stale ? "bad" : s.problem ? "warn" : "ok") }, s.stale ? "Offline" : s.problem ? "Problem" : "Online")), h("td", { "class": "sub" }, ago(s.last_seen, sensors.now))); }))
           : h("p", null, "No sensors yet. A sensor appears here within five minutes after it starts.")),
         box("Sensor", null, group("sensor", ["STATS_ADDRESS"]), moreHint("sensor")), box("Detection", null, group("detection", ["USER_IGNORELIST"]), moreHint("detection")), box("Packet capture", null, group("capture"), moreHint("capture"))];
     }],
@@ -665,7 +665,7 @@
       inputs.severity = h("select", { id: "c_severity" }, Object.keys(RULES).map(function (s) { return h("option", { value: s, selected: s === c.severity }, RULES[s]); }));
       inputs.summary = h("input", { type: "text", id: "c_summary", value: c.summary, placeholder: "e.g. 08:00" });
       rows.push(field("severity", "Severity", "Which threats to alert about. High means that a device contacted known malware.", inputs.severity), field("landed", "New threats that got through", "Also alert about threats of any severity that were not seen in the last 30 days, if a connection was made.", box1("landed", c.landed)),
-        field("sensors", "Sensor problems", "Alert when a sensor goes offline or drops packets.", box1("sensors", c.sensors)), field("summary", "Daily summary", "Time to send a summary of the previous day. Leave it empty to turn it off.", inputs.summary), field("name", "Name", "To recognize this channel in the list.", inputs.name), field("on", "Enabled", null, box1("on", c.on)));
+        field("sensors", "Sensor problems", "Alert when a sensor goes offline, drops packets or cannot do its job.", box1("sensors", c.sensors)), field("summary", "Daily summary", "Time to send a summary of the previous day. Leave it empty to turn it off.", inputs.summary), field("name", "Name", "To recognize this channel in the list.", inputs.name), field("on", "Enabled", null, box1("on", c.on)));
       function read() {
         var out = { id: c.id, kind: c.kind, name: inputs.name.value, severity: inputs.severity.value, landed: inputs.landed.checked, sensors: inputs.sensors.checked, on: inputs.on.checked, summary: inputs.summary.value.trim(), settings: {} };
         kind.fields.forEach(function (f) { var v = inputs[f.key].value.trim(); out.settings[f.key] = f.secret && !v && c.settings[f.key] === true ? true : v; });

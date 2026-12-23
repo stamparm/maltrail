@@ -402,6 +402,9 @@ class SensorSilenceTest(unittest.TestCase):
         self._table = (dict(L._sensor_status), dict(L._receiver_status))
         config.LOG_DIR, config.ALERT_WEBHOOK_URL = self.tmp, "http://127.0.0.1:9/hook"
         self.sent, self.errors = [], []
+        for name, value in (("STATIC_TRAILS_URL", "https://example.invalid/trails.csv.gz"), ("UPDATE_PERIOD", 86400), ("DISABLE_TRAIL_UPDATES", False)):
+            self.addCleanup(setattr, config, name, getattr(config, name))
+            setattr(config, name, value)
         alert.deliver = lambda content, channel: self.sent.append(content["event"])
         alert.log_error = lambda msg, single=False: self.errors.append(msg)
         self._restart()
@@ -411,14 +414,14 @@ class SensorSilenceTest(unittest.TestCase):
         self.L._sensor_status.clear(); self.L._sensor_status.update(self._table[0])
         self.L._receiver_status.clear(); self.L._receiver_status.update(self._table[1])
         alert._silent.clear()
-        alert._drops.clear(); alert._dropping.clear()
+        alert._drops.clear(); alert._dropping.clear(); alert._problems.clear()
 
     def _restart(self):
         """What a server restart leaves: an empty table and alert state, then start()'s load."""
         self.L._sensor_status.clear()
         self.L._receiver_status.clear()
         alert._silent.clear()
-        alert._drops.clear(); alert._dropping.clear()
+        alert._drops.clear(); alert._dropping.clear(); alert._problems.clear()
         alert._liveness.update(saved=0, known=set())
         alert._silent.update(self.L.load_sensor_status())
 
@@ -456,6 +459,56 @@ class SensorSilenceTest(unittest.TestCase):
         os.utime(path, (5000, 5000))
         self.assertEqual(alert.check_sensors(now=5000), 1)
         self.assertEqual(self.sent[-1]["info"], "sensor reporting again")
+
+    def _beat(self, sec, tail, captured=None):
+        """One heartbeat, as sensor/src/output.rs:heartbeat_payload() writes it."""
+        self.L.heartbeat_event(("%d !HB box 4.0 %d 0 %d 0 %s" % (sec, sec, sec if captured is None else captured, tail)).encode(), "local", seen=sec)
+        return alert.check_sensors(now=sec)
+
+    HEALTHY = "unwritten=0 workers=2/2 trails=2100000 trails_age=3600"
+
+    def test_a_sensor_that_reports_but_cannot_do_its_job(self):
+        self.assertEqual(self._beat(1000, self.HEALTHY), 0, "the control")
+        for tail, said in (("unwritten=38 workers=2/2 trails=2100000 trails_age=3600", "38 events could not be saved"),
+                           ("unwritten=0 workers=1/2 trails=2100000 trails_age=3600", "1 of 2 capture workers stopped"),
+                           ("unwritten=0 workers=2/2 trails=9933 trails_age=3600", "only 9933 trails"),
+                           ("unwritten=0 workers=2/2 trails=0", "no trails are loaded"),
+                           ("unwritten=0 workers=2/2 trails=2100000 trails_age=2000000", "trails are 23 days old")):
+            self._restart()
+            self.assertEqual(self._beat(2000, self.HEALTHY), 0)
+            self.assertEqual(self._beat(2300, tail), 1, tail)
+            self.assertIn(said, self.sent[-1]["info"])
+            self.assertEqual(self.sent[-1]["severity"], "high")
+            self.assertEqual(self._beat(2600, tail), 0, "said once")
+            self.assertEqual(self._beat(2900, self.HEALTHY), 1)
+            self.assertEqual(self.sent[-1]["info"], "sensor works normally again")
+
+    def test_a_sensor_that_sees_no_packet(self):
+        for sec in range(1000, 2800, 300):
+            self.assertEqual(self._beat(sec, self.HEALTHY, captured=6), 0, sec)
+        self.assertEqual(self._beat(2800, self.HEALTHY, captured=6), 1)
+        self.assertIn("no network traffic for 30 minutes", self.sent[-1]["info"])
+        self.assertEqual(self._beat(3100, self.HEALTHY, captured=7), 1, "one packet and it sees again")
+
+    def test_lost_events_are_history_after_an_hour(self):
+        lost = self.HEALTHY.replace("unwritten=0", "unwritten=38")
+        self.assertEqual(self._beat(1000, lost), 1)
+        self.assertEqual(self._beat(1000 + 3599, lost), 0)
+        self.assertEqual(self._beat(1000 + 3600, lost), 1, "nothing was lost since")
+        self.assertEqual(self._beat(1000 + 3900, lost.replace("38", "39")), 1, "one more is")
+
+    def test_own_trails_alone_can_be_few(self):
+        config.STATIC_TRAILS_URL = None
+        self.assertEqual(self._beat(1000, "unwritten=0 workers=1/1 trails=12"), 0)
+
+    def test_a_heartbeat_from_the_future_says_nothing_about_now(self):
+        self.assertTrue(self.L.sensor_stale({"last_seen": 90000}, 1000), "the clock was set back a day, the sensor stayed online")
+        self.assertFalse(self.L.sensor_stale({"last_seen": 1100}, 1000), "the control")
+
+    def test_nonsense_in_the_named_fields(self):
+        for tail in ("workers=9 trails=x unwritten=-1", "workers=1/2/3", "trails=" + "9" * 400, "=" * 60000, "xtrails=1"):
+            self.L.heartbeat_event(("1 !HB odd 4.0 1 0 1 0 " + tail).encode(), "local", seen=1000)
+            self.assertEqual(set(self.L._sensor_status["odd"]) & {"workers", "trails", "unwritten", "trails_age"}, set(), tail[:40])
 
     def test_a_dropping_capture_is_reported_once_and_its_end_once(self):
         def beat(sec, captured, dropped):

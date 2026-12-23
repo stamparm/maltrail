@@ -21,6 +21,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import doctor
+from core import log
 from core import settings
 
 
@@ -47,6 +48,12 @@ class DoctorChecks(unittest.TestCase):
         cfg.UDP_ADDRESS = None
         cfg.UDP_PORT = None
         cfg.USE_SERVER_UPDATE_TRAILS = False
+        cfg.SETTINGS_FILE = None
+        self.addCleanup(setattr, doctor, "MIN_TRAILS", doctor.MIN_TRAILS)
+        doctor.MIN_TRAILS = 1
+        table = dict(log._sensor_status)
+        log._sensor_status.clear()
+        self.addCleanup(lambda: (log._sensor_status.clear(), log._sensor_status.update(table)))
 
     def _restore(self):
         settings.config.clear()
@@ -176,11 +183,73 @@ class DoctorChecks(unittest.TestCase):
         settings.config.UDP_PORT = 0
         self.assertEqual([], doctor.check_udp_intake())
 
+    # --- would anybody be told? ------------------------------------------------------
+
+    def test_todays_log_somebody_else_made(self):
+        os.makedirs(settings.config.LOG_DIR)
+        today = os.path.join(settings.config.LOG_DIR, time.strftime("%Y-%m-%d.log"))
+        open(today, "w").close()
+        self.assertEqual([], doctor.check_log_dir(), "the control")
+        folder, real = os.stat(settings.config.LOG_DIR), os.stat
+        with mock.patch.object(doctor.os, "stat", side_effect=lambda path, *a, **k: mock.Mock(st_uid=folder.st_uid + 1, st_gid=0, st_mode=0o100644) if path == today else real(path, *a, **k)):
+            self.assertEqual([doctor.WARN], [_[0] for _ in doctor.check_log_dir()])
+        os.remove(today)
+        os.symlink("/dev/null", today)
+        self.assertEqual([doctor.FAIL], [_[0] for _ in doctor.check_log_dir()], "a mode stops no root, a link does")
+
+    def test_few_trails(self):
+        with open(settings.config.TRAILS_FILE, "w") as f:
+            f.write("<html>\n" * 50)
+        self.assertEqual([(doctor.OK, "50 trails")], doctor.check_trails(), "the control: that many are expected here")
+        doctor.MIN_TRAILS = 100000
+        self.assertEqual(doctor.FAIL, doctor.check_trails()[0][0])
+
+    def test_a_broken_settings_file(self):
+        path = settings.config.SETTINGS_FILE = os.path.join(self.dir, "settings.json")
+        with open(path, "w") as f:
+            f.write("{}")
+        self.assertEqual([], doctor.check_settings())
+        with open(path, "w") as f:
+            f.write('{"LOG_DIR": ')
+        self.assertEqual(doctor.FAIL, doctor.check_settings()[0][0])
+
+    def test_the_sensors_are_part_of_it(self):
+        os.makedirs(settings.config.LOG_DIR)
+        beat = os.path.join(settings.config.LOG_DIR, "box.heartbeat")
+        self.assertEqual(doctor.WARN, doctor.check_sensors()[0][0], "none at all")
+        with open(beat, "w") as f:
+            f.write("1 !HB box 4.0 5 0 9 0 unwritten=0 workers=1/1 trails=2100000 trails_age=5")
+        self.assertEqual([(doctor.OK, "'box' is online")], doctor.check_sensors())
+        with open(beat, "w") as f:
+            f.write("1 !HB box 4.0 5 0 9 0 unwritten=3 workers=1/1 trails=2100000 trails_age=5")
+        self.assertEqual(doctor.FAIL, doctor.check_sensors()[0][0])
+        os.utime(beat, (time.time() - 5000,) * 2)
+        self.assertIn("offline", doctor.check_sensors()[0][1])
+        self.assertEqual(doctor.FAIL, doctor.check_sensors()[0][0])
+
+    def test_what_the_sensor_says_about_the_settings(self):
+        import core.testing
+        binary = os.path.join(self.dir, "maltrail-sensor")
+        settings.config.SETTINGS_FILE = os.path.join(self.dir, "settings.json")
+
+        def says(script):
+            with open(binary, "w") as f:
+                f.write("#!/bin/sh\n" + script)
+            os.chmod(binary, 0o755)
+            with mock.patch.object(core.testing, "find_sensor", return_value=binary), mock.patch.object(doctor.os, "geteuid", return_value=0):
+                return doctor.check_sensor_test()
+
+        self.assertEqual([], says("echo '[o] all well'"))
+        self.assertEqual([(doctor.FAIL, "interface eth77 not found"), (doctor.WARN, "filter hm")], says("echo '[x] interface    eth77 not found'; echo '[!] filter   hm'; exit 1"))
+        self.assertEqual(doctor.FAIL, says("exit 3")[0][0])
+        self.assertEqual([], says('test "$MALTRAIL_STATE_DIR" = "%s" || echo "[x] other settings"' % self.dir))
+
     # --- aggregate -------------------------------------------------------------------
 
     def test_run_exit_code_reflects_failures(self):
         os.makedirs(settings.config.LOG_DIR)
-        open(settings.config.TRAILS_FILE, "w").close()
+        with open(settings.config.TRAILS_FILE, "w") as f:
+            f.write("evil.example,malware,(static)\n")
         self.assertEqual(0, doctor.run())  # healthy baseline (port 0, fresh trails)
         settings.config.USERS = []
         import io

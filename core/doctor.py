@@ -22,11 +22,17 @@ import os
 import re
 import shutil
 import socket
+import subprocess
 import sys
+import threading
 import time
 
+from core import log
+from core import store
 from core.common import port_holder
 from core.settings import config
+from core.settings import MIN_TRAILS
+from core.settings import SENSOR_FORGET_AFTER
 
 OK = 0
 WARN = 1
@@ -48,11 +54,22 @@ def check_log_dir():
         return [(FAIL, "LOG_DIR '%s' does not exist%s" % (path, "" if os.path.exists(os.path.dirname(path)) else " (and neither does its parent)"))]
     if not os.access(path, os.W_OK):
         findings.append((FAIL, "LOG_DIR '%s' is not writable by the current user" % path))
+    today = os.path.join(path, time.strftime("%Y-%m-%d.log"))
+    if os.path.lexists(today):
+        try:
+            os.close(os.open(today, os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)))
+        except OSError as ex:
+            findings.append((FAIL, "today's log '%s' cannot be written (%s), so its events are lost" % (today, ex.strerror)))
+        else:
+            # root can write everything, the service cannot: one `sudo maltrail-sensor` by hand leaves such a file
+            info, folder = os.stat(today), os.stat(path)
+            if info.st_uid != folder.st_uid and not info.st_mode & 0o002 and not (info.st_mode & 0o020 and info.st_gid == folder.st_gid):
+                findings.append((WARN, "today's log '%s' belongs to another user than its folder. If Maltrail runs as the owner of the folder it cannot save events\n[?] (hint: chown --reference='%s' '%s')" % (today, path, today)))
     free = _free_bytes(path)
     if free is not None:
         gb = free / (1024 ** 3)
-        if gb < 0.1:
-            findings.append((FAIL, "LOG_DIR '%s' has %.0f MiB free - event logs will be truncated mid-write" % (path, free / (1024 ** 2))))
+        if free < 20 * 1024 ** 2:
+            findings.append((FAIL, "LOG_DIR '%s' has %.0f MiB free - events are about to be lost" % (path, free / (1024 ** 2))))
         elif gb < 1:
             findings.append((WARN, "LOG_DIR '%s' has less than 1 GiB free (%.0f MiB)" % (path, free / (1024 ** 2))))
     return findings
@@ -80,6 +97,80 @@ def check_trails_freshness():
     if config.DISABLE_TRAIL_UPDATES:
         message += " (DISABLE_TRAIL_UPDATES is on - intentional?)"
     return [(WARN, message)]
+
+
+def check_trails():
+    """A cut file, or the login page of a proxy, loads without an error and detects nothing."""
+
+    try:
+        with open(config.TRAILS_FILE, "rb") as f:
+            count = sum(block.count(b"\n") for block in iter(lambda: f.read(1 << 20), b""))
+    except (IOError, OSError) as ex:
+        return [(FAIL, "'%s' cannot be read (%s)" % (config.TRAILS_FILE, ex.strerror))] if os.path.exists(config.TRAILS_FILE or "") else []
+    if count < (MIN_TRAILS if config.STATIC_TRAILS_URL else 1):
+        return [(FAIL, "'%s' has only %d trails, almost nothing can be detected\n[?] (hint: 'maltrail trails update')" % (config.TRAILS_FILE, count))]
+    return [(OK, "%d trails" % count)]
+
+
+def check_settings():
+    """A broken settings.json does not stop a server that runs, but the next start uses an older copy."""
+
+    if not store.is_settings(config.SETTINGS_FILE or "") or not os.path.isfile(config.SETTINGS_FILE):
+        return []
+    try:
+        store.load(config.SETTINGS_FILE)
+    except (IOError, OSError, ValueError) as ex:
+        return [(FAIL, "%s" % ex)]
+    return []
+
+
+def check_sensors():
+    """Is somebody watching? The server can be in perfect order while nothing is detected."""
+
+    log.load_sensor_status()
+    log.read_local_heartbeats()
+    now = time.time()
+    rows = [_ for _ in log.sensor_status() if now - _.get("last_seen", 0) < SENSOR_FORGET_AFTER]
+    if not rows:
+        return [(WARN, "no sensor has reported in, so nothing is detected\n[?] (hint: one that has just started needs up to five minutes)")]
+    findings, alive = [], [_ for _ in rows if not log.sensor_stale(_, now)]
+    for row in rows:
+        problem = log.sensor_problem(row)
+        if row not in alive:
+            findings.append((WARN if alive else FAIL, "'%s' is offline, last heard %s" % (row["sensor"], time.strftime("%Y-%m-%d %H:%M", time.localtime(row["last_seen"])))))
+        elif problem:
+            findings.append((WARN if problem[0] == "age" else FAIL, "'%s': %s" % (row["sensor"], problem[1])))
+        else:
+            findings.append((OK, "'%s' is online" % row["sensor"]))
+    return findings
+
+
+def check_sensor_test():
+    """What the sensor on this computer says about these settings (`maltrail-sensor -T`, which changes nothing)."""
+
+    from core.testing import find_sensor
+    binary = find_sensor()
+    if not binary or not config.SETTINGS_FILE:
+        return []
+    ours = store.is_settings(config.SETTINGS_FILE)
+    environment = dict(os.environ, MALTRAIL_STATE_DIR=os.path.dirname(config.SETTINGS_FILE)) if ours else None
+    try:
+        process = subprocess.Popen([binary, "-T"] + ([] if ours else ["-c", config.SETTINGS_FILE]), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment)
+        killer = threading.Timer(120, process.kill)
+        killer.start()
+        try:
+            output = process.communicate()[0].decode("utf8", "replace")
+        finally:
+            killer.cancel()
+    except OSError as ex:
+        return [(WARN, "'%s' does not start (%s)" % (binary, ex.strerror))]
+    root = not hasattr(os, "geteuid") or os.geteuid() == 0
+    findings = [(FAIL if line.startswith("[x]") and root else WARN, " ".join(line[3:].split())) for line in output.splitlines() if line.startswith(("[x]", "[!]"))]
+    if process.returncode and not root:
+        findings.append((WARN, "run this with sudo for the full test, a normal user may not capture"))
+    elif process.returncode and not any(level == FAIL for level, _ in findings):
+        findings.append((FAIL, "'%s -T' failed (exit code %d)" % (binary, process.returncode)))
+    return findings
 
 
 def check_users():
@@ -171,6 +262,8 @@ def check_udp_intake():
         return []
     family = socket.AF_INET6 if ":" in str(config.UDP_ADDRESS) else socket.AF_INET
     problem = _port_free(socket.SOCK_DGRAM, family, str(config.UDP_ADDRESS), int(config.UDP_PORT))
+    if problem and "server.py" in problem and _answers():
+        return [(OK, "the server is running and receives events on port %s" % config.UDP_PORT)]
     return [] if problem is None else [(WARN, problem)]
 
 
@@ -209,9 +302,13 @@ def check_static_trails():
 
 
 CHECKS = (
+    ("settings", check_settings),
     ("log directory", check_log_dir),
     ("static trail source", check_static_trails),
+    ("trails", check_trails),
     ("trails freshness", check_trails_freshness),
+    ("sensors", check_sensors),
+    ("sensor test", check_sensor_test),
     ("USERS table", check_users),
     ("TLS certificate", check_ssl_pem),
     ("reporting endpoint", check_http_endpoint),
@@ -222,7 +319,7 @@ CHECKS = (
 
 def run(out=sys.stdout):
     """Run every check; print findings; return the process exit code."""
-    print("[i] diagnosing configuration for the web server (sensor equivalent: 'maltrail-sensor -T')\n", file=out)
+    print("[i] checking the server and the sensors\n", file=out)
     failures = 0
     warnings = 0
     for label, check in CHECKS:

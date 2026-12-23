@@ -49,7 +49,11 @@ def everyone(entries):
 
 
 def stored():
-    return everyone(store.effective(store.load_or_empty()).get("USERS"))
+    try:
+        content = store.load_or_empty()
+    except ValueError:
+        content = store.last_good()[1]      # what the server runs with then, see store.read()
+    return everyone(store.effective(content).get("USERS"))
 
 
 def _entry(name, field, admin, networks=""):

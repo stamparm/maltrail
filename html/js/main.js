@@ -3477,12 +3477,13 @@
   // Without opening anything: a dot on the menu button and a count on its Sensors entry while any
   // sensor is past the server's stale threshold. Read at load and on the 30 s relative-time tick.
   var _staleSensors = 0;
-  function _isStale(d, s) { return (d.now || Math.floor(Date.now() / 1000)) - (s.last_seen || 0) > d.stale_after; }
+  function _isStale(d, s) { return typeof s.stale === "boolean" ? s.stale : (d.now || Math.floor(Date.now() / 1000)) - (s.last_seen || 0) > d.stale_after; }
   function markSensors(d) {
     _staleSensors = (d.sensors || []).filter(function (s) { return _isStale(d, s); }).length;
+    var off = _staleSensors, bad = (d.sensors || []).filter(function (s) { return !_isStale(d, s) && s.problem; }).length; _staleSensors += bad;
     var nm = document.getElementById("nav_menu"); if (!nm) return;
     nm.classList.toggle("has-stale", _staleSensors > 0);
-    nm.title = _staleSensors ? _staleSensors + (_staleSensors === 1 ? " sensor is" : " sensors are") + " offline, see Sensors" : "Menu";
+    nm.title = off ? off + (off === 1 ? " sensor is" : " sensors are") + " offline" + (bad ? ", " + bad + " with a problem" : "") + ", see Sensors" : bad ? bad + (bad === 1 ? " sensor has a problem" : " sensors have a problem") + ", see Sensors" : "Menu";
   }
   function checkSensors() {
     if (DEMO) return;
@@ -3533,18 +3534,18 @@
     // Sort by the freshest first, so whatever is wrong is at the bottom where it stands out
     // against the healthy rows above it.
     list = list.slice().sort(function (a, b) { return (b.last_seen || 0) - (a.last_seen || 0); });
-    var h = refused + '<div class="hunt-sum">' + fmtN(list.length) + ' sensor(s)</div><div class="sens-rows">';
+    var h = refused + '<div class="hunt-sum">' + fmtN(list.length) + (list.length === 1 ? ' sensor' : ' sensors') + '</div><div class="sens-rows">';
     list.forEach(function (s) {
       var age = Math.max(0, now - (s.last_seen || 0));
       // stale_after is the server's SENSOR_STALE_AFTER, the same threshold its silence alert uses.
       var cls = _isStale(d, s) ? " is-stale" : "";
-      h += '<div class="sens-row' + cls + '"><span class="sens-name">' + esc(s.sensor) + '</span><span class="badge ' + (cls ? 'bad">Offline' : 'ok">Online') + '</span>' +
+      h += '<div class="sens-row' + cls + '"><span class="sens-name">' + esc(s.sensor) + '</span><span class="badge ' + (cls ? 'bad">Offline' : s.problem ? 'warn">Problem' : 'ok">Online') + '</span>' +
            '<span class="sens-ver">' + (s.version ? esc(s.version) : "&mdash;") + '</span>' +
            '<span class="sens-addr">' + esc(s.address || "") + '</span>' +
            '<span class="sens-ago">' + _sensorAgo(age) +
            // Packets the capture dropped since the sensor started (heartbeat counters, newer sensors).
            (s.captured > 0 && s.dropped > 0 ? ' &middot; ' + (100 * s.dropped / s.captured).toFixed(1) + '% dropped' : '') +
-           '</span></div>';
+           '</span>' + (s.problem ? '<span class="sens-why">' + esc(s.problem.charAt(0).toUpperCase() + s.problem.slice(1)) + '</span>' : '') + '</div>';
     });
     res.innerHTML = h + "</div>";
   }

@@ -85,6 +85,13 @@
 [!] Settings: what two admins change in the same list is merged, the later one deleted the other's entries.
     Text that is not saved yet survives a look at another section and a new login. A username that is not
     allowed no longer counts as a guess of the invitation link.
+[+] Sensors: one that runs but cannot do its job is no longer 'online'. It says that events could not be saved,
+    a capture worker stopped, (almost) no trails are loaded, no traffic arrives or the trails are old, in the
+    dashboard and as an alert.
+[+] 'maltrail doctor' also looks at the sensors and runs the sensor's own test, tries today's log, counts the
+    trails and reads settings.json. All of these could be broken while it found no problems.
+[!] Server: without an admin it did not start on a broken settings.json, it uses the last good copy now. HEAD
+    requests are answered (uptime monitors), and a day log that is not a file no longer holds a request.
 [!] Alerts: the daily summary starts with the high threats and names the client behind a CDN.
 [!] Server: the map and /check read what a sensor and a person write: 'edge,client', 'evil[.]com:443', 'hxxp://'.
 [!] Server: a visitor without a login could fill the memory (/trails, large forms, long login tokens) or keep

@@ -109,7 +109,7 @@ maltrail undo                      the settings before the last change. Users st
 maltrail history                   the last ten versions, and what was different in each
 maltrail go-back 3                 version 3 of that list
 maltrail reset --all               every setting as on a fresh installation. Users, events and trails stay
-maltrail doctor                    checks the installation and says what is wrong
+maltrail doctor                    checks the server, the trails and the sensors, says what is wrong
 maltrail url                       where the dashboard is
 maltrail ping                      does it answer? The exit code says it too, for a health check
 ```
