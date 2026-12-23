@@ -2632,6 +2632,22 @@ console.log([asked, trailTok({ type: "DNS", trail: "evil.com" }), obsOf({ type: 
 """, engine=True)
         self.assertEqual("trail:/admin, /.env, /wp-login.php|true ; trail:evil.com ; encode.su", out)
 
+    def test_first_seen_is_asked_for_the_name_on_the_wire(self):
+        # "(api).ipify.org" asked about ipify.org: "first seen yesterday, 2 contacts" of a name with 596,306 in two months
+        out = self._eval(("HTTP_CODE_RE", "OUTCOME_TRAIL_RE", "readableTrail", "obsOf", "seenAs"), """
+console.log([["DNS", "(api).ipify.org"], ["DNS", "evil.com"], ["DNS", "(*).evil.com"], ["IP", "1.2.3.4"], ["URL", "evil.com(/a.php)"]]
+  .map(function (x) { return seenAs({ type: x[0], trail: x[1] }); }).join(" "));
+""", engine=True)
+        self.assertEqual("api.ipify.org evil.com evil.com 1.2.3.4 evil.com", out)
+
+    def test_the_port_belongs_to_the_address(self):
+        # "8.8.8.8 +1:53" read as a port of the "+1"
+        out = self._eval(("ellSpan", "ipCellSet"), """
+function setList(s) { return s; } function esc(s) { return s; } function ipSpan(ip) { return ip; }
+console.log([ipCellSet(["8.8.8.8", "9.9.9.9"], ":53"), ipCellSet(["8.8.8.8"], ":53"), ipCellSet([], "")].map(function (s) { return s.replace(/<[^>]*>/g, "").replace(/\\n/g, " "); }).join(" ; "));
+""")
+        self.assertEqual("8.8.8.8:53+1 ; 8.8.8.8:53 ;", out)
+
     def test_a_whitelist_rule_names_one_trail(self):
         # on "(btmaq).com" the menu offered "Whitelist trail com", which hid every such detection under .com
         out = self._eval(("wlTrailable",), """

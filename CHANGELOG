@@ -49,6 +49,10 @@
     and the scroll position alone. Charts, calendar and details fit a phone.
 [=] Dashboard and Settings use the same words and the same look for the same things: 'Log in' everywhere, sensors are
     online or offline, one style of buttons, dialogs and headings, and all texts start with a capital letter.
+[=] Dashboard: a calmer table. Red and the class icon are only where they mean something, the port stands beside its
+    address, type labels are readable without an outline.
+[!] Dashboard: 'first seen on this network' asked about the list entry (ipify.org) instead of the name that was used
+    (api.ipify.org). The flag of an anycast address was gone after a redraw.
 [!] Dashboard: HEADER_LOGO is no longer put into the page as HTML. It is a name, an image, or both. Of an old one
     the image and the text are kept. The image can be uploaded, and your place on the map chosen by city or found
     from the public address.

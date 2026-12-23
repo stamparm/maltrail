@@ -1466,6 +1466,9 @@
   }
   // a listed TLD ("(encode).su") groups on "su": what to look up and hunt is the name that was seen
   function obsOf(t) { var nt = normTrail(t.trail); return t.type === "DNS" && nt.indexOf(".") < 0 ? readableTrail(("" + t.trail).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, "")) : nt; }
+  // The name that was on the wire, which is what network memory is keyed on. "(api).ipify.org" matched the entry ipify.org,
+  // and asking for that one said "first seen yesterday, 2 contacts" of a name in use for two months
+  function seenAs(t) { var s = t.type === "DNS" ? readableTrail(("" + t.trail).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, "")).replace(/[\s,].*$/, "") : "*"; return s.indexOf("*") < 0 ? s : obsOf(t); }
   // Can a whitelist rule name this trail? A heuristic on "(btmaq).com" groups on "com" and a list of paths on "*":
   // such a rule hid every detection of that kind, on every device.
   function wlTrailable(t) { var nt = normTrail(t.trail); return nt !== "*" && (nt.indexOf(".") > -1 || !/heuristic/i.test(t.ref)); }
@@ -1525,7 +1528,7 @@
     if (_ext) ext.push(["abuse", _ext, "AbuseIPDB"], ["shodan", _ext, "Shodan"]);
     d.innerHTML =
       '<div class="dwr-head ' + sevClass(t.sev) + '"><span class="sev-tag dwr-f" data-f="sev:' + sevName(t.sev) + '" title="Filter: ' + sevName(t.sev) + ' severity">' + sevName(t.sev) + '</span>' +
-        '<span class="type dwr-f lt-w" data-f="type:' + esc(t.type) + '" style="background:' + tcol + ';color:#fff" title="Filter: type ' + esc(t.type) + '">' + esc(t.type) + '</span>' +
+        '<span class="type dwr-f" data-f="type:' + esc(t.type) + '" style="background:' + tcol + ';color:' + hexText(tcol) + '" title="Filter: type ' + esc(t.type) + '">' + esc(t.type) + '</span>' +
         '<span class="uid dwr-f ' + ltClass(hslText(hue, 0.60, 0.48)) + '" data-f="uid:' + t.uidc + '" style="background:hsl(' + hue + ',60%,48%);color:' + hslText(hue, 0.60, 0.48) + '" title="Filter: this threat id">' + t.uidc + '</span>' +
         '<div class="spacer"></div>' +
         (pos > -1 ? '<button class="dwr-close" data-step="-1" title="Previous threat (\u2191)" aria-label="Previous threat"' + (pos ? '' : ' disabled') + '>' + icon("prev", 14) + '</button>' +
@@ -1572,7 +1575,7 @@
     d.querySelectorAll("[data-x]").forEach(function (b) { b.onclick = function () { var x = ext[+b.getAttribute("data-x")]; openLookup(x[0], x[1]); }; });
     d.querySelectorAll("[data-more]").forEach(function (b) { b.onclick = function () { var x = d.querySelector(".dchips"); if (x) x.scrollIntoView({ block: "center" }); }; });
     d.querySelectorAll("[data-uid]").forEach(function (b) { b.onclick = function () { var u = b.getAttribute("data-uid"), x = state.all.filter(function (y) { return y.uidc === u; })[0]; if (x) openDrawer(x); }; });
-    if (!/heuristic/i.test(t.ref)) _drawerFirstSeen(d, _obs, "dwr_netfirst", _obs);   // "network memory" line from meta.sqlite (first-seen / observation count)
+    if (!/heuristic/i.test(t.ref)) _drawerFirstSeen(d, seenAs(t), "dwr_netfirst", seenAs(t));   // "network memory" line from meta.sqlite (first-seen / observation count)
     // inbound (a public source hitting local hosts): the trail is a path on YOUR server, the attacker is what to know about
     if (isPubIP(t.src) && dsts.length && dsts.every(isPrivIP)) _drawerFirstSeen(d, t.src, "dwr_attacker", t.src);
     _drawerSource(d, _nt);      // on-demand source citation (the trail's static-pile '# Reference:')
@@ -2215,14 +2218,14 @@
         (function () { var rp = portDir(t) === "out";   // see svcPortHtml: the service port sits on the server's address
           // .ipport keeps an address and its port one unit: the phone layout spaces a cell's children apart
           var via = viaChip(t);
-          return '<td data-l="source"' + (via ? ' class="has-via"' : '') + '><span class="ipport">' + ipCellSet(t.srcS) + (rp ? svcPortHtml(t, true) : '') + '</span>' + via + resolverChip(t) + '</td>' +
-                 '<td data-l="destination"><span class="ipport">' + ipCellSet(t.dstS) + (rp ? '' : svcPortHtml(t, false)) + protoSuffix(t.protoS) + '</span></td>'; })() +
-        '<td data-l="type"><span class="type lt-w" style="background:' + tc + ';color:#fff">' + esc(t.type) + '</span></td>' +
+          return '<td data-l="source"' + (via ? ' class="has-via"' : '') + '><span class="ipport">' + ipCellSet(t.srcS, rp ? svcPortHtml(t, true) : '') + '</span>' + via + resolverChip(t) + '</td>' +
+                 '<td data-l="destination"><span class="ipport">' + ipCellSet(t.dstS, (rp ? '' : svcPortHtml(t, false)) + protoSuffix(t.protoS)) + '</span></td>'; })() +
+        '<td data-l="type"><span class="type" style="background:' + tc + ';color:' + hexText(tc) + '">' + esc(t.type) + '</span></td>' +
         '<td data-l="trail"><div class="cellflex">' + originGlyph(t.ref) + trailShown(t, ftrail) + httpChip(t) + outcomeChip(t) + '</div></td>' +
         '<td class="mono muted" data-l="info"><div class="cellflex">' +
           (function () { var ic = classOf(t.info, t.ref), desc = ("" + t.info).replace(RETRO_RX, "").replace(/\s*\((?:malware|malicious|suspicious)\)\s*$/i, ""), rm = RETRO_RX.exec(t.info);
             return (rm ? '<span class="retro-chip" data-hunt="' + esc(normTrail(t.trail)) + '" title="RETRO: seen on this network on ' + esc(rm[1]) + ', BEFORE this trail was listed. Found when the trail arrived. Click to hunt all history.">RETRO</span>' : '') +
-                   (ic ? '<span class="cls cls-' + ic + '" data-tip="' + ic + '" aria-label="' + ic + '">' + CLASS_ICON[ic] + '</span>' : '') +
+                   (ic && ic !== "suspicious" ? '<span class="cls cls-' + ic + '" data-tip="' + ic + '" aria-label="' + ic + '">' + CLASS_ICON[ic] + '</span>' : '') +
                    '<span class="clip" data-tip="' + esc(t.info) + '">' + esc(desc) + '</span>'; })() + '</div></td>' +
         '<td class="mono muted" data-l="first seen" data-tip="first ' + hms(t.first) + ' → last ' + hms(t.last) +
           '  ·  span ' + durationStr(t.first, t.last) + '  ·  ' + t.count + ' events"><span class="reltime" data-ts="' + esc(t.first) + '">' + esc(relAge(t.first) || hms(t.first)) + '</span></td>' +
@@ -2548,7 +2551,8 @@
     return '<span class="ell" data-tip="' + esc(title) + '">' + (n > 1 ? '+' + (n - 1) : '…') + '</span>';   // shown after the first value: how many MORE
   }
   // several values: the first one, then how many in all (hover lists them)
-  function ipCellSet(s) { var l = setList(s); return !l.length ? "" : l.length === 1 ? ipSpan(l[0]) : ipSpan(l[0]) + ellSpan(l); }
+  // (port: goes right after the address, before the count: "8.8.8.8 +1:53" read as a port of the +1)
+  function ipCellSet(s, port) { var l = setList(s); return !l.length ? port || "" : ipSpan(l[0]) + (port || "") + (l.length > 1 ? ellSpan(l) : ""); }
   function sensorCellSet(s) { var l = setList(s); return !l.length ? "" : l.length === 1 ? '<span class="mono sensor">' + esc(l[0]) + '</span>' : '<span class="mono sensor">' + esc(l[0]) + '</span>' + ellSpan(l); }
   // Which port to SHOW/FILTER for a threat + the direction the FLAGGED traffic flowed relative to it. The chosen
   // port is the SERVICE (triggering) side; the arrow is then FACTUAL — it just reports whether that port is the
@@ -2747,7 +2751,7 @@
     var sel = document.querySelectorAll('#rows .ip[data-ip="' + cssEsc(ip) + '"]');
     for (var i = 0; i < sel.length; i++) {
       var c = sel[i]; if (c._enriched) continue; c._enriched = true;
-      if (info.cat && !c.querySelector(".ipcat")) { var s = document.createElement("span"); s.className = "ipcat auto"; s.textContent = info.cat; c.insertBefore(s, c.firstChild); }
+      if (info.cat && !c.querySelector(".ipcat")) { var s = document.createElement("span"); s.className = "ipcat auto"; s.textContent = info.cat; var ic = c.querySelector(".flag,.lan"); c.insertBefore(s, ic ? ic.nextSibling : c.firstChild); }   // after the flag, whichever lookup answers first
       if (info.worst) { var w = document.createElement("span"); w.className = "worstasn"; w.title = "Malicious ASN"; c.appendChild(w); }
       // A second, independent verdict: Spamhaus lists the NETBLOCK, worst_asns the ASN. Two dots
       // rather than one merged badge, so an address in both shows both (#19598).
@@ -2843,7 +2847,8 @@
     if (DEMO) { ripe[ip] = ripe[ip] || { t: +new Date() }; ripe[ip].cc = DEMO_GEO[ip] || ""; applyRipe(ip); refreshTipFor(ip); return; }
     ripeQuery("geo", ip, function (j) {   // /ripe does the RIPEstat call and the parsing; "" when it could not
       var cc = ""; try { cc = (j.cc || "").toLowerCase(); } catch (e) {}
-      ripe[ip] = ripe[ip] || {}; ripe[ip].cc = cc; ripe[ip].t = +new Date(); saveRipe(); applyRipe(ip); refreshTipFor(ip);
+      ripe[ip] = ripe[ip] || {}; ripe[ip].cc = cc || ripe[ip].cc || "";   // RIPE has no country for an anycast address: keep the registry's, or the flag went at the next redraw
+      ripe[ip].t = +new Date(); saveRipe(); applyRipe(ip); refreshTipFor(ip);
     });
   }
   // lazy: ASN + holder, fetched only when a tooltip opens for the IP (cached)
@@ -4443,7 +4448,7 @@
   }
   // What js/console.js needs from the page; everything else stays private to this file.
   window.MT_UI = {
-    DEMO: DEMO, currentDate: currentDate, todayStr: todayStr, TYPE_COLORS: TYPE_COLORS, icon: icon, showLogin: showLogin,
+    DEMO: DEMO, currentDate: currentDate, todayStr: todayStr, TYPE_COLORS: TYPE_COLORS, hexText: hexText, icon: icon, showLogin: showLogin,
     demoLines: function () { return demoCSV().split("\n").filter(Boolean); },
     // A raw line's threat, for the drawer: same source and indicator, else (flood, DGA and
     // DNS-exhaustion groups are keyed without the source) the same indicator. False when the day

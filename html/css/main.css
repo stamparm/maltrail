@@ -153,9 +153,9 @@
      Identical geometry to its sibling below, --sev-med rather than --sev-high, so the two read as
      two opinions rather than one louder one. */
   .droplist{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--sev-med);
-    margin-left:6px;vertical-align:middle;box-shadow:0 0 6px var(--sev-med)}
+    margin-left:4px;vertical-align:middle}
   .worstasn{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--sev-high);
-    margin-left:6px;vertical-align:middle;box-shadow:0 0 6px var(--sev-high)}
+    margin-left:6px;vertical-align:middle}
   .arrow{color:var(--faint);margin:0 6px}
   .muted{color:var(--muted)}
   /* threat-id + type = FILLED color boxes (bg/text set inline). TIGHT/compact (legacy: ~80% font, 1px pad) — not puffy. */
@@ -165,12 +165,13 @@
   /* legacy contrast outline: white text gets a dark outline (embossed look), dark text a light one */
   .lt-w{text-shadow:-1px -1px 0 rgba(0,0,0,.35),1px -1px 0 rgba(0,0,0,.35),-1px 1px 0 rgba(0,0,0,.35),1px 1px 0 rgba(0,0,0,.35)}
   .lt-d{text-shadow:-1px -1px 0 rgba(255,255,255,.35),1px -1px 0 rgba(255,255,255,.35),-1px 1px 0 rgba(255,255,255,.35),1px 1px 0 rgba(255,255,255,.35)}
-  .count{background:#0b111c;border-color:var(--line-solid);color:var(--accent);text-shadow:none;font-weight:600}
-  body.light .count{background:#eef3f9}
+  .count{color:var(--accent);font-size:11.5px;font-weight:600;padding-left:0}
+  td .type{min-width:42px}
   /* dedicated 24h-activity sparkline column (narrow) */
   .sparkcol{width:1%;white-space:nowrap}
   .rowspark{display:block;flex:none}
-  .rowspark rect{fill:var(--sev-high);fill-opacity:.7}   /* red 24h activity bars — distinct from the cyan count */
+  .rowspark rect{fill:var(--sev-high);fill-opacity:.7}
+  .m .rowspark rect:not(.z){fill:var(--sev-med)} .l .rowspark rect:not(.z){fill:var(--sev-low)}   /* the row's severity: red on every row made a low one look high */
   .rowspark .pk{fill-opacity:1}                          /* busiest hour: full red */
   .rowspark .z{fill:var(--muted);fill-opacity:.3}        /* empty-hour baseline dot (dim) — shows the full 0-24h axis */
   tbody tr:hover .rowspark rect{fill-opacity:.9}
@@ -303,7 +304,7 @@ tbody tr:hover .tagadd{opacity:.85}
 /* dedicated tags column at the end (old-maltrail style): tags + the "+tag" adder live here, not crammed after the threat id */
 .tagcol{width:1%}
 #grid.one-sensor th[data-key="sensor"],#grid.one-sensor td[data-l="sensor"],#grid.no-tags th.tagcol,#grid.no-tags td[data-l="tags"]{display:none}
-.via{margin-left:6px;padding:0 4px;border:1px dashed var(--line-solid);border-radius:4px;color:var(--muted);font-family:var(--mono);font-size:10px;white-space:nowrap}
+.via{margin-left:6px;padding:0 4px;border:1px solid var(--line-solid);border-radius:4px;color:var(--muted);font-family:var(--mono);font-size:10px;white-space:nowrap}
 .morechip{margin-left:6px;padding:0 5px;border:1px solid var(--line-solid);border-radius:4px;color:var(--accent);font-family:var(--mono);font-size:10.5px;white-space:nowrap}
 .proto-suf{color:var(--faint);font-family:var(--mono);font-size:11px;margin-left:1px}
 .ipport .ell{margin-left:5px}
@@ -607,7 +608,7 @@ html{scrollbar-gutter:stable}   /* a short day after a long one must not shift t
 /* ===== threat compaction: collapsed multi-value cells + pagination (t18) ===== */
 /* a threat folds many events; columns with multiple distinct values collapse to "…N" (full list on hover, click=copy) */
 .ell{display:inline-flex;align-items:center;gap:3px;font-family:var(--mono);color:var(--accent);cursor:pointer;
-  border:1px dashed var(--line-solid);border-radius:5px;padding:0 6px;font-size:11px;line-height:1.7;outline-offset:2px;vertical-align:middle}
+  border:1px solid var(--line-solid);border-radius:4px;padding:0 5px;font-size:10.5px;line-height:1.45;outline-offset:2px;vertical-align:middle}
 .ell:hover,.ell:focus-visible{border-color:var(--accent);background:var(--accent-dim)}
 .ell i{font-style:normal;font-size:9.5px;color:var(--muted);font-weight:700}
 .ell.copied{color:#34D399;border-color:#34D399}
@@ -884,7 +885,7 @@ tbody tr.selrow .sev-bar{box-shadow:0 0 0 1px var(--accent)}
 .dwr-sec h4 .h4icon{color:var(--faint);margin-right:6px}
 .dwr-sec h4 .h4icon svg{vertical-align:-2px}
 /* trail origin marker: distinct muted hue per source class (static / heuristic / feed / custom) */
-.origin{margin-right:6px}
+.origin{margin-right:6px;display:inline-flex}
 .origin svg{vertical-align:-2px}
 .origin-feed{color:#4bb3b3}
 .origin-static{color:#6b8fb5}
