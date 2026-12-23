@@ -373,16 +373,6 @@ console.log("OK");
 """, [(c + (None,))[:3] for c in self.ICON_CASES])
         self.assertEqual("OK", out, out)
 
-    def test_a_trailing_qualifier_is_not_eaten(self):
-        # The row strips the trailing parenthetical only when it IS the class. Stripping whichever
-        # parenthetical happened to be last would render "bad reputation (tor node)" as
-        # "bad reputation" and lose which kind of node it was.
-        row = re.search(r"var ic = classOf\(t\.info, t\.ref\), desc = (.*?);", self.js)
-        self.assertTrue(row, "could not find the info cell in main.js")
-        self.assertIn("malware|malicious|suspicious", row.group(1),
-                      "the info cell strips any trailing parenthetical again, so a qualifier like "
-                      "'bad reputation (tor node)' loses it")
-
     def test_no_severity_moved(self):
         import subprocess
         script = (_severity_js(self.js) + """
@@ -2631,6 +2621,15 @@ matchToken(p, trailTok(p));
 console.log([asked, trailTok({ type: "DNS", trail: "evil.com" }), obsOf({ type: "DNS", trail: "(encode).su" })].join(" ; "));
 """, engine=True)
         self.assertEqual("trail:/admin, /.env, /wp-login.php|true ; trail:evil.com ; encode.su", out)
+
+    def test_info_in_the_table_does_not_claim_more_than_was_seen(self):
+        cases = [("potential remote code execution (suspicious)", "RCE attempt"), ("potential sql injection (suspicious)", "sql injection attempt"),
+                 ("potential directory traversal (suspicious)", "directory traversal attempt"), ("potential ssrf (suspicious)", "ssrf attempt"),
+                 ("potential web scanning (suspicious)", "web scanning"), ("potential proxy probe (suspicious)", "proxy probe"),
+                 ("potential infection (suspicious)", "potential infection"), ("potential dns tunneling (suspicious)", "potential dns tunneling"),
+                 ("potential periodic beaconing (suspicious)", "potential beaconing"), ("bad reputation (tor node)", "bad reputation (tor node)"), ("emotet (malware)", "emotet"), ("known attacker", "known attacker")]
+        out = self._eval(("infoShort",), "console.log(JSON.stringify(%s.map(infoShort)));" % json.dumps([_[0] for _ in cases]))
+        self.assertEqual([_[1] for _ in cases], json.loads(out))
 
     def test_first_seen_is_asked_for_the_name_on_the_wire(self):
         # "(api).ipify.org" asked about ipify.org: "first seen yesterday, 2 contacts" of a name with 596,306 in two months

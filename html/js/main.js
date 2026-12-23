@@ -1469,6 +1469,13 @@
   // The name that was on the wire, which is what network memory is keyed on. "(api).ipify.org" matched the entry ipify.org,
   // and asking for that one said "first seen yesterday, 2 contacts" of a name in use for two months
   function seenAs(t) { var s = t.type === "DNS" ? readableTrail(("" + t.trail).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, "")).replace(/[\s,].*$/, "") : "*"; return s.indexOf("*") < 0 ? s : obsOf(t); }
+  // INFO in the table; the tooltip and the drawer have it in full. An attack is an attempt ("remote code execution" alone
+  // reads as if it had happened, and so did "... execution attempt" cut short on a laptop), a scan is a scan, and a
+  // guess about a host of yours (infection, tunneling, beaconing) stays "potential".
+  function infoShort(info) {
+    return info.replace(/\s*\((?:malware|malicious|suspicious)\)\s*$/i, "").replace(/^potential remote code execution\b/, "RCE attempt")
+      .replace(/^potential (.* injection|directory traversal|ssrf)$/, "$1 attempt").replace(/^potential (.* scan(?:ning)?|proxy probe)$/, "$1").replace("periodic beaconing", "beaconing");
+  }
   // Can a whitelist rule name this trail? A heuristic on "(btmaq).com" groups on "com" and a list of paths on "*":
   // such a rule hid every detection of that kind, on every device.
   function wlTrailable(t) { var nt = normTrail(t.trail); return nt !== "*" && (nt.indexOf(".") > -1 || !/heuristic/i.test(t.ref)); }
@@ -2223,7 +2230,7 @@
         '<td data-l="type"><span class="type" style="background:' + tc + ';color:#fff">' + esc(t.type) + '</span></td>' +
         '<td data-l="trail"><div class="cellflex">' + originGlyph(t.ref) + trailShown(t, ftrail) + httpChip(t) + outcomeChip(t) + '</div></td>' +
         '<td class="mono muted" data-l="info"><div class="cellflex">' +
-          (function () { var ic = classOf(t.info, t.ref), desc = ("" + t.info).replace(RETRO_RX, "").replace(/\s*\((?:malware|malicious|suspicious)\)\s*$/i, "").replace(/^potential /, ""), rm = RETRO_RX.exec(t.info);
+          (function () { var ic = classOf(t.info, t.ref), desc = infoShort(("" + t.info).replace(RETRO_RX, "")), rm = RETRO_RX.exec(t.info);
             return (rm ? '<span class="retro-chip" data-hunt="' + esc(normTrail(t.trail)) + '" title="RETRO: seen on this network on ' + esc(rm[1]) + ', BEFORE this trail was listed. Found when the trail arrived. Click to hunt all history.">RETRO</span>' : '') +
                    (ic && ic !== "suspicious" ? '<span class="cls cls-' + ic + '" data-tip="' + ic + '" aria-label="' + ic + '">' + CLASS_ICON[ic] + '</span>' : '') +
                    '<span class="clip" data-tip="' + esc(t.info) + '">' + esc(desc) + '</span>'; })() + '</div></td>' +
