@@ -21,6 +21,7 @@ pub struct WorkerMetrics {
     pub handshakes_reassembled: u64,
     pub events: u64,
     pub events_written: u64,
+    pub events_unwritten: u64,
     /// Local event-log open/write failures: non-zero means detections were produced and LOST.
     pub log_write_errors: u64,
     /// Remote-sink delivery failures: with DISABLE_LOCAL_LOG_STORAGE these are detections LOST.
@@ -61,6 +62,7 @@ impl WorkerMetrics {
         self.handshakes_reassembled += other.handshakes_reassembled;
         self.events += other.events;
         self.events_written += other.events_written;
+        self.events_unwritten += other.events_unwritten;
         self.log_write_errors += other.log_write_errors;
         self.remote_log_errors += other.remote_log_errors;
         self.events_throttled += other.events_throttled;
@@ -85,7 +87,7 @@ impl WorkerMetrics {
 ///
 /// `alive`/`last_heartbeat_unix` are lifecycle, not counters: they are what turns "the process
 /// is up" into "the process is still capturing". A worker that has died stops updating its
-/// heartbeat, and `maltrail_up` goes to 0 even though the HTTP thread is happily answering.
+/// heartbeat, and `maltrail_up` goes to 0, although the HTTP thread is happily answering.
 #[derive(Default)]
 pub struct MetricsSlot {
     /// false until the worker starts its capture loop, and again once it has left it
@@ -102,6 +104,7 @@ pub struct MetricsSlot {
     pub handshakes_reassembled: AtomicU64,
     pub events: AtomicU64,
     pub events_written: AtomicU64,
+    pub events_unwritten: AtomicU64,
     pub log_write_errors: AtomicU64,
     pub remote_log_errors: AtomicU64,
     pub events_throttled: AtomicU64,
@@ -159,6 +162,7 @@ impl MetricsSlot {
         self.handshakes_reassembled.store(m.handshakes_reassembled, Ordering::Relaxed);
         self.events.store(m.events, Ordering::Relaxed);
         self.events_written.store(m.events_written, Ordering::Relaxed);
+        self.events_unwritten.store(m.events_unwritten, Ordering::Relaxed);
         self.log_write_errors.store(m.log_write_errors, Ordering::Relaxed);
         self.remote_log_errors.store(m.remote_log_errors, Ordering::Relaxed);
         self.events_throttled.store(m.events_throttled, Ordering::Relaxed);
@@ -190,6 +194,7 @@ impl MetricsSlot {
             handshakes_reassembled: self.handshakes_reassembled.load(Ordering::Relaxed),
             events: self.events.load(Ordering::Relaxed),
             events_written: self.events_written.load(Ordering::Relaxed),
+            events_unwritten: self.events_unwritten.load(Ordering::Relaxed),
             log_write_errors: self.log_write_errors.load(Ordering::Relaxed),
             remote_log_errors: self.remote_log_errors.load(Ordering::Relaxed),
             events_throttled: self.events_throttled.load(Ordering::Relaxed),
@@ -291,7 +296,7 @@ impl Registry {
         let ns_per_packet =
             if t.processing_samples > 0 { t.processing_nanos as f64 / t.processing_samples as f64 } else { 0.0 };
         format!(
-            "received={} processed={} ignored={} malformed={} truncated={} fragments={} events={} written={} \
+            "received={} processed={} ignored={} malformed={} truncated={} fragments={} events={} written={} unwritten={} \
              remote_errors={} throttled={} summarized={} \
              trail_lookups={} capture_drops={} if_drops={} panics={} ns/packet={:.0} trails={} generation={} \
              reloads={}/{} [{}]",
@@ -303,6 +308,7 @@ impl Registry {
             t.packets_fragment,
             t.events,
             t.events_written,
+            t.events_unwritten,
             t.remote_log_errors,
             t.events_throttled,
             t.events_summarized,

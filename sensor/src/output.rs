@@ -161,11 +161,15 @@ pub struct EventSink {
     remotes: HashMap<String, Remote>,
     signature_id: Option<(String, Instant)>,
     pub events: u64,
-    /// Events that PASSED the throttle and were handed to the sinks. Deliberately not called
-    /// `events_written`: a name that says "written" while counting attempts reads as proof that the
-    /// events reached disk, which is exactly the claim an operator must not be given for free.
-    /// Failures are counted separately in `log_write_errors`.
+    /// Events in the event log (without one: sent to every server). It used to count attempts: 45 lines
+    /// lost to a full disk were 45 "written".
     pub events_written: u64,
+    /// Events that did not reach the log, or a server they are sent to.
+    pub events_unwritten: u64,
+    /// The outage of the event log going on: events lost, the time of the first and the last, why.
+    outage: Option<(u64, String, String, String)>,
+    /// Why the last write to the event log failed.
+    log_failure: String,
     /// Local event-log open/write failures. Non-zero means detections were produced and LOST.
     pub log_write_errors: u64,
     /// Remote-sink (LOG_SERVER / SYSLOG_SERVER / LOGSTASH_SERVER) delivery failures: an endpoint
@@ -217,6 +221,9 @@ impl EventSink {
             signature_id: None,
             events: 0,
             events_written: 0,
+            events_unwritten: 0,
+            outage: None,
+            log_failure: String::new(),
             log_write_errors: 0,
             remote_log_errors: 0,
             events_ignored: 0,
@@ -318,6 +325,7 @@ impl EventSink {
         let localtime = local_time_string(event.sec, event.usec);
         let line = event.render_line(&self.cfg.sensor_name, localtime.as_str());
 
+        let mut stored = true;
         if !self.cfg.disable_local_log_storage {
             // LOCAL_LOG_FORMAT json writes the same object LOGSTASH_SERVER sends, plus "time" -
             // without which the file would lose the microseconds every text line records. Only
@@ -326,11 +334,13 @@ impl EventSink {
                 let severity = self.severity_for(&event.info, &event.reference);
                 let mut json = local_json_line(event, severity, &self.cfg.sensor_name, localtime.as_str());
                 json.push('\n');
-                self.write_event_log(event.sec, &json);
+                stored = self.write_event_log(event.sec, &json);
             } else {
-                self.write_event_log(event.sec, &line);
+                stored = self.write_event_log(event.sec, &line);
             }
+            self.note_outage(stored, localtime.as_str());
         }
+        let mut sent = true;
 
         if let Some(endpoint) = self.cfg.log_server.clone() {
             let payload = format!("{} {}", event.sec, line);
@@ -338,9 +348,9 @@ impl EventSink {
             match self.cfg.log_server_secret.as_deref() {
                 Some(secret) => {
                     let framed = mts_sign(secret, payload.as_bytes());
-                    self.send_datagram(&endpoint, &framed);
+                    sent &= self.send_datagram(&endpoint, &framed);
                 }
-                None => self.send_datagram(&endpoint, payload.as_bytes()),
+                None => sent &= self.send_datagram(&endpoint, payload.as_bytes()),
             }
         }
 
@@ -350,13 +360,13 @@ impl EventSink {
             if !self.cfg.syslog_server.is_empty() {
                 let payload = self.cef_line(event, severity);
                 for endpoint in self.cfg.syslog_server.clone() {
-                    self.send_datagram(&endpoint, payload.as_bytes());
+                    sent &= self.send_datagram(&endpoint, payload.as_bytes());
                 }
             }
             if !self.cfg.logstash_server.is_empty() {
                 let payload = logstash_line(event, severity, &self.cfg.hostname);
                 for endpoint in self.cfg.logstash_server.clone() {
-                    self.send_datagram(&endpoint, payload.as_bytes());
+                    sent &= self.send_datagram(&endpoint, payload.as_bytes());
                 }
             }
         }
@@ -370,12 +380,28 @@ impl EventSink {
             let _ = stderr.flush();
         }
 
-        self.events_written += 1;
+        // Written is what the evidence is in: the log, or without one the servers.
+        self.events_written += u64::from(if self.cfg.disable_local_log_storage { sent } else { stored });
+        self.events_unwritten += u64::from(!(stored && sent));
     }
 
-    fn write_event_log(&mut self, sec: u64, line: &str) {
-        let date = local_date_string(sec);
-        let path = self.cfg.log_dir.join(format!("{}.log", date.as_str()));
+    /// Counts what an event log that cannot be written loses, and says it once writing works again: the
+    /// error at its start tells nobody that 45 events are missing.
+    fn note_outage(&mut self, stored: bool, at: &str) {
+        let at = at.split('.').next().unwrap_or(at);
+        if !stored {
+            let reason = std::mem::take(&mut self.log_failure);
+            let (count, _, last, why) = self.outage.get_or_insert((0, at.to_string(), String::new(), String::new()));
+            *count += 1;
+            *last = at.to_string();
+            *why = reason;
+        } else if let Some((count, first, last, why)) = self.outage.take() {
+            log_error(&format!("{count} events were not written between {first} and {last} ({why})"), false);
+        }
+    }
+
+    fn write_event_log(&mut self, sec: u64, line: &str) -> bool {
+        let path = day_log(&self.cfg.log_dir, sec);
         // A day's log renamed or deleted under us (logrotate, an operator's `rm`) took every event until
         // midnight, into a file nobody finds. At most once a second, as `core/log.py` does.
         #[cfg(unix)]
@@ -388,23 +414,7 @@ impl EventSink {
             }
         }
         if self.log_path.as_deref() != Some(path.as_path()) {
-            // ONE atomic open. The previous exists()-then-File::create() sequence was a race
-            // between workers: each has its own sink, so two could both find the file missing at a
-            // day boundary and the second `File::create` would TRUNCATE events the first had
-            // already written. `create(true).append(true)` with the mode set in the same call
-            // cannot truncate, and gives core/log.py's 0644 on creation without a second syscall.
-            // .mode() is a Unix extension; on Windows the file inherits the directory's ACL and
-            // there is no mode to request.
-            #[cfg(unix)]
-            let opened = OpenOptions::new()
-                .append(true)
-                .create(true)
-                .mode(0o644)
-                // Whoever owns LOG_DIR could point a root sensor at any file.
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(&path);
-            #[cfg(not(unix))]
-            let opened = OpenOptions::new().append(true).create(true).open(&path);
+            let opened = open_log(&path);
             match opened {
                 Ok(f) => {
                     self.log_cut = false;
@@ -413,8 +423,9 @@ impl EventSink {
                 }
                 Err(e) => {
                     self.log_write_errors += 1;
+                    self.log_failure = e.to_string();
                     log_error(&format!("unable to open event log '{}' ({e})", path.display()), true);
-                    return;
+                    return false;
                 }
             }
         }
@@ -443,10 +454,14 @@ impl EventSink {
                 line
             };
             match file.write(line.as_bytes()) {
-                Ok(n) if n == line.len() => self.log_cut = false,
+                Ok(n) if n == line.len() => {
+                    self.log_cut = false;
+                    return true;
+                }
                 Ok(n) => {
                     self.log_cut = true;
                     self.log_write_errors += 1;
+                    self.log_failure = "a line was cut short, is the disk full?".to_string();
                     log_error(
                         &format!(
                             "short write to the event log ({n} of {} bytes); the record may be truncated",
@@ -457,10 +472,12 @@ impl EventSink {
                 }
                 Err(e) => {
                     self.log_write_errors += 1;
+                    self.log_failure = e.to_string();
                     log_error(&format!("unable to write event log ({e})"), true)
                 }
             }
         }
+        false
     }
 
     /// Matched against "<info> <reference>". Whether a verdict was corroborated lives in the
@@ -569,10 +586,11 @@ impl EventSink {
         }
     }
 
-    fn send_datagram(&mut self, endpoint: &str, data: &[u8]) {
+    /// False when an event was lost: this one, or the one before it that this one was told about.
+    fn send_datagram(&mut self, endpoint: &str, data: &[u8]) -> bool {
         let Some(addr) = self.endpoint_addr(endpoint) else {
             self.remote_log_errors += 1;
-            return;
+            return false;
         };
 
         let remote = self.remotes.entry(endpoint.to_string()).or_insert(Remote { addr, sock: None, failed: 0 });
@@ -588,7 +606,7 @@ impl EventSink {
             // A socket that will not bind used to be swallowed by `.ok()` and an early return.
             log_error(&format!("unable to open a remote logging socket for '{endpoint}'"), true);
             self.remote_log_errors += 1;
-            return;
+            return false;
         };
         match s.send(data) {
             Ok(_) => {
@@ -602,6 +620,7 @@ impl EventSink {
                     );
                     remote.failed = 0;
                 }
+                true
             }
             Err(e) => {
                 // On a connected socket the usual error is ECONNREFUSED: the ICMP port-unreachable
@@ -620,6 +639,7 @@ impl EventSink {
                 if !retried {
                     self.remote_log_errors += 1;
                 }
+                false
             }
         }
     }
@@ -676,6 +696,27 @@ impl EventSink {
     pub fn throttle_stats(&self) -> (u64, u64, usize, u64) {
         (self.throttle.suppressed, self.throttle.summaries, self.throttle.tracked_keys(), self.throttle.evicted)
     }
+}
+
+/// The event log of the day `sec` is in.
+pub fn day_log(log_dir: &Path, sec: u64) -> PathBuf {
+    log_dir.join(format!("{}.log", local_date_string(sec).as_str()))
+}
+
+/// Opens an event log for appending, making it when it is not there.
+///
+/// ONE atomic open. The previous exists()-then-File::create() sequence was a race between workers: each has
+/// its own sink, so two could both find the file missing at a day boundary and the second `File::create`
+/// would TRUNCATE events the first had already written. `create(true).append(true)` with the mode set in the
+/// same call cannot truncate, and gives core/log.py's 0644 on creation without a second syscall.
+pub fn open_log(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.append(true).create(true);
+    // Unix extensions; on Windows the file inherits the directory's ACL and there is no mode to request.
+    // Whoever owns LOG_DIR could point a root sensor at any file, hence no links.
+    #[cfg(unix)]
+    options.mode(0o644).custom_flags(libc::O_NOFOLLOW);
+    options.open(path)
 }
 
 /// Adds `event` to a group that becomes one line. Past `MAX_CONDENSED_EVENTS` only its time and its count are
@@ -908,6 +949,7 @@ fn trails_ctime_date(path: &Path) -> String {
 /// (kernel + interface) since start, summed over workers - so the server can see a sensor that is
 /// up but losing packets. Each was added at the end so an older server still reads the sensor,
 /// version and liveness; it reads the uptime as unknown, since its last field is no longer a number.
+/// Then `key=value` fields in any order (`Beat`), of which a server takes the ones it knows.
 ///
 /// It must lead with the epoch second, because `mts_open` refuses to verify a signed payload that
 /// does not - which gives a heartbeat the same replay bound an event gets. `!HB` cannot collide
@@ -925,21 +967,41 @@ fn heartbeat_name(sensor: &str) -> String {
     }
 }
 
-pub fn heartbeat_payload(sensor: &str, now: u64, uptime: u64, sent: u64, capture: (u64, u64)) -> Vec<u8> {
+/// What a sensor says of itself in a heartbeat: is it capturing, on every interface, with trails, and does
+/// what it finds get anywhere. A sensor that failed at one of these was "online" all the same.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Beat {
+    pub captured: u64,
+    pub dropped: u64,
+    pub unwritten: u64,
+    pub workers_alive: usize,
+    pub workers: usize,
+    pub trails: u64,
+    /// Seconds (`trailupdate::trails_age_secs`); left out without a trails file.
+    pub trails_age: Option<u64>,
+}
+
+pub fn heartbeat_payload(sensor: &str, now: u64, uptime: u64, sent: u64, beat: Beat) -> Vec<u8> {
     let name = heartbeat_name(sensor);
-    format!("{now} !HB {name} {} {uptime} {sent} {} {}", settings::VERSION, capture.0, capture.1).into_bytes()
+    let Beat { captured, dropped, unwritten, workers_alive, workers, trails, trails_age } = beat;
+    let age = trails_age.map(|age| format!(" trails_age={age}")).unwrap_or_default();
+    format!(
+        "{now} !HB {name} {} {uptime} {sent} {captured} {dropped} unwritten={unwritten} \
+         workers={workers_alive}/{workers} trails={trails}{age}",
+        settings::VERSION
+    )
+    .into_bytes()
 }
 
 /// Announce this sensor to `LOG_SERVER` every `period` seconds. Without a `LOG_SERVER` - the
 /// single-host install, where the server reads the same `LOG_DIR` - the beat is written to
 /// `LOG_DIR/<sensor>.heartbeat` instead; that install used to have no liveness at all, so a dead
 /// local sensor looked exactly like a quiet network. `HEARTBEAT_PERIOD 0` switches both off.
-/// `capture` reports (received, dropped) packets so far.
 pub fn spawn_heartbeat(
     cfg: Arc<OutputConfig>,
     period: u64,
     shutdown: Arc<AtomicBool>,
-    capture: impl Fn() -> (u64, u64) + Send + 'static,
+    beat: impl Fn() -> Beat + Send + 'static,
 ) {
     let endpoint = cfg.log_server.clone();
     if period == 0 || (endpoint.is_none() && cfg.disable_local_log_storage) {
@@ -963,8 +1025,8 @@ pub fn spawn_heartbeat(
                 }
                 next = Instant::now() + Duration::from_secs(period);
                 match &endpoint {
-                    Some(endpoint) => send_heartbeat(&cfg, endpoint, started.elapsed().as_secs(), capture()),
-                    None => write_heartbeat(&cfg, started.elapsed().as_secs(), capture()),
+                    Some(endpoint) => send_heartbeat(&cfg, endpoint, started.elapsed().as_secs(), beat()),
+                    None => write_heartbeat(&cfg, started.elapsed().as_secs(), beat()),
                 }
             }
         })
@@ -974,9 +1036,9 @@ pub fn spawn_heartbeat(
 /// One heartbeat into `LOG_DIR/<sensor>.heartbeat`, via a rename so the server never reads half of
 /// it. The server takes the file's mtime as last seen (same host, same clock). Failure is silent for
 /// the same reason a lost datagram is: it shows on the server as the silence it is.
-fn write_heartbeat(cfg: &OutputConfig, uptime: u64, capture: (u64, u64)) {
+fn write_heartbeat(cfg: &OutputConfig, uptime: u64, beat: Beat) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let payload = heartbeat_payload(&cfg.sensor_name, now, uptime, 0, capture);
+    let payload = heartbeat_payload(&cfg.sensor_name, now, uptime, 0, beat);
     let path = cfg.log_dir.join(format!("{}.heartbeat", heartbeat_name(&cfg.sensor_name)));
     let tmp = path.with_extension("heartbeat.tmp");
     // create_new, and what is there goes first: a link left under this name is not followed.
@@ -995,12 +1057,12 @@ fn write_heartbeat(cfg: &OutputConfig, uptime: u64, capture: (u64, u64)) {
 /// surviving a network change. Failure is deliberately silent: the only thing a heartbeat that
 /// cannot be delivered proves is that the server will not see this sensor, which is precisely
 /// what the server is meant to notice.
-fn send_heartbeat(cfg: &OutputConfig, endpoint: &str, uptime: u64, capture: (u64, u64)) {
+fn send_heartbeat(cfg: &OutputConfig, endpoint: &str, uptime: u64, beat: Beat) {
     let Some(addr) = resolve_endpoint(endpoint) else { return };
     // Events follow the address the heartbeat just reached, so the two cannot disagree.
     publish_endpoint(endpoint, addr);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let payload = heartbeat_payload(&cfg.sensor_name, now, uptime, LOG_SERVER_SENT.load(Ordering::Relaxed), capture);
+    let payload = heartbeat_payload(&cfg.sensor_name, now, uptime, LOG_SERVER_SENT.load(Ordering::Relaxed), beat);
     let data = match &cfg.log_server_secret {
         Some(secret) => mts_sign(secret, &payload),
         None => payload,
@@ -1013,7 +1075,18 @@ fn send_heartbeat(cfg: &OutputConfig, endpoint: &str, uptime: u64, capture: (u64
 
 #[cfg(test)]
 mod heartbeat_tests {
-    use super::heartbeat_payload;
+    use super::{heartbeat_payload, Beat};
+
+    const BEAT: Beat = Beat {
+        captured: 1000,
+        dropped: 12,
+        unwritten: 45,
+        workers_alive: 1,
+        workers: 2,
+        trails: 88109,
+        trails_age: Some(3600),
+    };
+    const FACTS: &str = "1000 12 unwritten=45 workers=1/2 trails=88109 trails_age=3600";
 
     /// The shape `core/log.py:heartbeat_event()` parses, and `mts_open()` requires. A payload that
     /// does not lead with the epoch second is refused outright when the channel is signed, and a
@@ -1021,12 +1094,12 @@ mod heartbeat_tests {
     /// both of which fail as a sensor that looks fine and is simply never listed.
     #[test]
     fn the_payload_is_what_the_server_parses() {
-        let payload = heartbeat_payload("box-1", 1786091293, 4242, 17, (1000, 12));
+        let payload = heartbeat_payload("box-1", 1786091293, 4242, 17, BEAT);
         let text = String::from_utf8(payload).unwrap();
-        assert_eq!(text, format!("1786091293 !HB box-1 {} 4242 17 1000 12", crate::settings::VERSION));
+        assert_eq!(text, format!("1786091293 !HB box-1 {} 4242 17 {FACTS}", crate::settings::VERSION));
 
         let fields: Vec<&str> = text.split(' ').collect();
-        assert_eq!(fields.len(), 8);
+        assert_eq!(fields.len(), 12);
         assert!(
             fields[0].chars().all(|c| c.is_ascii_digit()),
             "mts_open refuses a payload without a leading epoch second"
@@ -1069,7 +1142,7 @@ mod heartbeat_tests {
 
         let shutdown = Arc::new(AtomicBool::new(false));
         // A long period: what is under test is that the FIRST beat does not wait for it.
-        super::spawn_heartbeat(cfg, 3600, shutdown.clone(), || (5, 1));
+        super::spawn_heartbeat(cfg, 3600, shutdown.clone(), || BEAT);
 
         let mut buf = [0u8; 512];
         let (n, _) = server.recv_from(&mut buf).expect("no heartbeat arrived");
@@ -1082,8 +1155,8 @@ mod heartbeat_tests {
 
         let text = String::from_utf8(payload.to_vec()).unwrap();
         let fields: Vec<&str> = text.split(' ').collect();
-        assert_eq!(fields.len(), 8, "unexpected heartbeat shape: {text}");
-        assert_eq!(&fields[6..], ["5", "1"], "capture counts not carried: {text}");
+        assert_eq!(fields.len(), 12, "unexpected heartbeat shape: {text}");
+        assert_eq!(fields[6..].join(" "), FACTS, "capture counts not carried: {text}");
         assert_eq!(fields[1], "!HB");
         assert_eq!(fields[2], "e2e-probe");
         assert_eq!(fields[3], crate::settings::VERSION);
@@ -1124,8 +1197,8 @@ mod heartbeat_tests {
             let _ = std::os::unix::fs::symlink(dir.join("victim"), dir.join("localbox.heartbeat.tmp"));
         }
         let shutdown = Arc::new(AtomicBool::new(false));
-        super::spawn_heartbeat(cfg(false, "local box"), 3600, shutdown.clone(), || (9, 2));
-        super::spawn_heartbeat(cfg(true, "nowhere"), 3600, shutdown.clone(), || (9, 2));
+        super::spawn_heartbeat(cfg(false, "local box"), 3600, shutdown.clone(), || BEAT);
+        super::spawn_heartbeat(cfg(true, "nowhere"), 3600, shutdown.clone(), || BEAT);
 
         let file = dir.join("localbox.heartbeat");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1135,8 +1208,8 @@ mod heartbeat_tests {
         shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
         let text = std::fs::read_to_string(&file).expect("no heartbeat file was written");
         let fields: Vec<&str> = text.split(' ').collect();
-        assert_eq!((fields.len(), fields[1], fields[2]), (8, "!HB", "localbox"), "unexpected heartbeat: {text}");
-        assert_eq!(&fields[6..], ["9", "2"]);
+        assert_eq!((fields.len(), fields[1], fields[2]), (12, "!HB", "localbox"), "unexpected heartbeat: {text}");
+        assert_eq!(&fields[6..8], ["1000", "12"]);
         #[cfg(unix)]
         assert_eq!(std::fs::read_to_string(dir.join("victim")).unwrap(), "untouched");
         assert!(!dir.join("nowhere.heartbeat").exists(), "no local storage, no LOG_DIR to write to");
@@ -1146,14 +1219,14 @@ mod heartbeat_tests {
     #[test]
     fn a_hostname_cannot_shift_the_fields() {
         // SENSOR_NAME is $HOSTNAME by default, so it is whatever the host is called.
-        let text = String::from_utf8(heartbeat_payload("two words\tand a tab", 1, 0, 0, (0, 0))).unwrap();
-        assert_eq!(text.split(' ').count(), 8, "a name with spaces must not add fields");
+        let text = String::from_utf8(heartbeat_payload("two words\tand a tab", 1, 0, 0, BEAT)).unwrap();
+        assert_eq!(text.split(' ').count(), 12, "a name with spaces must not add fields");
         assert!(text.contains("!HB twowordsandatab "));
 
-        let text = String::from_utf8(heartbeat_payload("", 1, 0, 0, (0, 0))).unwrap();
+        let text = String::from_utf8(heartbeat_payload("", 1, 0, 0, BEAT)).unwrap();
         assert!(text.contains("!HB - "), "an empty name must still occupy its field: {text}");
 
-        let long = String::from_utf8(heartbeat_payload(&"n".repeat(500), 1, 0, 0, (0, 0))).unwrap();
+        let long = String::from_utf8(heartbeat_payload(&"n".repeat(500), 1, 0, 0, BEAT)).unwrap();
         assert_eq!(long.split(' ').nth(2).unwrap().len(), 64, "the name must be capped, not sent whole");
     }
 }

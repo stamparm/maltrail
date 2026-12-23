@@ -157,8 +157,14 @@ pub fn render(registry: &Registry, uptime_seconds: f64) -> String {
     metric!(
         "maltrail_events_written_total",
         "counter",
-        "Detections that passed the throttle and were handed to the sinks (ATTEMPTS, not proof of durability - see maltrail_local_log_errors_total).",
+        "Detections in the event log (with DISABLE_LOCAL_LOG_STORAGE: sent to every server).",
         t.events_written
+    );
+    metric!(
+        "maltrail_events_unwritten_total",
+        "counter",
+        "Detections that could not be written to the event log, or sent to a server.",
+        t.events_unwritten
     );
     metric!(
         "maltrail_remote_log_errors_total",

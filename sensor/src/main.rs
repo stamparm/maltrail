@@ -812,7 +812,18 @@ fn run() -> i32 {
         let reg_heartbeat = registry.clone();
         output::spawn_heartbeat(output_cfg.clone(), cfg.heartbeat_period, shutdown.clone(), move || {
             let t = reg_heartbeat.total();
-            (t.capture_received, t.capture_dropped + t.capture_ifdropped)
+            output::Beat {
+                captured: t.capture_received,
+                dropped: t.capture_dropped + t.capture_ifdropped,
+                unwritten: t.events_unwritten,
+                workers_alive: reg_heartbeat.workers_alive(),
+                workers: reg_heartbeat.slots.len(),
+                trails: reg_heartbeat.trail_count.load(Ordering::Relaxed),
+                trails_age: reg_heartbeat
+                    .trails_file
+                    .as_ref()
+                    .and_then(|path| trailupdate::trails_age_secs(path, reg_heartbeat.trails_built_here)),
+            }
         });
     }
     // Keeps remote endpoint addresses current (an offline replay still forwards its events).

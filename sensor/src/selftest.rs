@@ -115,6 +115,15 @@ pub fn run(cfg: &Config) -> i32 {
         );
     } else if writable(&cfg.log_dir) {
         r.line(Level::Ok, "log directory", &format!("'{}' is writable", cfg.log_dir.display()));
+        // Today's log may be somebody else's: `sudo maltrail-sensor` by hand leaves one of root's, and
+        // the service lost every event of that day while a new file could be made all the same.
+        let today = crate::output::day_log(&cfg.log_dir, crate::worker::now_parts().0);
+        if today.symlink_metadata().is_ok() {
+            if let Err(e) = crate::output::open_log(&today) {
+                let fix = "\n      fix: give it to the user the sensor runs as, or move it away";
+                r.line(Level::Fail, "today's log", &format!("'{}' cannot be written ({e}){fix}", today.display()));
+            }
+        }
     } else {
         // Naming the problem is not the same as being useful about it. This check exists to be
         // read by somebody installing the sensor for the first time, and "NOT writable" left
@@ -517,13 +526,10 @@ fn log_dir_hint(dir: &Path) -> String {
 /// the exact operation the sensor performs at runtime.
 fn writable(dir: &Path) -> bool {
     let probe = dir.join(format!(".maltrail-write-test-{}", std::process::id()));
-    match std::fs::File::create(&probe) {
-        Ok(_) => {
-            let _ = std::fs::remove_file(&probe);
-            true
-        }
-        Err(_) => false,
-    }
+    // Bytes too: on a full disk the file itself can still be made.
+    let written = std::fs::write(&probe, [b'\n'; 4096]).is_ok();
+    let _ = std::fs::remove_file(&probe);
+    written
 }
 
 pub enum Privileges {

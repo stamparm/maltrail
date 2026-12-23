@@ -422,6 +422,7 @@ fn human_bytes(bytes: u64) -> String {
 fn publish(slot: &MetricsSlot, st: &mut WorkerState) {
     st.metrics.events = st.sink.events;
     st.metrics.events_written = st.sink.events_written;
+    st.metrics.events_unwritten = st.sink.events_unwritten;
     st.metrics.log_write_errors = st.sink.log_write_errors;
     st.metrics.remote_log_errors = st.sink.remote_log_errors;
     let (throttled, summarized, _tracked, evicted) = st.sink.throttle_stats();
@@ -466,7 +467,7 @@ fn wait_readable(fd: i32, timeout_ms: i32) {
 }
 
 /// `sec, usec = [int(_) for _ in ("%.6f" % time.time()).split('.')]`
-fn now_parts() -> (u64, u32) {
+pub fn now_parts() -> (u64, u32) {
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(d) => (d.as_secs(), d.subsec_micros()),
         Err(_) => (0, 0),

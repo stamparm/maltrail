@@ -372,6 +372,35 @@ fn config_test_fails_a_broken_configuration() {
     assert!(text.contains("detect NOTHING"), "the missing trails file must be called out:\n{text}");
 }
 
+/// `maltrail-sensor -T`: (did it pass, what it said).
+fn config_test(fixture: &Fixture) -> (bool, String) {
+    let binary = sensor_binary().expect("cargo builds it for this test");
+    let out = Command::new(binary).current_dir(repo_root()).arg("-T").arg("-c").arg(&fixture.config).output().unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
+}
+
+/// `sudo maltrail-sensor` once by hand leaves root's log of today: a new file can be made in the folder, and
+/// every event of the day is lost.
+#[test]
+#[cfg(unix)]
+fn config_test_fails_when_todays_log_cannot_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: reads the process's own credentials.
+    if unsafe { libc::geteuid() } == 0 {
+        println!("[skip] root can write anything");
+        return;
+    }
+    let fixture = Fixture::new("selftest-day", "DISABLE_TRAIL_UPDATES true");
+    std::fs::write(&fixture.trails, "evil.example,malware (test),(static)\n").unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let day = maltrail_sensor::output::day_log(&fixture.dir.join("logs"), now);
+    std::fs::write(&day, "").unwrap();
+    assert!(config_test(&fixture).0, "our own log of today");
+    std::fs::set_permissions(&day, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let (passed, text) = config_test(&fixture);
+    assert!(!passed && text.contains("[x] today's log"), "{text}");
+}
+
 #[test]
 fn config_test_rejects_an_invalid_capture_filter() {
     let Some(binary) = sensor_binary() else {

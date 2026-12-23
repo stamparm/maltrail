@@ -60,3 +60,39 @@ fn the_lost_detection_counter_is_always_exported() {
     let body = render(&registry, 0.0);
     assert!(body.contains("maltrail_local_log_errors_total 0"), "{body}");
 }
+
+/// Today's log belongs to root, or the disk is full: the events are counted as lost while it lasts, and the
+/// error log says how many once writing works again.
+#[test]
+#[cfg(unix)]
+fn an_outage_of_the_event_log_is_counted_and_told() {
+    use maltrail_sensor::testkit::{ipv4, tcp, Harness};
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: reads the process's own credentials.
+    if unsafe { libc::geteuid() } == 0 {
+        println!("[skip] root can write anything");
+        return;
+    }
+    let mut h = Harness::new(&[("45.83.64.1", "known attacker x", "feed"), ("66.66.66.66", "malware (x)", "feed")]);
+    let day = maltrail_sensor::output::day_log(&h.log_dir(), 1000);
+    let mode = |mode: u32| std::fs::set_permissions(&day, std::fs::Permissions::from_mode(mode)).unwrap();
+    let event = |h: &mut Harness, sec: u64| {
+        h.feed_ip(&ipv4(6, "10.0.0.5", "66.66.66.66", &tcp(40000 + sec as u16, 443, 0x02, b"")), sec);
+        h.flush();
+    };
+    std::fs::write(&day, "").unwrap();
+    mode(0o444);
+    for sec in 1000..1003 {
+        event(&mut h, sec);
+    }
+    assert_eq!((h.state.sink.events_written, h.state.sink.events_unwritten), (0, 3));
+    assert!(!h.errors().iter().any(|line| line.contains("events were not written")), "{:?}", h.errors());
+    mode(0o644);
+    event(&mut h, 1003);
+    event(&mut h, 1004);
+    assert_eq!((h.state.sink.events_written, h.state.sink.events_unwritten), (2, 3));
+    let told: Vec<String> = h.errors().into_iter().filter(|line| line.contains("events were not written")).collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("3 events were not written between ") && told[0].contains("(Permission denied"), "{told:?}");
+    assert_eq!(h.raw_events().len(), 2);
+}
