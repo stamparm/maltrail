@@ -2589,3 +2589,22 @@ fn a_malware_peer_that_spoke_first_is_not_hidden_for_good() {
     assert_eq!(after("malware (x)", &[1, 60, 120, 600, 1200]), 2);
     assert_eq!(after("bad reputation", &[1, 600, 1200]), 0);
 }
+
+/// A listed C2 name on an address listed for scanning: the address alone was reported, as LOW.
+#[test]
+fn a_request_to_two_listings_is_reported_as_the_graver() {
+    let event = |address: &str, name: &str| {
+        let listed = [("203.0.113.9", address, "feed"), ("evil.example", name, "feed")];
+        let mut h = Harness::with_options(&listed, HarnessOptions::heuristics());
+        let request = http_get("/", Some("www.evil.example:8080"), "Mozilla/5.0");
+        h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.9", &tcp(40000, 8080, 0x18, &request)), 1000);
+        let events = h.events();
+        assert_eq!(events.len(), 1, "{events:?}");
+        (events[0].trail_type.clone(), events[0].trail.clone())
+    };
+    let named = ("DNS".to_string(), "(www).evil.example".to_string());
+    let address = ("IP".to_string(), "203.0.113.9 (www.evil.example)".to_string());
+    assert_eq!(event("mass scanner", "emotet (malware)"), named);
+    assert_eq!(event("emotet (malware)", "mass scanner"), address);
+    assert_eq!(event("emotet (malware)", "emotet (malware)"), address, "as ever");
+}

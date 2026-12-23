@@ -1600,9 +1600,26 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
             let dst_trail = st.trails.db().get_ip(ep.dst).map(|v| (v.info.to_string(), v.reference.to_string()));
 
             if let (false, true, Some((info, reference))) = (host.is_empty(), first_is_alpha, dst_trail) {
-                let host_only = host.split(':').next().unwrap_or("");
-                let trail = format!("{dst_rendered} ({host_only})");
-                emit_http(st, sec, usec, ep, packet_bytes, TRAIL::IP, Field::Text(trail), &info, &reference);
+                // Both may be listed: a C2's name on an address that is a mass scanner too. One request, one
+                // event, the graver of the two.
+                let named = if st.cfg.check_host_domains {
+                    remember_name(st, &host, sec, ep);
+                    domain_hit(st, &host, None, None)
+                } else {
+                    None
+                };
+                let address = st.sink.severity_for(&info, &reference);
+                match named.filter(|hit| st.sink.severity_for(&hit.info, &hit.reference) > address) {
+                    Some(hit) => {
+                        let trail = Field::Text(hit.trail);
+                        emit_ep(st, sec, usec, ep, PROTO::TCP, TRAIL::DNS, trail, &hit.info, &hit.reference);
+                    }
+                    None => {
+                        let host_only = host.split(':').next().unwrap_or("");
+                        let trail = Field::Text(format!("{dst_rendered} ({host_only})"));
+                        emit_http(st, sec, usec, ep, packet_bytes, TRAIL::IP, trail, &info, &reference);
+                    }
+                }
             } else if st.statics.dotted_host.is_match(&host)
                 && st.statics.suspicious_direct_ip_url.is_match(&format!("{host}{path}"))
             {

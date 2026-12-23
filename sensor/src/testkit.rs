@@ -157,7 +157,10 @@ impl Harness {
             log_server_secret: None,
             syslog_server: Vec::new(),
             logstash_server: Vec::new(),
-            severity_regex: None,
+            severity_regex: settings::SETTING_DEFAULTS
+                .iter()
+                .find(|(name, _)| *name == "REMOTE_SEVERITY_REGEX")
+                .and_then(|(_, regex)| crate::pyre::build_fancy(regex).ok()),
             // The harness pins LEGACY throttling so the event COUNTS its expectations were
             // recorded with stay exact. `divisor: 1` = one worker, PROCESS_COUNT 1.
             throttle: crate::throttle::ThrottleConfig {

@@ -466,7 +466,7 @@ impl EventSink {
     /// Matched against "<info> <reference>". Whether a verdict was corroborated lives in the
     /// reference, and REMOTE_SEVERITY_REGEX has to see it to rank a heuristic guess below a feed
     /// hit the way the dashboard does - `core/log.py:severity_of()` does the same.
-    fn severity_for(&self, info: &str, reference: &str) -> Severity {
+    pub fn severity_for(&self, info: &str, reference: &str) -> Severity {
         let Some(re) = &self.cfg.severity_regex else {
             return Severity::Medium;
         };
@@ -749,7 +749,7 @@ impl OutputConfig {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Severity {
     Low,
     Medium,
