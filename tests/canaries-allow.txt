@@ -18,7 +18,6 @@ cbphe.com                        # android triada
 dezinsekciya-top.ru              # documented CloudAtlas indicator, among ahmetgurses.net / arendelle.ru
 ghabovethec.info                 # fakeapp
 ip-ptr.tech                      # generic stealer
-in.game                          # short-word/novel-TLD block bulk-registered by the osx atomic campaign
 gmslb.net                        # android vo1d
 zaoshang.ru                      # glupteba
 ishano456.sbs                    # android fakeapp
@@ -88,10 +87,8 @@ wakawaka.microsoft.com
 live-dvb-c.youku.com
 e.client.360.cn
 tianya.baidu.com
-malware.open.spotify.com
 asioasjdioasjdaiaoisjdjasdioasjd.yahoo.com
 nl01-cdn.cloudflare.com
 testok.bilibili.com
 osssss.huawei.com
 malwarenotice.microsoft.com      # Microsoft's own sinkhole, listed in sinkhole_microsoft.txt on purpose
-insight.stanford.edu             # ClearFake-injected site in the cited report
