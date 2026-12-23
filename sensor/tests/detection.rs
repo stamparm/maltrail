@@ -2544,3 +2544,48 @@ fn a_wait_cut_short_by_the_stop_is_not_no_answer() {
         "the whole wait"
     );
 }
+
+/// Port 53 is what firewalls let out. What goes there and is no question we look up is matched by address,
+/// as on any other port; a question that is looked up names the server in its own event, once.
+#[test]
+fn a_listed_address_on_port_53_is_reported_whatever_it_is_sent() {
+    let events = |src: &str, dst: &str, ports: (u16, u16), payload: &[u8]| {
+        let listed = [("203.0.113.9", "malware (x)", "feed"), ("45.83.64.1", "known attacker", "feed")];
+        let mut h = Harness::new(&listed);
+        h.feed_ip(&ipv4(17, src, dst, &udp(ports.0, ports.1, payload)), 1000);
+        h.events().into_iter().map(|e| (e.trail, e.info)).collect::<Vec<_>>()
+    };
+    let hit = |trail: &str| vec![(trail.to_string(), "malware (x)".to_string())];
+    let out = |payload: &[u8]| events("10.0.0.5", "203.0.113.9", (40000, 53), payload);
+    let question = |name: &str, qtype: u16| dns_query(name, qtype, 1, 0x0100);
+    assert_eq!(out(b"\x01\x02beacon"), hit("203.0.113.9"), "not DNS");
+    assert_eq!(out(&[0x99; 200]), hit("203.0.113.9"), "not DNS, with a header's length");
+    assert_eq!(out(&question("9.113.0.203.in-addr.arpa", 12)), hit("203.0.113.9"), "a reverse lookup");
+    assert_eq!(out(&question("foo.local", 1)), hit("203.0.113.9"));
+    assert_eq!(out(&question("foo.com", 12)), hit("203.0.113.9"), "PTR of a name");
+    assert_eq!(out(&dns_query("version.bind", 16, 3, 0x0100)), hit("203.0.113.9"), "class CH");
+    assert_eq!(out(&question("foo.com", 1)), hit("203.0.113.9 (foo.com)"), "as ever");
+    assert_eq!(events("10.0.0.5", "203.0.113.9", (53, 40000), b"beacon"), hit("203.0.113.9"), "from port 53");
+    // the other side of it, and what a listing does not say on any port
+    let probe = events("45.83.64.1", "10.0.0.5", (40000, 53), b"probe");
+    assert_eq!(probe, [("45.83.64.1".to_string(), "known attacker".to_string())]);
+    assert!(events("203.0.113.9", "10.0.0.5", (53, 40000), &answer("foo.com", 0, &[[1, 1, 1, 1]])[28..]).is_empty());
+    assert!(out(&question("foo.com", 1)).len() == 1 && events("10.0.0.5", "192.0.2.1", (1, 53), b"x").is_empty());
+}
+
+/// A C2 heard once before our host was (a sensor started in the middle of it): what our host goes on sending
+/// is no answer after a few minutes. For malware only: an old list hit is no reason to report a DHT node.
+#[test]
+fn a_malware_peer_that_spoke_first_is_not_hidden_for_good() {
+    let after = |info: &str, secs: &[u64]| {
+        let mut h = Harness::new(&[("203.0.113.9", info, "feed")]);
+        h.feed_ip(&ipv4(17, "203.0.113.9", "10.0.0.5", &udp(16464, 5000, b"theirs")), 1000);
+        for (i, sec) in secs.iter().enumerate() {
+            h.feed_ip(&ipv4(17, "10.0.0.5", "203.0.113.9", &udp(5000, 16464, &[i as u8; 9])), 1000 + sec);
+        }
+        h.events().iter().filter(|e| e.src_ip == "10.0.0.5").count()
+    };
+    assert_eq!(after("malware (x)", &[1, 60, 120]), 0, "answers");
+    assert_eq!(after("malware (x)", &[1, 60, 120, 600, 1200]), 2);
+    assert_eq!(after("bad reputation", &[1, 600, 1200]), 0);
+}

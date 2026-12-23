@@ -15,21 +15,42 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 /// their request within the seconds that separate them.
 pub const UDP_SENT_SLOTS: usize = 1 << 16;
 
-/// Records that `src:sport` sent a datagram to `dst`, and says whether it answers one `dst:dport` sent to
-/// `src` - in `sent`, recent UDP senders: a fingerprint of (sender, sender port, peer) per slot,
+/// Whether the destination of a datagram had sent one itself, unasked, before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    No,
+    /// Within the last minutes: this is the answer.
+    Lately,
+    Before,
+}
+
+/// Seconds in the unit a slot keeps its time in; a datagram counts as recent for one to two of them.
+const UDP_SENT_UNIT: u64 = 128;
+/// A slot's low bits: always 1, "that side spoke first", and ten of its time.
+const UDP_SENT_FACTS: u64 = 0xfff;
+
+/// Records that `src:sport` sent a datagram to `dst`, and says whether `dst:dport` had asked
+/// `src` for it, and whether it had sent anything at all - in `sent`, recent UDP senders: a fingerprint of (sender, sender port, peer) per slot,
 /// direct-mapped and shared by all workers (state.rs:Shared), since the request was on the other side's
 /// worker. Fixed size, nothing allocated per packet; an overwritten slot only means an answer is taken for
 /// a datagram of our own.
-pub fn udp_exchange(sent: &[AtomicU64], src: Ip, sport: u16, dst: Ip, dport: u16) -> (bool, bool) {
+pub fn udp_exchange(sent: &[AtomicU64], src: Ip, sport: u16, dst: Ip, dport: u16, sec: u64) -> (Asked, bool) {
     let mine = sender_fingerprint(src, sport, dst);
     let theirs = sender_fingerprint(dst, dport, src);
     let mask = sent.len() - 1;
     // Bit 1 of a slot: that side spoke first. Only a datagram to one that did is an answer: without it, a
     // listed host that answered our client once made everything the client sent it afterwards "a reply".
     let seen = sent[(theirs >> 32) as usize & mask].load(Relaxed);
-    let reply = seen == theirs | 2;
-    sent[(mine >> 32) as usize & mask].store(mine | u64::from(!reply) << 1, Relaxed);
-    (reply, seen & !2 == theirs)
+    let two_way = seen & !UDP_SENT_FACTS == theirs & !UDP_SENT_FACTS;
+    let now = (sec / UDP_SENT_UNIT) & 0x3ff;
+    let age = now.wrapping_sub(seen >> 2) & 0x3ff; // one too few is another worker's clock
+    let asked = match two_way && seen & 2 != 0 {
+        false => Asked::No,
+        true if matches!(age, 0 | 1 | 0x3ff) => Asked::Lately,
+        true => Asked::Before,
+    };
+    sent[(mine >> 32) as usize & mask].store(mine | u64::from(asked == Asked::No) << 1 | now << 2, Relaxed);
+    (asked, two_way)
 }
 
 /// 64-bit fingerprint of "`sender` sent from `port` to `peer`", never 0 (an empty slot).
@@ -37,7 +58,7 @@ fn sender_fingerprint(sender: Ip, port: u16, peer: Ip) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = crate::fasthash::FxHasher::default();
     (sender, port, peer).hash(&mut h);
-    (h.finish() | 1) & !2
+    h.finish() & !UDP_SENT_FACTS | 1
 }
 use std::collections::hash_map::Entry;
 

@@ -1227,7 +1227,7 @@ fn reassemble(
     while let Some((kind, message)) = st.streams.take(key, sec) {
         st.dedup = if merge { Dedup::FilterMerge } else { Dedup::Filter };
         match kind {
-            Kind::Dns => dns_packet(st, &message, ep, PROTO::TCP, sec, usec),
+            Kind::Dns => _ = dns_packet(st, &message, ep, PROTO::TCP, sec, usec),
             Kind::Http => http_payload(st, &message, &message, ep, sec, usec),
         }
         st.dedup = Dedup::Off;
@@ -2115,45 +2115,7 @@ fn udp(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader, sec: u64
     }
 
     if ep.src_port != 53 && ep.dst_port != 53 {
-        st.metrics.trail_lookups += 1;
-        // An answer to a datagram the destination sent us first (a BitTorrent node answering a DHT query from
-        // a botted router) is that remote's exchange, not our host reaching out: it is matched on the side
-        // that started it, the datagram that came in, and never on its destination. Malware goes out.
-        let (reply, two_way) =
-            crate::heuristics::scan::udp_exchange(&st.shared.udp_sent, ep.src, ep.src_port, ep.dst, ep.dst_port);
-        contacted(st, ep, "/udp");
-
-        // Which side matched decides which listings are suppressed, exactly as the TCP path
-        // does: a datagram TO a listed host is the detection worth having, so only "attacker"
-        // listings (noise we provoked) are dropped there, while a datagram FROM a listed host is
-        // usually backscatter and drops "malware".
-        //
-        // The two sides are kept apart on purpose. Collapsing them into one `trail` and applying
-        // the src-side "malware" rule to whichever had matched would discard every UDP flow *to*
-        // a known malware/C2 address, which is the single most valuable thing this branch can
-        // see. See tests/detection.rs and docs/BEHAVIOUR.md.
-        let db = st.trails.db();
-        let side = |ip: Ip, port: u16, drop: &'static str| {
-            db.get_ip_port(ip, port)
-                .map(|v| (ip, Some(port), v, drop))
-                .or_else(|| db.get_ip(ip).map(|v| (ip, None, v, drop)))
-        };
-        let hit = (!reply)
-            .then(|| side(ep.dst, ep.dst_port, "attacker"))
-            .flatten()
-            .or_else(|| side(ep.src, ep.src_port, "malware"))
-            .map(|(ip, port, v, drop)| (ip, port, v.info.to_string(), v.reference.to_string(), drop));
-
-        if let Some((trail_ip, trail_port, info, reference, suppressed)) = hit {
-            let previous_logged = st.last_logged_udp.replace(stamp);
-            if previous_logged != Some(stamp) && !info.contains(suppressed) {
-                let (kind, trail) = match trail_port {
-                    Some(port) => (TRAIL::IPORT, trail_ip.addr_port(port).as_str().to_string()),
-                    None => (TRAIL::IP, trail_ip.render().as_str().to_string()),
-                };
-                emit_ep(st, sec, usec, ep, PROTO::UDP, kind, Field::Text(trail), &info, &reference);
-            }
-        }
+        let two_way = udp_addresses(st, ep, stamp, sec, usec);
 
         // UDP scan coverage (nmap -sU): one source hitting many distinct UDP ports on one
         // host. Benign UDP rarely fans many ports at one host. Tracked only for udp_scanning, so
@@ -2171,7 +2133,63 @@ fn udp(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader, sec: u64
         return;
     }
 
-    dns_packet(st, packet::udp_payload(ip_data, header.header_len), ep, PROTO::UDP, sec, usec);
+    if !dns_packet(st, packet::udp_payload(ip_data, header.header_len), ep, PROTO::UDP, sec, usec) {
+        // Not DNS, or a question nobody checks (PTR, foo.local): port 53 is what firewalls let out, so a C2
+        // on it is no less one.
+        udp_addresses(st, ep, stamp, sec, usec);
+    }
+}
+
+/// The two ends of a datagram against the trails. Says whether both have been sending (`udp_exchange`).
+fn udp_addresses(st: &mut WorkerState, ep: Endpoints, stamp: FlowStamp, sec: u64, usec: u32) -> bool {
+    use crate::heuristics::scan::Asked;
+    st.metrics.trail_lookups += 1;
+    // An answer to a datagram the destination sent us first (a BitTorrent node answering a DHT query from
+    // a botted router) is that remote's exchange, not our host reaching out: it is matched on the side
+    // that started it, the datagram that came in, and never on its destination. Malware goes out.
+    //
+    // The one exception is a MALWARE listing whose own datagram is minutes old: what our host still sends it is
+    // no answer any more. It hid a C2 for good that was heard once before our host was - a sensor started in the
+    // middle of their exchange.
+    let (asked, two_way) =
+        crate::heuristics::scan::udp_exchange(&st.shared.udp_sent, ep.src, ep.src_port, ep.dst, ep.dst_port, sec);
+    contacted(st, ep, "/udp");
+
+    // Which side matched decides which listings are suppressed, exactly as the TCP path
+    // does: a datagram TO a listed host is the detection worth having, so only "attacker"
+    // listings (noise we provoked) are dropped there, while a datagram FROM a listed host is
+    // usually backscatter and drops "malware".
+    //
+    // The two sides are kept apart on purpose. Collapsing them into one `trail` and applying
+    // the src-side "malware" rule to whichever had matched would discard every UDP flow *to*
+    // a known malware/C2 address, which is the single most valuable thing this branch can
+    // see. See tests/detection.rs and docs/BEHAVIOUR.md.
+    let db = st.trails.db();
+    let side = |ip: Ip, port: u16, drop: &'static str| {
+        db.get_ip_port(ip, port)
+            .map(|v| (ip, Some(port), v, drop))
+            .or_else(|| db.get_ip(ip).map(|v| (ip, None, v, drop)))
+    };
+    let hit = side(ep.dst, ep.dst_port, "attacker")
+        .filter(|(_, _, v, _)| match asked {
+            Asked::No => true,
+            Asked::Lately => false,
+            Asked::Before => v.info.contains("malware"),
+        })
+        .or_else(|| side(ep.src, ep.src_port, "malware"))
+        .map(|(ip, port, v, drop)| (ip, port, v.info.to_string(), v.reference.to_string(), drop));
+
+    if let Some((trail_ip, trail_port, info, reference, suppressed)) = hit {
+        let previous_logged = st.last_logged_udp.replace(stamp);
+        if previous_logged != Some(stamp) && !info.contains(suppressed) {
+            let (kind, trail) = match trail_port {
+                Some(port) => (TRAIL::IPORT, trail_ip.addr_port(port).as_str().to_string()),
+                None => (TRAIL::IP, trail_ip.render().as_str().to_string()),
+            };
+            emit_ep(st, sec, usec, ep, PROTO::UDP, kind, Field::Text(trail), &info, &reference);
+        }
+    }
+    two_way
 }
 
 /// Label separator offsets of a dotted name, so suffixes and prefixes can be BORROWED from the
@@ -2288,17 +2306,18 @@ fn checked_qtype(type_: u16, class_: u16) -> bool {
     type_ != 12 && class_ == 1
 }
 
-fn dns_packet(st: &mut WorkerState, dns_data: &[u8], ep: Endpoints, proto: &str, sec: u64, usec: u32) {
-    let Some(qd) = dns::qdcount(dns_data) else { return };
-    if qd == 0 {
-        return;
+/// Whether the message was one whose name, and the server asked, are matched against the trails. When not,
+/// nothing was matched.
+fn dns_packet(st: &mut WorkerState, dns_data: &[u8], ep: Endpoints, proto: &str, sec: u64, usec: u32) -> bool {
+    if !dns::qdcount(dns_data).is_some_and(|qd| qd > 0) {
+        return false;
     }
     // The name is decoded into a buffer the worker keeps, not a fresh String per packet.
     let mut name = std::mem::take(&mut st.dns_name);
-    if let Some(name_end) = dns::question_into(dns_data, &mut name) {
-        dns_name(st, dns_data, ep, proto, &name, name_end, sec, usec);
-    }
+    let matched = dns::question_into(dns_data, &mut name)
+        .is_some_and(|name_end| dns_name(st, dns_data, ep, proto, &name, name_end, sec, usec));
     st.dns_name = name;
+    matched
 }
 
 /// The DNS path past the question decode; `query` is the lower-cased name and `name_end` the
@@ -2313,7 +2332,7 @@ fn dns_name(
     name_end: usize,
     sec: u64,
     usec: u32,
-) {
+) -> bool {
     // `query.split('.')` used to build a Vec here, and every `parts[k..].join(".")` below
     // rebuilt a String. Both are unnecessary: the labels are contiguous inside `query`, so a
     // suffix of them IS a substring of it. `Dots` records the last few separator offsets in one
@@ -2325,7 +2344,7 @@ fn dns_name(
         || query.bytes().enumerate().any(|(i, b)| b == b'.' && query.as_bytes()[i..].starts_with(b".intranet."))
         || st.statics.ignore_dns_query_suffixes.contains(dots.last_label(query))
     {
-        return;
+        return false;
     }
 
     // Condensed store: the queried name, recorded after the validity/ignore filter above and
@@ -2340,12 +2359,12 @@ fn dns_name(
     // `is_valid_dns_name`), so this is exactly what `check_domain` would compute for it.
     let wl_query = st.check_domain_whitelist_depth(query);
 
-    let Some(flags_high) = dns::flags_high(dns_data) else { return };
-    let Some(flags_low) = dns::flags_low(dns_data) else { return };
+    let Some(flags_high) = dns::flags_high(dns_data) else { return false };
+    let Some(flags_low) = dns::flags_low(dns_data) else { return false };
 
     if flags_high & 0xfa == 0x00 {
         // standard query (recursive or not)
-        let Some((type_, class_)) = dns::question_type_class(dns_data, name_end) else { return };
+        let Some((type_, class_)) = dns::question_type_class(dns_data, name_end) else { return false };
 
         'zone: {
             if label_count <= 2 {
@@ -2451,7 +2470,7 @@ fn dns_name(
                 sec.abs_diff(*s) <= 1 && *src == ep.src && *dst == ep.dst && *t != type_ && name == query
             };
             if st.last_dns_hit.as_ref().is_some_and(seen) {
-                return;
+                return true;
             }
             st.metrics.trail_lookups += 1;
             // The rendered destination is only needed on a hit; rendering it up front cost a
@@ -2489,10 +2508,11 @@ fn dns_name(
                 st.last_dns_hit = Some((sec, ep.src, ep.dst, type_, query.to_string()));
             }
         }
-        return;
+        return checked_qtype(type_, class_);
     }
 
-    if flags_high & 0x80 != 0 {
+    let response = flags_high & 0x80 != 0;
+    if response {
         dns_outcome(st, dns_data, ep, name_end, flags_low, sec);
     }
 
@@ -2554,12 +2574,8 @@ fn dns_name(
         }
     }
 
-    if !st.cfg.use_heuristics {
-        return;
-    }
-
-    if flags_high & 0x80 == 0 {
-        return; // not a response
+    if !response || !st.cfg.use_heuristics {
+        return response;
     }
 
     // From here on this is a DNS RESPONSE. The branches below index labels from both ends, so
@@ -2600,11 +2616,11 @@ fn dns_name(
                 }
             }
         }
-        return;
+        return response;
     }
 
     if flags_low != 0x83 {
-        return;
+        return response;
     }
 
     // --- recursion available, no such name (NXDOMAIN) ---
@@ -2614,10 +2630,10 @@ fn dns_name(
         || st.check_domain_whitelisted(query)
         || st.trails.db().contains_domain_member(query)
     {
-        return;
+        return response;
     }
     if parts[parts.len() - 1].bytes().all(|b| b.is_ascii_digit()) && !parts[parts.len() - 1].is_empty() {
-        return;
+        return response;
     }
     // generic check for DNSBL IP lookups
     let dnsbl_lookup = parts.len() > 4
@@ -2699,6 +2715,7 @@ fn dns_name(
             }
         }
     }
+    response
 }
 
 /// The `elif protocol in IPPROTO_LUT` branch (ICMP and friends).
