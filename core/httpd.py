@@ -21,6 +21,7 @@ import mimetypes
 import os
 import re
 import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -65,7 +66,6 @@ from core.settings import config
 from core.settings import CONTENT_EXTENSIONS_EXCLUSIONS
 from core.settings import DATE_FORMAT
 from core.settings import DISABLED_CONTENT_EXTENSIONS
-from core.settings import DISPOSED_NONCES
 from core.settings import HTML_DIR
 from core.settings import ROOT_DIR
 from core.settings import HUNT_MAX_DAYS
@@ -281,7 +281,7 @@ def _seen_answer(until, scope_key, mask, within=None):
                                 continue
                             if within and not within(raw):
                                 continue
-                            keys.add(seen_key(values[8], "-" if mask and values[10] == "(custom)" else values[9]))
+                            keys.add(seen_key(values[8], "-" if mask and values[10].strip('"') in ("(custom)", "(remote custom)") else values[9]))
                 except (OSError, IOError):
                     seen.update(keys)
                     continue    # a partial read answers this request, but is not cached as the whole day
@@ -743,7 +743,8 @@ def _login_succeeded(ip, name):
         if ip in _login_failures:
             _login_failures[ip][0].pop(name, None)
 
-CUSTOM_TRAIL_MARKER = b",(custom)"  # the reference column of a trails-file row sourced from trails/custom
+# the reference column of a trails-file row from the own lists, and from CUSTOM_TRAILS_URL
+CUSTOM_TRAIL_MARKERS = (b",(custom)", b",(remote custom)")
 _public_trails_cache = None  # the trails file with every custom row removed, for the last _public_trails_key
 _public_trails_key = None    # (mtime, size) of the trails file the cached copy was derived from
 _reference_cache = {}  # trail -> (reference, source_relpath): on-demand static-trails scan result; bounded
@@ -771,7 +772,7 @@ def _public_trails(content, key):
     Row-wise on bytes rather than through csv: the file is millions of rows and this runs on a
     polled endpoint. The reference column is written unquoted by update_trails() (csv.writer with
     QUOTE_MINIMAL, and "(custom)" contains no delimiter or quote), so a custom row is exactly one
-    that ends with ",(custom)" - and the caller already checked that at least one exists before
+    that ends with one of CUSTOM_TRAIL_MARKERS - and the caller already checked that at least one exists before
     paying for the split.
 
     Cached on `key`, the (mtime, size) of the very handle `content` was read from - NOT a fresh
@@ -788,7 +789,7 @@ def _public_trails(content, key):
 
     # splitlines(True) keeps each row's terminator, so the rows that survive are byte-identical to
     # the ones the sensor would have parsed from the file itself.
-    retval = b"".join(line for line in content.splitlines(True) if not line.rstrip(b"\r\n").endswith(CUSTOM_TRAIL_MARKER))
+    retval = b"".join(line for line in content.splitlines(True) if not line.rstrip(b"\r\n").endswith(CUSTOM_TRAIL_MARKERS))
 
     if key is not None:
         _public_trails_cache = retval
@@ -816,6 +817,8 @@ def _trails_etag(stat, reveal_custom):
     return '"%d-%d-%s"' % (stat.st_mtime_ns, stat.st_size, "full" if reveal_custom else "public")
 
 _trails_gz = (None, None)     # (etag, gzip bytes) of the last /trails representation sent compressed
+_trails_custom = (None, False)      # ((mtime, size), are there own trails in it)
+_trails_lock = threading.Lock()     # one request at a time makes the copy that all of them send
 _gzip_cache = {}              # (path, mtime_ns, size) -> gzip bytes, for static files served verbatim
 _gzip_lock = threading.Lock()
 
@@ -938,6 +941,7 @@ def _lookup_trail_reference(trail):
     return result
 _statics_cache = None  # NOTE: (5-min-bucket, latest-static-trail-date); avoids re-globbing the static malware dir on every page render
 MAX_COUNTRY_IPS = 20000
+MAX_POST_SIZE_ANYONE = 64 * 1024     # without a session, or at an address that takes no big ones
 MAX_POST_SIZE = 10 * 1024 * 1024  # NOTE: cap request body (real Maltrail POSTs are tiny); rejects absurd Content-Length up-front to bound memory
 TLS_HANDSHAKE_TIMEOUT = 10  # NOTE: a client gets this long to complete the TLS handshake, in its own handler thread
 REQUEST_TIMEOUT = 60  # NOTE: per-socket-operation timeout; frees worker threads stuck on stalled/slowloris connections (active, progressing clients are unaffected)
@@ -999,10 +1003,10 @@ def _netfilters(netfilter):
             # a mask > 32 made make_mask() do `1 << (32-bits)` -> ValueError (negative shift), and an
             # IPv6/garbage prefix made addr_to_int() raise -> both crashed the login request uncaught.
             # (Skipping also keeps such junk out of `netmasks`, where _filter_events would re-crash on it.)
-            prefix, _, bits = item.partition('/')
-            prefix = prefix.strip()
-            if is_decimal(bits) and int(bits) <= 32 and re.match(r"\A\d+\.\d+\.\d+\.\d+\Z", prefix):
-                netmasks.add("%s/%d" % (prefix, int(bits)))
+            try:
+                netmasks.add(str(ipaddress.IPv4Network(item, strict=False)))        # 10.0.0.0/255.0.0.0 is one too
+            except ValueError:
+                pass
         elif '-' in item:
             # require exactly two IPv4 endpoints + a bounded span (mirrors the /16 cap on the CIDR
             # branch above); a malformed (multi-dash / non-IP) or oversized range is skipped, never
@@ -1052,6 +1056,16 @@ def _still_valid(session):
     """A changed password or role, a removed user, a shorter timeout or 'log out' ends a session at its next request."""
 
     return session.started + _session_seconds() > time.time() and any(_ in session.users for _ in users.everyone(config.USERS)) and session.started > users.ended(session.username)
+
+
+def _is_proxy(ip):
+    """Is `ip` one of TRUSTED_PROXIES?"""
+
+    try:
+        address = ipaddress.ip_address(ip[7:] if ip.lower().startswith("::ffff:") else ip)
+        return any(address in ipaddress.ip_network(_, strict=False) for _ in re.split(r"[,;\s]+", ",".join(config.TRUSTED_PROXIES) if isinstance(config.TRUSTED_PROXIES, (list, tuple)) else config.TRUSTED_PROXIES or "") if _)
+    except ValueError:
+        return False
 
 
 def open_viewing():
@@ -1590,6 +1604,20 @@ def _plain_ipv4(candidate):
     return True
 
 
+class _Incoming(socket.SocketIO):
+    """A connection's bytes, all of them until `deadline`. A timeout per read started again with every byte."""
+
+    deadline = None
+
+    def readinto(self, target):
+        if self.deadline is not None:
+            left = self.deadline - time.monotonic()
+            if left <= 0:
+                raise socket.timeout("timed out")
+            self._sock.settimeout(left)
+        return socket.SocketIO.readinto(self, target)
+
+
 def start_httpd(address=None, port=None, join=False, pem=None):
     """
     Starts HTTP server
@@ -1636,7 +1664,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             with ThreadingServer._active_lock:
                 mine = ThreadingServer._per_ip.get(ip, 0)
                 if ThreadingServer._active >= _limit(getattr(config, "MAX_REQUEST_THREADS", None), MAX_REQUEST_THREADS) \
-                        or mine >= _limit(getattr(config, "MAX_CONNECTIONS_PER_IP", None), MAX_CONNECTIONS_PER_IP):
+                        or mine >= _limit(getattr(config, "MAX_CONNECTIONS_PER_IP", None), MAX_CONNECTIONS_PER_IP) and not _is_proxy(ip):
                     over = True
                 else:
                     ThreadingServer._active += 1
@@ -1645,8 +1673,8 @@ def start_httpd(address=None, port=None, join=False, pem=None):
 
             if over:
                 try:
-                    # Bounded: on a TLS listener this write is also the handshake, and the
-                    # accept thread must not wait on a client that will not complete one.
+                    if config.USE_SSL:      # the answer would need a handshake first, on the thread that accepts
+                        raise OSError
                     request.settimeout(1)
                     request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n"
                                     b"Retry-After: 1\r\nContent-Length: 0\r\n\r\n")
@@ -1712,24 +1740,42 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 return      # process_request_thread() still shuts the socket and frees the slot
             ThreadingServer.finish_request(self, request, client_address)
 
-        def shutdown_request(self, request):
-            try:
-                request.shutdown()
-            except Exception:
-                pass
-
     class ReqHandler(_BaseHTTPServer.BaseHTTPRequestHandler):
         timeout = REQUEST_TIMEOUT  # NOTE: StreamRequestHandler applies this as a socket timeout -> stalled connections drop instead of pinning a thread forever
 
+        def setup(self):
+            _BaseHTTPServer.BaseHTTPRequestHandler.setup(self)
+            self.rfile.close()
+            self.incoming = _Incoming(self.connection, "rb")
+            self.connection._io_refs += 1       # as socket.makefile() does, its close() takes it back
+            self.rfile = io.BufferedReader(self.incoming)
+
         def handle(self):
-            # The request line and headers get HEADER_TIMEOUT; the handlers restore REQUEST_TIMEOUT
+            # The request line and headers get HEADER_TIMEOUT in all; the handlers restore REQUEST_TIMEOUT
             # once a request has actually arrived (a POST body or a slow /events download may
             # legitimately take longer). An honest client sends its headers in one packet.
-            self.connection.settimeout(HEADER_TIMEOUT)
+            self.incoming.deadline = time.monotonic() + HEADER_TIMEOUT
             _BaseHTTPServer.BaseHTTPRequestHandler.handle(self)
 
-        def do_GET(self):
+        def _arrived(self):
+            """The request's head is here: who sent it, and time for the rest."""
+
+            self.incoming.deadline = None
             self.connection.settimeout(REQUEST_TIMEOUT)
+            self.encrypted = config.USE_SSL
+            if _is_proxy(self.client_address[0]):
+                self.encrypted = self.encrypted or (self.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https"
+                for ip in reversed([_.strip() for _ in ",".join(self.headers.get_all("X-Forwarded-For") or []).split(",")]):
+                    try:
+                        ipaddress.ip_address(ip)
+                    except ValueError:
+                        break
+                    self.client_address = (ip,) + tuple(self.client_address[1:])
+                    if not _is_proxy(ip):
+                        break
+
+        def do_GET(self):
+            self._arrived()
             path, query = self.path.split('?', 1) if '?' in self.path else (self.path, "")
             params = {}
             content = None
@@ -1772,7 +1818,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             # display helpers (_version, _logo, _assetver, _tzoffset, _statics, _format, _build_netfilters, _filter_events)
             # whose signature is NOT (self, params), so e.g. "GET /version" -> self._version(params) -> uncaught TypeError
             # (request crash) reachable by any client. Endpoints are an explicit allowlist, not "any _-prefixed method".
-            if splitpath[0] in ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "triage", "reference", "aliases", "countries", "ripe", "ptr", "sensors", "config"):
+            if splitpath[0] in ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "triage", "reference", "aliases", "names", "countries", "ripe", "ptr", "sensors", "config"):
                 if len(splitpath) > 1:
                     params["subpath"] = splitpath[1]
                 content = getattr(self, "_%s" % splitpath[0])(params)
@@ -1783,20 +1829,6 @@ def start_httpd(address=None, port=None, join=False, pem=None):
 
                 if not os.path.isfile(path) and os.path.isfile("%s.html" % path):
                     path, extension = "%s.html" % path, ".html"     # not kept for an hour, an upgrade would show the old page
-
-                if any((config.IP_ALIASES,)) and self.path.split('?')[0] == "/js/main.js":
-                    with open(path, 'r') as f:
-                        content = f.read()
-                    # Build the JS object via json.dumps so alias keys/values are properly escaped: a stray '"' used to
-                    # produce invalid JS (-> main.js SyntaxError -> dead frontend), and a '\' was interpreted as a regex
-                    # backreference in the replacement string (-> re.error -> the main.js request crashed). The lambda
-                    # replacement keeps re.sub from re-interpreting backslashes in the (now JSON-escaped) value.
-                    _aliases = {}
-                    for _ in config.IP_ALIASES:
-                        _address, _name = options.alias(_)
-                        _aliases[_address] = _name
-                    _replacement = "var IP_ALIASES = %s;" % json.dumps(_aliases)
-                    content = re.sub(r"\bvar IP_ALIASES =.+", lambda _m: _replacement, content)
 
                 if ".." not in os.path.relpath(path, HTML_DIR) and os.path.isfile(path) and (extension not in DISABLED_CONTENT_EXTENSIONS or os.path.split(path)[-1] in CONTENT_EXTENSIONS_EXCLUSIONS):
                     _st = os.stat(path)
@@ -1819,8 +1851,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                             with open(path, "rb") as f:
                                 content = f.read()
                             # Served verbatim, so its compressed form depends on nothing but the
-                            # file: cacheable. A substituted page (index.html's tokens, main.js
-                            # with IP_ALIASES) is not, and is left out by `content` being set.
+                            # file: cacheable. A substituted page (index.html's tokens) is not.
                             if extension not in (".htm", ".html"):
                                 gzip_key = (path, _st.st_mtime_ns, _st.st_size)
                         last_modified = time.strftime(HTTP_TIME_FORMAT, mtime)
@@ -1917,19 +1948,26 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 pass
 
         def do_POST(self):
-            self.connection.settimeout(REQUEST_TIMEOUT)
+            self._arrived()
             try:
                 length = int(self.headers.get(HTTP_HEADER.CONTENT_LENGTH) or 0)
             except (TypeError, ValueError):
                 length = 0
-            if length > MAX_POST_SIZE:  # NOTE: reject oversized bodies before buffering them
+            endpoint = self.path.split("?")[0].strip("/").split("/")[0]
+            known = endpoint in ("config", "triage", "countries", "meta") and self.get_session() is not None
+            if length > (MAX_POST_SIZE if known else MAX_POST_SIZE_ANYONE):     # before buffering them
                 self.send_response(_http_client.REQUEST_ENTITY_TOO_LARGE)
                 self.send_header(HTTP_HEADER.CONNECTION, "close")
                 self.end_headers()
                 return
+            if not known:
+                self.incoming.deadline = time.monotonic() + HEADER_TIMEOUT
             data = self.rfile.read(length).decode(UNICODE_ENCODING, "replace") if length > 0 else ""   # tolerate invalid UTF-8 in a (pre-auth, client-controlled) POST body instead of raising an uncaught UnicodeDecodeError out of do_POST; matches the defensive decoding used elsewhere
             self.raw_data = data
-            self.data = _urllib.parse.unquote_plus(data)
+            self.data = "" if endpoint == "config" else _urllib.parse.unquote_plus(data)      # JSON there, not a form
+            if self.data.count("&") > 1000:     # 10 MB of 'a=1&' were 300 MB and 1.5 s
+                self.send_error(_http_client.BAD_REQUEST)
+                return
             self.do_GET()
 
         def get_session(self):
@@ -2095,7 +2133,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
 
             expiration = time.time() + _session_seconds()
             cookie = "%s=%s; expires=%s; path=/; HttpOnly" % (SESSION_COOKIE_NAME, _new_session(user, self.client_address[0], expiration), time.strftime(HTTP_TIME_FORMAT, time.gmtime(expiration)))
-            if config.USE_SSL:
+            if self.encrypted:
                 cookie += "; Secure"
             if SESSION_COOKIE_FLAG_SAMESITE:
                 cookie += "; SameSite=strict"
@@ -2132,8 +2170,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 return "Login failed"
 
             if params.get("username") and (params.get("hash") or params.get("proof")) and params.get("nonce"):
-                if params.get("nonce") not in DISPOSED_NONCES:
-                    DISPOSED_NONCES[params.get("nonce")] = True
+                if len(params["nonce"]) <= 64 and len(params["username"]) <= 256:
                     for user in users.everyone(config.USERS):
                         username, stored_hash = user.name, user.field
                         if username == params.get("username"):
@@ -2184,7 +2221,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 self.send_header(HTTP_HEADER.CONNECTION, "close")
                 self.send_header(HTTP_HEADER.SET_COOKIE, self._start_session(user))
             else:
-                _login_failed(self.client_address[0], params.get("username") or "")
+                _login_failed(self.client_address[0], (params.get("username") or "")[:256])
                 self.send_response(_http_client.UNAUTHORIZED)
                 self.send_header(HTTP_HEADER.CONNECTION, "close")
 
@@ -2254,9 +2291,12 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             # The account's dashboard state (core/triage.py): POST delta=<json> applies changes,
             # every call answers the merged whole. {"available": false} -> the client keeps it local.
             session = self.get_session()
+            # Without a login there is no cookie that another web site cannot send. An older browser sends only Origin
+            site, origin = self.headers.get("Sec-Fetch-Site"), self.headers.get("Origin")
+            foreign = site not in (None, "same-origin", "none") or site is None and origin and origin.split("//")[-1] != self.headers.get("Host")
 
-            if session is None:
-                self.send_response(_http_client.UNAUTHORIZED)
+            if session is None or foreign:
+                self.send_response(_http_client.UNAUTHORIZED if session is None else _http_client.FORBIDDEN)
                 self.send_header(HTTP_HEADER.CONNECTION, "close")
                 return None
 
@@ -2323,12 +2363,6 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 # or both, and the dashboard shows a badge per verdict (#19598).
                 result_drop = spamhaus_drop(params.get("address"))
                 payload = json.dumps({"ipcat": result_ipcat, "worst_asns": str(result_worst is not None).lower(), "drop": str(result_drop).lower(), "country": ip_to_country(params.get("address")) or ""})  # country from the local RIR table (works air-gapped)
-                # NOTE: only wrap in a JSONP callback if it is a bare JS identifier. The callback is reflected into a
-                # script-executable body, so an unvalidated value (e.g. "alert(1)//") is a JSONP-XSS vector. The current
-                # frontend uses fetch() (no callback), so nothing legitimate needs an arbitrary callback here.
-                callback = params.get("callback")
-                if callback and re.match(r"\A[\w.$]{1,64}\Z", callback):
-                    return "%s(%s)" % (callback, payload)
                 return payload
             except Exception:
                 if config.SHOW_DEBUG:
@@ -2491,9 +2525,6 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                     except Exception:
                         pass
                 payload = json.dumps(row if row else {})
-                callback = params.get("callback")
-                if callback and re.match(r"\A[\w.$]{1,64}\Z", callback):   # same JSONP-XSS guard as _check_ip
-                    return "%s(%s)" % (callback, payload)
                 return payload
             except meta.Busy:
                 # Not {} and not all-misses: that would read as "never seen on this network".
@@ -2527,9 +2558,6 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 # the sidecar was never built - and the UI then says nothing about it.
                 confidence = _confidence_lookup(trail)
                 payload = json.dumps({"reference": ref, "source": src, "confidence": confidence})
-                callback = params.get("callback")
-                if callback and re.match(r"\A[\w.$]{1,64}\Z", callback):   # same JSONP-XSS guard as _check_ip/_meta
-                    return "%s(%s)" % (callback, payload)
                 return payload
             except Exception:
                 if config.SHOW_DEBUG:
@@ -2548,6 +2576,28 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
 
             return json.dumps(getattr(_provenance_open(), "aliases", None) or {})
+
+        def _names(self, params):
+            """{address: name} of the devices (IP_ALIASES), those in the user's own networks."""
+
+            session = self.get_session()
+            scope = self._scope(session)
+            if session is None or scope is None:
+                self.send_response(_http_client.UNAUTHORIZED if session is None else _http_client.INTERNAL_SERVER_ERROR)
+                self.send_header(HTTP_HEADER.CONNECTION, "close")
+                return None
+
+            self.send_response(_http_client.OK)
+            self.send_header(HTTP_HEADER.CONNECTION, "close")
+            self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
+            self.send_header(HTTP_HEADER.CACHE_CONTROL, "no-store")
+
+            restricted, addresses, netmasks, regex = scope
+            def visible(ip):
+                if not restricted or ip in addresses or regex and re.search(regex, ip):
+                    return True
+                return ":" not in ip and any(addr_to_int(ip) & mask == network for network, mask in netmasks)
+            return json.dumps(dict(_ for _ in (options.alias(_) for _ in config.IP_ALIASES or ()) if visible(_[0])))
 
         def _countries(self, params):
             # {ip: country} for a list of addresses, from the table the world map counts with, so that a
@@ -2586,6 +2636,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             """
 
             global _trails_gz
+            global _trails_custom
 
             session = self.get_session()
             reveal_custom = session is not None and not getattr(session, "mask_custom", False)
@@ -2627,35 +2678,46 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 # kept for the validator it was made from, so a hit does not even read the file.
                 # The validator already names the entitlement, so a masked caller's copy and an
                 # admin's never share an entry.
+                # Without a copy the file itself is sent, a piece at a time: 20 slow readers of a
+                # 109 MB set, which nobody has to log in for, held 2 GB.
                 gz = "gzip" in self.headers.get(HTTP_HEADER.ACCEPT_ENCODING, "")
-                content = _trails_gz[1] if gz and etag is not None and _trails_gz[0] == etag else None
-                if content is None:
-                    content = f.read()
-                    if not reveal_custom and CUSTOM_TRAIL_MARKER in content:
-                        content = _public_trails(content, key)
-                    if gz:
-                        content = gzip.compress(content, 6)
-                        if etag is not None:
-                            _trails_gz = (etag, content)
+                with _trails_lock:
+                    content = _trails_gz[1] if gz and etag is not None and _trails_gz[0] == etag else None
+                    if content is None:
+                        masked = False
+                        if not reveal_custom:
+                            if key is None or _trails_custom[0] != key:
+                                _trails_custom = (key, any(_.rstrip(b"\r\n").endswith(CUSTOM_TRAIL_MARKERS) for _ in f))
+                                f.seek(0)
+                            masked = _trails_custom[1]
+                        if masked:
+                            content = _public_trails(f.read(), key)
+                        if gz:
+                            packed = io.BytesIO()
+                            with gzip.GzipFile(fileobj=packed, mode="wb", compresslevel=6) as out:
+                                shutil.copyfileobj(io.BytesIO(content) if masked else f, out, 1 << 20)
+                            content = packed.getvalue()
+                            if etag is not None:
+                                _trails_gz = (etag, content)
 
-            self.send_response(_http_client.OK)
-            self.send_header(HTTP_HEADER.CONNECTION, "close")
-            self.send_header(HTTP_HEADER.CONTENT_TYPE, "text/plain")
+                self.send_response(_http_client.OK)
+                self.send_header(HTTP_HEADER.CONNECTION, "close")
+                self.send_header(HTTP_HEADER.CONTENT_TYPE, "text/plain")
 
-            if etag is not None:
-                self.send_header(HTTP_HEADER.ETAG, etag)
-                self.send_header(HTTP_HEADER.LAST_MODIFIED, time.strftime(HTTP_TIME_FORMAT, time.gmtime(stat.st_mtime)))
-                # The tag names one encoding of the set, not the set.
-                self.send_header(HTTP_HEADER.VARY, HTTP_HEADER.ACCEPT_ENCODING)
+                if etag is not None:
+                    self.send_header(HTTP_HEADER.ETAG, etag)
+                    self.send_header(HTTP_HEADER.LAST_MODIFIED, time.strftime(HTTP_TIME_FORMAT, time.gmtime(stat.st_mtime)))
+                    # The tag names one encoding of the set, not the set.
+                    self.send_header(HTTP_HEADER.VARY, HTTP_HEADER.ACCEPT_ENCODING)
 
-            if gz:
-                self.send_header(HTTP_HEADER.CONTENT_ENCODING, "gzip")
-            self.send_header(HTTP_HEADER.CONTENT_LENGTH, str(len(content)))
-            self.end_headers()
-            try:
-                self.wfile.write(content)
-            except Exception:
-                pass
+                if gz:
+                    self.send_header(HTTP_HEADER.CONTENT_ENCODING, "gzip")
+                self.send_header(HTTP_HEADER.CONTENT_LENGTH, str(os.fstat(f.fileno()).st_size if content is None else len(content)))
+                self.end_headers()
+                try:
+                    shutil.copyfileobj(f if content is None else io.BytesIO(content), self.wfile, 1 << 16)
+                except Exception:
+                    pass
             return None     # sent here; do_GET's generic path must not compress it again
 
         def _check(self, params):
@@ -2735,7 +2797,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 seen.add(candidate)
                 result = trailsbin.lookup(handles, candidate)
                 if result:
-                    if "(custom)" in (result[1] or "") and not reveal_custom:
+                    if "custom)" in (result[1] or "") and not reveal_custom:
                         continue
                     confidence = _confidence_lookup(candidate)  # None = sidecar absent: no opinion
                     return json.dumps({"query": query, "found": True, "trail": candidate,
@@ -2859,6 +2921,15 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 self.send_header(HTTP_HEADER.CONNECTION, "close")
                 return None
 
+            try:
+                re.compile(config.FAIL2BAN_REGEX or "")
+            except re.error:        # not a 200: a firewall script would take the sentence for the list, and stop blocking
+                _log.log_error("/fail2ban does not work, FAIL2BAN_REGEX is not a valid regular expression", single=True)
+                self.send_response(_http_client.INTERNAL_SERVER_ERROR)
+                self.send_header(HTTP_HEADER.CONNECTION, "close")
+                self.send_header(HTTP_HEADER.CONTENT_TYPE, "text/plain")
+                return "invalid regular expression used in option FAIL2BAN_REGEX"
+
             self.send_response(_http_client.OK)
             self.send_header(HTTP_HEADER.CONNECTION, "close")
             self.send_header(HTTP_HEADER.CONTENT_TYPE, "text/plain")
@@ -2871,30 +2942,25 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             key = (int(time.time()) >> 3, _cleared_cache[0])
 
             if config.FAIL2BAN_REGEX:
-                try:
-                    re.compile(config.FAIL2BAN_REGEX)
-                except re.error:
-                    content = "invalid regular expression used in option FAIL2BAN_REGEX"
+                if key == _fail2ban_key:
+                    content = _fail2ban_cache
                 else:
-                    if key == _fail2ban_key:
-                        content = _fail2ban_cache
-                    else:
-                        # logfmt.fields(), not line.split(): the naive split assumed the quoted
-                        # timestamp costs exactly two tokens and the sensor name exactly one, so a
-                        # SENSOR_NAME with a space ("DMZ firewall") shifted every field right and
-                        # this endpoint published a fragment of the sensor name instead of the
-                        # attacker's address - to fail2ban, which bans what it is given. It also
-                        # could not read a JSON line at all.
-                        pattern = re.compile(config.FAIL2BAN_REGEX, re.I)
-                        _ = os.path.join(config.LOG_DIR, "%s.log" % datetime.datetime.now().strftime("%Y-%m-%d"))
-                        def attacker(raw):
-                            fields = logfmt.fields(raw) if pattern.search(raw) else None
-                            return fields if fields and _is_attacker(fields) else None
-                        sources = _matching_sources(("fail2ban", config.FAIL2BAN_REGEX), _, attacker)
-                        content = "\n".join(_not_cleared(sources, cleared))
+                    # logfmt.fields(), not line.split(): the naive split assumed the quoted
+                    # timestamp costs exactly two tokens and the sensor name exactly one, so a
+                    # SENSOR_NAME with a space ("DMZ firewall") shifted every field right and
+                    # this endpoint published a fragment of the sensor name instead of the
+                    # attacker's address - to fail2ban, which bans what it is given. It also
+                    # could not read a JSON line at all.
+                    pattern = re.compile(config.FAIL2BAN_REGEX, re.I)
+                    _ = os.path.join(config.LOG_DIR, "%s.log" % datetime.datetime.now().strftime("%Y-%m-%d"))
+                    def attacker(raw):
+                        fields = logfmt.fields(raw) if pattern.search(raw) else None
+                        return fields if fields and _is_attacker(fields) else None
+                    sources = _matching_sources(("fail2ban", config.FAIL2BAN_REGEX), _, attacker)
+                    content = "\n".join(_not_cleared(sources, cleared))
 
-                        _fail2ban_cache = content
-                        _fail2ban_key = key
+                    _fail2ban_cache = content
+                    _fail2ban_key = key
             else:
                 content = "configuration option FAIL2BAN_REGEX not set"
 
@@ -3194,10 +3260,10 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 # had the token before it replaced, corrupting the field for masked users on an
                 # event with no custom trail at all. redact_json already keys on the reference
                 # field; this makes the text path agree with it.
-                if session.mask_custom and line.rstrip("\r\n").endswith("(custom)"):
+                if session.mask_custom and line.rstrip("\r\n").endswith(("(custom)", '"(remote custom)"')):
                     # a quoted field doubles its quotes ('"a ""b"" c"'): '"[^"]+"' stopped at the first
                     # pair and left the rest of the name in the line
-                    line = re.sub(r'("(?:[^"]|"")*"|[^ ]+) \(custom\)(\s*)\Z', r"- (custom)\2", line)
+                    line = re.sub(r'("(?:[^"]|"")*"|[^ ]+) (\(custom\)|"\(remote custom\)")(\s*)\Z', r"- \2\3", line)
 
                 if display:
                     if ip is not None and (",%s" % ip in line or "%s," % ip in line):
@@ -3566,6 +3632,9 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 _w(": connected\n\n"); self.wfile.flush()
                 idle = 0
                 while True:
+                    session = self.get_session()
+                    if session is None or session.netfilters is not None or session.mask_custom:
+                        break               # logged out, removed, or the server asks for a login now
                     size = os.path.getsize(event_log_path) if os.path.exists(event_log_path) else 0
                     if size < pos:        # log rotated / truncated -> resync from start
                         pos = 0

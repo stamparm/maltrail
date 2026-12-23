@@ -8,6 +8,7 @@ server and sensor notice the change by themselves, and nothing has to run for it
 """
 
 import getpass
+import io
 import json
 import os
 import stat
@@ -538,7 +539,16 @@ COMMANDS = {
 }
 
 
+def _utf8():
+    """Python 3.6 with LC_ALL=C (cron, a minimal ssh) reads and writes ASCII, and names have accents."""
+
+    if (getattr(sys.stdout, "encoding", None) or "").lower() in ("ascii", "us-ascii", "ansi_x3.4-1968") and hasattr(sys.stdout, "buffer"):
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, "utf8", errors="replace", line_buffering=True)
+
+
 def main(arguments):
+    _utf8()
+    arguments = [os.fsencode(_).decode("utf8", "replace") for _ in arguments]
     if not arguments or arguments[0] in ("help", "-h", "--help"):
         print(USAGE)
         return 0

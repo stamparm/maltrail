@@ -83,6 +83,9 @@ OPTIONS = (
     _("SESSION_EXPIRATION_HOURS", "server", "float", "Session timeout",
       "Users have to log in again after this time.",
       unset="24", low=0.001, unit="hours", live=True),
+    _("TRUSTED_PROXIES", "server", "networks", "Reverse proxies",
+      "Fill this in when the dashboard is behind a reverse proxy such as nginx, Caddy or Traefik. From these addresses Maltrail believes the X-Forwarded-For header, so that a visitor's own address counts for logins and for the lists of allowed addresses. The proxy has to set that header.",
+      unset="none", live=True, example="127.0.0.1"),
     _("ENABLE_MASK_CUSTOM", "server", "bool", "Hide custom trail names from viewers",
       "When one of your own trails matches, viewers see '(custom)' instead of its name. Admins always see the name. If no login is required, everyone sees it.",
       default="true", live=True),
@@ -459,6 +462,7 @@ def _check_network(text):
 
 def _check_regex(name, text):
     try:
+        re.compile(text)        # both servers and sensors refuse to start with a bad one
         if name == "DISABLED_TRAILS_INFO_REGEX" and re.search(text, ""):
             return "matches every trail, so nothing would be detected"
         if name == "IGNORE_EVENTS_REGEX" and re.search(text, ""):

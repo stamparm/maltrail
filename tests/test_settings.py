@@ -325,6 +325,13 @@ class TestTheCommand(_Case):
         self.assertEqual(self.run_cli("set", "HTTP_PORT", "x")[0], 1)
         self.assertEqual(self.run_cli("reset", "--all")[0], 1)       # asks, and nobody is there to answer
 
+    def test_names_have_accents_whatever_the_locale(self):
+        import subprocess
+        environment = dict(os.environ, MALTRAIL_STATE_DIR=os.environ["MALTRAIL_STATE_DIR"], LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0", PYTHONIOENCODING="ascii")
+        run = lambda *_: subprocess.check_output([sys.executable, "-B", os.path.join(REPO, "maltrail")] + list(_), env=environment, stderr=subprocess.STDOUT).decode("utf8")
+        run("set", "IP_ALIASES", u"10.0.0.5:\u010cvor".encode("utf8"))
+        self.assertEqual(run("get", "IP_ALIASES"), u"10.0.0.5:\u010cvor\n")
+
     def test_backup_and_restore(self):
         self.run_cli("set", "IP_ALIASES", "10.0.0.1:nas", "10.0.0.2:tv")
         backup = os.path.join(self.dir, "backup.json")

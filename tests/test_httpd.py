@@ -261,7 +261,7 @@ class TestHttpd(unittest.TestCase):
 
     def test_a_legacy_digest_needs_a_nonce_this_server_issued_too(self):
         # the old sha256 form skipped the issued-nonce check: a made-up nonce logged in, and a
-        # captured (nonce, hash) did again after a restart emptied DISPOSED_NONCES
+        # captured (nonce, hash) did again after a restart
         made_up = "fedcba9876543210fedcba9876543210"
         body = "username=admin&nonce=%s&hash=%s" % (made_up, hashlib.sha256((STORED + made_up).encode()).hexdigest())
         self.assertEqual(_http(self.port, "POST", "/login", body=body)[0], 401, "a nonce this server never issued logged in")
@@ -286,7 +286,7 @@ class TestHttpd(unittest.TestCase):
 
     def test_a_nonce_is_single_use(self):
         # replay protection: the same (nonce, hash) captured off the wire must not log anybody in a
-        # second time. DISPOSED_NONCES is what enforces it, and nothing exercised it.
+        # second time.
         body = self._login_body()
         st, head, _ = _http(self.port, "POST", "/login", body=body)
         self.assertEqual(st, 200, "the first use of a nonce must succeed")
@@ -793,16 +793,10 @@ class TestHttpd(unittest.TestCase):
         self.assertIn("ipcat", obj)
         self.assertIn("worst_asns", obj)
 
-    def test_check_ip_jsonp_callback_validated(self):
-        ck = self._login()
-        # a valid identifier callback is honored (JSONP wrapping)
-        _, _, ok = _http(self.port, "GET", "/check_ip?address=8.8.8.8&callback=cb", cookie=ck)
-        self.assertTrue(ok.startswith(b"cb("), ok)
-        self.assertTrue(ok.rstrip().endswith(b")"), ok)
-        # a malicious callback must NOT be reflected (JSONP-XSS): server returns plain JSON instead
-        _, _, evil = _http(self.port, "GET", "/check_ip?address=8.8.8.8&callback=alert(1)//", cookie=ck)
-        self.assertNotIn(b"alert(1)", evil, "unsafe callback must not be reflected into a script body")
-        self.assertTrue(evil.lstrip().startswith(b"{"), "falls back to plain JSON")
+    def test_no_answer_is_a_script(self):
+        # with '?callback=' any web site could read the answers of a dashboard without a login
+        _, _, body = _http(self.port, "GET", "/check_ip?address=8.8.8.8&callback=cb", cookie=self._login())
+        self.assertTrue(body.startswith(b"{"), body)
 
     def test_fail2ban_allowed_returns_attacker_ips(self):
         # a puller on the FAIL2BAN_ALLOWLIST gets the src IPs of events matching FAIL2BAN_REGEX (for ipset/iptables)

@@ -776,6 +776,8 @@ class _UDPHandler(_socketserver.BaseRequestHandler):
                 sec = int(time.mktime(event_date.timetuple()))
                 event = data
 
+            sec = min(int(sec), int(time.time()) + 86400)      # a wrong clock makes no files for the days to come
+
             # One datagram is one record. A sensor never sends an embedded newline, so the
             # only way to get one here is a forged datagram - and this listener is
             # unauthenticated by protocol design, so anyone who can reach the port could
@@ -809,7 +811,7 @@ _RECEIVER_SETTINGS = ("LOG_DIR", "LOG_SERVER_SECRET", "LOG_SERVER_SKEW", "SHOW_D
 _receivers = []
 
 
-def _receiver_main(fd, family, settings):
+def _receiver_main(fd, family):
     """The receiver process: serve the socket the parent bound, report tables on stdout.
 
     Its own process because the server is one Python process, and a thread in it gets the
@@ -821,7 +823,7 @@ def _receiver_main(fd, family, settings):
 
     signal.signal(signal.SIGINT, signal.SIG_IGN)    # Ctrl-C is the parent's to handle
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    config.update(json.loads(settings))
+    config.update(json.loads(sys.stdin.readline()))      # not an argument: the secret is in there, and `ps` shows those to everybody
 
     def report():
         while True:
@@ -863,11 +865,14 @@ def _start_receiver_process(server):
     slot = len(_receivers)
     _receivers.append(server)       # the parent keeps its copy of the socket, so a child can be respawned
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    boot = "import sys; sys.path.insert(0, %r); from core.log import _receiver_main; _receiver_main(%d, %d, sys.argv[1])" % (root, fd, server.address_family)
+    boot = "import sys; sys.path.insert(0, %r); from core.log import _receiver_main; _receiver_main(%d, %d)" % (root, fd, server.address_family)
     settings = json.dumps(dict((_, config.get(_)) for _ in _RECEIVER_SETTINGS))
 
     def spawn():
-        return subprocess.Popen([sys.executable, "-c", boot, settings], stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=(fd,), close_fds=True)
+        process = subprocess.Popen([sys.executable, "-c", boot], stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=(fd,), close_fds=True)
+        process.stdin.write(settings.encode(UNICODE_ENCODING) + b"\n")
+        process.stdin.flush()
+        return process
 
     def supervise(process):
         while True:

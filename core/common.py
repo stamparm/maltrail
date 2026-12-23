@@ -96,7 +96,26 @@ def _body(resp):
     if expected is not None and size < expected:
         raise IOError("the reply was cut short (%d of %d bytes)" % (size, expected))
 
-def retrieve_content(url, data=None, headers=None, binary=False, response=None):
+def _opener(own):
+    """
+    The certificate is checked, else whoever sits in between empties the trails or lists google.com, and the
+    checksum beside them comes the same way. Not for a server of one's own (`own`): it usually has a certificate
+    that it made itself.
+    """
+
+    handlers = [_urllib.request.HTTPCookieProcessor(_cookiejar.CookieJar())]
+    if own:
+        import ssl
+        handlers.append(_urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))      # nosec B323
+    return _urllib.request.build_opener(*handlers)
+
+def _why(ex):
+    retval = " ".join((str(ex) or repr(ex)).split())
+    if "CERTIFICATE_VERIFY_FAILED" in retval:
+        retval += ". Is the package 'ca-certificates' installed and the clock right? A proxy that opens HTTPS needs its certificate among those of the system"
+    return retval
+
+def retrieve_content(url, data=None, headers=None, binary=False, response=None, own=False):
     """
     Retrieves page content from given URL
 
@@ -132,7 +151,7 @@ def retrieve_content(url, data=None, headers=None, binary=False, response=None):
         _ = url.find('?')
         url = url.replace(' ', "%20") if _ == -1 else url[:_ + 1] + url[_ + 1:].replace(' ', "%20")
         req = _urllib.request.Request(url, data, headers or {"User-agent": USER_AGENT, "Accept-encoding": "gzip, deflate"})
-        opener = _urllib.request.build_opener(_urllib.request.HTTPCookieProcessor(_cookiejar.CookieJar()))
+        opener = _opener(own)
         resp = opener.open(req, timeout=TIMEOUT)
         retval = b"".join(_body(resp))
         encoding = resp.headers.get("Content-Encoding")
@@ -149,7 +168,7 @@ def retrieve_content(url, data=None, headers=None, binary=False, response=None):
                 raise IOError("the reply unpacks to over %d bytes" % MAX_DOWNLOAD)
             # NOTE: any other Content-Encoding (e.g. "identity") leaves retval as the raw response body
     except Exception as ex:
-        last_retrieve_error = " ".join((str(ex) or repr(ex)).split())
+        last_retrieve_error = _why(ex)
         _record(getattr(ex, "code", None), getattr(ex, "headers", None))
 
         # There used to be a retry over plain HTTP here on a TLS "handshake failure", for every
@@ -173,7 +192,7 @@ def retrieve_content(url, data=None, headers=None, binary=False, response=None):
 
     return retval
 
-def retrieve_to_file(url, path, headers=None, response=None):
+def retrieve_to_file(url, path, headers=None, response=None, own=False):
     """
     retrieve_content() for a payload too big to hold: the body is decompressed (Content-Encoding
     gzip/deflate) and written to `path` as it arrives. A whole trail set from an UPDATE_SERVER is
@@ -194,7 +213,7 @@ def retrieve_to_file(url, path, headers=None, response=None):
     written = 0
     try:
         req = _urllib.request.Request(url, None, headers or {"User-agent": USER_AGENT, "Accept-encoding": "gzip, deflate"})
-        opener = _urllib.request.build_opener(_urllib.request.HTTPCookieProcessor(_cookiejar.CookieJar()))
+        opener = _opener(own)
         resp = opener.open(req, timeout=TIMEOUT)
         _record(resp.getcode(), resp.headers)
         encoding = (resp.headers.get("Content-Encoding") or "").lower()
@@ -212,7 +231,7 @@ def retrieve_to_file(url, path, headers=None, response=None):
                     raise IOError("the compressed reply was cut short")
         resp.close()
     except Exception as ex:
-        last_retrieve_error = " ".join((str(ex) or repr(ex)).split())
+        last_retrieve_error = _why(ex)
         _record(getattr(ex, "code", None), getattr(ex, "headers", None))
         written = 0
 
@@ -675,7 +694,7 @@ def load_trails(quiet=False, freeze=False):
 
     if os.path.isfile(config.TRAILS_FILE):
         try:
-            with open(config.TRAILS_FILE, "r") as f:
+            with open(config.TRAILS_FILE, "r", encoding="utf8", errors="replace") as f:
                 reader = csv.reader(f, delimiter=',', quotechar='\"')
                 for row in reader:
                     # `#` is the licence header on the published aggregate. Checked before the
@@ -781,7 +800,7 @@ def build_trails_bin(csv_path=None, bin_path=None):
     bin_path = bin_path or trails_bin_path()
 
     def _items():
-        with open(csv_path, "r") as f:
+        with open(csv_path, "r", encoding="utf8", errors="replace") as f:
             for row in csv.reader(f, delimiter=',', quotechar='\"'):
                 if row and row[0].startswith('#'):      # licence header, not a trail
                     continue
@@ -789,7 +808,7 @@ def build_trails_bin(csv_path=None, bin_path=None):
                     yield row[0], row[1], row[2]
 
     line_count = 0          # cheap upper bound for table sizing (no retention)
-    with open(csv_path, "r") as f:
+    with open(csv_path, "r", encoding="utf8", errors="replace") as f:
         for _ in f:
             line_count += 1
 

@@ -166,7 +166,7 @@ def _feeds():
     directory = os.path.join(ROOT_DIR, "feeds")
     for filename in sorted(os.listdir(directory)):
         if filename.endswith(".py") and filename != "__init__.py":
-            with open(os.path.join(directory, filename)) as f:
+            with open(os.path.join(directory, filename), encoding="utf8", errors="replace") as f:
                 found = dict(re.findall(r'(?m)^__(url|info|reference|requires)__ = "([^"]*)"', f.read()))
             retval.append({"name": filename[:-3], "url": found.get("url", ""), "info": found.get("info", ""), "requires": found.get("requires")})
     return retval
@@ -448,8 +448,65 @@ def user_log_out(request, body):
 
 # trails
 
-_update = {"process": None, "output": None, "started": None, "ended": None, "failed": False}
+_update = {"pid": None, "started": None, "ended": None, "failed": False, "again": False}
 _update_lock = threading.Lock()
+
+
+def _update_file(name):
+    return os.path.join(store.state_dir(), name)
+
+
+def _update_output():
+    try:
+        with open(_update_file("trails-update.log"), "rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - 3000))
+            return f.read().decode("utf8", "replace").replace("\r", "\n")
+    except (IOError, OSError):
+        return ""
+
+
+def _follow(wait):
+    """`wait` until the update has ended, and start another one when something was saved meanwhile."""
+
+    def run():
+        failed = wait() != 0
+        with _update_lock:
+            again = _update["again"]
+            _update.update(pid=None, ended=int(time.time()), failed=failed, again=False)
+        if again:
+            update_trails()
+
+    thread = threading.Thread(target=run)
+    thread.daemon = True
+    thread.start()
+
+
+def keep_update():
+    """The server starts over in place: an update is a process of its own and goes on, and this one's child still."""
+
+    with _update_lock:
+        store.write_private(_update_file("trails-update.json"), json.dumps(_update).encode("utf8"))
+
+
+def take_back_update():
+    path = _update_file("trails-update.json")
+    try:
+        with open(path, "rb") as f:
+            kept = json.loads(f.read().decode("utf8"))
+        os.unlink(path)
+        with _update_lock:
+            _update.update((_, kept[_]) for _ in _update)
+    except (IOError, OSError, ValueError, KeyError, TypeError):
+        return
+
+    def wait():
+        try:
+            return os.waitpid(kept["pid"], 0)[1]
+        except OSError:
+            return 0        # not a child of this process: it was not kept by a restart in place
+
+    if kept["pid"]:
+        _follow(wait)
 
 
 def trails_status():
@@ -460,36 +517,27 @@ def trails_status():
     except OSError:
         changed = size = None
     with _update_lock:
-        running = _update["process"] is not None
+        running = _update["pid"] is not None
         return {"path": path, "changed": changed, "size": size, "now": int(time.time()), "running": running, "started": _update["started"], "ended": _update["ended"],
-                "failed": _update["failed"], "output": (_update["output"] or b"").decode("utf8", "replace").replace("\r", "\n")[-3000:]}
+                "failed": _update["failed"], "output": _update_output() if _update["started"] else ""}
 
 
 def update_trails():
-    """core/update.py in a process of its own, the way the sensor runs it. False when one is running."""
+    """
+    core/update.py in a process of its own, the way the sensor runs it. False when one is running: it has read
+    the lists already, so another one follows it.
+    """
 
     with _update_lock:
-        if _update["process"] is not None:
+        if _update["pid"] is not None:
+            _update["again"] = True
             return False
         command = [sys.executable, "-B", os.path.join(ROOT_DIR, "core", "update.py"), "-c", config.SETTINGS_FILE]
-        process = _update["process"] = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=ROOT_DIR)
-        _update.update(output=b"", started=int(time.time()), ended=None, failed=False)
-
-    def read():
-        while True:
-            part = os.read(process.stdout.fileno(), 4096)
-            if not part:
-                break
-            with _update_lock:
-                _update["output"] = (_update["output"] + part)[-20000:]
-        failed = process.wait() != 0
-        process.stdout.close()
-        with _update_lock:
-            _update.update(process=None, ended=int(time.time()), failed=failed)
-
-    thread = threading.Thread(target=read)
-    thread.daemon = True
-    thread.start()
+        # a file and no pipe, which would end the update when the server starts over with new settings
+        with open(_update_file("trails-update.log"), "wb") as f:
+            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, cwd=ROOT_DIR)
+        _update.update(pid=process.pid, started=int(time.time()), ended=None, failed=False)
+    _follow(process.wait)
     return True
 
 

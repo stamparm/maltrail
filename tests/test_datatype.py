@@ -1,6 +1,6 @@
 # coding: utf-8
 """Unit tests for core/datatype.LRUDict — backs the sensor/server bounded caches (_result_cache,
-DISPOSED_NONCES, ipcat cache). A capacity/eviction bug = cache corruption or unbounded memory."""
+ipcat cache). A capacity/eviction bug = cache corruption or unbounded memory."""
 import os
 import sys
 import unittest

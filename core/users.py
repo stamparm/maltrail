@@ -340,7 +340,7 @@ def from_environment():
     text = os.environ.get("MALTRAIL_ADMIN_PASSWORD")
     path = os.environ.get("MALTRAIL_ADMIN_PASSWORD_FILE")
     if not text and path:
-        with open(path) as f:
+        with open(path, encoding="utf8") as f:
             text = f.read().strip()
     if not text:
         return None

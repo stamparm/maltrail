@@ -142,6 +142,7 @@ def watch_settings(path):
                 continue
             print("[i] settings changed (%s), starting over with them" % ", ".join(sorted(names)))
             httpd.keep_sessions()
+            webconfig.keep_update()
             alert.keep()
             sys.stdout.flush()
             sys.stderr.flush()
@@ -251,6 +252,7 @@ def main():
 
     if store.is_settings(config_file):
         httpd.take_back_sessions()
+        webconfig.take_back_update()
         if user_table.from_environment():
             config.USERS = coerce_option("USERS", store.read(config_file).get("USERS"))
         elif not webconfig.has_admin():

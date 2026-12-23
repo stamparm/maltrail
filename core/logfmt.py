@@ -239,7 +239,7 @@ def redact_json(line, mask_custom, ip):
 
     # `info` is where a custom trail's NAME appears ("supersecretname (custom)"); the trail field
     # itself is the address or domain and is not the secret.
-    if mask_custom and obj.get("reference") == "(custom)" and obj.get("info") != "-":
+    if mask_custom and obj.get("reference") in ("(custom)", "(remote custom)") and obj.get("info") != "-":
         obj["info"] = "-"
         changed = True
 

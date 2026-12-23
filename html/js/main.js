@@ -5,9 +5,7 @@
 (function () {
   "use strict";
 
-  // Server-injected IP→alias map (httpd.py rewrites this exact line for /js/main.js when config.IP_ALIASES is set).
-  // Keep the declaration on its own line and byte-for-byte matchable by /\bvar IP_ALIASES =.+/.
-  var IP_ALIASES = {};
+  var IP_ALIASES = {};       // address -> device name, from the settings (/names)
 
   // The parser and the aggregator live in js/engine.js, shared with the worker that runs them off
   // the main thread; the names below are the ones this file always used.
@@ -259,6 +257,10 @@
   function loadAka() {
     fetch("/aliases", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) { if (!d) return; _aka = d; (state.all || []).forEach(function (t) { t._hay = null; }); if (state.agg && (state.input || state.filters.length)) searchAgain(); }).catch(function () { });
+  }
+  function loadNames() {
+    fetch("/names", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (!d || !Object.keys(d).length) return; IP_ALIASES = d; if (state.agg) refresh(); }).catch(function () { });
   }
   // what a query matches on has arrived: rows AND cards again (the cards were kept, at the 0 of the first pass)
   function searchAgain() { _viewVer++; state._statsSig = null; refresh(); }
@@ -1788,7 +1790,7 @@
   function saveNotes() { lsSet(LS_NOTES, state.notes); }
   function getNote(uid) { return state.notes[uid] || ''; }
   function setNote(uid, text) { text = ('' + text).trim(); if (text) state.notes[uid] = text.slice(0, 2000); else delete state.notes[uid]; saveNotes(); refresh(); }
-  // user-defined IP aliases (localStorage). Merged with server-injected IP_ALIASES (user value wins).
+  // user-defined IP aliases (localStorage). Merged with IP_ALIASES of the settings (user value wins).
   var LS_ALIAS = "mt_aliases_v2";
   function loadAliases() { var o = lsGet(LS_ALIAS, {}); return (o && typeof o === 'object') ? o : {}; }
   function saveAliases() { lsSet(LS_ALIAS, state.aliases); }
@@ -4095,7 +4097,7 @@
       .then(function (r) { return r.status === 200 ? r.text() : ""; })
       .then(function (u) {
         var link = document.getElementById("login_link"); if (!link) return;
-        if (u) { _sync.account = u; syncState(); loadAka(); }   // logged in, or no auth configured ("?")
+        if (u) { _sync.account = u; syncState(); loadAka(); loadNames(); }   // logged in, or no auth configured ("?")
         if (u && u !== "?") { link.textContent = "Log out (" + u + ")"; link.onclick = function () { location.href = "logout"; }; }
         else if (u === "?") { link.style.display = "none"; }              // no auth configured
         else { link.textContent = "Log in"; link.onclick = showLogin; }   // anonymous, auth required

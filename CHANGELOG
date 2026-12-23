@@ -78,6 +78,17 @@
 [!] Dashboard: a range of days shows the date of 'first seen', and Tor exits are counted per day there.
 [!] Alerts: the daily summary starts with the high threats and names the client behind a CDN.
 [!] Server: the map and /check read what a sensor and a person write: 'edge,client', 'evil[.]com:443', 'hxxp://'.
+[!] Server: a visitor without a login could fill the memory (/trails, large forms, long login tokens) or keep
+    others out with connections that send a byte at a time. With HTTPS one address was enough.
+[!] Trails: downloads check the server's certificate, except CUSTOM_TRAILS_URL and UPDATE_SERVER, which often
+    have one of their own. Before, whoever was in between could empty the trails unnoticed.
+[!] Server: device names, and trails from CUSTOM_TRAILS_URL, are no longer shown without a login. The live
+    view ends when its user is logged out. UDP secrets are not in the process list. Without a login, other
+    web sites could hide and whitelist threats, and '?callback=' let them read answers.
+[+] TRUSTED_PROXIES: behind nginx, Caddy or Traefik the visitor's own address counts (docs/reverse-proxy.md).
+[!] Settings: a wrong regular expression is refused. Two of them were saved, and the next start failed.
+[!] Trails: own lists saved while an update runs get one of their own, and a restart with new settings no
+    longer ends an update. USE_FEED_UPDATES false was ignored.
 [=] Installer: no maltrail.conf and no generated password on a new install, a link instead. Docker needs no
     mounted maltrail.conf either.
 [+] Server and sensor take over changed settings by themselves. New ones are tried first: a taken port

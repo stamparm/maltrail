@@ -77,13 +77,6 @@ import urllib.request
 import urllib.response
 import urllib as _urllib
 
-# patch for self-signed certificates (e.g. CUSTOM_TRAILS_URL)
-try:
-    import ssl
-    ssl._create_default_https_context = ssl._create_unverified_context
-except (ImportError, AttributeError):
-    pass
-
 # NOTE: post-processing walks every trail (millions), so these per-key regexes are precompiled once instead of
 # being recompiled/cache-looked-up via re.search(<string>, ...) on each iteration
 _ALPHA_ONLY_REGEX = re.compile(r"(?i)\A\.?[a-z]+\Z")
@@ -1235,7 +1228,7 @@ def _update_trails(force, offline):
         tmp_trails_file = "%s.new" % config.TRAILS_FILE
         # Streamed to disk: the set is ~100 MB, and a small sensor box is exactly the deployment
         # that pulls it from a server instead of building it.
-        size = retrieve_to_file(config.UPDATE_SERVER, tmp_trails_file, headers=headers, response=response)
+        size = retrieve_to_file(config.UPDATE_SERVER, tmp_trails_file, headers=headers, response=response, own=True)
 
         if response.get("code") == NOT_MODIFIED:
             # The server says the set we already hold is current, so the ~84 MB is not sent and
@@ -1298,7 +1291,7 @@ def _update_trails(force, offline):
                 build = _TrailBuild()
             _merge = build.merge
 
-            if force or config.USE_FEED_UPDATES:
+            if config.USE_FEED_UPDATES:
                 _ = os.path.abspath(os.path.join(ROOT_DIR, "feeds"))
                 if _ not in sys.path:
                     sys.path.append(_)
@@ -1414,7 +1407,7 @@ def _update_trails(force, offline):
                         continue
 
                     url = ("http://%s" % url) if "//" not in url else url
-                    content = retrieve_content(url)
+                    content = retrieve_content(url, own=True)
 
                     if not content:
                         print("[x] unable to retrieve data (or empty response) from '%s'" % url)

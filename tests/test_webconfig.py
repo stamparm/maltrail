@@ -928,6 +928,152 @@ class AttackTest(Base):
                 log._thread_data.error_log_handle = kept
 
 
+class HardeningTest(Base):
+    """What a visitor without a login can do to the server, or see of it."""
+
+    def raw(self, data, seconds=5):
+        import socket
+        with socket.create_connection(("127.0.0.1", self.port), timeout=seconds) as s:
+            s.sendall(data)
+            retval = b""
+            while True:
+                part = s.recv(65536)
+                if not part:
+                    return retval
+                retval += part
+
+    def test_a_large_form_needs_a_login(self):
+        self.people()
+        form = {"Content-Type": "application/x-www-form-urlencoded"}
+        self.assertEqual(self.client().ask("GET", "/ping")[0], 200)
+        for path in ("/ping", "/login", "/triage", "/countries"):
+            self.assertIn(b" 413 ", self.raw(b"POST %s HTTP/1.0\r\nContent-Length: 1000000\r\n\r\n" % path.encode()), path)
+        self.assertEqual(self.client("ana").ask("POST", "/countries", "ips=" + ",".join(["8.8.8.8"] * 20000), form)[0], 200)
+        self.assertEqual(self.client("ana").ask("POST", "/countries", "a=1&" * 5000, form)[0], 400)
+
+    def test_a_request_has_to_arrive_in_time_and_not_only_in_pieces(self):
+        import socket
+        before, httpd.HEADER_TIMEOUT = httpd.HEADER_TIMEOUT, 1
+        try:
+            for head in (b"GET /ping HTTP/1.0\r\nX: ", b"POST /login HTTP/1.0\r\nContent-Length: 100\r\n\r\n"):
+                start = time.time()
+                with socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+                    s.sendall(head)
+                    with self.assertRaises(OSError):        # closed, though a byte comes long before each timeout
+                        while time.time() - start < 5:
+                            s.sendall(b"a")
+                            time.sleep(0.2)
+                self.assertLess(time.time() - start, 4)
+            self.assertEqual(self.client().ask("GET", "/ping")[0], 200)
+        finally:
+            httpd.HEADER_TIMEOUT = before
+
+    def test_device_names_are_for_those_who_log_in(self):
+        self.people()
+        config.IP_ALIASES = ["10.0.0.5:Finance", "192.168.1.9:Printer", "[2001:db8::5]:v6"]
+        self.assertEqual(self.client().ask("GET", "/names")[0], 401)
+        self.assertNotIn(b"Finance", self.client().ask("GET", "/js/main.js")[1])
+        self.assertEqual(len(json.loads(self.client("eve").ask("GET", "/names")[1].decode())), 3)
+        self.assertEqual(json.loads(self.client("net").ask("GET", "/names")[1].decode()), {"10.0.0.5": "Finance"})
+
+    def test_own_trails_from_an_address_are_own_trails(self):
+        self.people()
+        config.ENABLE_MASK_CUSTOM = True
+        config.TRAILS_FILE = os.path.join(self.tmp, "trails.csv")
+        content = b"evil.example,malware,(static)\nmine.example,x,(custom)\npartner.example,blacklisted,(remote custom)\n"
+        with open(config.TRAILS_FILE, "wb") as f:
+            f.write(content)
+        self.assertEqual(self.client("ana").ask("GET", "/trails")[1], content)
+        for headers in ({}, {"Accept-Encoding": "gzip"}):
+            import gzip
+            answer = self.client().ask("GET", "/trails", headers=headers)[1]
+            self.assertEqual(gzip.decompress(answer) if headers else answer, b"evil.example,malware,(static)\n")
+        day = time.strftime("%Y-%m-%d")
+        with open(os.path.join(self.tmp, day + ".log"), "w") as f:
+            f.write('"%s 10:00:00.000000" s 10.0.0.5 1 8.8.8.8 53 UDP DNS partner.example "their secret" "(remote custom)"\n' % day)
+        self.assertIn(b"their secret", self.client("ana").ask("GET", "/events?date=" + day)[1])
+        seen = self.client("eve").ask("GET", "/events?date=" + day)[1]
+        self.assertTrue(b"partner.example" in seen and b"secret" not in seen, seen)
+
+    def test_another_web_site_cannot_whitelist_where_nobody_logs_in(self):
+        self.settings(USE_LOGIN="false")
+        form = {"Content-Type": "application/x-www-form-urlencoded"}
+        for headers, status in (({"Sec-Fetch-Site": "cross-site"}, 403), ({"Origin": "http://evil.example"}, 403),
+                                ({"Sec-Fetch-Site": "same-origin"}, 200), ({"Origin": "http://127.0.0.1:%d" % self.port}, 200), ({}, 200)):
+            self.assertEqual(self.client().ask("POST", "/triage", "delta={}", dict(form, **headers))[0], status, headers)
+
+    def test_the_visitor_behind_a_trusted_proxy_counts(self):
+        self.people()
+        config.FAIL2BAN_REGEX, config.FAIL2BAN_ALLOWLIST = "attacker", "127.0.0.1"
+        def ask(**headers):
+            return self.client().ask("GET", "/fail2ban", headers=dict((_.replace("_", "-"), headers[_]) for _ in headers))[0]
+        self.assertEqual((ask(), ask(X_Forwarded_For="203.0.113.9")), (200, 200), "nobody is believed by default")
+        config.TRUSTED_PROXIES = ["127.0.0.0/8"]
+        self.assertEqual((ask(), ask(X_Forwarded_For="203.0.113.9")), (200, 404))
+        self.assertEqual(ask(X_Forwarded_For="127.0.0.1, 203.0.113.9"), 404, "a visitor wrote the first part")
+        self.assertEqual(ask(X_Forwarded_For="junk"), 200)
+        for _ in range(5):
+            self.client().ask("POST", "/login", "username=ana&nonce=x&proof=y", {"X-Forwarded-For": "203.0.113.9"})
+        ana = self.client("ana")
+        self.assertNotIn("Secure", ana.headers["Set-Cookie"])
+
+    def test_a_bad_expression_is_not_a_list_of_addresses(self):
+        self.people()
+        config.FAIL2BAN_REGEX, config.FAIL2BAN_ALLOWLIST = "x(y", "127.0.0.1"
+        self.assertEqual(self.client().ask("GET", "/fail2ban")[0], 500)
+        for name in ("REMOTE_SEVERITY_REGEX", "FAIL2BAN_REGEX", "IGNORE_EVENTS_REGEX"):
+            self.assertIn("not a valid", options.check(name, "x(y") or "", name)
+
+    def test_the_live_stream_ends_with_the_session(self):
+        import socket
+        self.people()
+        ana = self.client("ana")
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+            s.sendall(b"GET /live?date=%s HTTP/1.0\r\nCookie: %s\r\n\r\n" % (time.strftime("%Y-%m-%d").encode(), ana.cookie.encode()))
+            self.assertIn(b"200", s.recv(4096))
+            time.sleep(0.8)
+            s.setblocking(False)
+            try:
+                self.assertNotEqual(s.recv(4096), b"", "it ended while the session was good")
+            except OSError:
+                pass
+            s.settimeout(5)
+            ana.ask("GET", "/logout")
+            while s.recv(4096):
+                pass
+
+    def test_a_network_may_have_a_netmask(self):
+        self.assertEqual(httpd._netfilters("10.0.0.0/255.0.0.0,192.168.1.7/24"), {"10.0.0.0/8", "192.168.1.0/24"})
+        self.assertEqual(httpd._netfilters("10.0.0.0/33"), set())
+
+    def test_what_is_saved_during_an_update_gets_one_of_its_own(self):
+        before = webconfig.ROOT_DIR
+        os.mkdir(os.path.join(self.tmp, "core"))
+        with open(os.path.join(self.tmp, "core", "update.py"), "w") as f:
+            f.write("import time; print('working'); open(%r, 'a').write('x'); time.sleep(0.7)" % os.path.join(self.tmp, "runs"))
+        webconfig.ROOT_DIR = self.tmp
+        try:
+            self.assertTrue(webconfig.update_trails())
+            self.assertFalse(webconfig.update_trails() or webconfig.update_trails())
+            # the server starts over: its memory is gone, the update goes on
+            webconfig.keep_update()
+            pid = webconfig._update["pid"]
+            self.assertTrue(webconfig.trails_status()["running"] and pid)
+            for _ in range(60):
+                if not webconfig.trails_status()["running"] and not webconfig._update["again"]:
+                    break
+                time.sleep(0.1)
+            time.sleep(0.3)
+            while webconfig.trails_status()["running"]:
+                time.sleep(0.1)
+            status = webconfig.trails_status()
+            with open(os.path.join(self.tmp, "runs")) as f:
+                self.assertEqual(f.read(), "xx", "two were asked for during the first, one follows")
+            self.assertEqual((status["output"].strip(), status["failed"], bool(status["ended"])), ("working", False, True))
+        finally:
+            webconfig.ROOT_DIR = before
+
+
 class ServerTest(unittest.TestCase):
     """server.py itself, which takes a change over as it runs."""
 

@@ -243,7 +243,7 @@ def write_private(path, content):
 def note(who, text):
     line = "%s %s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), re.sub(r"\s", "_", who), re.sub(r"[\r\n]+", " ", text))
     handle = os.open(os.path.join(state_dir(), CHANGES_NAME), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    with os.fdopen(handle, "a") as f:
+    with os.fdopen(handle, "a", encoding="utf8", errors="replace") as f:
         f.write(line + "\n")
 
 

@@ -455,7 +455,7 @@
           ask("Upload a certificate", "Paste the certificate and its private key in PEM format.", "Use certificate", t).then(function (y) { if (y) certificate(null, t.value); });
         })), h("p", { style: "color:var(--muted);margin:10px 0 0" }, "You can create a self-signed certificate here. Browsers show a warning for it the first time.")), rows(["USE_SSL", "SSL_PEM"])),
         box("Appearance", null, rows(["HEADER_LOGO"]), locationRow(), rows(["IP_ALIASES"])),
-        box("Internet access", null, group("server", ["HTTP_ADDRESS", "HTTP_PORT", "USE_SSL", "SSL_PEM", "USE_LOGIN", "SESSION_EXPIRATION_HOURS", "ENABLE_MASK_CUSTOM", "HEADER_LOGO", "IP_ALIASES", "HOME_LAT", "HOME_LON"])),
+        box("Internet access", null, group("server", ["HTTP_ADDRESS", "HTTP_PORT", "USE_SSL", "SSL_PEM", "TRUSTED_PROXIES", "USE_LOGIN", "SESSION_EXPIRATION_HOURS", "ENABLE_MASK_CUSTOM", "HEADER_LOGO", "IP_ALIASES", "HOME_LAT", "HOME_LON"])),
         box("Event log", null, group("events"), moreHint("events"))];
     }],
     users: ["Users", function () {
@@ -494,7 +494,7 @@
         u.locked && h("div", { "class": "note warn" }, "Users are set by the environment variable MALTRAIL_USERS and cannot be changed here."),
         h("section", { "class": "box scroll" }, table),
         box("Invite a user", "Viewers can be limited to certain networks, for example 10.1.0.0/16, 192.168.1.5.", h("div", { "class": "pad" }, h("div", { "class": "fields" }, h("label", null, "Username", name), h("label", null, "Role", role), h("label", null, "Can see", nets), h("div", null, go)), invite)),
-        box("Login and privacy", null, rows(["USE_LOGIN", "SESSION_EXPIRATION_HOURS", "ENABLE_MASK_CUSTOM"])), ownPassword()];
+        box("Login and privacy", null, rows(["USE_LOGIN", "SESSION_EXPIRATION_HOURS", "TRUSTED_PROXIES", "ENABLE_MASK_CUSTOM"])), ownPassword()];
     }],
     alerts: ["Alerts", alertsSection],
     sensors: ["Sensors", function () {

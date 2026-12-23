@@ -506,6 +506,7 @@ sudo maltrail undo                            # the settings before the last cha
 * [All settings](docs/settings.md)
 * [The command line](docs/command-line.md), and [I locked myself out](docs/command-line.md#i-locked-myself-out)
 * [Alerts](docs/alerts.md) to email, Slack, Teams, Telegram, Discord or a webhook
+* [Behind a reverse proxy](docs/reverse-proxy.md)
 * [Upgrading to 4.0](docs/upgrading.md)
 
 A sensor on another machine has settings of its own. There `sudo maltrail set LOG_SERVER 192.0.2.10:8337`
