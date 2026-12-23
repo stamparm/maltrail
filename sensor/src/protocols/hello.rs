@@ -22,10 +22,73 @@ pub const CAP: usize = 4096;
 /// The parts of a ClientHello are sent back to back; a slot this old is abandoned.
 const TTL: u64 = 3;
 
+/// `need` of a TLS ClientHello over TCP: its own records say how long it is. The first of them may not even be
+/// here: a first segment of 1 to 5 bytes, and a hello cut into several records, are how tools hide the SNI.
+pub const RECORDS: usize = 0;
+
+/// What the records at the start of a TCP stream hold.
+#[derive(Debug, PartialEq, Eq)]
+enum Records {
+    /// A ClientHello, and not all of it.
+    More,
+    /// All of it, in this many bytes and records.
+    Whole(usize, usize),
+    Other,
+}
+
+fn records(data: &[u8]) -> Records {
+    let (mut at, mut body, mut count) = (0, 0, 0);
+    let (mut head, mut have) = ([0u8; 4], 0); // of the handshake message: its type and length
+    loop {
+        if data[at.min(data.len())..].iter().zip(&[0x16, 0x03]).any(|(got, want)| got != want) {
+            return Records::Other;
+        }
+        let Some(len) = data.get(at + 3..at + 5) else { return Records::More };
+        let len = usize::from(u16::from_be_bytes([len[0], len[1]]));
+        for &byte in data[at + 5..].iter().take(len.min(4 - have)) {
+            head[have] = byte;
+            have += 1;
+        }
+        if len == 0 || (have > 0 && head[0] != 0x01) {
+            return Records::Other;
+        }
+        at += 5 + len;
+        body += len;
+        count += 1;
+        if at > data.len() {
+            return Records::More;
+        }
+        if have == 4 && body >= 4 + (usize::from(head[1]) << 16 | usize::from(head[2]) << 8 | usize::from(head[3])) {
+            return Records::Whole(at, count);
+        }
+    }
+}
+
+/// A ClientHello that this first segment does not hold whole and in one record.
+pub fn in_parts(payload: &[u8]) -> bool {
+    !matches!(records(payload), Records::Other | Records::Whole(_, 1))
+}
+
+/// Makes one record of several, in place; the length of the result.
+fn join_records(buf: &mut [u8]) -> usize {
+    let (mut from, mut to) = (0, 5);
+    while from + 5 <= buf.len() {
+        let len = usize::from(u16::from_be_bytes([buf[from + 3], buf[from + 4]]));
+        let end = (from + 5 + len).min(buf.len());
+        buf.copy_within(from + 5..end, to);
+        to += end - (from + 5);
+        from = end;
+    }
+    let len = ((to - 5) as u16).to_be_bytes();
+    buf[3..5].copy_from_slice(&len);
+    to
+}
+
 struct Slot {
     key: u64,
     /// TCP: the sequence number of the ClientHello's first byte. QUIC: 0 (CRYPTO offsets).
     base: u32,
+    /// Its length, or `RECORDS`.
     need: usize,
     sec: u64,
     /// `Assembler::ticks` at `start`, to tell the older of a pair apart within one second.
@@ -49,7 +112,15 @@ impl Slot {
                 break;
             }
         }
-        n.min(self.need)
+        n.min(self.room())
+    }
+
+    fn room(&self) -> usize {
+        if self.need == RECORDS {
+            CAP
+        } else {
+            self.need
+        }
     }
 }
 
@@ -96,7 +167,7 @@ pub fn flow_key(src: Ip, src_port: u16, dst: Ip, dst_port: u16, extra: &[u8]) ->
 }
 
 impl Assembler {
-    /// Begin a ClientHello of `need` bytes (5-byte record header included for TCP).
+    /// Begin a ClientHello of `need` bytes (QUIC) or of as many as its records say (TCP: `RECORDS`).
     pub fn start(&mut self, key: u64, base: u32, need: usize, sec: u64, reported: bool) {
         if self.slots.is_empty() {
             self.slots = (0..SLOTS).map(|_| Slot::EMPTY).collect();
@@ -170,17 +241,31 @@ impl Assembler {
     pub fn put(&mut self, key: u64, sec: u64, off: usize, data: &[u8]) -> Option<Done<'_>> {
         let i = self.find(key, sec)?;
         let s = &mut self.slots[i];
-        if off < s.need {
-            let end = off.saturating_add(data.len()).min(s.need);
+        let room = s.room();
+        if off < room {
+            let end = off.saturating_add(data.len()).min(room);
             s.buf[off..end].copy_from_slice(&data[..end - off]);
             mark(&mut s.filled, off, end);
         }
-        if s.prefix() < s.need {
+        let here = s.prefix();
+        let mut len = s.need;
+        if s.need == RECORDS {
+            match records(&s.buf[..here]) {
+                Records::Whole(end, 1) => len = end,
+                Records::Whole(end, _) => len = join_records(&mut s.buf[..end]),
+                Records::More if here == CAP => len = CAP, // longer: parsed as far as this reaches
+                Records::More => return None,
+                Records::Other => {
+                    self.free(i);
+                    return None;
+                }
+            }
+        } else if here < s.need {
             return None;
         }
         self.free(i);
         let s = &self.slots[i];
-        Some(Done { bytes: &s.buf[..s.need], reported: s.reported })
+        Some(Done { bytes: &s.buf[..len], reported: s.reported })
     }
 
     /// Bytes present without a gap from offset 0, for a pending slot.

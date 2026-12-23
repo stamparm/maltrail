@@ -95,6 +95,9 @@ fn shipped_filter_passes_tls_http_and_dns_on_any_port() {
         ("HTTP answer from 9999", true, 9999, 40000, PSH_ACK, b"HTTP/1.1 200 OK\r\n\r\n".to_vec()),
         ("ClientHello continuation to 8443", true, 40000, 8443, PSH_ACK, vec![0x99; 560]),
         ("request continuation to 8888", true, 40000, 8888, PSH_ACK, b"Host: x\r\n\r\n".to_vec()),
+        // a first segment of one byte is how tools hide the SNI
+        ("first byte of a ClientHello", true, 40000, 443, PSH_ACK, vec![0x16]),
+        ("first five bytes of a ClientHello to 8443", true, 40000, 8443, PSH_ACK, hello[..5].to_vec()),
         ("server data from 8443", false, 8443, 40000, ACK, vec![0x99; 1200]),
         ("DNS/TCP query", true, 40000, 53, PSH_ACK, dns_query.clone()),
         ("DNS/TCP length prefix alone", true, 40000, 53, PSH_ACK, vec![0x00, 0x1d]),
@@ -190,6 +193,7 @@ fn shipped_filter_passes_what_the_parser_unwraps() {
         ("IPv6 hop-by-hop", ext_bulk(&[(0, 6)])),
         ("IPv6 routing", ext_bulk(&[(43, 6)])),
         ("IPv6 destination options", ext_bulk(&[(60, 6)])),
+        ("IPv6 authentication header", ext_bulk(&[(51, 4)])),
         ("PPPoE session", eth(&pppoe(&dns4, 0x0021), 0x8864, None)),
         ("802.1Q + PPPoE", eth(&vlan10(0x8864, &pppoe(&dns4, 0x0021)), 0x8100, None)),
         ("802.1Q in the frame", eth(&dns4, 0x0800, Some(10))),

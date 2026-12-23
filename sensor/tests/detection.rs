@@ -2677,3 +2677,33 @@ fn virustotal_is_no_virus() {
     let app = |id: &str| format!("Mozilla/5.0 AppEngine-Google; (+http://code.google.com/appengine; appid: s~{id})");
     assert_eq!((hits(&app("virustotalcloud")), hits(&app("somevirus"))), (0, 1));
 }
+
+/// Tools that hide the SNI send the first byte alone, or cut the hello into many small records.
+#[test]
+fn a_client_hello_in_pieces_is_put_together() {
+    let hello = maltrail_sensor::protocols::tls::build_client_hello("tls-evil.org", true);
+    let sent = |segments: &[&[u8]]| {
+        let mut h = Harness::with_options(&[("tls-evil.org", MALWARE.0, "(static)")], HarnessOptions::heuristics());
+        let mut seq = 1000;
+        for segment in segments {
+            h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.30", &tcp_seq(50400, 443, 0x18, seq, segment)), 1);
+            seq += segment.len() as u32;
+        }
+        h.trails()
+    };
+    for cut in 1..hello.len() {
+        assert_eq!(sent(&[&hello[..cut], &hello[cut..]]), ["tls-evil.org"], "cut at {cut}");
+    }
+    let bytes: Vec<&[u8]> = hello.chunks(1).collect();
+    assert_eq!(sent(&bytes), ["tls-evil.org"], "a byte at a time");
+
+    for size in [1, 3, 7, 60] {
+        let records: Vec<u8> =
+            hello[5..].chunks(size).flat_map(|part| [&[0x16, 3, 1, 0, part.len() as u8][..], part].concat()).collect();
+        assert_eq!(sent(&[&records]), ["tls-evil.org"], "records of {size} in one segment");
+        let segments: Vec<&[u8]> = records.chunks(90).collect();
+        assert_eq!(sent(&segments), ["tls-evil.org"], "records of {size} over segments");
+    }
+    // not a ClientHello: the server's side, and an upload that only starts like one
+    assert_eq!(sent(&[&[0x16], &[3, 3, 0, 4, 2, 0, 0, 0], &hello]), ["tls-evil.org"], "the slot was given up");
+}

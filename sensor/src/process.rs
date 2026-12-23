@@ -630,6 +630,28 @@ fn process_layer(
     None
 }
 
+/// A segment of a ClientHello in parts: the whole of it is examined once the last one is here.
+#[allow(clippy::too_many_arguments)]
+fn hello_part(
+    st: &mut WorkerState,
+    key: u64,
+    off: usize,
+    payload: &[u8],
+    want: u8,
+    ep: Endpoints,
+    sec: u64,
+    usec: u32,
+) {
+    let Some(done) = st.hello.put(key, sec, off, payload) else { return };
+    st.metrics.handshakes_reassembled += 1;
+    let reported = done.reported;
+    // Owned: `done` borrows the assembler, which is part of `st`.
+    let ch = crate::protocols::tls::parse_client_hello_with(done.bytes, want).map(|ch| ch.into_owned());
+    if let Some(ch) = ch {
+        client_hello(st, &ch, !reported, sec, usec, ep, PROTO::TCP);
+    }
+}
+
 /// Pull the SNI out of a TLS ClientHello (TCP) or a QUIC Initial (UDP) and run it through the
 /// normal domain check, so malicious domains are surfaced on encrypted traffic.
 ///
@@ -664,33 +686,26 @@ fn handshake_sni(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader
                 if payload.first() != Some(&0x16) || payload.get(5) != Some(&0x01) {
                     let off = seq.wrapping_sub(base) as usize;
                     let want = wanted_fingerprints(st);
-                    if let Some(done) = st.hello.put(key, sec, off, payload) {
-                        st.metrics.handshakes_reassembled += 1;
-                        let reported = done.reported;
-                        // Owned: `done` borrows the assembler, which is part of `st`.
-                        let ch =
-                            crate::protocols::tls::parse_client_hello_with(done.bytes, want).map(|ch| ch.into_owned());
-                        if let Some(ch) = ch {
-                            client_hello(st, &ch, !reported, sec, usec, ep, PROTO::TCP);
-                        }
-                    }
+                    hello_part(st, key, off, payload, want, ep, sec, usec);
                     return;
                 }
             }
             if payload.first() != Some(&0x16) {
                 return;
             }
-            // A ClientHello whose rest is in the next segment: check the SNI now if it is
-            // already here, and parse the whole thing once it has arrived.
-            let need = payload.get(3..5).map(|l| 5 + u16::from_be_bytes([l[0], l[1]]) as usize).unwrap_or(0);
-            if whole && payload.get(5) == Some(&0x01) && payload.len() < need {
-                let sni = if sni_on { crate::protocols::tls::client_hello_sni(payload) } else { None };
+            // A ClientHello whose rest is in the next segment, or in another record: check the SNI now if
+            // it is already here, and parse the whole thing once it has arrived.
+            if whole && hello::in_parts(payload) {
+                let need = payload.get(3..5).map_or(0, |l| 5 + u16::from_be_bytes([l[0], l[1]]) as usize);
+                let one_record = payload.len() < need;
+                let sni = if sni_on && one_record { crate::protocols::tls::client_hello_sni(payload) } else { None };
                 if let Some(ref sni) = sni {
                     sni_domain(st, sni, sec, usec, ep, PROTO::TCP);
                 }
                 let key = key();
-                st.hello.start(key, seq, need, sec, sni.is_some());
-                let _ = st.hello.put(key, sec, 0, payload);
+                st.hello.start(key, seq, hello::RECORDS, sec, sni.is_some());
+                let want = wanted_fingerprints(st);
+                hello_part(st, key, 0, payload, want, ep, sec, usec);
                 return;
             }
             // The same record type carries both directions: a ClientHello gives a domain and
