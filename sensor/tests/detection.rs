@@ -2665,3 +2665,15 @@ fn a_swarm_is_known_by_its_high_ports_from_the_start() {
     assert_eq!(beacons(50000), 0);
     assert_eq!(beacons(440), 1);
 }
+
+#[test]
+fn virustotal_is_no_virus() {
+    let hits = |ua: &str| {
+        let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+        let request = http_get("/", Some("site.example"), ua);
+        h.feed_ip(&ipv4(6, "34.116.39.160", "192.168.0.200", &tcp(40000, 80, 0x18, &request)), 1000);
+        h.events().len()
+    };
+    let app = |id: &str| format!("Mozilla/5.0 AppEngine-Google; (+http://code.google.com/appengine; appid: s~{id})");
+    assert_eq!((hits(&app("virustotalcloud")), hits(&app("somevirus"))), (0, 1));
+}
