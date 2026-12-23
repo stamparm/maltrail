@@ -87,8 +87,8 @@ pub fn render(registry: &Registry, uptime_seconds: f64) -> String {
     metric!(
         "maltrail_up",
         "gauge",
-        "1 while at least one capture worker is running; 0 means this host is NOT being monitored.",
-        u8::from(alive > 0)
+        "1 while every capture worker is running; 0 means this host, or one of its interfaces, is NOT being monitored.",
+        u8::from(alive > 0 && alive == registry.slots.len())
     );
     metric!("maltrail_workers_alive", "gauge", "Capture workers currently in their capture loop.", alive);
     metric!("maltrail_workers_total", "gauge", "Capture workers this sensor started.", registry.slots.len());

@@ -32,9 +32,10 @@ fn up_is_zero_until_a_worker_is_capturing() {
     assert_eq!(metric(&body, "maltrail_workers_alive").as_deref(), Some("0"));
     assert_eq!(metric(&body, "maltrail_workers_total").as_deref(), Some("2"));
 
+    // One of two is not enough: its interface is monitored, the other one is not.
     registry.slots[0].mark_alive();
     let body = render(&registry, 1.0);
-    assert_eq!(metric(&body, "maltrail_up").as_deref(), Some("1"), "{body}");
+    assert_eq!(metric(&body, "maltrail_up").as_deref(), Some("0"), "{body}");
     assert_eq!(metric(&body, "maltrail_workers_alive").as_deref(), Some("1"));
 
     // Per-worker liveness distinguishes a partial blind spot from a total outage: with
@@ -44,16 +45,16 @@ fn up_is_zero_until_a_worker_is_capturing() {
 }
 
 #[test]
-fn up_goes_back_to_zero_when_every_worker_dies() {
+fn up_goes_back_to_zero_when_a_worker_dies() {
     let registry = Arc::new(Registry::new(2));
     registry.slots[0].mark_alive();
     registry.slots[1].mark_alive();
     assert_eq!(metric(&render(&registry, 1.0), "maltrail_up").as_deref(), Some("1"));
 
-    // One dies: still monitoring, but only partially.
+    // One dies: one interface is no longer monitored.
     registry.slots[0].mark_dead();
     let body = render(&registry, 2.0);
-    assert_eq!(metric(&body, "maltrail_up").as_deref(), Some("1"), "{body}");
+    assert_eq!(metric(&body, "maltrail_up").as_deref(), Some("0"), "{body}");
     assert_eq!(metric(&body, "maltrail_workers_alive").as_deref(), Some("1"));
 
     // All dead: this host is not being monitored, and the metric has to admit it.

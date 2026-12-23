@@ -929,7 +929,6 @@ fn run() -> i32 {
     // supposed to be monitoring is a detection outage: the process must exit non-zero so
     // `Restart=on-failure` fires, instead of exiting 0 and leaving the host unmonitored with a
     // green systemd unit.
-    type WorkerResult = Result<worker::WorkerExit, worker::WorkerError>;
     let mut pending: Vec<Option<std::thread::JoinHandle<WorkerResult>>> = threads.into_iter().map(Some).collect();
     let mut failures: Vec<String> = Vec::new();
     let mut grace_deadline: Option<Instant> = None;
@@ -939,19 +938,16 @@ fn run() -> i32 {
             if let Some(handle) = slot.take() {
                 if handle.is_finished() {
                     let shutting_down = shutdown.load(Ordering::Relaxed) || SHUTDOWN.load(Ordering::Relaxed);
-                    match handle.join() {
-                        // The thread unwound past the per-packet catch_unwind.
-                        Err(_) => failures.push(format!("worker {id}: {}", worker::WorkerError::Panic)),
-                        Ok(Err(e)) => failures.push(format!("worker {id}: {e}")),
-                        Ok(Ok(worker::WorkerExit::OfflineEof)) => {}
-                        Ok(Ok(worker::WorkerExit::Shutdown)) => {
-                            // A live worker leaving its loop when nobody asked it to means the
-                            // capture ended on its own. There is no benign reading of that.
-                            if !cfg.is_offline_replay() && !shutting_down {
-                                failures.push(format!("worker {id}: capture stopped unexpectedly"));
-                                shutdown.store(true, Ordering::Relaxed);
-                            }
+                    let expected = shutting_down || cfg.is_offline_replay();
+                    if let Some(failure) = worker_failure(handle.join().ok(), expected) {
+                        let failure = format!("worker {id}: {failure}");
+                        // The others end as well. With one of two interfaces gone the sensor went on, "up" and
+                        // blind on that one for good; a restart opens it again.
+                        if !expected {
+                            ceprintln!("[!] {failure}, stopping");
+                            shutdown.store(true, Ordering::Relaxed);
                         }
+                        failures.push(failure);
                     }
                 } else {
                     *slot = Some(handle);
@@ -1402,6 +1398,21 @@ fn thousands(value: u64) -> String {
     out
 }
 
+type WorkerResult = Result<worker::WorkerExit, worker::WorkerError>;
+
+/// Why a worker that ended was not meant to; `None` when it was. `result` is `None` for a thread that
+/// unwound past the per-packet catch_unwind, `expected` that ending was asked for, or the pcap is over.
+fn worker_failure(result: Option<WorkerResult>, expected: bool) -> Option<String> {
+    match result {
+        None => Some(worker::WorkerError::Panic.to_string()),
+        Some(Err(e)) => Some(e.to_string()),
+        Some(Ok(worker::WorkerExit::OfflineEof)) => None,
+        // A live worker leaving its loop when nobody asked it to means the capture ended on its own.
+        // There is no benign reading of that.
+        Some(Ok(worker::WorkerExit::Shutdown)) => (!expected).then(|| "capture stopped unexpectedly".to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1425,6 +1436,17 @@ mod tests {
             parse_args(&["--timestamps".into(), "wallclock".into()]).unwrap().timestamps,
             Some(TimestampSource::Wallclock)
         );
+    }
+
+    /// One of several interfaces gone is the end of the sensor, which systemd then starts again.
+    #[test]
+    fn a_worker_that_ends_by_itself_is_a_failure() {
+        use worker::{WorkerError, WorkerExit};
+        assert!(worker_failure(None, false).is_some());
+        assert!(worker_failure(Some(Err(WorkerError::Panic)), true).is_some(), "an error is one also at the stop");
+        assert!(worker_failure(Some(Ok(WorkerExit::Shutdown)), false).is_some());
+        assert_eq!(worker_failure(Some(Ok(WorkerExit::Shutdown)), true), None);
+        assert_eq!(worker_failure(Some(Ok(WorkerExit::OfflineEof)), true), None);
     }
 
     #[test]
