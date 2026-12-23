@@ -4669,3 +4669,20 @@ vsblobprodscussu5shard88.blob.core.windows.net
 vsblobprodscussu5shard89.blob.core.windows.net
 vsblobprodscussu5shard9.blob.core.windows.net
 vsblobprodscussu5shard90.blob.core.windows.net
+
+# AI services, their own domains. claude.ai, chatgpt.com and huggingface.co are left out on purpose:
+# they also serve pages and files made by anybody
+
+anthropic.com
+cursor.com
+deepseek.com
+doubao.com
+kimi.com
+mistral.ai
+moonshot.cn
+ollama.com
+openai.com
+openrouter.ai
+perplexity.ai
+qwen.ai
+x.ai

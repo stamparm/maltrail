@@ -67,6 +67,35 @@ sourceforge.net
 gravatar.com
 imgur.com
 
+# --- AI services (their own names, never a trail) ---
+anthropic.com
+cursor.com
+deepseek.com
+doubao.com
+kimi.com
+mistral.ai
+moonshot.cn
+ollama.com
+openai.com
+openrouter.ai
+perplexity.ai
+qwen.ai
+x.ai
+claude.ai
+chatgpt.com
+huggingface.co
+chat.deepseek.com
+api.deepseek.com
+platform.deepseek.com
+api.openai.com
+api.anthropic.com
+code.claude.com
+chat.kimi.com
+api.moonshot.cn
+chat.qwen.ai
+gemini.google.com
+www.doubao.com
+
 # --- addresses (bare-IP and IP:port trails) ---
 9.9.9.9
 149.112.112.112
