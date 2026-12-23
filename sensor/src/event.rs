@@ -104,6 +104,9 @@ pub struct Event {
     pub trail: Field,
     pub info: String,
     pub reference: String,
+    /// Over the throttle's budget, and in its next summary. Held only for the answer: written if that is
+    /// news of this threat (process.rs:write_annotated).
+    pub throttled: bool,
 }
 
 impl Event {
@@ -133,6 +136,7 @@ impl Event {
             trail: trail.into(),
             info: info.into(),
             reference: reference.into(),
+            throttled: false,
         }
     }
 

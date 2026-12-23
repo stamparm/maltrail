@@ -129,6 +129,16 @@ impl OutputConfig {
     }
 }
 
+/// What `EventSink::admit` decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admit {
+    Write,
+    /// Past the throttle's budget: in the next summary.
+    Throttled,
+    /// Ignored, whitelisted or condensed.
+    Drop,
+}
+
 /// Per-worker event sink. Owns its own file handle, throttle window, condense buffer and
 /// datagram sockets, so the emit path never contends with another worker.
 pub struct EventSink {
@@ -219,14 +229,15 @@ impl EventSink {
     /// `core/log.py:log_event()`. `skip_write` mirrors the plugin-only pre-pass and
     /// `skip_condensing` the re-entry from the condense flush.
     pub fn log_event(&mut self, event: &Event, skip_write: bool, skip_condensing: bool) {
-        if self.admit(event, skip_write, skip_condensing) {
+        if self.admit(event, skip_write, skip_condensing) == Admit::Write {
             self.write_line(event);
         }
     }
 
     /// Everything `log_event` decides (ignore rules, whitelist, condensing, throttle), without the write:
-    /// true when the event is to be written - by `write_admitted`, later and possibly by another worker.
-    pub fn admit_event(&mut self, event: &Event) -> bool {
+    /// `Admit::Write` when the event is to be written - by `write_admitted`, later and possibly by another
+    /// worker.
+    pub fn admit_event(&mut self, event: &Event) -> Admit {
         self.admit(event, false, false)
     }
 
@@ -235,7 +246,7 @@ impl EventSink {
         self.write_line(event);
     }
 
-    fn admit(&mut self, event: &Event, skip_write: bool, skip_condensing: bool) -> bool {
+    fn admit(&mut self, event: &Event, skip_write: bool, skip_condensing: bool) -> Admit {
         self.events += 1;
         EVENTS_TOTAL.fetch_add(1, Ordering::Relaxed);
 
@@ -250,18 +261,18 @@ impl EventSink {
                     event.dst_port.as_plain()
                 );
             }
-            return false;
+            return Admit::Drop;
         }
 
         // DNS requests/responses can't be whitelisted based on src_ip/dst_ip.
         let whitelisted = self.cfg.whitelist.check_whitelisted(&event.src_ip)
             || self.cfg.whitelist.check_whitelisted(&event.dst_ip.as_plain());
         if whitelisted && event.trail_type != crate::event::trail_type::DNS {
-            return false;
+            return Admit::Drop;
         }
 
         if skip_write {
-            return false;
+            return Admit::Drop;
         }
 
         if !skip_condensing && self.cfg.condense_on_info(&event.info) {
@@ -284,7 +295,7 @@ impl EventSink {
                     bucket.push(event.clone());
                 }
                 self.events_condensed += 1;
-                return false;
+                return Admit::Drop;
             }
         }
 
@@ -297,10 +308,12 @@ impl EventSink {
         }
         if decision == crate::throttle::Decision::Suppress {
             self.events_throttled += 1;
-            return false;
+            // the legacy mode discards; only a summarized event is still going on in the log
+            let summarized = self.throttle.mode() == crate::throttle::ThrottleMode::Summarize;
+            return if summarized { Admit::Throttled } else { Admit::Drop };
         }
 
-        true
+        Admit::Write
     }
 
     /// Render and emit one event line to every configured sink.

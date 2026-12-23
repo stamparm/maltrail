@@ -187,6 +187,11 @@ fn throttle_subject(event: &Event) -> std::borrow::Cow<'_, Field> {
     std::borrow::Cow::Borrowed(&event.trail)
 }
 
+/// The threat an event belongs to: its source, its trail as throttled, its info.
+pub fn threat(event: &Event) -> u64 {
+    digest_field(&event.src_ip, &throttle_subject(event), &event.info)
+}
+
 /// Digest of a plain address string against a trail field.
 #[inline]
 fn digest_field(addr: &str, trail: &Field, info: &str) -> u64 {
@@ -547,6 +552,7 @@ mod tests {
             trail: Field::Text(trail.to_string()),
             info: "malware (test)".to_string(),
             reference: "(static)".to_string(),
+            throttled: false,
         }
     }
 

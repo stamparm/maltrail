@@ -161,7 +161,10 @@ impl Harness {
             // The harness pins LEGACY throttling so the event COUNTS its expectations were
             // recorded with stay exact. `divisor: 1` = one worker, PROCESS_COUNT 1.
             throttle: crate::throttle::ThrottleConfig {
-                mode: crate::throttle::ThrottleMode::Legacy,
+                mode: match options.extra.iter().any(|l| l.starts_with("EVENT_THROTTLE_MODE")) {
+                    true => cfg.event_throttle_mode,
+                    false => crate::throttle::ThrottleMode::Legacy,
+                },
                 legacy_divisor: 1,
                 ..Default::default()
             },

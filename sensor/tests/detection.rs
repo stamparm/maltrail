@@ -2450,3 +2450,58 @@ fn http_from_source_port_53_is_examined() {
     h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.20", &tcp_seq(53, 80, 0x18, 1, req)), 1);
     assert_eq!(h.trails(), vec!["evil.com"]);
 }
+
+/// A C2 dead for the first SYNs and up later: its event is past the throttle's budget by then, and the
+/// "(connected)" is written all the same. Once: the ones after it are no news.
+#[test]
+fn the_first_answer_of_a_throttled_threat_is_written() {
+    let lines = |up: std::ops::Range<u16>| {
+        let options =
+            HarnessOptions { extra: vec!["EVENT_THROTTLE_MODE summarize".to_string()], ..HarnessOptions::default() };
+        let mut h = Harness::with_options(&[("66.66.66.66", "malware (x)", "feed")], options);
+        for i in 0..10 {
+            let sec = 1000 + 5 * u64::from(i);
+            h.feed_ip(&ipv4(6, "10.0.0.5", "66.66.66.66", &tcp(40000 + i, 4444, 0x02, &[])), sec);
+            if up.contains(&i) {
+                h.feed_ip(&ipv4(6, "66.66.66.66", "10.0.0.5", &tcp(4444, 40000 + i, 0x12, &[])), sec);
+            }
+            maltrail_sensor::process::release_held(&mut h.state, sec + 4, false);
+        }
+        h.raw_events().into_iter().map(|e| (e.src_port, e.trail)).collect::<Vec<_>>()
+    };
+    let line = |port: u16, what: &str| (port.to_string(), format!("66.66.66.66 ({what})"));
+    let down = [line(40000, "no answer"), line(40001, "no answer"), line(40002, "no answer")];
+    assert_eq!(lines(0..0), down, "still not answering is no news");
+    assert_eq!(lines(6..10), [&down[..], &[line(40006, "connected")]].concat());
+    assert_eq!(lines(0..10).len(), 3, "nor is being connected once more");
+    assert_eq!(lines(0..5).len(), 3, "nor is the server going down");
+}
+
+/// Throttled events never fill the table of held ones, nor one connection's queue.
+#[test]
+fn throttled_events_do_not_fill_the_held_table() {
+    let options =
+        HarnessOptions { extra: vec!["EVENT_THROTTLE_MODE summarize".to_string()], ..HarnessOptions::default() };
+    let mut h = Harness::with_options(
+        &[("66.66.66.66", "malware (x)", "feed"), ("77.77.77.77", "malware (y)", "feed")],
+        options,
+    );
+    for port in 1..=6000u16 {
+        h.feed_ip(&ipv4(6, "10.0.0.5", "66.66.66.66", &tcp(port, 4444, 0x02, &[])), 1000);
+    }
+    h.feed_ip(&ipv4(6, "10.0.0.5", "77.77.77.77", &tcp(40000, 4444, 0x02, &[])), 1000);
+    h.feed_ip(&ipv4(6, "77.77.77.77", "10.0.0.5", &tcp(4444, 40000, 0x12, &[])), 1000);
+    assert_eq!(h.raw_events().last().map(|e| e.trail.clone()).as_deref(), Some("77.77.77.77 (connected)"));
+    assert_eq!(h.state.shared.held.len(), maltrail_sensor::state::HELD_MAX / 2);
+
+    for sec in 2000..2100u64 {
+        h.feed_ip(&ipv4(6, "10.0.0.5", "77.77.77.77", &tcp(40000, 4444, 0x02, &[])), sec);
+    }
+    let conn = (
+        maltrail_sensor::addr::parse_canonical_ip("10.0.0.5").unwrap(),
+        40000,
+        maltrail_sensor::addr::parse_canonical_ip("77.77.77.77").unwrap(),
+        4444,
+    );
+    assert_eq!(h.state.shared.held.take(&conn, true, |_| true).len(), 16, "one connection repeated");
+}

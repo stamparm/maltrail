@@ -44,7 +44,7 @@ fn emit(
     info: &str,
     reference: &str,
 ) {
-    let event = Event {
+    let mut event = Event {
         sec,
         usec,
         src_ip: src_ip.to_string(),
@@ -56,6 +56,7 @@ fn emit(
         trail,
         info: info.to_string(),
         reference: reference.to_string(),
+        throttled: false,
     };
     if inbound_malware(st, info, reference) {
         return;
@@ -75,7 +76,9 @@ fn emit(
         // Admitted (throttle, whitelist, condensing) here, on the client's worker, where the rest of this
         // client's events are counted; only the write waits for the response.
         Some(pending) => {
-            if st.sink.admit_event(&event) {
+            let admitted = st.sink.admit_event(&event);
+            event.throttled = admitted == crate::output::Admit::Throttled;
+            if admitted != crate::output::Admit::Drop {
                 pending.push(event);
             }
         }
@@ -149,8 +152,16 @@ fn hold_answer(
 
 /// Writes held events, the answer's fact appended to each trail: "1.2.3.4 (connected)". A fact, not a
 /// verdict, and an annotation, so the event stays the same threat.
+///
+/// A throttled event is written only when its answer is news of that threat today: a C2 dead for nine
+/// SYNs and up for the tenth read "(no answer)" all day, as the tenth was past the budget. That it is
+/// still not answering is no news.
 fn write_annotated(st: &mut WorkerState, events: Vec<Event>, note: Option<&str>) {
     for mut event in events {
+        let news = note.is_some_and(|note| st.shared.outcomes.is_new(&event, note));
+        if event.throttled && !(news && note != Some("no answer")) {
+            continue;
+        }
         if let (Some(note), Field::Text(trail)) = (note, &event.trail) {
             event.trail = Field::Text(format!("{trail} ({note})"));
         }
@@ -187,7 +198,7 @@ fn contacted(st: &mut WorkerState, ep: Endpoints, suffix: &str) {
 /// contact one ("connected 1.2.3.4:443") or not ("resolved 1.2.3.4, no connection").
 fn dns_outcome(st: &mut WorkerState, dns_data: &[u8], ep: Endpoints, name_end: usize, flags_low: u8, sec: u64) {
     use crate::state::{addr_list, Await};
-    if st.shared.held.idle() {
+    if st.shared.held.is_empty() {
         return; // nearly every response: no lookup of a listed name is waiting, so no answer is parsed
     }
     let rcode = flags_low & 0x0f;

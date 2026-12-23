@@ -61,6 +61,7 @@ pub fn addr_list(addrs: &[Ip]) -> String {
 pub struct Shared {
     /// Events waiting for what answers them (`Held`).
     pub held: Held,
+    pub outcomes: Outcomes,
     pub names: Names,
     /// Addresses of this machine that are not private: a server watching itself (`WorkerState::ours`).
     pub own: Vec<Ip>,
@@ -76,6 +77,7 @@ impl Default for Shared {
     fn default() -> Self {
         Shared {
             held: Held::default(),
+            outcomes: Outcomes::default(),
             names: Names::default(),
             own: Vec::new(),
             udp_sent: (0..crate::heuristics::scan::UDP_SENT_SLOTS).map(|_| Default::default()).collect(),
@@ -116,6 +118,13 @@ impl Held {
         merge: bool,
     ) -> Option<Vec<crate::event::Event>> {
         let mut held = lock(&self.held);
+        // A throttled event is in a summary anyway: it never takes the room of one that is not.
+        if held.len() >= HELD_MAX / 2 || held.get(&conn).is_some_and(|queue| queue.len() >= THROTTLED_PER_CONN) {
+            events.retain(|e| !e.throttled);
+            if events.is_empty() {
+                return None;
+            }
+        }
         if held.len() >= HELD_MAX && !held.contains_key(&conn) {
             return Some(events);
         }
@@ -132,9 +141,14 @@ impl Held {
         None
     }
 
+    /// Connections something is held for.
+    pub fn len(&self) -> usize {
+        self.waiting.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Nothing is held: what an answer would look for cannot be there.
-    pub fn idle(&self) -> bool {
-        self.waiting.load(std::sync::atomic::Ordering::Acquire) == 0
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// The oldest entry waiting on `conn` that `answers` accepts - every such entry when `all` (a SYN
@@ -205,6 +219,45 @@ pub const SYN_WAIT_SECS: u64 = 3;
 /// Connections held at once. Past it the events are written at once, unannotated - never dropped, never
 /// delayed further.
 pub const HELD_MAX: usize = 4096;
+
+/// Entries waiting on one connection before its throttled events are no longer held.
+const THROTTLED_PER_CONN: usize = 16;
+
+/// The kinds of answer each threat got today ("connected", "NXDOMAIN", "HTTP 2xx"), so that the first of a
+/// kind is seen even when its event is throttled (process.rs:write_annotated). Shared, as `Held` is.
+pub struct Outcomes(std::sync::Mutex<LruMap<(u64, u64), u16>>);
+
+impl Default for Outcomes {
+    fn default() -> Self {
+        Outcomes(std::sync::Mutex::new(LruMap::new(HELD_MAX)))
+    }
+}
+
+impl Outcomes {
+    /// Records the answer `note` to `event`: true for the first of its kind today.
+    pub fn is_new(&self, event: &crate::event::Event, note: &str) -> bool {
+        let kind = match note.split(' ').next().unwrap_or_default() {
+            "connected" => 0b11, // so it was resolved as well
+            "resolved" => 0b1,
+            "refused" => 1 << 2,
+            "no" => 1 << 3,
+            "NXDOMAIN" => 1 << 4,
+            "SERVFAIL" => 1 << 5,
+            "REFUSED" => 1 << 6,
+            "sinkholed" => 1 << 7,
+            "HTTP" => 1 << (8 + note.as_bytes().get(5).map_or(0, |d| d & 7)),
+            _ => 1 << 14,
+        };
+        let key = (crate::throttle::threat(event), event.sec / 86_400);
+        let mut outcomes = lock(&self.0);
+        let seen = outcomes.get(&key).copied().unwrap_or(0);
+        if seen & kind == kind {
+            return false;
+        }
+        outcomes.insert(key, seen | kind);
+        true
+    }
+}
 
 /// Entries in `Names`: ~100 bytes each, so ~400 KB.
 pub const NAMES_CAP: usize = 4096;
