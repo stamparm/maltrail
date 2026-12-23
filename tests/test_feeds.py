@@ -149,6 +149,17 @@ class CheckFeedsTest(unittest.TestCase):
         self.assertTrue(all(key == "" and "<" not in url for _, url, key in others))
 
 
+class ContentDateTest(unittest.TestCase):
+    def test_a_feed_without_last_modified_is_dated_by_what_it_says(self):
+        # minerchk (2018) and atmos (2018) were served for eight years, "undatable" on every check
+        import check_feeds
+        for body, expected in (("# Source File Date: Wed Dec 23 06:03:03 UTC 2026\n1.2.3.4", "2026-12-23"),
+                               ("Tropa,http://a/,1.2.3.4,20-12-2026\nX,http://b/,1.2.3.5,02-01-2019", "2026-12-20"),
+                               ("1.2.3.4\nevil.example", None)):
+            found = check_feeds._content_date("https://feed.example/x.txt", body, None)
+            self.assertEqual(found and found.strftime("%Y-%m-%d"), expected, body)
+
+
 class WhatAFeedReallySaysTest(unittest.TestCase):
     def _fetch(self, name, body):
         import importlib

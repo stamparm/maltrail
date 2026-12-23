@@ -310,7 +310,7 @@ class TestThreatClassIcon(unittest.TestCase):
 
     # info -> the class icon it must resolve to (None = deliberately none), optionally with the event's reference
     ICON_CASES = (
-        ("malware", "malware"),                             # urlhaus, viriback, cybercrimetracker, ...
+        ("malware", "malware"),                             # urlhaus, viriback, ...
         ("potential malware site", "malware"),
         ("phishing", "malicious"),                          # openphish
         ("known attacker", "suspicious"),

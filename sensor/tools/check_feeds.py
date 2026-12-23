@@ -97,6 +97,27 @@ def _feeds():
     return out
 
 
+def _content_date(url, body, context):
+    """When a feed without a Last-Modified last changed, or None: FireHOL writes its source's date in the header,
+    viriback one per line, and GitHub knows the file's last commit. minerchk had not changed since 2018 and passed
+    as "undatable" on every run."""
+
+    match = re.search(r"Source File Date\s*:\s*(.+? UTC \d{4})", body)
+    if match:
+        return datetime.datetime.strptime(match.group(1), "%a %b %d %H:%M:%S UTC %Y").replace(tzinfo=datetime.timezone.utc)
+    days = ["%s-%s-%s" % _[::-1] for _ in re.findall(r"\b([0-3]\d)[-/]([01]\d)[-/](20\d\d)\b", body)]
+    if days:
+        return datetime.datetime.strptime(max(days), "%Y-%m-%d").replace(tzinfo=datetime.timezone.utc)
+    match = re.match(r"https://raw\.githubusercontent\.com/([^/]+/[^/]+)/([^/]+)/(.+)", url)
+    if match:
+        api = "https://api.github.com/repos/%s/commits?sha=%s&path=%s&per_page=1" % match.groups()
+        with urlopen(Request(api, headers={"User-Agent": AGENT}), timeout=60, context=context) as response:
+            found = re.search(r'"committer":\s*\{[^}]*"date":\s*"([^"]+)"', response.read().decode("utf-8", "replace"))
+        if found:
+            return datetime.datetime.strptime(found.group(1), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    return None
+
+
 def _probe(item):
     name, url, key = item
     if key is None:
@@ -106,8 +127,12 @@ def _probe(item):
     context.verify_mode = ssl.CERT_NONE
     try:
         with urlopen(Request(url, headers={"User-Agent": AGENT}), timeout=60, context=context) as response:
-            response.read(1024)
-            return name, url, response.headers.get("Last-Modified"), None
+            changed = response.headers.get("Last-Modified")
+            body = response.read(1024 if changed else 4 << 20).decode("utf-8", "replace")
+        if not changed:
+            changed = _content_date(url, body, context)
+            changed = changed and email.utils.format_datetime(changed)
+        return name, url, changed, None
     except Exception as ex:                                       # noqa: BLE001  - any failure is a failure
         return name, url, None, (str(ex).replace(key, "<key>") if key else str(ex))[:80]
 
@@ -154,6 +179,8 @@ def main():
     print("[i] %d enabled feed(s): %d fresh, %d undatable, %d unreachable, %d STALE (over %d days)%s"
           % (len(feeds), len(fresh), len(undatable), len(unreachable), len(stale), options.max_age,
              ", %d not checked (no key: %s)" % (len(keyless), ", ".join(sorted(keyless))) if keyless else ""))
+    if undatable:
+        print("[i] nothing tells how old these are: %s" % ", ".join(sorted(undatable)))
     for name, url, error in sorted(unreachable):
         print("[!] %-22s unreachable: %s" % (name, error))
     for name, url, age in sorted(stale, key=lambda _: -_[2]):
