@@ -2608,3 +2608,21 @@ fn a_request_to_two_listings_is_reported_as_the_graver() {
     assert_eq!(event("emotet (malware)", "mass scanner"), address);
     assert_eq!(event("emotet (malware)", "emotet (malware)"), address, "as ever");
 }
+
+/// A tracker is asked for one path, with another query each time.
+#[test]
+fn one_path_with_many_queries_is_no_web_scan() {
+    let scans = |path: &dyn Fn(usize) -> String| {
+        let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+        for i in 0..40 {
+            let request = http_get(&path(i), Some("tracker.example"), "Mozilla/5.0");
+            let sec = 1000 + i as u64 / 4;
+            h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.9", &tcp(40000 + i as u16, 80, 0x18, &request)), sec);
+        }
+        h.feed_ip(&ipv4(17, "10.0.0.5", "192.0.2.3", &udp(1, 2, b"flush")), 1020);
+        h.events().iter().filter(|e| e.info.contains("web scanning")).count()
+    };
+    assert_eq!(scans(&|i| format!("/announce.php?info_hash={i}")), 0);
+    assert_eq!(scans(&|i| format!("/?info_hash={i}")), 0);
+    assert_eq!(scans(&|i| format!("/page{i}.php?x=1")), 1);
+}

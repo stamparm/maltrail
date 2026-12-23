@@ -1672,7 +1672,8 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
     if st.cfg.use_heuristics && path.starts_with('/') {
         // Tracked only for web_scanning, so a muted heuristic costs nothing per request.
         if st.heuristic_enabled("web_scanning") {
-            let segment = path.split('/').nth(1).unwrap_or("");
+            // without its query: a tracker's /announce.php?info_hash=.. is one path, asked for again and again
+            let segment = path.split(['/', '?']).nth(1).unwrap_or("");
             st.scan.track_path(
                 ep.src,
                 ep.dst,
