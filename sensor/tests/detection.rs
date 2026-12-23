@@ -65,7 +65,7 @@ fn ip_adress_com_relation() {
 fn a_name_seen_before_a_reload_is_matched_after_it() {
     let mut h = trails(&[("other.com", MALWARE.0, MALWARE.1)]);
     let hello = maltrail_sensor::protocols::tls::build_client_hello("evil.com", true);
-    let mut ask = |h: &mut Harness, at: u64| {
+    let ask = |h: &mut Harness, at: u64| {
         h.feed_ip(&ipv4(17, "10.0.0.5", "8.8.8.8", &udp(40000, 53, &dns("evil.com"))), at);
         h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.30", &tcp(50400, 443, 0x18, &hello)), at + 1);
     };
@@ -1132,6 +1132,25 @@ fn infection_scan_is_detected() {
     assert!(events[0].info.contains("potential infection"));
 }
 
+/// Judged against the busiest /16 alone, a worm in another network segment was never reported.
+#[test]
+fn an_infection_outside_the_busiest_network_is_detected() {
+    let infected = |worm: &str, targets: &str, others: u16| {
+        let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+        for i in 0..others {
+            h.feed_ip(&ipv4(6, &format!("10.1.0.{i}"), "9.9.9.9", &tcp(50000, 443, 0x02, b"")), 1);
+        }
+        for i in 0..40u16 {
+            h.feed_ip(&ipv4(6, worm, &format!("{targets}{i}"), &tcp(53000 + i, 445, 0x02, b"")), 1);
+        }
+        h.feed_ip(&ipv4(17, "192.0.2.3", "10.1.0.5", &udp(1, 2, b"flush")), 3);
+        h.events().iter().filter(|e| e.trail_type == "PORT").count()
+    };
+    assert_eq!((infected("10.1.0.5", "203.0.113.", 100), infected("10.2.0.5", "203.0.113.", 100)), (1, 1));
+    assert_eq!(infected("198.51.100.5", "203.0.113.", 100), 0, "somebody else's scan");
+    assert_eq!(infected("198.51.100.5", "10.1.0.", 0), 0, "a scan of ours on a quiet network");
+}
+
 #[test]
 fn web_scan_suppressed_internally_but_flagged_externally() {
     // internal -> internal must be suppressed
@@ -1358,6 +1377,68 @@ fn malware_coming_in_is_not_reported_malware_going_out_is() {
         inbound.iter().any(|i| i.contains("directory traversal")),
         "an attack on the server still reported: {inbound:?}"
     );
+}
+
+/// One listed request, after the client's SYN. `before` is what connected earlier: (source, destination).
+fn listed_request(own: &[&str], before: &[(&str, &str)], client: &str, server: &str) -> usize {
+    use maltrail_sensor::addr::Ip;
+    let addr = |s: &str| match s.parse().unwrap() {
+        std::net::IpAddr::V4(v) => Ip::V4(v.into()),
+        std::net::IpAddr::V6(v) => Ip::V6(v.into()),
+    };
+    let packet = |src: &str, dst: &str, segment: &[u8]| {
+        if src.contains(':') {
+            ipv6(6, src, dst, segment)
+        } else {
+            ipv4(6, src, dst, segment)
+        }
+    };
+    let mut h = Harness::with_options(
+        &[("/ctrlt/deviceupgrade_1", "elf mirai (malware)", "(static)")],
+        HarnessOptions::heuristics(),
+    );
+    h.state.shared = std::sync::Arc::new(maltrail_sensor::state::Shared {
+        own: own.iter().map(|a| addr(a)).collect(),
+        ..Default::default()
+    });
+    for (src, dst) in before.iter().chain([&(client, server)]) {
+        h.feed_ip(&packet(src, dst, &tcp(50000, 80, 0x02, b"")), 1);
+    }
+    let request = http_get("/ctrlt/deviceupgrade_1", Some("host.example"), "curl/8");
+    h.feed_ip(&packet(client, server, &tcp(50000, 80, 0x18, &request)), 2);
+    h.events().iter().filter(|e| e.info.contains("mirai")).count()
+}
+
+/// A visitor alone on a quiet server was the only source in the scan window, so its network was learned as
+/// ours, and every router exploit it tried was reported as an infection here.
+#[test]
+fn a_visitors_own_network_is_not_ours() {
+    assert_eq!(listed_request(&[], &[], "198.51.100.9", "192.168.0.200"), 0, "a server in private space");
+    assert_eq!(listed_request(&["203.0.113.7"], &[], "198.51.100.9", "203.0.113.7"), 0, "a VPS that watches itself");
+    let site = [("203.0.113.7", "9.9.9.9"), ("203.0.113.8", "9.9.9.9")];
+    assert_eq!(listed_request(&[], &site, "198.51.100.9", "203.0.113.7"), 0, "a site with public addresses");
+    // the same requests going out
+    assert_eq!(listed_request(&[], &[], "192.168.0.200", "198.51.100.9"), 1);
+    assert_eq!(listed_request(&["203.0.113.7"], &[], "203.0.113.7", "198.51.100.9"), 1);
+    assert_eq!(listed_request(&[], &site, "203.0.113.7", "198.51.100.9"), 1);
+}
+
+#[test]
+fn ipv6_hosts_are_ours_or_not_like_ipv4_ones() {
+    let site = [("2001:db8:1:2::7", "2606:4700::1"), ("2001:db8:1:3::8", "2606:4700::1"), ("10.0.0.5", "9.9.9.9")];
+    assert_eq!(listed_request(&[], &site, "2a00:1450:4001::9", "2001:db8:1:2::7"), 0, "a visitor to our /48");
+    assert_eq!(listed_request(&[], &site, "2001:db8:1:2::7", "2a00:1450:4001::9"), 1);
+    assert_eq!(listed_request(&[], &[], "2a00:1450:4001::9", "fd00::7"), 0, "a visitor to a unique local address");
+
+    // a timer inside the network is not a beacon, one out of it is
+    let beacons = |dst: &str| {
+        let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+        for i in 0..12u64 {
+            h.feed_ip(&ipv6(6, "fd00::5", dst, &tcp(50000, 443, 0x02, b"")), 1000 + 30 * i);
+        }
+        h.events().len()
+    };
+    assert_eq!((beacons("fd00::1"), beacons("fe80::1"), beacons("2a00:1450:4001::9")), (0, 0, 1));
 }
 
 #[test]

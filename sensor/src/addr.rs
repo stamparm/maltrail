@@ -45,7 +45,7 @@ impl Ip {
         }
     }
 
-    /// `core/common.py:is_local()` — its regex only ever matches IPv4 text.
+    /// Private address space (IPv6: unique local fc00::/7, link-local fe80::/10) and loopback.
     #[inline]
     pub fn is_local(self) -> bool {
         match self {
@@ -54,7 +54,7 @@ impl Ip {
                 let b = (v >> 16) as u8;
                 a == 127 || a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168)
             }
-            Ip::V6(_) => false,
+            Ip::V6(v) => v == 1 || (v >> 121) == 0x7e || (v >> 118) == 0x3fa,
         }
     }
 

@@ -197,14 +197,13 @@ fn insert_and_crossed<T: std::hash::Hash + Eq + Clone, D, S: std::hash::BuildHas
 /// the crossing as it happens; the values come from `settings` and never change at runtime.
 /// The `A.B.` prefix of a tracked source address, without text.
 ///
-/// The text form is `re.sub(r"\d+\.\d+\Z", "", rendered)`, which strips the last two octets of an
-/// IPv4 address and leaves an IPv6 address untouched (the pattern cannot match one).
+/// The network of a source address, as `local_prefix()` and `local_prefix6()` count them.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum PrefixKey {
     /// top 16 bits of an IPv4 address -> "A.B."
     V4(u16),
-    /// an IPv6 source contributes its whole rendered form
-    V6(u128),
+    /// the /48 of an IPv6 address, the usual size of a site
+    V6(u64),
 }
 
 impl PrefixKey {
@@ -212,17 +211,15 @@ impl PrefixKey {
     fn of(ip: Ip) -> PrefixKey {
         match ip {
             Ip::V4(v) => PrefixKey::V4((v >> 16) as u16),
-            Ip::V6(v) => PrefixKey::V6(v),
+            Ip::V6(v) => PrefixKey::V6(site6(v)),
         }
     }
+}
 
-    /// The text form. Only called when the prefix is actually needed.
-    fn render(self) -> String {
-        match self {
-            PrefixKey::V4(top) => format!("{}.{}.", top >> 8, top & 0xff),
-            PrefixKey::V6(v) => Ip::V6(v).render().as_str().to_string(),
-        }
-    }
+/// The /48 of an IPv6 address.
+#[inline]
+pub fn site6(v: u128) -> u64 {
+    (v >> 80) as u64
 }
 
 #[derive(Clone, Copy)]
@@ -316,8 +313,14 @@ impl ScanState {
     /// Count one more tracked source address towards its `A.B.` prefix (`_get_local_prefix`).
     /// Called once per NEW accumulator key, not per packet. Distinct prefixes are few, so the
     /// `get_mut` path hits almost always and nothing is allocated.
+    ///
+    /// An outsider connecting in to a private address says nothing about which network is ours: alone on a
+    /// quiet server, the visitor's own network became "ours" and what it sent an infection here.
     #[inline]
-    fn note_source(&mut self, src: Ip) {
+    fn note_source(&mut self, src: Ip, dst: Ip) {
+        if dst.is_local() && !src.is_local() {
+            return;
+        }
         *self.prefix_counts.entry(PrefixKey::of(src)).or_insert(0) += 1;
     }
 
@@ -346,7 +349,7 @@ impl ScanState {
                 if 1 > threshold {
                     self.ready_port.push((src, dst));
                 }
-                self.note_source(src);
+                self.note_source(src, dst);
             }
         }
     }
@@ -375,7 +378,7 @@ impl ScanState {
                 if 1 > threshold {
                     self.ready_infection.push((src, dst_port));
                 }
-                self.note_source(src);
+                self.note_source(src, dst);
             }
         }
     }
@@ -597,10 +600,24 @@ impl ScanState {
         // few distinct prefixes are rendered here rather than stored as text all along.
         self.prefix_counts
             .iter()
-            .map(|(key, count)| (key.render(), *count))
-            .max_by(|(a_key, a_count), (b_key, b_count)| a_count.cmp(b_count).then_with(|| a_key.cmp(b_key)))
-            .map(|(key, _)| key)
-            .filter(|key| !key.is_empty())
+            .filter_map(|(key, count)| match key {
+                PrefixKey::V4(top) => Some((*count, format!("{}.{}.", top >> 8, top & 0xff))),
+                PrefixKey::V6(_) => None,
+            })
+            .max()
+            .map(|(_, prefix)| prefix)
+    }
+
+    /// The same for IPv6: the most common /48 (`site6`). Counted apart, a dual-stack network has both.
+    pub fn local_prefix6(&self) -> Option<u64> {
+        self.prefix_counts
+            .iter()
+            .filter_map(|(key, count)| match key {
+                PrefixKey::V6(site) => Some((*count, *site)),
+                PrefixKey::V4(_) => None,
+            })
+            .max()
+            .map(|(_, site)| site)
     }
 
     /// The sliding-window boundary clear.

@@ -87,15 +87,13 @@ fn emit(
 /// emotet path, a tofsee JA3, a C2 name in Host or SNI. Malware goes out; one of these coming in is a
 /// scanner or a bot knocking, not an infection here - the rule a SYN or a datagram from a listed malware
 /// address already follows. Attacks on the server (heuristics: traversal, an IoT dropper in the URL)
-/// stay. "Ours" is private address space, or the prefix the sensor learned for a public-IP site.
+/// stay (`WorkerState::comes_in`).
 fn inbound_malware(st: &mut WorkerState, info: &str, reference: &str) -> bool {
     let Some(ep) = st.client_request else { return false };
     if reference == "(heuristic)" || !info.contains("malware") {
         return false;
     }
-    let prefix = st.local_prefix();
-    let ours = |a: crate::addr::Ip| a.is_local() || a.render().as_str().starts_with(prefix.as_str());
-    !ours(ep.src) && ours(ep.dst)
+    st.comes_in(ep.src, ep.dst)
 }
 
 /// The status code of an HTTP response's status line ("HTTP/1.1 404 Not Found"), if it has one.
@@ -970,9 +968,8 @@ fn heuristics_sweep(st: &mut WorkerState, sec: u64, usec: u32) {
 
     // --- infection scanning ---
     if st.heuristic_enabled("infection") {
-        let prefix = st.local_prefix();
         for (src, dst_port, detail) in st.scan.infection_candidates(settings::INFECTION_SCANNING_THRESHOLD) {
-            if !src.render().as_str().starts_with(&prefix) {
+            if !st.ours(src) {
                 continue;
             }
             emit_ep(
@@ -1392,6 +1389,7 @@ fn syn(st: &mut WorkerState, ep: Endpoints, sec: u64, usec: u32) {
         && !ep.dst.is_local()
         && st.heuristic_enabled("beaconing")
         && st.beacon.observe(ep.src, ep.dst, ep.dst_port, sec)
+        && !st.comes_in(ep.src, ep.dst)
         && !st.whitelist.check_whitelisted_ip(ep.src)
         && !st.whitelist.check_whitelisted_ip(ep.dst)
     {
@@ -1596,15 +1594,11 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
             } else if st.statics.dotted_host.is_match(&host)
                 && st.statics.suspicious_direct_ip_url.is_match(&format!("{host}{path}"))
             {
-                let prefix = st.local_prefix();
                 // Only OUR host fetching the dropper means anything. Checking the destination
                 // alone let any transit or inbound request carrying an architecture-tagged path
                 // raise the event - somebody else's scan of somebody else, filed as our
-                // infection. is_local() covers an RFC 1918 network; the learned prefix covers a
-                // site that numbers its own hosts publicly (#19622).
-                let src_addr = ep.src.render();
-                let from_us = ep.src.is_local() || src_addr.as_str().starts_with(&prefix);
-                if from_us && !dst_rendered.starts_with(&prefix) {
+                // infection (#19622).
+                if st.ours(ep.src) && !st.comes_in(ep.src, ep.dst) && !st.in_learned_network(ep.dst) {
                     let trail = format!("({host}){path}");
                     emit_http(
                         st,

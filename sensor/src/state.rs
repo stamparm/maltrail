@@ -62,6 +62,8 @@ pub struct Shared {
     /// Events waiting for what answers them (`Held`).
     pub held: Held,
     pub names: Names,
+    /// Addresses of this machine that are not private: a server watching itself (`WorkerState::ours`).
+    pub own: Vec<Ip>,
     /// `ScanState::track_udp`: who recently sent UDP to whom, so a reply is not counted as a probe.
     pub udp_sent: Box<[std::sync::atomic::AtomicU64]>,
     /// Per domain, from every source.
@@ -75,6 +77,7 @@ impl Default for Shared {
         Shared {
             held: Held::default(),
             names: Names::default(),
+            own: Vec::new(),
             udp_sent: (0..crate::heuristics::scan::UDP_SENT_SLOTS).map(|_| Default::default()).collect(),
             dns_exhaustion: Default::default(),
             nxdomain: Default::default(),
@@ -288,6 +291,7 @@ pub struct WorkerState {
     pub dga_findings: LruMap<String, Option<String>>,
     /// `_result_cache[(CACHE_TYPE.LOCAL_PREFIX, "")]` — sticky, not part of the LRU.
     pub local_prefix_cache: Option<String>,
+    pub local_prefix6_cache: Option<u64>,
 
     // --- heuristic accumulators ---
     /// `_connect_sec` — the last second for which the sweep ran.
@@ -360,6 +364,7 @@ impl WorkerState {
             post_findings: LruMap::new(cap),
             dga_findings: LruMap::new(cap),
             local_prefix_cache: None,
+            local_prefix6_cache: None,
             connect_sec: 0,
             last_sec: 0,
             scan: ScanState::default(),
@@ -417,6 +422,35 @@ impl WorkerState {
             // Fall back to the last non-empty value cached, then to '_', which no address starts with.
             None => self.local_prefix_cache.clone().unwrap_or_else(|| "_".to_string()),
         }
+    }
+
+    /// Is `ip` a host of ours: private, this machine, or in the network learned from who connects out (a site
+    /// whose hosts have public addresses).
+    pub fn ours(&mut self, ip: Ip) -> bool {
+        self.surely_ours(ip) || self.in_learned_network(ip)
+    }
+
+    fn surely_ours(&self, ip: Ip) -> bool {
+        ip.is_local() || self.shared.own.contains(&ip)
+    }
+
+    pub fn in_learned_network(&mut self, ip: Ip) -> bool {
+        match ip {
+            Ip::V4(_) => ip.render().as_str().starts_with(self.local_prefix().as_str()),
+            Ip::V6(v) => {
+                self.local_prefix6_cache = self.scan.local_prefix6().or(self.local_prefix6_cache);
+                self.local_prefix6_cache == Some(crate::heuristics::scan::site6(v))
+            }
+        }
+    }
+
+    /// Does an outsider talk to a host of ours? What is known for sure decides first: the learned network
+    /// can be the visitor's own when nobody else connected lately.
+    pub fn comes_in(&mut self, src: Ip, dst: Ip) -> bool {
+        if self.surely_ours(src) || self.surely_ours(dst) {
+            return !self.surely_ours(src);
+        }
+        self.in_learned_network(dst) && !self.in_learned_network(src)
     }
 
     pub fn heuristics_enabled(&self) -> bool {

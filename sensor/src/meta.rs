@@ -98,14 +98,10 @@ impl Row {
 /// bumps, which cost 4 ns of the 14 ns an `observe_conn` takes.
 type PeerRow = (Row, Option<Ip>);
 
-/// Is `ip` a host of this network, for `peer`: `Ip::is_local()` plus the IPv6 ranges
-/// `ip_flags()` calls local (ULA `fc00::/7`, link-local `fe80::/10`), compared numerically.
+/// Is `ip` a host of this network, for `peer`.
 #[inline]
 pub fn is_local_peer(ip: Ip) -> bool {
-    match ip {
-        Ip::V4(_) => ip.is_local() && !ip.is_localhost(),
-        Ip::V6(v) => (v >> 121) == 0x7e || (v >> 118) == 0x3fa,
-    }
+    ip.is_local() && !ip.is_localhost()
 }
 
 /// Per-worker aggregate plus everything needed to drain it.

@@ -865,7 +865,7 @@ fn run() -> i32 {
     // "took" 0.050 s, and any per-packet figure taken from the line printed below was wrong by
     // up to 50 ms divided by the packet count.
     let finished: Arc<std::sync::Mutex<Option<Instant>>> = Arc::default();
-    let shared: Arc<maltrail_sensor::state::Shared> = Arc::default();
+    let shared = Arc::new(maltrail_sensor::state::Shared { own: own_public_addresses(&cfg), ..Default::default() });
     let mut threads = Vec::with_capacity(worker_handles.len());
     for (id, group) in worker_handles.drain(..).enumerate() {
         let finished = finished.clone();
@@ -1022,6 +1022,21 @@ fn run() -> i32 {
 
 /// The heuristics whose evidence is counted PER SOURCE, and which fanout therefore dilutes.
 /// `dns_exhaustion` is per domain, from every source, so its state is shared (state.rs:Shared) instead.
+/// This machine's addresses outside private space, for a server that watches itself. Not in a replay: the
+/// capture may be from anywhere.
+fn own_public_addresses(cfg: &Config) -> Vec<maltrail_sensor::addr::Ip> {
+    use maltrail_sensor::addr::Ip;
+    if cfg.is_offline_replay() {
+        return Vec::new();
+    }
+    let addresses = pcap::Device::list().unwrap_or_default().into_iter().flat_map(|d| d.addresses);
+    let ips = addresses.map(|a| match a.addr {
+        std::net::IpAddr::V4(v) => Ip::V4(v.into()),
+        std::net::IpAddr::V6(v) => Ip::V6(v.into()),
+    });
+    ips.filter(|ip| !ip.is_local()).collect()
+}
+
 fn scan_heuristics_enabled(cfg: &Config) -> bool {
     ["port_scanning", "udp_scanning", "infection", "web_scanning"].iter().any(|h| cfg.heuristic_enabled(h))
 }
