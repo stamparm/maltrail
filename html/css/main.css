@@ -166,7 +166,7 @@
   .lt-w{text-shadow:-1px -1px 0 rgba(0,0,0,.35),1px -1px 0 rgba(0,0,0,.35),-1px 1px 0 rgba(0,0,0,.35),1px 1px 0 rgba(0,0,0,.35)}
   .lt-d{text-shadow:-1px -1px 0 rgba(255,255,255,.35),1px -1px 0 rgba(255,255,255,.35),-1px 1px 0 rgba(255,255,255,.35),1px 1px 0 rgba(255,255,255,.35)}
   .count{color:var(--accent);font-size:11.5px;font-weight:600;padding-left:0}
-  td .type{min-width:42px}
+  .type{text-shadow:0 1px 1px rgba(0,0,0,.45)}
   /* dedicated 24h-activity sparkline column (narrow) */
   .sparkcol{width:1%;white-space:nowrap}
   .rowspark{display:block;flex:none}

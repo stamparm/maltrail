@@ -37,7 +37,7 @@
   function _now() { return (window.performance && performance.now) ? performance.now() : +new Date(); }
 
   // legacy Maltrail type colors (PREFERRED_TRAIL_COLORS + Google palette for the rest): blue DNS, red IP, etc.
-  var TYPE_COLORS = { DNS: "#3366cc", IP: "#dc3912", URL: "#ff9900", UA: "#990099", HTTP: "#109618", TCP: "#0099c6", UDP: "#dd4477", PORT: "#0f9b8e", IPORT: "#a61e4d", PATH: "#5c6bc0", CERT: "#827717", JA3: "#ab47bc", JA4: "#ab47bc" };   /* the two TLS client fingerprints share a chip colour - same kind of indicator, and the label already says which */   /* olive: furthest in Lab from all of the above (dE 42), 4.56:1 under the chip's white text, and reads against both the dark and light surface */
+  var TYPE_COLORS = { DNS: "#3366cc", IP: "#dc3912", URL: "#e67300", UA: "#990099", HTTP: "#109618", TCP: "#0099c6", UDP: "#dd4477", PORT: "#0f9b8e", IPORT: "#a61e4d", PATH: "#5c6bc0", CERT: "#827717", JA3: "#ab47bc", JA4: "#ab47bc" };   /* the two TLS client fingerprints share a chip colour - same kind of indicator, and the label already says which */   /* olive: furthest in Lab from all of the above (dE 42), 4.56:1 under the chip's white text, and reads against both the dark and light surface */
   // Threat class = the trailing "(malware)|(malicious)|(suspicious)" in the info field, shown as a
   // color-coded icon (word in the tooltip) instead of raw paren text. Icons are the official Lucide set
   // (biohazard / skull / circle-question-mark), path data inlined so it stays offline/CSP-safe — currentColor per class.
@@ -1528,7 +1528,7 @@
     if (_ext) ext.push(["abuse", _ext, "AbuseIPDB"], ["shodan", _ext, "Shodan"]);
     d.innerHTML =
       '<div class="dwr-head ' + sevClass(t.sev) + '"><span class="sev-tag dwr-f" data-f="sev:' + sevName(t.sev) + '" title="Filter: ' + sevName(t.sev) + ' severity">' + sevName(t.sev) + '</span>' +
-        '<span class="type dwr-f" data-f="type:' + esc(t.type) + '" style="background:' + tcol + ';color:' + hexText(tcol) + '" title="Filter: type ' + esc(t.type) + '">' + esc(t.type) + '</span>' +
+        '<span class="type dwr-f" data-f="type:' + esc(t.type) + '" style="background:' + tcol + ';color:#fff" title="Filter: type ' + esc(t.type) + '">' + esc(t.type) + '</span>' +
         '<span class="uid dwr-f ' + ltClass(hslText(hue, 0.60, 0.48)) + '" data-f="uid:' + t.uidc + '" style="background:hsl(' + hue + ',60%,48%);color:' + hslText(hue, 0.60, 0.48) + '" title="Filter: this threat id">' + t.uidc + '</span>' +
         '<div class="spacer"></div>' +
         (pos > -1 ? '<button class="dwr-close" data-step="-1" title="Previous threat (\u2191)" aria-label="Previous threat"' + (pos ? '' : ' disabled') + '>' + icon("prev", 14) + '</button>' +
@@ -2220,10 +2220,10 @@
           var via = viaChip(t);
           return '<td data-l="source"' + (via ? ' class="has-via"' : '') + '><span class="ipport">' + ipCellSet(t.srcS, rp ? svcPortHtml(t, true) : '') + '</span>' + via + resolverChip(t) + '</td>' +
                  '<td data-l="destination"><span class="ipport">' + ipCellSet(t.dstS, (rp ? '' : svcPortHtml(t, false)) + protoSuffix(t.protoS)) + '</span></td>'; })() +
-        '<td data-l="type"><span class="type" style="background:' + tc + ';color:' + hexText(tc) + '">' + esc(t.type) + '</span></td>' +
+        '<td data-l="type"><span class="type" style="background:' + tc + ';color:#fff">' + esc(t.type) + '</span></td>' +
         '<td data-l="trail"><div class="cellflex">' + originGlyph(t.ref) + trailShown(t, ftrail) + httpChip(t) + outcomeChip(t) + '</div></td>' +
         '<td class="mono muted" data-l="info"><div class="cellflex">' +
-          (function () { var ic = classOf(t.info, t.ref), desc = ("" + t.info).replace(RETRO_RX, "").replace(/\s*\((?:malware|malicious|suspicious)\)\s*$/i, ""), rm = RETRO_RX.exec(t.info);
+          (function () { var ic = classOf(t.info, t.ref), desc = ("" + t.info).replace(RETRO_RX, "").replace(/\s*\((?:malware|malicious|suspicious)\)\s*$/i, "").replace(/^potential /, ""), rm = RETRO_RX.exec(t.info);
             return (rm ? '<span class="retro-chip" data-hunt="' + esc(normTrail(t.trail)) + '" title="RETRO: seen on this network on ' + esc(rm[1]) + ', BEFORE this trail was listed. Found when the trail arrived. Click to hunt all history.">RETRO</span>' : '') +
                    (ic && ic !== "suspicious" ? '<span class="cls cls-' + ic + '" data-tip="' + ic + '" aria-label="' + ic + '">' + CLASS_ICON[ic] + '</span>' : '') +
                    '<span class="clip" data-tip="' + esc(t.info) + '">' + esc(desc) + '</span>'; })() + '</div></td>' +
@@ -3603,9 +3603,9 @@
       .catch(function (e) { err.textContent = e === 403 ? "Network memory covers the whole network, so it is not available to a user who sees only a part of it." : "Cannot reach the server."; res.innerHTML = ""; });
   }
   function _memoryTxt(m) {
-    // the schema-2 extras of a /meta row: on how many days, by which local host, resolved to / from what
+    // the schema-2 extras of a /meta row: by which local host, resolved to / from what. Not `days`: a store from
+    // before that column started every row over at 1 or 2, and nothing tells those rows from the rest
     var s = "";
-    if (m.days) s += " on " + fmtN(m.days) + " day(s)";
     if (m.peer) s += " &middot; by " + esc(m.peer);
     var rel = m.resolved || m.resolved_from;
     if (rel && rel.length) {
@@ -3638,7 +3638,7 @@
         // the store counts every contact, event or not: how long this network has known it, and how well
         el.innerHTML = esc(label || "it") + " was first seen on this network <b>" + _agoTxt(_daysAgo(m.first_seen)) + "</b>, " + srvDateTime(m.first_seen).slice(0, 16) +
           (m.last_seen && m.last_seen !== m.first_seen ? ", last " + _agoTxt(_daysAgo(m.last_seen)) + " at " + srvDateTime(m.last_seen).slice(11, 16) : "") +
-          ". " + fmtN(m.count) + " contact" + (m.count === 1 ? "" : "s") + (m.days ? " on " + fmtN(m.days) + (m.days === 1 ? " day" : " days") : "") +
+          ". " + fmtN(m.count) + " contact" + (m.count === 1 ? "" : "s") +
           (rel && rel.length ? (m.resolved ? ", resolved to " : ", served ") + rel.slice(0, 3).map(function (r) { return esc(r.observable); }).join(", ") + (rel.length > 3 ? " +" + (rel.length - 3) : "") : "") +
           "." + (isNew ? ' <span class="nf-new">NEW</span>' : "");
       }).catch(function () {});
@@ -4448,7 +4448,7 @@
   }
   // What js/console.js needs from the page; everything else stays private to this file.
   window.MT_UI = {
-    DEMO: DEMO, currentDate: currentDate, todayStr: todayStr, TYPE_COLORS: TYPE_COLORS, hexText: hexText, icon: icon, showLogin: showLogin,
+    DEMO: DEMO, currentDate: currentDate, todayStr: todayStr, TYPE_COLORS: TYPE_COLORS, icon: icon, showLogin: showLogin,
     demoLines: function () { return demoCSV().split("\n").filter(Boolean); },
     // A raw line's threat, for the drawer: same source and indicator, else (flood, DGA and
     // DNS-exhaustion groups are keyed without the source) the same indicator. False when the day

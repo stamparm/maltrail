@@ -59,7 +59,7 @@
     span(d, "c-ip c-q", short(row[4]), row[4]).dataset.q = row[4].split(",")[0];
     span(d, "c-pt", short(row[5]), row[5].indexOf(",") > 0 ? row[5] : "");
     span(d, "c-pr", row[6]);
-    var ty = span(d, "c-ty", row[7]), tc = UI.TYPE_COLORS[row[7]] || "#64748b"; ty.style.background = tc; ty.style.color = UI.hexText(tc);
+    span(d, "c-ty", row[7]).style.background = UI.TYPE_COLORS[row[7]] || "#64748b";
     var rest = span(d, "c-rest", "");
     span(rest, "c-tr c-q", row[8]).dataset.q = row[8];
     span(rest, "c-in" + infoClass(row[9]), " " + row[9]);

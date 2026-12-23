@@ -50,7 +50,7 @@
 [=] Dashboard and Settings use the same words and the same look for the same things: 'Log in' everywhere, sensors are
     online or offline, one style of buttons, dialogs and headings. Filters and the toolbar are lowercase.
 [=] Dashboard: a calmer table. Red and the class icon are only where they mean something, the port stands beside its
-    address, type labels are readable without an outline.
+    address, type labels have no outline.
 [!] Dashboard: 'first seen on this network' asked about the list entry (ipify.org) instead of the name that was used
     (api.ipify.org). The flag of an anycast address was gone after a redraw.
 [!] Dashboard: HEADER_LOGO is no longer put into the page as HTML. It is a name, an image, or both. Of an old one
