@@ -2656,6 +2656,17 @@ console.log([iocsOf(t("DNS", "10.0.0.2", "8.8.8.8", "(btmaq).com", "(heuristic)"
 """, engine=True)
         self.assertEqual("btmaq.com 91.92.4.1 2a02:6b8::1 45.9.148.99:4444+45.9.148.99", out)
 
+    def test_an_export_has_the_analysts_work(self):
+        out = self._eval(("csvCell", "buildCSV", "buildJSON"), """
+var t = { sev: 3, uidc: "xyz", count: 2, first: "f", last: "l", type: "DNS", trail: "evil.example", info: "x (malware)", ref: "(static)" };
+var state = { tags: {}, triage: { xyz: "resolved" }, notes: {} };
+function viewList() { return [t, { sev: 1, uidc: "b" }]; } function setList(s) { return s || []; } function sevName(s) { return s === 3 ? "high" : "low"; } function tagsOf() { return []; }
+function verdictOf() { return ["bad", "The connection was made", ""]; } function getNote(u) { return u === "b" ? "" : "wiped, =new disk"; }
+var rows = buildCSV().split("\\n"), json = JSON.parse(buildJSON());
+console.log([rows[0].split(",").length, rows[2].split(",").length, rows[0].slice(-23).replace(/^,/, ""), rows[1].slice(rows[1].indexOf(",resolved")), json[0].status, json[0].note, json[1].status].join(" | "));
+""")
+        self.assertEqual('18 | 18 | tags,status,result,note | ,resolved,The connection was made,"wiped, =new disk" | resolved | wiped, =new disk | new', out)
+
     def test_only_this_trail_on_a_list_of_paths(self):
         # it made "trail:*", which every threat matches
         out = self._eval(("HTTP_CODE_RE", "OUTCOME_TRAIL_RE", "readableTrail", "trailTok", "obsOf", "matchToken"), """

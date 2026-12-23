@@ -112,6 +112,7 @@ OUT, IN, DNS, WEB = "198.51.100.7", "10.0.0.2", "10.0.0.53", "203.0.113.9"
 
 # One line per threat unless it says otherwise; every threat has a trail of its own
 CASES = [
+    row("-", "198.51.100.77", "-", "-", "IP", "198.51.100.77", "x (malware) (retro, seen since 2025-12-01 10:00:00)", sport="-"),      # core/listing.py
     # at our server
     row(OUT, IN, "80", "TCP", "URL", "a.example(/1) (HTTP 200)", ref="(heuristic)"),
     row(OUT, IN, "80", "TCP", "URL", "b.example(/1) (HTTP 404)", ref="(heuristic)"),

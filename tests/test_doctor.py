@@ -235,7 +235,7 @@ class DoctorChecks(unittest.TestCase):
         def says(script):
             with open(binary, "w") as f:
                 f.write("#!/bin/sh\n" + script)
-            os.chmod(binary, 0o755)
+            os.chmod(binary, 0o700)
             with mock.patch.object(core.testing, "find_sensor", return_value=binary), mock.patch.object(doctor.os, "geteuid", return_value=0):
                 return doctor.check_sensor_test()
 

@@ -326,6 +326,8 @@ def _verdict(threat, names):
     who, code = names.get(threat.src) or threat.src, ", ".join(codes)
     ask = " Which device asked is in the resolver's query log (Pi-hole: Query Log, search the name)." if resolver else ""
 
+    if threat.src == "-":
+        return "Seen here before it was listed", "Network memory has the day, not which device it was. Retro-hunt searches the logs of that day."
     if from_outside(threat):
         if codes:
             through = landed(threat)

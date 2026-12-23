@@ -373,7 +373,7 @@
     var eseries = etypes.map(function (t, i) { return { data: d.typeHours[t], c: TYPE_COLORS[t] || PALETTE[i] }; });
     var cards = [
       { lbl: "Threats", num: fmtN(d.threats.length), sub: "Distinct threats", donut: threatSlices.length ? threatSlices : null, color: "#38BDF8", data: vals(d.srcCounts, 18) },
-      { lbl: "Events", num: fmtN(d.events), sub: "Across 24 hours", lines: eseries.length ? eseries : null, color: "#6366F1", data: d.hours },
+      { lbl: "Events", num: fmtN(d.events), sub: isRange(currentDate()) ? "By hour of the day" : "Across 24 hours", lines: eseries.length ? eseries : null, color: "#6366F1", data: d.hours },
       // hi/md/lo, not high/med/low: spelled out, this line wraps on a 1024px window (measured 2026-11-20)
       { lbl: "Severity", num: worstTxt, numCls: worst ? sevClass(worst) : "", sub: restTxt,   // nbsp: a wrap (phone) never strands a label away from its number
         sev: [d.sevCount[3], d.sevCount[2], d.sevCount[1]] },
@@ -961,10 +961,10 @@
   function csvCell(v) { v = "" + (v == null ? "" : v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; /* neutralize spreadsheet formula injection (=cmd…, @SUM…) from attacker-controlled trail/info/tag fields opened in Excel/Sheets */ return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
   function buildCSV() {
     var rows = viewList();
-    var out = ["severity,uid,events,first_seen,last_seen,sensors,sources,destinations,ports,protocols,type,trail,info,reference,tags"];
+    var out = ["severity,uid,events,first_seen,last_seen,sensors,sources,destinations,ports,protocols,type,trail,info,reference,tags,status,result,note"];
     rows.forEach(function (t) {
       out.push([sevName(t.sev), t.uidc, t.count, t.first, t.last, setList(t.sensorS).join("|"), setList(t.srcS).join("|"), setList(t.dstS).join("|"),
-        setList(t.dportS).join("|"), setList(t.protoS).join("|"), t.type, t.trail, t.info, t.ref, (state.tags[t.uidc] || "")].map(csvCell).join(","));
+        setList(t.dportS).join("|"), setList(t.protoS).join("|"), t.type, t.trail, t.info, t.ref, (state.tags[t.uidc] || ""), state.triage[t.uidc] || "new", verdictOf(t)[1], getNote(t.uidc)].map(csvCell).join(","));
     });
     return out.join("\n");
   }
@@ -972,7 +972,8 @@
     return JSON.stringify(viewList().map(function (t) {
       return { severity: sevName(t.sev), uid: t.uidc, events: t.count, first_seen: t.first, last_seen: t.last,
         sensors: setList(t.sensorS), sources: setList(t.srcS), destinations: setList(t.dstS), ports: setList(t.dportS), protocols: setList(t.protoS),
-        type: t.type, trail: t.trail, info: t.info, reference: t.ref, tags: tagsOf(t.uidc) };
+        type: t.type, trail: t.trail, info: t.info, reference: t.ref, tags: tagsOf(t.uidc),
+        status: state.triage[t.uidc] || "new", result: verdictOf(t)[1], note: getNote(t.uidc) };
     }), null, 2);
   }
   function defang(s) { return ("" + s).replace(/http/gi, "hxxp").replace(/:\/\//g, "[://]").replace(/\./g, "[.]"); }
@@ -1312,6 +1313,7 @@
   function verdictOf(t) {
     var codes = httpCodes(t), o = outcomes(t), src = t.src, who = aliasOf(src) || src, res = isResolver(t), hit = (state._askedBy || {})[t.uidc], at = "";
     var ask = res ? " Which device asked is in the resolver's query log (Pi-hole: Query Log, search the name)." : "";
+    if (src === "-") return ["unk", "Seen here before it was listed", "Network memory has the day, not which device it was. Retro-hunt searches the logs of that day."];
     if (fromOutside(t)) {
       if (codes.length) {
         var l = landed(t), c = codes.join(", ");
@@ -1370,7 +1372,7 @@
       return '<div class="lane-h">' + title + '</div>' + top.map(function (x) { return laneHtml(x, x.uidc, label(x)); }).join("") +
              (list.length > top.length ? '<button class="relbtn" data-rel="' + what + '">All ' + fmtN(list.length + 1) + ' in the table</button>' : '');
     };
-    var bySrc = isResolver(t) || t.kind === "flood" ? "" : group(rel.src.get(t.src), "Also from " + esc(aliasOf(t.src) || t.src), "src", function (x) { return plain(x) + " \u00b7 " + readableTrail(x.trail); });
+    var bySrc = isResolver(t) || t.kind === "flood" || t.src === "-" ? "" : group(rel.src.get(t.src), "Also from " + esc(aliasOf(t.src) || t.src), "src", function (x) { return plain(x) + " \u00b7 " + readableTrail(x.trail); });
     // a heuristic's bare part is often your own server ("www.example.com(/.env)"): everybody who ever scanned it is not "related"
     var byTrail = nt.length < 3 || /heuristic/i.test(t.ref) ? "" : group(rel.trail.get(nt), "Also on " + esc(nt), "trail", function (x) { return aliasOf(x.src) || x.src; });
     return laneHtml(t, "", "This threat") + '<div class="lane-ax" aria-hidden="true"><span></span><span><i>00</i><i>06</i><i>12</i><i>18</i><i>24</i></span></div>' + bySrc + byTrail;
@@ -3972,7 +3974,7 @@
       var c = document.createElement("span");
       c.className = "ch-d ch-q" + heatBucket(n) + (future ? " ch-fut" : "") + (ds === sel ? " ch-sel" : "");
       c.dataset.date = ds;
-      c.title = MON_SHORT[m] + " " + i + " " + y + (future ? "" : " · " + (n ? (n >= 100 ? "≈ " : "") + fmtN(n) + " events" : "No events"));
+      c.title = MON_SHORT[m] + " " + i + " " + y + (future ? "" : " · " + (n ? fmtN(n) + " events" : "No events"));
       if (!future) c.onclick = function (ev) { pickDay(this.dataset.date, ev && ev.shiftKey); };
       grid.appendChild(c);
     }
