@@ -2622,13 +2622,12 @@ console.log([asked, trailTok({ type: "DNS", trail: "evil.com" }), obsOf({ type: 
 """, engine=True)
         self.assertEqual("trail:/admin, /.env, /wp-login.php|true ; trail:evil.com ; encode.su", out)
 
-    def test_info_in_the_table_does_not_claim_more_than_was_seen(self):
-        cases = [("potential remote code execution (suspicious)", "RCE attempt"), ("potential sql injection (suspicious)", "sql injection attempt"),
-                 ("potential directory traversal (suspicious)", "directory traversal attempt"), ("potential ssrf (suspicious)", "ssrf attempt"),
-                 ("potential web scanning (suspicious)", "web scanning"), ("potential proxy probe (suspicious)", "proxy probe"),
-                 ("potential infection (suspicious)", "potential infection"), ("potential dns tunneling (suspicious)", "potential dns tunneling"),
-                 ("potential periodic beaconing (suspicious)", "potential beaconing"), ("bad reputation (tor node)", "bad reputation (tor node)"), ("emotet (malware)", "emotet"), ("known attacker", "known attacker")]
-        out = self._eval(("infoShort",), "console.log(JSON.stringify(%s.map(infoShort)));" % json.dumps([_[0] for _ in cases]))
+    def test_info_in_the_table_is_what_was_logged(self):
+        # only the class goes, the icon stands for it. Reworded ("sql injection attempt") it could not be searched for,
+        # and without any bracket "bad reputation (tor node)" lost which kind of node it was
+        cases = [("potential remote code execution (suspicious)", "potential remote code execution"), ("potential sql injection (suspicious)", "potential sql injection"),
+                 ("bad reputation (tor node)", "bad reputation (tor node)"), ("emotet (malware)", "emotet"), ("known attacker", "known attacker")]
+        out = self._eval(("infoShown",), "console.log(JSON.stringify(%s.map(infoShown)));" % json.dumps([_[0] for _ in cases]))
         self.assertEqual([_[1] for _ in cases], json.loads(out))
 
     def test_first_seen_is_asked_for_the_name_on_the_wire(self):

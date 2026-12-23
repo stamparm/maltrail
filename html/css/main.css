@@ -311,8 +311,8 @@ tbody tr:hover .tagadd{opacity:.85}
 /* TRAIL and INFO take what the other columns leave (max-width:0 + a share), so the table never runs
    off the screen: at 1440px it was 1639px wide and INFO, FIRST SEEN and TAGS were out of sight. Their
    text shrinks; the chips after it (+N, HTTP 302, nxdomain) do not. */
-td[data-l="trail"]{width:60%;max-width:0;overflow:hidden}
-td[data-l="info"]{width:40%;max-width:0;overflow:hidden}
+td[data-l="trail"]{width:100%;max-width:0;overflow:hidden}
+td[data-l="info"] .clip{max-width:33ch}   /* as wide as what it says ("potential remote code execution" is 31), the rest is the trail's: at a share of 40% it was cut on a laptop and half empty on a wide screen */
 .cellflex{display:flex;align-items:center;min-width:0}
 .cellflex>.trail,.cellflex>.clip{flex:0 1 auto;min-width:0;max-width:none}
 .cellflex>:not(.trail):not(.clip){flex:none}
@@ -326,17 +326,19 @@ td[data-l="info"]{width:40%;max-width:0;overflow:hidden}
 .trail .tr-g2{flex:0 10000 auto}       /* the rest of the context next, */
 .trail .tr-g3{flex:0 1 auto}           /* the matched part last */
 .trail .tr-min{min-width:1.6em}    /* each down to a "…" that says there was some */
-@media (max-width:1365px) and (min-width:1000px){ th.sparkcol,td.sparkcol{display:none} }
+@media (max-width:1535px) and (min-width:1000px){ th.sparkcol,td.sparkcol,td .proto-suf{display:none} }   /* a laptop: words before the bars, "conn…" does not say which way it went (the drawer has both) */
 @media (max-width:999px){ td[data-l="trail"],td[data-l="info"]{max-width:none;width:auto} }
-/* a small laptop (1000-1279): the table needs its width for trail and info, the header for its controls.
+/* a small laptop (1000-1439): the table needs its width for trail and info, the header for its controls.
    The provider tag, the "via" and the /tcp go (the tooltip and the drawer still have them), aliases stay. */
 #rows .httpcode:not(.outcome)::before{content:none}   /* "302" beside a URL needs no "HTTP " (the tooltip says it): squeezed, the chip read "HTT…" */
+@media (min-width:1000px) and (max-width:1439px){ td .ipcat.auto,td .via,.proto-suf{display:none} }
 @media (min-width:1000px) and (max-width:1279px){
-  td .ipcat.auto,td .via,.proto-suf{display:none}
-  td[data-l="trail"]{width:68%} td[data-l="info"]{width:32%}   /* the trail is what tells rows apart */
   .search{min-width:110px}   /* it gives way before the buttons do */
   #fz_dec,#fz_inc{display:none}
   .period-nav,#login_link{white-space:nowrap}
+}
+@media (min-width:1000px) and (max-width:1199px){
+  td[data-l="trail"]{width:68%} td[data-l="info"]{width:32%;max-width:0;overflow:hidden}   /* the trail is what tells rows apart */
 }
 td.has-via .ipcat.auto{display:none}   /* "via proxy" already says it: the edge's provider tag was 80px of the same news */
 th.sparkcol{font-size:0}          /* the column is its own label; the word was wider than the sparklines */
