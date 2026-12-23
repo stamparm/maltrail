@@ -177,7 +177,7 @@
   tbody tr:hover .rowspark .z{fill-opacity:.3}
   .sev{position:relative}
   .sev-bar{display:inline-block;width:3px;height:26px;border-radius:2px;vertical-align:middle;margin-right:10px}
-  .sev-tag{font-family:var(--mono);font-size:11px;text-transform:capitalize;font-weight:700}  /* as the High/Medium/Low filter buttons */
+  .sev-tag{font-family:var(--mono);font-size:11px;font-weight:700}  /* filters and data values are lowercase, like sev:high in the search; commands and headings have a capital */
   .h .sev-bar{background:var(--sev-high)} .h .sev-tag{color:var(--sev-high)}
   .m .sev-bar{background:var(--sev-med)}  .m .sev-tag{color:var(--sev-med)}
   .l .sev-bar{background:var(--sev-low)}  .l .sev-tag{color:var(--sev-low)}

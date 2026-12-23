@@ -1764,7 +1764,7 @@ class TestThreatGrouping(unittest.TestCase):
                   "\nvar refreshed = 0; function refresh() { refreshed++; }"
                   "\nfunction fetch() { return Promise.resolve({ok: false, status: 500}); }"
                   "\nstate.newOnly = true; loadSeen(); setTimeout(function () { renderHiddenInfo(out);"
-                  "\n  console.log(JSON.stringify([emptied.indexOf('3 noise (Denoise)') > -1, empty.indexOf('No threats recorded') > -1,"
+                  "\n  console.log(JSON.stringify([emptied.indexOf('3 noise (denoise)') > -1, empty.indexOf('No threats recorded') > -1,"
                   "\n    state._seen, state._seenErr, refreshed, out.innerHTML.indexOf('history not available') > -1])); }, 10);")
         import subprocess
         self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [True, True, None, True, 1, True])

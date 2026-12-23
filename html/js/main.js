@@ -343,7 +343,7 @@
     // no threats -> "none": the >= ladder alone named an empty day (or a filter matching nothing) "high"
     // the WORST present, not the most common: a day with one high and twenty lows said "low" in 30px
     var worst = d.sevCount[3] ? 3 : d.sevCount[2] ? 2 : d.sevCount[1] ? 1 : 0;
-    var worstTxt = worst ? fmtN(d.sevCount[worst]) + "\u00a0" + ["", "low", "medium", "high"][worst] : "None";
+    var worstTxt = worst ? fmtN(d.sevCount[worst]) + "\u00a0" + ["", "low", "medium", "high"][worst] : "none";
     var restTxt = [3, 2, 1].filter(function (k) { return k !== worst; }).map(function (k) { return d.sevCount[k] + "\u00a0" + ["", "low", "medium", "high"][k]; }).join(" · ");
     // each mini previews the chart its card opens: Threats/Sources/Trails => top-N magnitude bars
     // (the same data the big donut/bars chart draws), Events => 24h volume, Severity => hi/md/lo split.
@@ -2067,8 +2067,8 @@
   // a number there read as "shown" beside the severity counts, and flipped sign when clicked.
   function renderSevFilter() {
     var el = document.getElementById("sevfilter"); if (!el || !state.agg) return;
-    var sc = state._vbSev || state.agg.sevCount, defs = [[3, "High"], [2, "Medium"], [1, "Low"]];
-    var h = '<button class="sevpill' + (state.sev == null ? " on" : "") + '" data-sev="all">All</button>';
+    var sc = state._vbSev || state.agg.sevCount, defs = [[3, "high"], [2, "medium"], [1, "low"]];
+    var h = '<button class="sevpill' + (state.sev == null ? " on" : "") + '" data-sev="all">all</button>';
     defs.forEach(function (d) {
       h += '<button class="sevpill s' + d[0] + (state.sev && state.sev.indexOf(d[0]) > -1 ? " on" : "") + '" data-sev="' + d[0] + '" title="Shift+click to combine">' +
         d[1] + ' <b>' + (sc[d[0]] || 0) + '</b></button>';
@@ -2076,13 +2076,13 @@
     h += '<span class="sevsep" aria-hidden="true"></span>';
     h += '<button class="sevpill tgl' + (state.denoise ? " on" : "") + (state._busy === "dn" ? " busy" : "") + '" data-dn="1" role="switch" aria-checked="' + state.denoise + '" title="' +
       'Hide low threats whose only verdict is a bad-IP list hit on the address that came at you (known attacker, mass scanner) - ' +
-      'the internet\'s background noise">' + '<i class="tgdot"></i>Denoise</button>';
+      'the internet\'s background noise">' + '<i class="tgdot"></i>denoise</button>';
     h += '<button class="sevpill tgl' + (state.newOnly ? " on" : "") + (state._busy === "nw" || (state.newOnly && !state._seen && !state._seenErr) ? " busy" : "") + '" data-nw="1" role="switch" aria-checked="' + state.newOnly + '" title="' +
       'Show only threats not logged on any of the 30 days before this one - same indicator, same verdict, from any host. ' +
-      'Something that has been there for weeks counts as old, so this is a triage view, not a verdict">' + '<i class="tgdot"></i>Novel</button>';
+      'Something that has been there for weeks counts as old, so this is a triage view, not a verdict">' + '<i class="tgdot"></i>novel</button>';
     h += '<button class="sevpill tgl' + (state.landedOnly ? " on" : "") + (state._busy === "ld" ? " busy" : "") + '" data-ld="1" role="switch" aria-checked="' + state.landedOnly + '" title="' +
       'Show only what got through: a listed address or name that was reached, a server outside that answered, a request your own server answered with 2xx. ' +
-      'The rest failed, or how it ended was not seen">' + '<i class="tgdot"></i>Landed</button>';
+      'The rest failed, or how it ended was not seen">' + '<i class="tgdot"></i>landed</button>';
     el.innerHTML = h;
     var nwb = el.querySelector("[data-nw]");
     if (nwb) nwb.onclick = function () { setNovel(!state.newOnly); };
@@ -2167,9 +2167,9 @@
       var active = state.filters.length || state.input.trim() || state.sev != null;
       // ...and so are the switches and the hidden/whitelisted lists: a day they empty is not an empty day
       var why = [];
-      if (state.denoise && state._noiseN) why.push(state._noiseN + " noise (Denoise)");
-      if (state.newOnly && state._oldN) why.push(state._oldN + " seen before (Novel)");
-      if (state.landedOnly && state._missN) why.push(state._missN + " not known to have got through (Landed)");
+      if (state.denoise && state._noiseN) why.push(state._noiseN + " noise (denoise)");
+      if (state.newOnly && state._oldN) why.push(state._oldN + " seen before (novel)");
+      if (state.landedOnly && state._missN) why.push(state._missN + " not known to have got through (landed)");
       if (state._hidN) why.push(state._hidN + " hidden");
       if (state._wlN) why.push(state._wlN + " whitelisted");
       tb.innerHTML = '<tr><td colspan="11" class="emptystate">' +
@@ -2985,9 +2985,9 @@
     }
     if (!hi) return;
     var parts = [];
-    if (state.denoise && state._noiseN) parts.push('<a href="#" data-act="dn" title="Hidden by Denoise. Click to show them">' + state._noiseN + ' noise</a>');
-    if (state.newOnly) parts.push(state._seenErr ? 'history not available, nothing hidden by novel \u00b7 <a href="#" data-act="nwretry">retry</a>' : !state._seen ? 'checking history\u2026' : state._oldN ? '<a href="#" data-act="nw" title="Hidden by Novel: logged on an earlier day. Click to show them">' + state._oldN + ' seen before</a>' : '');
-    if (state.landedOnly && state._missN) parts.push('<a href="#" data-act="ld" title="Hidden by Landed: it failed, or how it ended was not seen. Click to show them">' + state._missN + ' did not land</a>');
+    if (state.denoise && state._noiseN) parts.push('<a href="#" data-act="dn" title="Hidden by denoise. Click to show them">' + state._noiseN + ' noise</a>');
+    if (state.newOnly) parts.push(state._seenErr ? 'history not available, nothing hidden by novel \u00b7 <a href="#" data-act="nwretry">retry</a>' : !state._seen ? 'checking history\u2026' : state._oldN ? '<a href="#" data-act="nw" title="Hidden by novel: logged on an earlier day. Click to show them">' + state._oldN + ' seen before</a>' : '');
+    if (state.landedOnly && state._missN) parts.push('<a href="#" data-act="ld" title="Hidden by landed: it failed, or how it ended was not seen. Click to show them">' + state._missN + ' did not land</a>');
     parts = parts.filter(Boolean);
     if (!hc && !wc && !parts.length) { hi.style.display = "none"; hi.innerHTML = ""; return; }
     hi.style.display = "";
