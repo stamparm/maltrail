@@ -669,6 +669,19 @@ class CustomTrailsFormatsTest(_Quiet):
         for content in (b"\xef\xbb\xbfa.example\r\nb.example\r\n", "a.example\r\nb.example\r\n".encode("utf-16"), b"# caf\xe9\na.example\nb.example\n", b"\xef\xbb\xbf# x\na.example\nb.example\n"):
             self.assertEqual(sorted(self.fetch(content)), ["a.example", "b.example"], content)
 
+    def test_a_file_that_is_not_read_is_named(self):
+        # 'list.csv' was skipped without a word
+        from core import doctor
+        self.fetch(b"a.example\n")
+        self.assertEqual(doctor.check_own_trails(), [])
+        for name in ("list.csv", "noext", "README.md", ".hidden", "mine.txt.bak"):
+            with open(os.path.join(self.tmp, name), "w") as f:
+                f.write("b.example\n")
+        os.mkdir(os.path.join(self.tmp, "sub"))
+        (level, message), = doctor.check_own_trails()
+        self.assertEqual(level, doctor.WARN)
+        self.assertIn("'list.csv', 'noext', 'sub' in", message)
+
 
 if __name__ == "__main__":
     unittest.main()

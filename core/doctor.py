@@ -27,6 +27,7 @@ import sys
 import threading
 import time
 
+from core import custom_trails
 from core import log
 from core import store
 from core.common import port_holder
@@ -110,6 +111,11 @@ def check_trails():
     if count < (MIN_TRAILS if config.STATIC_TRAILS_URL else 1):
         return [(FAIL, "'%s' has only %d trails, almost nothing can be detected\n[?] (hint: 'maltrail trails update')" % (config.TRAILS_FILE, count))]
     return [(OK, "%d trails" % count)]
+
+
+def check_own_trails():
+    missed = custom_trails.unread()
+    return [(WARN, "not read: %s in '%s'\n[?] (hint: only files directly in there and named like 'name.txt' are)" % (", ".join("'%s'" % _ for _ in missed[:5]) + (" and %d more" % (len(missed) - 5) if len(missed) > 5 else ""), custom_trails.directory()))] if missed else []
 
 
 def check_settings():
@@ -325,6 +331,7 @@ CHECKS = (
     ("log directory", check_log_dir),
     ("static trail source", check_static_trails),
     ("trails", check_trails),
+    ("own trails", check_own_trails),
     ("trails freshness", check_trails_freshness),
     ("sensors", check_sensors),
     ("sensor test", check_sensor_test),

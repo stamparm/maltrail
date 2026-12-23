@@ -5,6 +5,7 @@ Copyright (c) 2014-present Maltrail developers (https://github.com/stamparm/malt
 See the file 'LICENSE' for copying permission
 """
 
+import fnmatch
 import glob
 import os
 import re
@@ -32,6 +33,23 @@ __reference__ = "(custom)"
 # core/update.py until something proves the two can be unified without moving an indicator.
 
 
+# a hidden file, a note, what an older trails/custom held, and a copy put aside on purpose
+_NOT_MISSED = re.compile(r"\A\.|\A(?i:readme)|\.(?i:md|pyc?|bak|old|off|disabled)\Z|~\Z|\A__pycache__\Z")
+
+
+def directory():
+    return os.path.abspath(os.path.join(ROOT_DIR, os.path.expanduser(config.CUSTOM_TRAILS_DIR))) if config.CUSTOM_TRAILS_DIR else None
+
+
+def unread():
+    """What lies in the folder of own trails and looks like a list, but is not read: a folder, 'list.csv', 'list.TXT'."""
+
+    try:
+        return [_ for _ in sorted(os.listdir(directory() or "")) if not (fnmatch.fnmatch(_, "*.txt") or _NOT_MISSED.search(_))]
+    except OSError:
+        return []
+
+
 def fetch():
     """Every trail under CUSTOM_TRAILS_DIR, as {trail: (info, reference)}.
 
@@ -41,18 +59,20 @@ def fetch():
 
     retval = {}
 
-    if not config.CUSTOM_TRAILS_DIR:
+    path = directory()
+    if not path:
         return retval
 
-    directory = os.path.abspath(os.path.join(ROOT_DIR, os.path.expanduser(config.CUSTOM_TRAILS_DIR)))
-
-    if not os.path.isdir(directory):
+    if not os.path.isdir(path):
         # Say so. A typo here used to be indistinguishable from "no custom trails configured", and
         # the operator's own indicators - the ones they trust most - would just never load.
-        print("[!] 'CUSTOM_TRAILS_DIR' is set to '%s', which is not a directory (no custom trails loaded)" % directory)
+        print("[!] 'CUSTOM_TRAILS_DIR' is set to '%s', which is not a directory (no custom trails loaded)" % path)
         return retval
 
-    for filename in sorted(glob.glob(os.path.join(directory, "*.txt"))):
+    for name in unread():
+        print("[!] '%s' is not read, only files named like 'name.txt' are" % os.path.join(path, name))
+
+    for filename in sorted(glob.glob(os.path.join(path, "*.txt"))):
         info = os.path.splitext(os.path.basename(filename))[0].replace('_', " ")
         with open(filename, "rb") as f:
             content = f.read()

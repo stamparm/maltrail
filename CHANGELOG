@@ -29,6 +29,8 @@
     waits for its event, so capture, trails, sensor and log are checked at once. Says what is wrong otherwise.
 [!] /check answered 'trail store unavailable' on every installation: the file it read was written by the Python
     sensor. It reads trails.csv now.
+[!] Own trails: files that are not read ('list.csv', 'list.TXT', a folder) are named at every trail update and by
+    'maltrail doctor'. They were skipped without a word.
 [+] Dashboard: Settings, behind the gear. Every option, users, alerts, trails, own lists, backup and earlier
     versions. Changing anything needs an admin's login, also where viewing needs none. A new address or
     certificate goes back by itself unless somebody confirms it from there.

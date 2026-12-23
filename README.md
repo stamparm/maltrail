@@ -534,7 +534,7 @@ merges five sources into `TRAILS_FILE`, in this order:
 | source | where it comes from |
 | --- | --- |
 | Feeds | `feeds/*.py`, fetched directly by your deployment from each publisher, e.g. [IPnoise](https://ipnoise.sekuripy.hr/) |
-| Custom | `CUSTOM_TRAILS_DIR`, your own indicators |
+| Custom | `CUSTOM_TRAILS_DIR`, your own indicators (`*.txt` files directly in that folder) |
 | Static | the assembled set from [stamparm/trails](https://github.com/stamparm/trails), fetched from `STATIC_TRAILS_URL`; [separately licensed](https://github.com/stamparm/trails/blob/main/LICENSE.md) |
 | Engine lists | `data/mass_scanner.txt`, shipped here because it changes rarely |
 | Remote custom | `CUSTOM_TRAILS_URL`, merged last; it does not override custom or static entries |
