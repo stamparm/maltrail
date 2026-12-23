@@ -472,7 +472,7 @@ import re, sys
 pattern = sys.stdin.buffer.read().decode("utf8")
 line = '"2026-01-01 10:00:00.000000" sensor 10.0.0.5 4421 8.8.8.8 53 UDP DNS evil.example "malware (test)" (static)'
 own = sorted(set(re.findall(r"[a-zA-Z0-9]", pattern)))[:12] + sorted(set(re.findall(r"[a-zA-Z0-9]{2,}", pattern)))[:12] + ["a", "0", " ", ".", "-", "/", "ab", "a ", "a.", "0."]
-for text in [line, line * 20] + [_ * n + "!\n" for _ in own for n in (40, 2000)]:
+for text in [line, line * 20] + [(_ * n)[:2000] + "!\n" for _ in own for n in (40, 2000)]:      # a sensor sees 2000 bytes of a packet
     re.search(pattern, text, re.I)
 """
 

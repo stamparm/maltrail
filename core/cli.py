@@ -140,7 +140,7 @@ def settings(arguments):
             group = title
         value = _shown(name, raw.get(name))
         note = "environment" if name in fixed else "changed" if name in stored else ""
-        nothing = "false" if option and option.kind == "bool" else "- (%s)" % option.unset if option and option.default is None else "-"
+        nothing = option.unset or "false" if option and option.kind == "bool" else "- (%s)" % option.unset if option and option.default is None else "-"
         text = (value or nothing).replace("\n", " | ")
         print("  %-27s %s%s" % (name, text if len(text) <= 90 else text[:87] + "...", "   [%s]" % note if note else ""))
 

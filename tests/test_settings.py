@@ -308,6 +308,10 @@ class TestTheCommand(_Case):
         self.assertEqual(self.run_cli("set", "http_port", "8111")[0], 0)
         self.assertEqual(self.run_cli("get", "HTTP_PORT"), (0, "8111\n"))
         self.assertIn("HTTP_PORT", self.run_cli("settings", "--changed")[1])
+        # one nobody set was always 'false', also when it is on
+        printed = self.run_cli("settings", "tls")[1]
+        self.assertRegex(printed, r"CHECK_TLS_SNI +true")
+        self.assertRegex(self.run_cli("settings", "ripe")[1], r"DISABLE_RIPE_LOOKUPS +false")
         self.run_cli("set", "HTTP_PORT", "8222")
         self.run_cli("undo")
         self.assertEqual(self.run_cli("get", "HTTP_PORT"), (0, "8111\n"))

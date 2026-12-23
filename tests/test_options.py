@@ -21,6 +21,7 @@ import unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
+from core import options
 from core.options import logo
 
 # Read through a variable rather than a literal (e.g. __is_allowlisted(*options), the geo home
@@ -227,6 +228,19 @@ class LogoTest(unittest.TestCase):
             self.assertEqual(image, "", value)
             self.assertIsNone(re.search("<[a-z]", name), value)      # what else is left is escaped
         self.assertEqual(logo('https://x/"onerror="alert(1) y')[0], "")
+
+
+class TooSlowTest(unittest.TestCase):
+    def test_the_shipped_patterns_are_nowhere_near_it(self):
+        # tried on lines of 18000 characters FAIL2BAN_REGEX took 0.8 s here and 8 s on a Pi 3, which then refused its own default
+        import subprocess
+        import sys
+        import time
+        for option in options.OPTIONS:
+            if option.kind == "regex" and option.default:
+                start = time.time()
+                subprocess.run([sys.executable, "-c", options._TRY.replace("re.search(pattern, text, re.I)", "for _ in range(10): re.search(pattern, text, re.I)")], input=option.default.encode(), check=True)
+                self.assertLess(time.time() - start, 3, option.name)
 
 
 if __name__ == "__main__":
