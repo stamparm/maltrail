@@ -428,6 +428,8 @@ def summary(date, day):
     """A message about one day, from its threats (verdict.Day)."""
 
     threats = [_ for _ in day.threats.values() if not verdict.is_noise(_)] if day else []
+    tor = [_ for _ in day.threats.values() if verdict.is_tor_visit(_)] if day else []
+    threats += tor[:1] if len(tor) >= verdict.TOR_THRESH else []    # one, as the dashboard counts them
     ranks = [(threat, severity_of(threat.info, threat.ref)) for threat in threats]
     count = dict((severity, sum(1 for _ in ranks if _[1] == severity)) for severity in ALERT_SEVERITY_ORDER)
     through = [_ for _ in ranks if verdict.landed(_[0]) and _novel_on(date, _[0])]

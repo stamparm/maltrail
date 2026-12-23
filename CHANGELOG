@@ -49,6 +49,8 @@
     and the scroll position alone. Charts, calendar and details fit a phone.
 [=] Dashboard and Settings use the same words and the same look for the same things: 'Log in' everywhere, sensors are
     online or offline, one style of buttons, dialogs and headings. Filters and the toolbar are lowercase.
+[=] Dashboard: denoise also hides Tor exits that came by, unless there are five or more in a day. Those are one
+    threat instead of a row for each. A host of yours that contacts a Tor exit is always shown.
 [=] Dashboard: a calmer table. Red and the class icon are only where they mean something, the port stands beside its
     address, type labels have no outline.
 [!] Dashboard: 'first seen on this network' asked about the list entry (ipify.org) instead of the name that was used

@@ -2081,7 +2081,7 @@
     });
     h += '<span class="sevsep" aria-hidden="true"></span>';
     h += '<button class="sevpill tgl' + (state.denoise ? " on" : "") + (state._busy === "dn" ? " busy" : "") + '" data-dn="1" role="switch" aria-checked="' + state.denoise + '" title="' +
-      'Hide low threats whose only verdict is a bad-IP list hit on the address that came at you (known attacker, mass scanner) - ' +
+      'Hide low threats whose only verdict is a bad-IP list hit on the address that came at you (known attacker, mass scanner), and a few Tor exits - ' +
       'the internet\'s background noise">' + '<i class="tgdot"></i>denoise</button>';
     h += '<button class="sevpill tgl' + (state.newOnly ? " on" : "") + (state._busy === "nw" || (state.newOnly && !state._seen && !state._seenErr) ? " busy" : "") + '" data-nw="1" role="switch" aria-checked="' + state.newOnly + '" title="' +
       'Show only threats not logged on any of the 30 days before this one - same indicator, same verdict, from any host. ' +
@@ -4457,10 +4457,10 @@
     // DNS-exhaustion groups are keyed without the source) the same indicator. False when the day
     // on screen does not hold it (filtered out of the table, or not loaded yet).
     openThreatFor: function (row) {
-      var all = state.all || [], nt = normTrail(row[8]), i, t, alt = null;
+      var all = state.all || [], src = E.fwdClient("" + row[2]), nt = normTrail(row[8]), tor = E.torVisit(row[8], row[9], src), i, t, alt = null;
       for (i = 0; i < all.length; i++) {
-        t = all[i]; if (normTrail(t.trail) !== nt) continue;
-        if (t.src === E.fwdClient("" + row[2])) { openDrawer(t); return true; }   // a CDN row's threat is its client's
+        t = all[i]; if (normTrail(t.trail) !== nt && !(tor && t.trail === E.TOR)) continue;
+        if (t.src === src) { openDrawer(t); return true; }   // a CDN row's threat is its client's
         if (!alt && t.kind) alt = t;
       }
       if (alt) { openDrawer(alt); return true; }

@@ -64,7 +64,8 @@ def _script(data, override):
     # Grouping a flood into one row needs the whole day, so the server keeps its sources apart (see
     # verdict.py); the page's own code does too once the threshold is out of reach.
     engine, changed = re.subn(r"FLOOD_THRESH = 50\b", "FLOOD_THRESH = 1e9", engine)
-    assert changed == 1, "FLOOD_THRESH moved, so floods are compared as one row"
+    engine, tor = re.subn(r"TOR_THRESH = 5\b", "TOR_THRESH = 1e9", engine)
+    assert changed == tor == 1, "FLOOD_THRESH moved, so floods are compared as one row"
     papa = "(function (exports, module, define) { %s\n}).call(globalThis);" % _read("thirdparty.min.js")
     return "\n".join(("var self = globalThis;", papa, engine, DRIVER % (data, "".join(parts) + "\n" + override)))
 
@@ -127,6 +128,8 @@ CASES = [
     row(OUT, IN, "22", "TCP", "IP", OUT, "potential port scanning (suspicious)", "(heuristic)"),
     row("198.51.100.8", IN, "22", "TCP", "IP", "198.51.100.8", "cobaltstrike (malware)"),       # not low
     row("10.0.0.5", OUT, "22", "TCP", "IP", OUT, "known attacker"),                             # we went to it
+    row("198.51.100.10", IN, "443", "TCP", "IP", "198.51.100.10", "tor exit node (suspicious)"),    # noise
+    row("10.0.0.5", "198.51.100.10", "443", "TCP", "IP", "198.51.100.10", "tor exit node (suspicious)"),
     # lookups and connections of a host of ours
     row("10.0.0.5", "9.9.9.9", "53", "UDP", "DNS", "h.example (NXDOMAIN)"),
     row("10.0.0.5", "9.9.9.9", "53", "UDP", "DNS", "h.example (connected %s:443)" % WEB),       # later the name was registered

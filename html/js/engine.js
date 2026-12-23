@@ -39,7 +39,7 @@
     h1 ^= h1 >>> 16;
     return h1 >>> 0;
   }
-  var DGA_INFIX = " dga ", DNS_EXH_INFIX = " dns exhaustion ", HEUR_INFIX = "heuristic", FLOOD_PREFIX = "...", FLOOD_THRESH = 50;
+  var DGA_INFIX = " dga ", DNS_EXH_INFIX = " dns exhaustion ", HEUR_INFIX = "heuristic", FLOOD_PREFIX = "...", FLOOD_THRESH = 50, TOR = "tor exit node", TOR_THRESH = 5;
   var MAX_CONDENSED = 100;   // per-threat cap on distinct values collected per column (matches legacy)
   var MAX_STORED_EVENTS = 60000;   // global cap on retained raw event rows (drawer drill-down) — bounds memory at 100MB+ scale
   var MAX_THREATS = 120000;        // hard ceiling on distinct threats kept — prevents OOM on pathological high-cardinality logs
@@ -116,7 +116,10 @@
   // listed address must be the SOURCE (trail === src): a local host reaching OUT to it is a threat of
   // its own and stays, as does anything the sensor itself observed (a heuristic). Not "dst is private":
   // on a server with a public address - where this noise is worst - the destination is public too.
-  function isNoise(t) { return t.sev === 1 && ("" + t.ref).indexOf(HEUR_INFIX) < 0 && normTrail(t.trail) === t.src; }
+  // A Tor exit that came by is the same background, although the feed's verdict is not low. Many of them on one day
+  // are not: whoever is behind them changes exits, so they become one threat (floodKey) that is never noise.
+  function isNoise(t) { return (t.sev === 1 || (t.sev === 2 && torVisit(t.trail, t.info, t.src))) && ("" + t.ref).indexOf(HEUR_INFIX) < 0 && normTrail(t.trail) === t.src; }
+  function torVisit(trail, info, src) { return ("" + info).indexOf(TOR) === 0 && normTrail(trail) === src; }
   // The events one line stands for. A throttled or condensed line writes each field its events
   // differed in as a comma list - one source port per connection - and the overflow as " (+N more)".
   // Counted as one, a replayed tripice day showed 286 events for 7,126; this reads back 7,064, and
@@ -132,7 +135,10 @@
   // often just a TLD - "(label).com" -> "com" - so keyed on that alone, every heuristic on .com from
   // 50+ hosts folded into ONE threat (a DGA bot vanished inside 60 hosts' long-domain events);
   // the detection is part of the key for heuristics.
-  function floodKey(trail, info, ref) { var n = normTrail(trail); return ("" + ref).indexOf(HEUR_INFIX) > -1 ? n + "\u001f" + infoKey(info) : n; }
+  // Tor exits that came by share a key whatever their address, and TOR_THRESH of them are enough. On the day, not per
+  // server: a condensed line names several servers at once.
+  function isFull(fk, n) { return fk === TOR ? n >= TOR_THRESH : n > FLOOD_THRESH; }
+  function floodKey(trail, info, ref, src) { if (torVisit(trail, info, src)) return TOR; var n = normTrail(trail); return ("" + ref).indexOf(HEUR_INFIX) > -1 ? n + "\u001f" + infoKey(info) : n; }
   function padz(s, w) { s = "" + s; while (s.length < w) s = "0" + s; return s; }
   // legacy-exact getThreatUID: murmur3(threat_text, seed 13); 6-hex + N0/F0/D0 for dns-exhaustion/flood/dga, else 8-hex
   function threatUID(text, kind) {
@@ -259,9 +265,9 @@
     for (r = 0; r < rows.length; r++) {
       row = rows[r];
       if (!row || row.length < 11 || !/^[A-Z0-9]+$/.test(row[7])) continue;
-      nt = floodKey(row[8], row[9], row[10]); var ts0 = trailSrcs.get(nt); if (!ts0) trailSrcs.set(nt, ts0 = new Set()); ts0.add(fwdClient(row[2]));
+      nt = floodKey(row[8], row[9], row[10], fwdClient(row[2])); var ts0 = trailSrcs.get(nt); if (!ts0) trailSrcs.set(nt, ts0 = new Set()); ts0.add(fwdClient(row[2]));
     }
-    var flood = new Set(); trailSrcs.forEach(function (ts, fk) { if (ts.size > FLOOD_THRESH) flood.add(fk); });
+    var flood = new Set(); trailSrcs.forEach(function (ts, fk) { if (isFull(fk, ts.size)) flood.add(fk); });
     // pass 2: group into threats by legacy-exact threat_text
     var threats = new Map(), order = [], events = 0, evStored = 0, dropped = 0,
         hours = new Array(24).fill(0),
@@ -283,7 +289,7 @@
       trailCounts.set(nt, (trailCounts.get(nt) || 0) + w);   // distinct INDICATORS, not raw strings: normTrail strips the variable (...) part so heuristic families ((x).com, rDNS, UA detail) collapse — matches legacy semantics
       typeCounts[type] = (typeCounts[type] || 0) + w;
       (typeHours[type] || (typeHours[type] = new Array(24).fill(0)))[hr] += w;
-      var ikey = infoKey(info), fk = floodKey(trail, info, ref);
+      var ikey = infoKey(info), fk = floodKey(trail, info, ref, src);
       var dnsx = info.indexOf(DNS_EXH_INFIX) > -1, isFlood = flood.has(fk),
           dga = info.indexOf(DGA_INFIX) > -1, heur = ref.indexOf(HEUR_INFIX) > -1;
       var ttext, kind = null;
@@ -296,7 +302,7 @@
       if (!t) {
         if (order.length >= MAX_THREATS) { dropped++; continue; }   // safeguard: don't create unbounded threat objects (OOM)
         t = { key: ttext, kind: kind, sensor: sensor, src: src, sport: sport, dst: dst, dport: dport, proto: proto,
-              type: type, trail: trail, info: info, ref: ref, count: 0, first: time, last: time,
+              type: type, trail: kind && fk === TOR ? TOR : trail, info: info, ref: ref, count: 0, first: time, last: time,
               hours: new Array(24).fill(0), sev: severityOf(info, ref),
               // uidc/_hay/_risk* are filled in later but are declared HERE so every threat leaves this
               // literal with the same shape. Adding them afterwards transitions the hidden class of each
@@ -335,10 +341,10 @@
   // A DGA threat holds several trails of its source and cannot be split without the rows, so it stays.
   function foldFlood(agg, fk, srcs, nt, ikey, heur, gone, touched) {
     var parts = [], key = FLOOD_PREFIX + "~>" + fk, i, h, p, t;
-    srcs.forEach(function (src) { p = agg._byKey.get(src + "~>" + nt + (heur ? ikey : "")); if (p && !p.kind) parts.push(p); });
+    srcs.forEach(function (src) { p = agg._byKey.get(src + "~>" + (fk === TOR ? src : nt + (heur ? ikey : ""))); if (p && !p.kind) parts.push(p); });
     if (!parts.length) return;
     p = parts[0];
-    t = Object.assign({}, p, { key: key, kind: "flood", uidc: threatUID(key, "flood"), count: 0, hours: new Array(24).fill(0), facts: "", _hay: null, _riskT: undefined, _riskN: -1, events: [],
+    t = Object.assign({}, p, { key: key, kind: "flood", trail: fk === TOR ? TOR : p.trail, uidc: threatUID(key, "flood"), count: 0, hours: new Array(24).fill(0), facts: "", _hay: null, _riskT: undefined, _riskN: -1, events: [],
       srcS: newSet(), sportS: newSet(), dstS: newSet(), dportS: newSet(), protoS: newSet(), sensorS: newSet() });
     var sets = ["srcS", "sportS", "dstS", "dportS", "protoS", "sensorS"];
     for (i = 0; i < parts.length; i++) {
@@ -379,9 +385,9 @@
       var tc = agg.trailCounts.get(nt); if (tc === undefined) { agg.trailsN++; agg.trailCounts.set(nt, w); } else agg.trailCounts.set(nt, tc + w);   // distinct INDICATORS (normalized)
       agg.typeCounts[type] = (agg.typeCounts[type] || 0) + w;
       (agg.typeHours[type] || (agg.typeHours[type] = new Array(24).fill(0)))[hr] += w;
-      var fk0 = floodKey(trail, info, ref), tset = trailSrcs.get(fk0); if (tset === undefined) trailSrcs.set(fk0, tset = new Set());
-      if (!tset.has(src)) { tset.add(src); if (!flood.has(fk0) && tset.size > FLOOD_THRESH) { flood.add(fk0); foldFlood(agg, fk0, tset, nt, infoKey(info), ref.indexOf(HEUR_INFIX) > -1, gone, touched); } }   // count distinct srcs only when a NEW one appears
-      var ikey = infoKey(info), fk = floodKey(trail, info, ref);
+      var fk0 = floodKey(trail, info, ref, src), tset = trailSrcs.get(fk0); if (tset === undefined) trailSrcs.set(fk0, tset = new Set());
+      if (!tset.has(src)) { tset.add(src); if (!flood.has(fk0) && isFull(fk0, tset.size)) { flood.add(fk0); foldFlood(agg, fk0, tset, nt, infoKey(info), ref.indexOf(HEUR_INFIX) > -1, gone, touched); } }   // count distinct srcs only when a NEW one appears
+      var ikey = infoKey(info), fk = floodKey(trail, info, ref, src);
       var dnsx = info.indexOf(DNS_EXH_INFIX) > -1, isFlood = flood.has(fk),
           dga = info.indexOf(DGA_INFIX) > -1, heur = ref.indexOf(HEUR_INFIX) > -1;
       var ttext, kind = null;
@@ -394,7 +400,7 @@
       if (!t) {
         if (order.length >= MAX_THREATS) { agg._dropped = (agg._dropped || 0) + 1; continue; }   // OOM safeguard
         t = { key: ttext, kind: kind, sensor: sensor, src: src, sport: sport, dst: dst, dport: dport, proto: proto,
-              type: type, trail: trail, info: info, ref: ref, count: 0, first: time, last: time,
+              type: type, trail: kind && fk === TOR ? TOR : trail, info: info, ref: ref, count: 0, first: time, last: time,
               hours: new Array(24).fill(0), sev: severityOf(info, ref),
               // uidc/_hay/_risk* are filled in later but are declared HERE so every threat leaves this
               // literal with the same shape. Adding them afterwards transitions the hidden class of each
@@ -425,7 +431,7 @@
     newSet: newSet, accum: accum, setList: setList, fwdClient: fwdClient, charTrim: charTrim, normTrail: normTrail, infoKey: infoKey, isNoise: isNoise, rowWeight: rowWeight, floodKey: floodKey,
     SEVERITY_FALLBACK: SEVERITY_FALLBACK, setSeverity: setSeverity, severityOf: severityOf,
     EVENT_FIELDS: EVENT_FIELDS, jsonEventRow: jsonEventRow, parseEvents: parseEvents, aggregate: aggregate, aggregateRows: aggregateRows, mergeRows: mergeRows,
-    DGA_INFIX: DGA_INFIX, DNS_EXH_INFIX: DNS_EXH_INFIX, HEUR_INFIX: HEUR_INFIX, FLOOD_PREFIX: FLOOD_PREFIX, FLOOD_THRESH: FLOOD_THRESH,
+    DGA_INFIX: DGA_INFIX, DNS_EXH_INFIX: DNS_EXH_INFIX, HEUR_INFIX: HEUR_INFIX, FLOOD_PREFIX: FLOOD_PREFIX, FLOOD_THRESH: FLOOD_THRESH, TOR: TOR, torVisit: torVisit,
     drop: drop, MAX_CONDENSED: MAX_CONDENSED, MAX_STORED_EVENTS: MAX_STORED_EVENTS, MAX_THREATS: MAX_THREATS
   };
 })(typeof self !== "undefined" ? self : this);

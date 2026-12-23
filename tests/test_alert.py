@@ -896,6 +896,13 @@ class LandedTest(_QueueIsolation):
         self.assertEqual(content["title"], "%s: 2 threats, 2 of them new and got through" % yesterday)
         self.assertTrue(content["text"].startswith("high: 10.0.0.5 contacted evil.example"), content["text"])
 
+    def test_tor_exits_count_as_one_in_the_summary_and_a_few_not_at_all(self):
+        for count, expected in ((4, 0), (5, 1)):
+            day = alert.verdict.Day()
+            for i in range(count):
+                day.add(alert.parse_event_line(self._line("198.51.100.%d" % i, "tor exit node (suspicious)", src="198.51.100.%d" % i, kind="IP")))
+            self.assertEqual(alert.summary(self.today, day)["fields"][1], ("Medium", "%d" % expected))
+
     def test_a_channel_set_up_after_its_time_waits_for_tomorrow(self):
         self.assertEqual(alert.check_summaries(time.mktime(time.strptime(self.today + " 09:00", "%Y-%m-%d %H:%M"))), 0)
         self.assertEqual(alert.check_summaries(time.mktime(time.strptime(self.today + " 09:01", "%Y-%m-%d %H:%M"))), 0)

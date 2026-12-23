@@ -41,6 +41,7 @@ _CONNECTED_RE = re.compile(r" \(connected ([^)]+)\)\Z")
 _NOTE_RE = re.compile(r" \([^()]*\)\Z")
 _TIME_RE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2}(?:\.[0-9]+)?)")
 
+TOR_THRESH = 5          # engine.js:TOR_THRESH
 ASK_WAIT_SECS = 10      # main.js:ASK_WAIT_SECS, the sensor's CONNECT_WAIT_SECS
 
 
@@ -134,7 +135,7 @@ def _seconds(when):
 class Threat(object):
     """What the answers below need, not the events: its size does not grow with them."""
 
-    __slots__ = ("day", "key", "src", "trail", "norm", "info", "ref", "type", "low", "facts",
+    __slots__ = ("day", "key", "src", "trail", "norm", "info", "ref", "type", "low", "medium", "facts",
                  "dst", "spoke", "tcp_to", "connected_to", "asks", "hit")
 
     def __init__(self, day, key, event):
@@ -143,7 +144,8 @@ class Threat(object):
         self.trail, self.info, self.ref, self.type = event["trail"], event["info"], event["reference"], event["type"]
         self.norm = _norm_trail(self.trail)
         # not event["severity"]: a JSON line carries its writer's, the dashboard applies the server's regex
-        self.low = severity_of(self.info, self.ref) == "low"
+        severity = severity_of(self.info, self.ref)
+        self.low, self.medium = severity == "low", severity == "medium"
         self.facts = set()
         self.dst = ""               # the first destination
         self.spoke = False          # a TCP event that was not DNS
@@ -285,9 +287,15 @@ def landed(threat):
 
 
 def is_noise(threat):
-    """What the dashboard's 'denoise' hides: a LOW list hit on the address that came to us, nothing else seen."""
+    """What the dashboard's 'denoise' hides: a LOW list hit or a Tor exit on the address that came to us, nothing else seen."""
 
-    return threat.low and "heuristic" not in threat.ref and threat.norm == threat.src
+    return (threat.low or is_tor_visit(threat)) and "heuristic" not in threat.ref and threat.norm == threat.src
+
+
+def is_tor_visit(threat):
+    """A Tor exit that came to us, rated as the feed rates it. engine.js folds TOR_THRESH of a day into one threat."""
+
+    return threat.info.startswith("tor exit node") and threat.medium and threat.norm == threat.src
 
 
 def sentence(threat, names=None):

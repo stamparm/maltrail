@@ -1595,7 +1595,7 @@ class TestThreatGrouping(unittest.TestCase):
     detection.
     """
 
-    NAMES = ("charTrim", "unescParen", "normTrail", "infoKey", "rowWeight", "floodKey", "padz", "murmur3", "threatUID", "hourOf",
+    NAMES = ("charTrim", "unescParen", "normTrail", "infoKey", "rowWeight", "floodKey", "isFull", "torVisit", "padz", "murmur3", "threatUID", "hourOf",
              "newSet", "accum", "fwdClient", "factOf", "spokeOf", "addFact", "aggregateRows")
 
     def setUp(self):
@@ -2589,6 +2589,27 @@ function sum(a) { return [a.threats.length, a.events, JSON.stringify(a.sevCount)
 var whole = aggregateRows(parseEvents(rows.join("\\n"))), cut = null;
 for (i = 0; i < rows.length; i += 7) cut = mergeRows(cut, parseEvents(rows.slice(i, i + 7).join("\\n")));
 console.log(whole.threats.length === 2 && sum(whole) === sum(cut) ? "OK" : sum(whole) + " | " + sum(cut));
+""", engine=True)
+        self.assertEqual("OK", out)
+
+    def test_many_tor_exits_are_one_threat_and_a_few_are_noise(self):
+        # tripice, 2026-11-18: 47 exits and 1,428 connections to one server in an evening were 47 rows
+        out = self._eval((), """
+function row(src, dst, trail) { return '"2026-11-18 14:' + ("0" + (n++ % 60)).slice(-2) + ':00.000000" s1 ' + src + ' 4000,4001 ' + dst + ' 443 TCP IP ' + trail + ' "tor exit node (suspicious)" (feed)'; }
+function show(a) { return JSON.stringify([a.events, a.sevCount, a.threats.map(function (t) { return [t.uidc, t.src, t.trail, t.count, t.srcS.n, t.first, t.last, t.events.length, t.hours, MT_ENGINE.isNoise(t)]; }).sort()]); }
+var n = 0, bad = [];
+[4, 5, 9].forEach(function (exits) {
+  var rows = [row("10.0.0.5", "5.5.5.1", "5.5.5.1")], i, step;
+  for (i = 0; i < 30; i++) rows.push(row("5.5.5." + (1 + i % exits), i % 7 ? "10.0.0.2" : "10.0.0.2,10.0.0.3", "5.5.5." + (1 + i % exits)));
+  var whole = aggregateRows(parseEvents(rows.join("\\n"))), noise = whole.threats.filter(MT_ENGINE.isNoise).length;
+  if (whole.threats.length !== (exits < 5 ? exits + 1 : 2) || noise !== (exits < 5 ? exits : 0)) bad.push(exits + ": " + show(whole));
+  for (step = 1; step < 9; step++) {
+    var cut = null;
+    for (i = 0; i < rows.length; i += step) cut = mergeRows(cut, parseEvents(rows.slice(i, i + step).join("\\n")));
+    if (show(cut) !== show(whole)) bad.push(exits + "/" + step + ": " + show(cut) + " | " + show(whole));
+  }
+});
+console.log(bad.join("; ") || "OK");
 """, engine=True)
         self.assertEqual("OK", out)
 
