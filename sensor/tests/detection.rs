@@ -2707,3 +2707,57 @@ fn a_client_hello_in_pieces_is_put_together() {
     // not a ClientHello: the server's side, and an upload that only starts like one
     assert_eq!(sent(&[&[0x16], &[3, 3, 0, 4, 2, 0, 0, 0], &hello]), ["tls-evil.org"], "the slot was given up");
 }
+
+/// What a request to a listed name or URL must not get away with: servers take all of these.
+#[test]
+fn a_request_spelled_another_way_is_still_matched() {
+    let hits = |port: u16, request: &str| {
+        let list = [
+            ("evil.org", MALWARE.0, MALWARE.1),
+            ("files.net/gate.php", MALWARE.0, MALWARE.1),
+            ("203.0.113.9:8080/x.sh", MALWARE.0, MALWARE.1),
+        ];
+        let mut h = trails(&list);
+        h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.9", &tcp(40000, port, 0x18, request.as_bytes())), 1);
+        h.trails()
+    };
+    let name = vec!["evil.org"];
+    for request in [
+        "GET / HTTP/1.1\r\nHost: evil.org\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost: evil.org.\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost: evil.org.:80\r\n\r\n",
+        "GET / HTTP/1.1\nHost: evil.org\n\n",
+        "GET  / HTTP/1.1\r\nHost: evil.org\r\n\r\n",
+        "GET /?q=a b HTTP/1.1\r\nHost: evil.org\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost: fine.org\r\n\r\nGET / HTTP/1.1\r\nHost: evil.org\r\n\r\n",
+        "POST / HTTP/1.1\r\nHost: fine.org\r\nContent-Length: 2\r\n\r\nabGET / HTTP/1.1\r\nHost: evil.org\r\n\r\n",
+        // the name is in it twice, the event was too
+        "CONNECT evil.org:443 HTTP/1.1\r\nHost: evil.org:443\r\n\r\n",
+        "GET http://evil.org/ HTTP/1.1\r\nHost: evil.org\r\n\r\n",
+        "CONNECT evil.org:443 HTTP/1.1\r\nHost: fine.org\r\n\r\n",
+    ] {
+        assert_eq!(hits(8080, request), name, "{request}");
+    }
+    for (host, trail) in [("files.net", "files.net/gate.php"), ("files.net:8080", "files.net/gate.php")] {
+        let request = format!("GET /gate.php HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        assert_eq!(hits(8080, &request), [trail], "{request}");
+    }
+    assert_eq!(hits(8080, "GET http://files.net./gate.php HTTP/1.1\r\n\r\n"), ["files.net/gate.php"]);
+    assert_eq!(hits(8080, "GET /x.sh HTTP/1.0\r\n\r\n"), ["203.0.113.9:8080/x.sh"]);
+    assert_eq!(hits(8081, "GET /x.sh HTTP/1.0\r\n\r\n"), Vec::<String>::new());
+}
+
+/// The H of "HTTP/1.1" alone in a segment looked like the start of a HEAD.
+#[test]
+fn a_request_sent_a_byte_at_a_time_is_matched() {
+    let list = [("files.net/gate.php", MALWARE.0, MALWARE.1)];
+    for request in ["GET /gate.php HTTP/1.1\r\nHost: files.net\r\n\r\n", "GET /gate.php HTTP/1.1\nHost: files.net\n\n"]
+    {
+        let mut h = trails(&list);
+        for (i, byte) in request.bytes().enumerate() {
+            let segment = tcp_seq(40000, 80, 0x18, 100 + i as u32, &[byte]);
+            h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.9", &segment), 1);
+        }
+        assert_eq!(h.trails(), ["files.net/gate.php"], "{request}");
+    }
+}

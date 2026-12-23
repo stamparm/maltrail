@@ -1230,7 +1230,7 @@ fn reassemble(
     usec: u32,
 ) {
     // A new request on the connection restarts its slot; DNS bytes always continue the stream.
-    if opens && !(kind == Kind::Dns && st.streams.has(key, sec)) {
+    if opens && !(kind == Kind::Dns && st.streams.has(key, sec)) && !st.streams.goes_on(key, seq, payload) {
         st.streams.open(key, kind, seq, sec, payload);
     } else {
         st.streams.append(key, seq, sec, payload);
@@ -1291,13 +1291,20 @@ fn http_payload(st: &mut WorkerState, packet_bytes: &[u8], payload: &[u8], ep: E
         http_response(st, &tcp_data, ep, sec, usec);
     }
 
-    if st.statics.f_sp_http.find(tcp_data.as_bytes()).is_some() {
+    if let Some(at) = st.statics.f_sp_http.find(tcp_data.as_bytes()) {
+        let bare_lf = tcp_data.as_bytes().get(at + " HTTP/1.1".len()) == Some(&b'\n');
+        let tcp_data = if bare_lf { Cow::Owned(http::with_crlf(&tcp_data)) } else { tcp_data };
         // What a flagged request's events say is half the story; the server's answer on this connection is
         // the other half, so they wait for it (http_response) - see `emit`.
         let conn = (ep.src, ep.src_port, ep.dst, ep.dst_port);
         st.client_request = Some(ep);
         hold_answer(st, conn, sec, crate::state::HTTP_HOLD_SECS, crate::state::Await::Http, |st| {
-            http_request(st, packet_bytes, &tcp_data, ep, sec, usec)
+            let mut rest: &str = &tcp_data;
+            while let Some(next) = stream::next_request(rest.as_bytes()) {
+                http_request(st, packet_bytes, &rest[..next], ep, sec, usec);
+                rest = &rest[next..];
+            }
+            http_request(st, packet_bytes, rest, ep, sec, usec)
         });
         st.client_request = None;
     }
@@ -1585,6 +1592,11 @@ fn emit_http(
     );
 }
 
+/// The name in "name:port".
+fn name_of(host: &str) -> &str {
+    host.split(':').next().unwrap_or("")
+}
+
 fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: Endpoints, sec: u64, usec: u32) {
     let Some(line) = http::request_line(tcp_data, &st.statics.f_crlf, &st.statics.f_sp_http) else { return };
     let method = line.method;
@@ -1600,15 +1612,18 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
     let dst_addr = ep.dst.render();
     let dst_rendered: &str = dst_addr.as_str();
     let mut host: Cow<'_, str> = Cow::Borrowed(dst_rendered);
+    // Was the name in Host looked up? A proxy request has it twice.
+    let mut host_checked = false;
+    // The server as a URL trail may have it as well: "1.2.3.4:8080/x" for a request without a Host.
+    let mut other_host: Option<String> = None;
 
     match http::header_value_with(tcp_data, &st.statics.f_host, "\r\nHost:".len(), &st.statics.f_crlf) {
         Some(raw_host) => {
-            let trimmed = raw_host.trim();
-            let trimmed = trimmed.strip_suffix(":80").unwrap_or(trimmed);
-            host = if trimmed.bytes().any(|b| b.is_ascii_uppercase()) {
-                Cow::Owned(trimmed.to_lowercase())
+            let cleaned = http::clean_host(raw_host.trim());
+            host = if cleaned.bytes().any(|b| b.is_ascii_uppercase()) {
+                Cow::Owned(cleaned.to_lowercase())
             } else {
-                Cow::Borrowed(trimmed)
+                cleaned
             };
 
             if !st.cfg.check_host_domains {
@@ -1664,9 +1679,13 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
             } else if st.cfg.check_host_domains {
                 let host_copy = host.to_string();
                 check_domain(st, &host_copy, sec, usec, ep, PROTO::TCP);
+                host_checked = true;
             }
         }
         None => {
+            if ep.dst_port != 80 && matches!(ep.dst, Ip::V4(_)) {
+                other_host = Some(format!("{dst_rendered}:{}", ep.dst_port));
+            }
             if st.cfg.use_heuristics && st.cfg.check_missing_host {
                 let trail = format!("{host}{path}");
                 emit_http(
@@ -1742,17 +1761,17 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
                 candidate.push('/');
             }
             let (h, rest) = candidate.split_once('/').unwrap_or((candidate.as_str(), ""));
-            let mut h = h.to_string();
-            if h.ends_with(":80") {
-                h.truncate(h.len() - 3);
-            }
+            let h = http::clean_host(h).into_owned();
             path = Cow::Owned(format!("/{rest}"));
+            let known = host_checked && name_of(&h) == name_of(&host);
             host = Cow::Owned(h);
-            url = Some(candidate.clone());
-            let proxy_domain = host.split(':').next().unwrap_or("").to_string();
-            check_domain(st, &proxy_domain, sec, usec, ep, PROTO::TCP);
+            url = Some(format!("{host}{path}"));
+            if !known {
+                check_domain(st, name_of(&host), sec, usec, ep, PROTO::TCP);
+            }
         }
     } else if method == "CONNECT" {
+        let named = host_checked.then(|| name_of(&host).to_string());
         if let Some((h, rest)) = path.clone().split_once('/') {
             host = Cow::Owned(h.to_string());
             path = Cow::Owned(format!("/{rest}"));
@@ -1760,12 +1779,11 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
             host = Cow::Owned(path.to_string());
             path = Cow::Borrowed("/");
         }
-        if let Some(stripped) = host.strip_suffix(":80") {
-            host = Cow::Owned(stripped.to_string());
-        }
+        host = Cow::Owned(http::clean_host(&host).into_owned());
         url = Some(format!("{host}{path}"));
-        let proxy_domain = host.split(':').next().unwrap_or("").to_string();
-        check_domain(st, &proxy_domain, sec, usec, ep, PROTO::TCP);
+        if named.as_deref() != Some(name_of(&host)) {
+            check_domain(st, name_of(&host), sec, usec, ep, PROTO::TCP);
+        }
     }
 
     // `url` is only read when a trail actually matches, so it is not built up front any more.
@@ -1831,11 +1849,16 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
 
     let checks = http::build_checks(&path, post_data, &unquoted_post_data, &st.statics.param_value);
 
+    // "evil.com/x" is that on every port, malware is often served on an odd one.
+    if let Some(name) = http::without_port(&host) {
+        other_host = Some(name.to_string());
+    }
+
     // One reusable buffer instead of `format!` per (check, prefix) pair - `build_checks` returns
     // up to six candidates and each was tried with and without the host prefix.
     let mut candidate = String::with_capacity(host.len() + 96);
     for check in checks.iter().filter(|c| !c.is_empty()) {
-        for prefix in ["", host.as_ref()] {
+        for prefix in ["", host.as_ref()].into_iter().chain(other_host.as_deref()) {
             candidate.clear();
             candidate.push_str(prefix);
             candidate.push_str(check);
@@ -1848,9 +1871,10 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
                 emit_http(st, sec, usec, ep, packet_bytes, TRAIL::HTTP, Field::Text(trail), &info, &reference);
             } else {
                 // parts = url.split(check); every non-empty part is bracketed
-                let url = match &prebuilt_url {
-                    Some(u) => Cow::Borrowed(u.as_str()),
-                    None => Cow::Owned(format!("{host}{path}")),
+                let url = match (&prebuilt_url, &other_host) {
+                    (_, Some(other)) if prefix == other => Cow::Owned(format!("{other}{path}")),
+                    (Some(u), _) => Cow::Borrowed(u.as_str()),
+                    _ => Cow::Owned(format!("{host}{path}")),
                 };
                 let trail = bracket_around(&url, &candidate);
                 emit_http(st, sec, usec, ep, packet_bytes, TRAIL::URL, Field::Text(trail), &info, &reference);
@@ -1860,14 +1884,15 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
     }
 
     // `format!("{host}/")` allocated on every request; the candidate buffer is already sized.
-    candidate.clear();
-    candidate.push_str(&host);
-    candidate.push('/');
-    if st.trails.db().get(&candidate).is_some() {
-        let hit = st.trails.db().get(&candidate).expect("just probed");
-        let (info, reference) = (hit.info.to_string(), hit.reference.to_string());
-        emit_http(st, sec, usec, ep, packet_bytes, TRAIL::URL, Field::Text(candidate.clone()), &info, &reference);
-        return;
+    for name in [Some(host.as_ref()), other_host.as_deref()].into_iter().flatten() {
+        candidate.clear();
+        candidate.push_str(name);
+        candidate.push('/');
+        if let Some(hit) = st.trails.db().get(&candidate) {
+            let (info, reference) = (hit.info.to_string(), hit.reference.to_string());
+            emit_http(st, sec, usec, ep, packet_bytes, TRAIL::URL, Field::Text(candidate.clone()), &info, &reference);
+            return;
+        }
     }
 
     if !st.cfg.use_heuristics || heuristics_suppressed {

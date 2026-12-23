@@ -93,7 +93,7 @@ pub fn http_opens(payload: &[u8]) -> bool {
     if payload[0] != b'P' && payload.ends_with(b"\r\n\r\n") {
         return false; // the usual whole GET: no search
     }
-    if crlf2().find(payload).is_none() {
+    if head_end(payload).is_none() {
         return true; // headers still coming
     }
     // complete headers: only a body (POST, PUT, PATCH) can still be missing
@@ -103,6 +103,18 @@ pub fn http_opens(payload: &[u8]) -> bool {
 fn crlf2() -> &'static memchr::memmem::Finder<'static> {
     static F: std::sync::OnceLock<memchr::memmem::Finder<'static>> = std::sync::OnceLock::new();
     F.get_or_init(|| memchr::memmem::Finder::new(b"\r\n\r\n"))
+}
+
+/// Where the headers end, with CRLF or with bare LF line ends.
+fn head_end(buf: &[u8]) -> Option<usize> {
+    crlf2().find(buf).map(|at| at + 4).or_else(|| find(buf, b"\n\n").map(|at| at + 2))
+}
+
+/// Where the next request starts in a segment with several (pipelining).
+#[inline]
+pub fn next_request(buf: &[u8]) -> Option<usize> {
+    let end = if buf.first() == Some(&b'P') { http_end(buf)? } else { crlf2().find(buf)? + 4 };
+    is_http_request(&buf[end..]).then_some(end)
 }
 
 /// A DNS-over-TCP message start whose length prefix promises more than this segment holds, or
@@ -125,7 +137,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 /// Where a complete HTTP request in `buf` ends: after its headers, plus its body when it declares
 /// a `Content-Length` or chunked framing. `None` while incomplete.
 fn http_end(buf: &[u8]) -> Option<usize> {
-    let head = crlf2().find(buf)? + 4;
+    let head = head_end(buf)?;
     let mut chunked = false;
     for line in buf[..head].split(|&b| b == b'\n') {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
@@ -222,6 +234,12 @@ impl Streams {
 
     pub fn has(&mut self, key: u64, sec: u64) -> bool {
         self.slot(key, sec).is_some()
+    }
+
+    /// Is this the next segment of a request, and too short to tell if it starts one? Sent a byte at a time,
+    /// the H of "HTTP/1.1" looked like the start of a HEAD, and what was there was thrown away.
+    pub fn goes_on(&self, key: u64, seq: u32, data: &[u8]) -> bool {
+        data.len() < 8 && self.slots.iter().any(|s| s.key == key && s.next == seq)
     }
 
     /// Starts (or restarts) reassembly of a flow with the segment at `seq`. When every slot is

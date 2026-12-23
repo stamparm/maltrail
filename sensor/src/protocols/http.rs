@@ -41,6 +41,33 @@ pub fn header_value_with<'a>(
     Some(&rest[..end])
 }
 
+/// A Host or the host of a proxy request, as trails spell one: "evil.com.", "evil.com:80" and "evil.com.:80" are
+/// all evil.com.
+pub fn clean_host(host: &str) -> Cow<'_, str> {
+    let host = host.strip_suffix(":80").unwrap_or(host).trim_end_matches('.');
+    if super::has(host, ".:") {
+        Cow::Owned(host.replace(".:", ":"))
+    } else {
+        Cow::Borrowed(host)
+    }
+}
+
+/// The host of "host:8080", `None` without a port.
+pub fn without_port(host: &str) -> Option<&str> {
+    let (name, port) = host.rsplit_once(':')?;
+    let plain = !name.contains(':') || name.ends_with(']'); // not the middle of an IPv6 address
+    (plain && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())).then_some(name)
+}
+
+/// A request with bare LF line ends, which servers take, with the CRLF everything here looks for. The body
+/// stays as it is.
+#[cold]
+pub fn with_crlf(data: &str) -> String {
+    let head = [data.find("\n\n").map(|i| i + 2), data.find("\n\r\n").map(|i| i + 3)].into_iter().flatten().min();
+    let (head, body) = data.split_at(head.unwrap_or(data.len()));
+    head.replace("\r\n", "\n").replace('\n', "\r\n") + body
+}
+
 /// Offset of `needle` (an ASCII `"\r\nName:"`) at any CRLF in `data`, ignoring ASCII case.
 fn name_ignoring_case(data: &[u8], needle: &[u8], crlf: &memchr::memmem::Finder<'_>) -> Option<usize> {
     crlf.find_iter(data).find(|&at| data.get(at..at + needle.len()).is_some_and(|w| w.eq_ignore_ascii_case(needle)))
@@ -87,9 +114,22 @@ pub fn request_line<'a>(
             } else if spaces == 2 {
                 second = i;
             } else {
-                return None; // more than two spaces
+                break;
             }
         }
+    }
+    if spaces > 2 {
+        // "GET  /x HTTP/1.1", "GET /x?c=cat /etc/passwd HTTP/1.1": servers take these, and an extra space
+        // hid the whole request, its Host too. Only for a method that exists: this can be the text of a page.
+        let version = memchr::memmem::rfind(bytes, b" HTTP/")?;
+        if !super::stream::is_http_request(bytes) || version <= first {
+            return None;
+        }
+        return Some(RequestLine {
+            method: &line[..first],
+            path: line[first..version].trim(),
+            version: line[version..].trim(),
+        });
     }
     if spaces != 2 || sp_http.find(bytes).is_none() {
         return None;
@@ -317,13 +357,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!((r.method, r.path, r.version), ("GET", "/x", "HTTP/1.1"));
-        // three spaces -> the exactly-two-spaces guard rejects it
-        assert!(request_line(
-            "GET /a b HTTP/1.1\r\n",
-            &memchr::memmem::Finder::new("\r\n"),
-            &memchr::memmem::Finder::new(" HTTP/")
-        )
-        .is_none());
+        // more spaces: what is between the method and the version, but only for a real method
+        let line = |text| {
+            request_line(text, &memchr::memmem::Finder::new("\r\n"), &memchr::memmem::Finder::new(" HTTP/"))
+                .map(|r| (r.method, r.path, r.version))
+        };
+        assert_eq!(line("GET /a b HTTP/1.1\r\n"), Some(("GET", "/a b", "HTTP/1.1")));
+        assert_eq!(line("GET  /a  HTTP/1.1\r\n"), Some(("GET", "/a", "HTTP/1.1")));
+        assert_eq!(line("this is about HTTP/1.1 and more\r\n"), None);
+        assert_eq!(line("GET HTTP/1.1 a b\r\n"), None);
         assert!(request_line(
             "GET /x\r\n",
             &memchr::memmem::Finder::new("\r\n"),
@@ -336,6 +378,25 @@ mod tests {
             &memchr::memmem::Finder::new(" HTTP/")
         )
         .is_none());
+    }
+
+    #[test]
+    fn a_host_is_spelled_like_a_trail() {
+        for (raw, clean) in [
+            ("evil.com", "evil.com"),
+            ("evil.com.", "evil.com"),
+            ("evil.com:80", "evil.com"),
+            ("evil.com.:80", "evil.com"),
+            ("evil.com.:8080", "evil.com:8080"),
+            ("", ""),
+        ] {
+            assert_eq!(clean_host(raw), clean, "{raw}");
+        }
+        assert_eq!(without_port("evil.com:8080"), Some("evil.com"));
+        assert_eq!(without_port("[2001:db8::1]:8080"), Some("[2001:db8::1]"));
+        assert_eq!((without_port("2001:db8::1"), without_port("evil.com"), without_port("a:b")), (None, None, None));
+        assert_eq!(with_crlf("GET / HTTP/1.1\nHost: a\n\nx\ny"), "GET / HTTP/1.1\r\nHost: a\r\n\r\nx\ny");
+        assert_eq!(with_crlf("GET / HTTP/1.1\nHost: a\r\n\r\nx\ny"), "GET / HTTP/1.1\r\nHost: a\r\n\r\nx\ny");
     }
 
     #[test]
