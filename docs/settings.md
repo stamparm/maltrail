@@ -72,7 +72,7 @@ This page is written by `python3 core/options.py > docs/settings.md`, do not edi
 | `SCAN_WINDOW` | **Time window for scan detection.** Connection attempts from one source are counted together during this time. A longer window finds slower scans. | 30 seconds |
 | `CHECK_HOST_DOMAINS` | **Check domains in web requests.** Compares the Host header of unencrypted HTTP requests with the trails. | `true` |
 | `CHECK_TLS_SNI` | **Check domains in encrypted connections.** Compares the server name in TLS and QUIC connections with the trails. When DNS is encrypted, this is the only place where a domain is visible. | true |
-| `CHECK_TLS_FINGERPRINTS` | **Check TLS certificates and fingerprints.** Compares certificates and JA3/JA4 fingerprints with those of known malware. | true |
+| `CHECK_TLS_FINGERPRINTS` | **Check TLS certificates and fingerprints.** Compares certificates with those of known malware, and JA3/JA4 with the fingerprints in your own trails. The trails that Maltrail downloads have no JA3/JA4. | true |
 | `CHECK_MISSING_HOST` | **Report web requests without a Host header.** Some malware sends such requests, but so do some harmless programs. | `false` |
 | `USER_IGNORELIST` | **Ignore rules file.** A text file with traffic that is not reported, one rule per line: source IP;source port;destination IP;destination port. Use * for any. Example: `/etc/maltrail/ignore.txt` | none |
 | `IGNORE_EVENTS_REGEX` | **Ignore events by pattern.** Events whose log line matches this regular expression are not reported. Example: `long domain\|10\.0\.0\.5` | none |

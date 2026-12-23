@@ -210,7 +210,7 @@ OPTIONS = (
       "Compares the server name in TLS and QUIC connections with the trails. When DNS is encrypted, this is the only place where a domain is visible.",
       unset="true", sensor=True),
     _("CHECK_TLS_FINGERPRINTS", "detection", "bool", "Check TLS certificates and fingerprints",
-      "Compares certificates and JA3/JA4 fingerprints with those of known malware.",
+      "Compares certificates with those of known malware, and JA3/JA4 with the fingerprints in your own trails. The trails that Maltrail downloads have no JA3/JA4.",
       unset="true", sensor=True),
     _("CHECK_MISSING_HOST", "detection", "bool", "Report web requests without a Host header",
       "Some malware sends such requests, but so do some harmless programs.",
