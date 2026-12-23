@@ -629,6 +629,8 @@ sys.path.insert(0, os.getcwd()); sys.argv = ["server.py", "-c", sys.argv[1]]
 import core.common, core.httpd, core.update as U
 core.common.check_connection = lambda: True
 U.update_trails = U.fetch_provenance = U.update_ipcat = U.update_geo = U.update_drop = lambda *a, **k: None
+if "FAIL" in os.environ:
+    U.update_trails = lambda *a, **k: 1 / 0
 real = threading.Timer
 def timer(delay, function, *args):
     if function.__name__ == "update_timer":
@@ -639,9 +641,11 @@ core.httpd.start_httpd = lambda **k: time.sleep(20)
 runpy.run_path("server.py", run_name="__main__")
 """
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        out = subprocess.run([sys.executable, "-B", "-c", script, os.path.join(self.tmp, "c.conf")], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode()
-        self.assertIn("NEXT", out)
-        self.assertLess(int(out.split("NEXT ")[1].split()[0]), 3700, "a file 23 hours old was left to get 47 hours old")
+        for fail in ({}, {"FAIL": "1"}):    # an update that raised was the last one
+            out = subprocess.run([sys.executable, "-B", "-c", script, os.path.join(self.tmp, "c.conf")], cwd=root, env=dict(os.environ, **fail), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).stdout.decode()
+            self.assertIn("NEXT", out)
+            self.assertLess(int(out.split("NEXT ")[1].split()[0]), 3700, "a file 23 hours old was left to get 47 hours old")
+            self.assertEqual("trail update failed" in out, bool(fail))
 
 
 class CustomTrailsFormatsTest(_Quiet):

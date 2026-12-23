@@ -385,7 +385,7 @@ def coerce_option(name, value, environment=False):
     # a name, path, address or secret stays text: 'LOG_SERVER_SECRET 123456' as an int broke every signed
     # datagram, 'SSL_PEM 8' and 'TRAILS_FILE 8' raised out of here, 'SENSOR_NAME 01' became 1, and with
     # 'IGNORE_EVENTS_REGEX 4444' re.compile() raised for every event the server received
-    if is_decimal(value) and not re.search(r"(_FILE|_PEM|_DIR|LIST|_URL|_NAME|_SECRET|_KEY|_ADDRESS|_SERVER|_INTERFACE|_FILTER|_FORMAT|_OUT|_REGEX|_LOGO|_FEEDS)\Z", name):
+    if is_decimal(value) and not re.search(r"(_FILE|_PEM|_DIR|LIST|_URL|_NAME|_SECRET|_KEY|_ADDRESS|_SERVER|_INTERFACE|_FILTER|_FORMAT|_OUT|_REGEX|_LOGO|DISABLED_FEEDS)\Z", name):
         return int(value)
 
     for match in re.finditer(r"\$([A-Z0-9_]+)", value):

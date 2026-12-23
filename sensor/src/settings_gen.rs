@@ -344,7 +344,7 @@ pub const SETTING_DEFAULTS: &[(&str, &str)] = &[
     ("ALERT_SEVERITY", "high"),
     ("ALERT_FORMAT", r#"{"text": "%(severity)s: %(src_ip)s -> %(trail)s (%(info)s) [%(type)s] threat %(threat)s"}"#),
     ("USE_FEED_UPDATES", "true"),
-    ("DISABLED_FEEDS", "turris, ciarmy, policeman, myip, alienvault"),
+    ("DISABLED_FEEDS", "turris, ciarmy, policeman, myip"),
     ("IP_MINIMUM_FEEDS", "3"),
     ("UPDATE_PERIOD", "86400"),
     ("USE_SERVER_UPDATE_TRAILS", "false"),

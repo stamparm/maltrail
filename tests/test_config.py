@@ -271,6 +271,16 @@ class TestValueCoercion(unittest.TestCase):
         self.assertEqual(config.UPDATE_PERIOD, 86400)
         self.assertIsInstance(config.UPDATE_PERIOD, int)
 
+    def test_every_number_is_one(self):
+        # IP_MINIMUM_FEEDS stayed text because of how its name ends, and every trail update failed
+        from core import options
+        from core.settings import coerce_option
+        numbers = [_ for _ in options.OPTIONS if _.kind in ("int", "float")]
+        self.assertGreater(len(numbers), 20)
+        for option in numbers:
+            self.assertIsInstance(coerce_option(option.name, "3"), int, option.name)
+        self.assertEqual(coerce_option("DISABLED_FEEDS", "3"), "3")
+
     def test_absent_key_is_none(self):
         self._load("")
         self.assertIsNone(config.SOME_KEY_THAT_DOES_NOT_EXIST)

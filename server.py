@@ -290,12 +290,16 @@ def main():
         if retries:
             print(")")
 
-        if retries == CHECK_CONNECTION_MAX_RETRIES:
-            print("[x] going to continue without online update")
-            _ = update_trails(offline=True)
-        else:
-            _ = update_trails()
-            refresh_reference_data()
+        try:
+            if retries == CHECK_CONNECTION_MAX_RETRIES:
+                print("[x] going to continue without online update")
+                _ = update_trails(offline=True)
+            else:
+                _ = update_trails()
+                refresh_reference_data()
+        except (Exception, SystemExit) as ex:   # it ended this thread, and the trails were never updated again
+            print("[x] trail update failed ('%s')" % ex)
+            log_error("trail update failed (%s)" % ex)
 
         thread = threading.Timer(until_next_update(), update_timer)
         thread.daemon = True

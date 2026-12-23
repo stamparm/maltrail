@@ -277,7 +277,7 @@ def certificate_problem(path):
             if re.search(br"(?m)^(-----BEGIN ENCRYPTED|Proc-Type:.*ENCRYPTED)", f.read()):
                 return "has a private key with a password, which nobody could enter at the start. Remove it first, for example with: openssl pkey -in OLD.pem -out NEW.pem"
         # with a password= OpenSSL does not ask for one on the terminal the server was started from
-        ssl.create_default_context(ssl.Purpose.CLIENT_AUTH).load_cert_chain(path, password="")
+        ssl.create_default_context(ssl.Purpose.CLIENT_AUTH).load_cert_chain(path, password="")  # nosec B106
     except (IOError, OSError, ValueError) as ex:
         return "does not contain a valid certificate and private key (%s)" % ex
     if uses_published_key(path):
