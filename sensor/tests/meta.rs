@@ -458,6 +458,15 @@ fn a_v1_store_is_upgraded_in_place() {
 
 /// "Who else?": every host of ours that used a name or opened a connection, not only the latest.
 #[test]
+fn the_devices_of_names_do_not_use_up_the_room_for_names() {
+    let mut store = MetaStore::new(std::env::temp_dir().join("maltrail-never-written.sqlite"), 100, 3600);
+    for i in 0..100 {
+        store.observe_dns(&format!("n{i}.example"), 1000, maltrail_sensor::addr::Ip::V4(0xc0a8_0007));
+    }
+    assert_eq!(store.pending(), 150, "all 100 names, and the device of the first 50");
+}
+
+#[test]
 fn every_local_host_of_a_name_and_of_an_address_is_kept() {
     let mut h = harness();
     let ask = |h: &mut Harness, client: &str, sec: u64| {

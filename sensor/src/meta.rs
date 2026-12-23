@@ -326,7 +326,13 @@ impl MetaStore {
 
     #[inline]
     pub fn pending(&self) -> usize {
-        self.ips.len() + self.names.len() + self.pair_rows + self.contacts.rows
+        self.held() + self.contacts.rows
+    }
+
+    /// What the window cap counts. `contacts` has a limit of its own, half of it: a flood of names has two rows for
+    /// each, and in one budget the network's memory of names would be half as long as it was.
+    fn held(&self) -> usize {
+        self.ips.len() + self.names.len() + self.pair_rows
     }
 
     /// Hot path: record both endpoints of a connection. `core/meta.py:observe_conn()`.
@@ -364,7 +370,7 @@ impl MetaStore {
             if is_junk_ip(ip) {
                 return;
             }
-            if self.pending() >= self.max_window_keys {
+            if self.held() >= self.max_window_keys {
                 self.saturations += 1;
                 return;
             }
@@ -404,7 +410,7 @@ impl MetaStore {
             }
             return;
         }
-        if self.pending() >= self.max_window_keys {
+        if self.held() >= self.max_window_keys {
             self.saturations += 1;
             return;
         }
@@ -412,7 +418,7 @@ impl MetaStore {
     }
 
     fn contact(&mut self, name: &str, host: Ip, sec: u64) {
-        let full = self.pending() >= self.max_window_keys;
+        let full = self.contacts.rows >= self.max_window_keys / 2;
         if let Some(hosts) = self.contacts.names.get_mut(name) {
             if let Some((_, row)) = hosts.iter_mut().find(|(h, _)| *h == host) {
                 row.bump(sec);
@@ -441,7 +447,7 @@ impl MetaStore {
         }
         if let Some(row) = self.contacts.ips.get_mut(&(dst, src)) {
             row.bump(sec);
-        } else if self.pending() >= self.max_window_keys {
+        } else if self.contacts.rows >= self.max_window_keys / 2 {
             self.saturations += 1;
         } else {
             self.contacts.rows += 1;
@@ -455,7 +461,7 @@ impl MetaStore {
         if !self.enabled || name.is_empty() {
             return;
         }
-        let full = self.pending() >= self.max_window_keys;
+        let full = self.held() >= self.max_window_keys;
         if let Some(addrs) = self.pairs.get_mut(name) {
             if let Some((_, row)) = addrs.iter_mut().find(|(a, _)| *a == addr) {
                 row.bump(sec);
