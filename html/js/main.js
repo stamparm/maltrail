@@ -3512,8 +3512,8 @@
           b.disabled = !t.found && !t.over;
           if (t.found) { show("<b>Detected</b> after " + t.found.seconds + " second" + (t.found.seconds === 1 ? "" : "s") + ", by sensor " + esc(t.found.sensor) + ".", "good"); return; }
           if (!t.late) show("Asked for <code>" + esc(t.name) + "</code>, waiting for the event\u2026 This takes up to half a minute.");
-          else show("<b>Nothing was detected.</b>" + (t.why.length ? "<ul>" + t.why.map(function (w) { return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : " The sensors run, but none of them saw the traffic of this server.") +
-            "<div>" + (t.over ? "The test is over." : "Still listening.") + " To test a sensor somewhere else, run this on a device it watches:</div><code>nslookup " + esc(t.name) + "</code>", "bad");
+          else show((t.why.length ? "<b>Nothing was detected.</b><ul>" + t.why.map(function (w) { return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : "<b>No sensor sees the traffic of this server.</b> That is normal when they watch another part of the network, for example a mirror port.") +
+            "<div>" + (t.over ? "The test is over." : "Still listening.") + " " + (t.why.length ? "To test a sensor somewhere else" : "For a full test") + ", run this on a device a sensor watches:</div><code>nslookup " + esc(t.name) + "</code>", "bad");
           if (!t.over) setTimeout(function () { if (o.isConnected) ask("GET"); }, 1000);
         }).catch(function (e) { b.disabled = false; show(esc(typeof e === "string" ? e : "Cannot reach the server."), "bad"); });
     }

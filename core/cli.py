@@ -572,10 +572,10 @@ def test(arguments):
     while not state["found"] and not state["over"]:
         if state["late"] and not told:
             told = True
-            print("nothing was detected")
-            for reason in state["why"] or ["the sensors run, but none saw the traffic of this computer"]:
+            print("nothing was detected" if state["why"] else "no sensor sees the traffic of this computer. That is normal when they watch another part of the network, for example a mirror port")
+            for reason in state["why"]:
                 print("  %s" % reason)
-            print("To test a sensor somewhere else, run this on a device it watches:\n  nslookup %s" % state["name"])
+            print("For a test from somewhere else, run this on a device a sensor watches:\n  nslookup %s" % state["name"])
             if not sys.stdout.isatty():
                 raise SystemExit(1)
             print("Still listening for five minutes, Ctrl+C ends it")
