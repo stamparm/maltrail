@@ -30,6 +30,12 @@ const INITIAL_SALT_V2: [u8; 20] = [
     0xd9,
 ];
 
+/// The drafts before v1, 29 to 32. Phones that get no updates still speak it.
+const INITIAL_SALT_DRAFT29: [u8; 20] = [
+    0xaf, 0xbf, 0xec, 0x28, 0x99, 0x93, 0xd2, 0x4c, 0x9e, 0x97, 0x86, 0xf1, 0x9c, 0x61, 0x11, 0xe0, 0x43, 0x90, 0xa8,
+    0x99,
+];
+
 type HmacSha256 = Hmac<Sha256>;
 
 fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> [u8; 32] {
@@ -141,6 +147,8 @@ fn cached_initial_keys(dcid: &[u8], version_kind: u8) -> InitialKeys {
 pub fn derive_client_initial_keys(dcid: &[u8], version_kind: u8) -> InitialKeys {
     let (salt, klbl, ivlbl, hplbl): (&[u8], &[u8], &[u8], &[u8]) = if version_kind == 2 {
         (&INITIAL_SALT_V2, b"quicv2 key", b"quicv2 iv", b"quicv2 hp")
+    } else if version_kind == 3 {
+        (&INITIAL_SALT_DRAFT29, b"quic key", b"quic iv", b"quic hp")
     } else {
         (&INITIAL_SALT_V1, b"quic key", b"quic iv", b"quic hp")
     };
@@ -269,7 +277,11 @@ pub fn open_initial(udp_payload: &[u8]) -> Option<Opened<'_>> {
     if version == 0 {
         return None; // version negotiation
     }
-    let ver_kind: u8 = if version == 0x6b33_43cf { 2 } else { 1 };
+    let ver_kind: u8 = match version {
+        0x6b33_43cf => 2,
+        0xff00_001d..=0xff00_0020 => 3,
+        _ => 1,
+    };
 
     let mut off = 5usize;
     let dcid_len = *p.get(off)? as usize;
@@ -281,7 +293,7 @@ pub fn open_initial(udp_payload: &[u8]) -> Option<Opened<'_>> {
     off = off.checked_add(scid_len)?;
 
     // long-header packet type must be Initial (v2 remaps it to 0b01)
-    if ver_kind == 1 {
+    if ver_kind != 2 {
         if first & 0x30 != 0x00 {
             return None;
         }
@@ -528,6 +540,20 @@ mod tests {
             packet[pn_offset + i] ^= mask[1 + i];
         }
         packet
+    }
+
+    #[test]
+    fn draft_29_keys_are_the_ones_the_draft_publishes() {
+        // draft-ietf-quic-tls-29, appendix A.1
+        let keys = derive_client_initial_keys(&[0x83, 0x94, 0xc8, 0xf0, 0x3e, 0x51, 0x57, 0x08], 3);
+        assert_eq!(
+            keys.key,
+            [0x17, 0x52, 0x57, 0xa3, 0x1e, 0xb0, 0x9d, 0xea, 0x93, 0x66, 0xd8, 0xbb, 0x79, 0xad, 0x80, 0xba]
+        );
+        assert_eq!(
+            keys.hp,
+            [0x9d, 0xdd, 0x12, 0xc9, 0x94, 0xc0, 0x69, 0x8b, 0x89, 0x37, 0x4a, 0x9c, 0x07, 0x7a, 0x30, 0x77]
+        );
     }
 
     #[test]
