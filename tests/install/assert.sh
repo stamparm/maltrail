@@ -354,6 +354,8 @@ fi
 [ "$(maltrail get HEADER_LOGO)" = marker ] && [ "$(maltrail users | awk '$2 == "admin" {print $1}')" = ana ] && echo "A settings-preserved"
 # root becomes the service's user for this, and root's own home is closed to that user
 maltrail list trails/harness add own.harness.example >/dev/null
+# the country data comes after the trails and is no part of this: a slow registry held the run up for minutes
+for _ in arin ripe apnic afrinic lacnic; do echo "127.0.0.1 ftp.$_.net" >> /etc/hosts; done
 MALTRAIL_USE_FEED_UPDATES=false MALTRAIL_STATIC_TRAILS_URL=http://127.0.0.1:9/none timeout 240 maltrail trails update >/tmp/trails.log 2>&1
 if grep -q '^own.harness.example,' /var/lib/maltrail/trails.csv 2>/dev/null; then echo "A trails-update-by-hand"; else echo "trails update failed:"; tail -5 /tmp/trails.log; fi
 grep -q 'Create your admin account' /tmp/rerun.log || echo "A rerun-asks-no-new-admin"

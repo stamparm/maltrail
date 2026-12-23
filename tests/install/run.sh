@@ -147,7 +147,7 @@ judge() {
     if expects_sensor "$env" && [ -n "$SENSOR_BIN" ]; then
         expected+=(unit-sensor unit-sensor-settings)
         # A binary that cannot even start on this distribution says nothing about install.sh.
-        [ "$skip_sensor" = 0 ] && expected+=(sensor-runs sensor-selftest)
+        [ "$skip_sensor" = 0 ] && expected+=(sensor-runs sensor-selftest sensor-captures sensor-captures-ip)
     fi
 
     local before=$fail
