@@ -89,6 +89,13 @@ fn shipped_filter_passes_tls_http_and_dns_on_any_port() {
         ("GET to 81", true, 40000, 81, PSH_ACK, b"GET /gate.php HTTP/1.1\r\nHost: x\r\n\r\n".to_vec()),
         ("POST to 5000", true, 40000, 5000, PSH_ACK, b"POST /x HTTP/1.1\r\nHost: x\r\n\r\n".to_vec()),
         ("CONNECT to 49152", true, 40000, 49152, PSH_ACK, b"CONNECT a.b:443 HTTP/1.1\r\n\r\n".to_vec()),
+        ("PROPFIND to 8888", true, 40000, 8888, PSH_ACK, b"PROPFIND / HTTP/1.1\r\n\r\n".to_vec()),
+        ("TRACE to 8888", true, 40000, 8888, PSH_ACK, b"TRACE / HTTP/1.1\r\n\r\n".to_vec()),
+        // "(HTTP 200)" is read from it: did the attack work
+        ("HTTP answer from 9999", true, 9999, 40000, PSH_ACK, b"HTTP/1.1 200 OK\r\n\r\n".to_vec()),
+        ("ClientHello continuation to 8443", true, 40000, 8443, PSH_ACK, vec![0x99; 560]),
+        ("request continuation to 8888", true, 40000, 8888, PSH_ACK, b"Host: x\r\n\r\n".to_vec()),
+        ("server data from 8443", false, 8443, 40000, ACK, vec![0x99; 1200]),
         ("DNS/TCP query", true, 40000, 53, PSH_ACK, dns_query.clone()),
         ("DNS/TCP length prefix alone", true, 40000, 53, PSH_ACK, vec![0x00, 0x1d]),
         ("DNS/TCP response", true, 53, 40000, PSH_ACK, dns_query),
