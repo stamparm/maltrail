@@ -2494,6 +2494,7 @@ fn throttled_events_do_not_fill_the_held_table() {
     assert_eq!(h.raw_events().last().map(|e| e.trail.clone()).as_deref(), Some("77.77.77.77 (connected)"));
     assert_eq!(h.state.shared.held.len(), maltrail_sensor::state::HELD_MAX / 2);
 
+    h.flush();
     for sec in 2000..2100u64 {
         h.feed_ip(&ipv4(6, "10.0.0.5", "77.77.77.77", &tcp(40000, 4444, 0x02, &[])), sec);
     }
@@ -2504,4 +2505,23 @@ fn throttled_events_do_not_fill_the_held_table() {
         4444,
     );
     assert_eq!(h.state.shared.held.take(&conn, true, |_| true).len(), 16, "one connection repeated");
+}
+
+/// The sensor stops (or the pcap ends) right after the question: it did not see that nobody answered.
+#[test]
+fn a_wait_cut_short_by_the_stop_is_not_no_answer() {
+    let stopped_at = |sec: u64| {
+        let mut h = Harness::new(&[("66.66.66.66", "malware (x)", "feed"), ("evil.com", "malware (y)", "feed")]);
+        h.feed_ip(&ipv4(17, "10.0.0.5", "192.0.2.53", &udp(40000, 53, &dns_query("evil.com", 1, 1, 0x0100))), 1000);
+        h.feed_ip(&answer("evil.com", 0, &[[203, 0, 113, 9]]), 1000);
+        h.feed_ip(&ipv4(6, "10.0.0.5", "66.66.66.66", &tcp(40000, 4444, 0x02, &[])), 1001);
+        maltrail_sensor::process::release_held(&mut h.state, sec, true);
+        h.raw_events().into_iter().map(|e| e.trail).collect::<Vec<_>>()
+    };
+    assert_eq!(stopped_at(1001), ["evil.com (resolved 203.0.113.9)", "66.66.66.66"]);
+    assert_eq!(
+        stopped_at(1100),
+        ["evil.com (resolved 203.0.113.9, no connection)", "66.66.66.66 (no answer)"],
+        "the whole wait"
+    );
 }

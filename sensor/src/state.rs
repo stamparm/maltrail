@@ -39,12 +39,15 @@ pub enum Await {
 }
 
 impl Await {
-    /// The trail annotation for a wait that ran out: the facts known by then, or nothing.
-    pub fn timed_out(&self) -> Option<String> {
+    /// The trail annotation for an answer that did not come: the facts known by then, or nothing. `over`:
+    /// the whole wait passed. Cut short by the sensor stopping, nobody knows if one was on its way.
+    pub fn timed_out(&self, over: bool) -> Option<String> {
         match self {
             Await::Http | Await::Answer => None,
-            Await::Syn => Some("no answer".to_string()),
-            Await::Connect(addrs) => Some(format!("resolved {}, no connection", addr_list(addrs))),
+            Await::Syn => over.then(|| "no answer".to_string()),
+            Await::Connect(addrs) => {
+                Some(format!("resolved {}{}", addr_list(addrs), if over { ", no connection" } else { "" }))
+            }
         }
     }
 }
@@ -183,8 +186,8 @@ impl Held {
         out
     }
 
-    /// The entries whose wait is over as of `now` (all of them when `all`).
-    pub fn due(&self, now: u64, all: bool) -> Vec<(Await, Vec<crate::event::Event>)> {
+    /// The entries whose wait is over as of `now` (all of them when `all`), with what is known of them.
+    pub fn due(&self, now: u64, all: bool) -> Vec<(Option<String>, Vec<crate::event::Event>)> {
         if self.waiting.load(std::sync::atomic::Ordering::Acquire) == 0 {
             return Vec::new();
         }
@@ -192,8 +195,9 @@ impl Held {
         let mut out = Vec::new();
         held.retain(|_, queue| {
             queue.retain_mut(|(until, awaits, events)| {
-                if all || *until <= now {
-                    out.push((awaits.clone(), std::mem::take(events)));
+                let over = *until <= now;
+                if all || over {
+                    out.push((awaits.timed_out(over), std::mem::take(events)));
                     return false;
                 }
                 true

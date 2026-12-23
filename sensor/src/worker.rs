@@ -308,7 +308,8 @@ pub fn run_all(handles: Vec<(Handle, String)>, ctx: WorkerContext) -> Result<Wor
     process::final_heuristics_sweep(&mut st);
     // Flush the tail: condensed events are only emitted on a flush, so skipping this would
     // lose them.
-    crate::process::release_held(&mut st, 0, true);
+    let stopped = if offline { st.last_sec } else { now_parts().0 };
+    crate::process::release_held(&mut st, stopped, true);
     st.sink.flush_condensed();
     if offline {
         report_file(&ctx, &label, file_packets, st.sink.events - file_events, file_started);

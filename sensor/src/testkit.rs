@@ -235,15 +235,15 @@ impl Harness {
         count
     }
 
-    /// Flush any condensed events so they land in the log.
     /// Makes this harness one of several workers of one sensor: they share what a real sensor's workers
     /// share (state.rs:Shared).
     pub fn share_tables(&mut self, with: &Harness) {
         self.state.shared = with.state.shared.clone();
     }
 
+    /// Flush any condensed events so they land in the log, and end the wait of every held one.
     pub fn flush(&mut self) {
-        crate::process::release_held(&mut self.state, 0, true);
+        crate::process::release_held(&mut self.state, u64::MAX, true);
         self.state.sink.flush_condensed();
     }
 

@@ -119,8 +119,8 @@ fn is_interim(code: u16) -> bool {
 /// then (state.rs:Await::timed_out) - a SYN nobody answered, an address nobody contacted. Any worker may
 /// release any worker's events: the table is shared (state.rs:Held).
 pub fn release_held(st: &mut WorkerState, now: u64, all: bool) {
-    for (awaits, events) in st.shared.held.due(now, all) {
-        write_annotated(st, events, awaits.timed_out().as_deref());
+    for (note, events) in st.shared.held.due(now, all) {
+        write_annotated(st, events, note.as_deref());
     }
 }
 
