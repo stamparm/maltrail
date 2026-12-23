@@ -9,7 +9,10 @@ import base64
 import binascii
 import calendar
 import collections
+import contextlib
+import csv
 import datetime
+import functools
 import glob
 import gzip
 import hashlib
@@ -41,15 +44,14 @@ from core.attribdict import AttribDict
 from core import alert as _alert
 from core import log as _log
 from core import options
+from core import detection
 from core import password
 from core import store
-from core import trailsbin
 from core import users
 from core import verdict
 from core import webconfig
 from core.common import get_regex
 from core.common import port_holder
-from core.common import trails_bin_path
 from core.common import ipcat_lookup
 from core.common import spamhaus_drop
 from core.common import worst_asns
@@ -116,47 +118,30 @@ except Exception:
 
 _fail2ban_cache = None
 _fail2ban_key = None
-# Memory-mapped trail store for /check, opened once and re-opened when trails.csv.bin changes.
-# ACCESS_READ, so the table stays a shared mapping rather than becoming a heap copy in the server:
-# the point of answering single-key lookups here is that it costs no memory to do so.
-_trails_bin = None
-_trails_bin_stamp = None
-_trails_bin_lock = threading.Lock()
+@functools.lru_cache(4096)
+def _trail_row(path, stamp, key):
+    """(info, reference) of a trail in trails.csv, or None. A look through all of its 2 million lines is 20 ms, so it
+    needs no index, and a file of its own for this was one that nobody wrote any more."""
 
-def _trails_bin_handles():
-    """Read handles for the memory-mapped trail store, or None when there is no usable one.
-
-    Re-opened when the file changes, so a trail update is picked up without restarting the server.
-    A missing or half-written .bin is not an error worth failing a request over - the sensor
-    rebuilds it on its own timer - so the caller gets None and reports the store as unavailable.
-    """
-    global _trails_bin, _trails_bin_stamp
-
-    path = trails_bin_path()
-    try:
-        stamp = os.stat(path)
-        stamp = (stamp.st_mtime, stamp.st_size)
-    except OSError:
+    key = key.encode(UNICODE_ENCODING)
+    if not stamp[1] or b"\n" in key:
         return None
+    with open(path, "rb") as f:
+        with contextlib.closing(mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)) as m:
+            field = (b'"%s"' % key.replace(b'"', b'""') if b'"' in key or b"," in key else key) + b","
+            start = 0 if m[:len(field)] == field else m.find(b"\n" + field) + 1
+            if not start and m[:len(field)] != field:
+                return None
+            end = m.find(b"\n", start)
+            row = next(csv.reader([m[start:end if end >= 0 else len(m)].decode(UNICODE_ENCODING, "replace")]))
+            return tuple(row[1:3]) if len(row) >= 3 else None
 
-    if _trails_bin is not None and _trails_bin_stamp == stamp:
-        return _trails_bin
 
-    with _trails_bin_lock:
-        if _trails_bin is not None and _trails_bin_stamp == stamp:
-            return _trails_bin
-        try:
-            handles = trailsbin.open_bin(path)
-        except Exception:
-            return None
-        previous = _trails_bin
-        _trails_bin, _trails_bin_stamp = handles, stamp
-        if previous is not None:
-            try:
-                previous["mmap"].close()
-            except Exception:
-                pass
-        return _trails_bin
+def trail_lookup(key):
+    """What the trails say about exactly this one. OSError when there are none."""
+
+    stamp = os.stat(config.TRAILS_FILE)
+    return _trail_row(config.TRAILS_FILE, (stamp.st_mtime, stamp.st_size), key)
 
 
 # Trail-confidence sidecar (trails.confidence, written by update_trails()), read the same way the
@@ -1343,7 +1328,7 @@ def estimate_event_count(filepath, size):
 # and the endpoint becomes a cheap way to occupy a worker.
 MAX_RANGE_DAYS = 92
 
-ENDPOINTS = ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "contacts", "triage", "reference", "aliases", "names", "countries", "ripe", "ptr", "sensors", "config")
+ENDPOINTS = ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "contacts", "test", "triage", "reference", "aliases", "names", "countries", "ripe", "ptr", "sensors", "config")
 
 
 def _readable(path):
@@ -2436,15 +2421,32 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             self.send_header(HTTP_HEADER.CONNECTION, "close")
             self.send_header(HTTP_HEADER.LOCATION, "/")
 
+        def _foreign(self):
+            """Without a login there is no cookie that another web site cannot send. An older browser sends only Origin."""
+
+            site, origin = self.headers.get("Sec-Fetch-Site"), self.headers.get("Origin")
+            return site not in (None, "same-origin", "none") or site is None and origin and origin.split("//")[-1] != self.headers.get("Host")
+
+        def _test(self, params):
+            """"Test detection" (core/detection.py): a POST starts one, both answer how it goes."""
+
+            session = self.get_session()
+            allowed = session is not None and getattr(session, "netfilters", None) is None and not self._foreign()
+            self.send_response(_http_client.UNAUTHORIZED if session is None else _http_client.OK if allowed else _http_client.FORBIDDEN)
+            self.send_header(HTTP_HEADER.CONNECTION, "close")
+            if not allowed:
+                return None
+            self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
+            if self.command == "POST":
+                detection.start()
+            return json.dumps(detection.state())
+
         def _triage(self, params):
             # The account's dashboard state (core/triage.py): POST delta=<json> applies changes,
             # every call answers the merged whole. {"available": false} -> the client keeps it local.
             session = self.get_session()
-            # Without a login there is no cookie that another web site cannot send. An older browser sends only Origin
-            site, origin = self.headers.get("Sec-Fetch-Site"), self.headers.get("Origin")
-            foreign = site not in (None, "same-origin", "none") or site is None and origin and origin.split("//")[-1] != self.headers.get("Host")
 
-            if session is None or foreign:
+            if session is None or self._foreign():
                 self.send_response(_http_client.UNAUTHORIZED if session is None else _http_client.FORBIDDEN)
                 self.send_header(HTTP_HEADER.CONNECTION, "close")
                 return None
@@ -2890,8 +2892,6 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             custom-only match is reported exactly as a miss rather than as a masked hit, since
             confirming membership IS the disclosure here.
 
-            Reads through the memory-mapped trail store, so the answer costs no heap: the table
-            is the same shared mapping the sensor uses, not a copy loaded into this process.
             """
             self.send_response(_http_client.OK)
             self.send_header(HTTP_HEADER.CONNECTION, "close")
@@ -2904,15 +2904,8 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             if not query or len(query) > 256:
                 return json.dumps({"query": query[:256], "found": False, "error": "missing or oversized 'q'"})
 
-            try:
-                handles = _trails_bin_handles()
-            except Exception:
-                if config.SHOW_DEBUG:
-                    traceback.print_exc()
-                handles = None
-
-            if handles is None:
-                return json.dumps({"query": query, "found": False, "error": "trail store unavailable"})
+            if not os.path.isfile(config.TRAILS_FILE or ""):
+                return json.dumps({"query": query, "found": False, "error": "there are no trails yet"})
 
             # A URL is checked as host/path and then as the bare host, which is how the sensor
             # matches URL trails; a domain additionally matches when any PARENT domain is listed,
@@ -2944,7 +2937,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 if candidate in seen:
                     continue
                 seen.add(candidate)
-                result = trailsbin.lookup(handles, candidate)
+                result = trail_lookup(candidate)
                 if result:
                     if "custom)" in (result[1] or "") and not reveal_custom:
                         continue

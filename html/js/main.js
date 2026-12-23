@@ -3479,12 +3479,14 @@
     var o = document.createElement("div"); o.id = "sensors_overlay"; o.className = "modal-overlay";
     o.innerHTML = '<div class="modal hunt-modal" role="dialog" aria-label="Sensors" aria-modal="true">' +
       '<div class="modal-h">Sensors <small>Every sensor that reports to this server</small><button class="modal-x" id="sens_x" type="button" aria-label="Close" title="Close (Esc)">' + icon("close", 13) + '</button></div>' +
-      '<div class="hunt-results" id="sensors_results"><div class="hunt-empty">Loading…</div></div></div>';
+      '<div class="hunt-results" id="sensors_results"><div class="hunt-empty">Loading…</div></div>' +
+      (DEMO ? '' : '<div class="sens-test"><button class="btn-ghost" id="sens_test" type="button">Test detection</button><div id="sens_said" role="status">Asks for a harmless name on the list of trails, and waits for the event.</div></div>') + '</div>';
     document.body.appendChild(o);
     var ret = document.activeElement;
     function close() { o.remove(); if (ret && ret.focus) { try { ret.focus(); } catch (e) {} } }
     o.onclick = function (e) { if (e.target === o) close(); };
     o.tabIndex = -1; o.focus(); o.querySelector("#sens_x").onclick = close;
+    if (!DEMO) o.querySelector("#sens_test").onclick = function () { testDetection(o); };
     var res = o.querySelector("#sensors_results");
     if (DEMO) { res.innerHTML = '<div class="hunt-empty">Sensor status needs a running server, so it is not available in the demo.</div>'; return; }
     fetch("/sensors", { credentials: "same-origin" })
@@ -3496,6 +3498,26 @@
         paintSensors(res, d);
       })
       .catch(function () { res.innerHTML = '<div class="hunt-empty">Cannot reach the server.</div>'; });
+  }
+  // "Test detection": the server asks for a harmless name that is on the list, and its event has to arrive in the log
+  // (core/detection.py). Until then it says what it waits for, and after a while what is wrong.
+  function testDetection(o) {
+    var b = o.querySelector("#sens_test"), said = o.querySelector("#sens_said");
+    function show(html, cls) { if (said.innerHTML !== html) { said.className = cls || ""; said.innerHTML = html; } }
+    function ask(method) {
+      fetch("/test", { method: method, credentials: "same-origin" })
+        .then(function (r) { if (r.status === 403) throw "You see only a part of the network, so you cannot run this test."; if (!r.ok) throw "The test could not be started."; return r.json(); })
+        .then(function (t) {
+          if (!o.isConnected) return;
+          b.disabled = !t.found && !t.over;
+          if (t.found) { show("<b>Detected</b> after " + t.found.seconds + " second" + (t.found.seconds === 1 ? "" : "s") + ", by sensor " + esc(t.found.sensor) + ".", "good"); return; }
+          if (!t.late) show("Asked for <code>" + esc(t.name) + "</code>, waiting for the event\u2026 This takes up to half a minute.");
+          else show("<b>Nothing was detected.</b>" + (t.why.length ? "<ul>" + t.why.map(function (w) { return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : " The sensors run, but none of them saw the traffic of this server.") +
+            "<div>" + (t.over ? "The test is over." : "Still listening.") + " To test a sensor somewhere else, run this on a device it watches:</div><code>nslookup " + esc(t.name) + "</code>", "bad");
+          if (!t.over) setTimeout(function () { if (o.isConnected) ask("GET"); }, 1000);
+        }).catch(function (e) { b.disabled = false; show(esc(typeof e === "string" ? e : "Cannot reach the server."), "bad"); });
+    }
+    b.disabled = true; ask("POST");
   }
   // Without opening anything: a dot on the menu button and a count on its Sensors entry while any
   // sensor is past the server's stale threshold. Read at load and on the 30 s relative-time tick.

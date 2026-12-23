@@ -157,13 +157,7 @@ class TestHttpd(unittest.TestCase):
             f.write("1.2.3.4,badip (dummy),(static)\n")
             f.write("badhost.example/gate.php,badurl (dummy),(static)\n")
             f.write("internal-secret.corp,supersecretname (custom),(custom)\n")
-        # /check reads through the memory-mapped store, which the sensor normally builds; build it
-        # here so the endpoint has something to map. Both paths are passed explicitly: this test
-        # process has no configured TRAILS_FILE, and a silently skipped build would make the
-        # /check assertions pass vacuously against an absent store.
-        from core import common as _common
-        _common.build_trails_bin(trails, trails + ".bin")
-        assert os.path.isfile(trails + ".bin"), "the trail store must exist for the /check tests"
+            f.write('"odd.example/a,b.php","quoted, dummy",(static)\r\nlast.example,dummy,(static)')      # as csv.writer does, and no end
         # seed a condensed observable store so /meta has something to look up (the server reads LOG_DIR/meta.sqlite)
         # (the sensor writes it; this is the same shape: 10.0.0.5 -> 8.8.8.8 seen once, evil.com looked up once)
         from core import meta as _meta
@@ -423,6 +417,8 @@ class TestHttpd(unittest.TestCase):
         self.assertFalse(json.loads(_http(self.port, "GET", "/check?q=notevil.com:443")[2].decode())["found"])
 
     def test_check_handles_an_ip(self):
+        for q, info in (("odd.example/a,b.php", "quoted, dummy"), ("last.example", "dummy")):
+            self.assertEqual(json.loads(_http(self.port, "GET", "/check?q=" + _urllib_quote(q))[2].decode()).get("info"), info, q)
         st, _, body = _http(self.port, "GET", "/check?q=1.2.3.4")
         self.assertTrue(json.loads(body.decode())["found"])
 
@@ -1004,6 +1000,19 @@ class TestHttpd(unittest.TestCase):
             holder.execute("ROLLBACK")
             holder.close()
         self.assertIn("busy", obj.get("error", ""), obj)
+
+    def test_test_detection_finds_its_event(self):
+        self.assertEqual(_http(self.port, "POST", "/test", body="x=1")[0], 401)
+        self.assertEqual(_http(self.port, "POST", "/test", body="x=1", cookie=self._login("analyst"))[0], 403, "sees a part of the network only")
+        admin = self._login()
+        state = json.loads(_http(self.port, "POST", "/test", body="x=1", cookie=admin)[2].decode("utf8"))
+        self.assertRegex(state["name"], r"\At[0-9a-f]{8}\.maltrail-test\.example\.org\Z")
+        self.assertIsNone(state["found"])
+        self.assertEqual(json.loads(_http(self.port, "POST", "/test", body="x=1", cookie=admin)[2].decode("utf8"))["name"], state["name"], "one at a time")
+        with open(os.path.join(self.logdir, self.date + ".log"), "a") as f:
+            f.write('"%s 10:00:09.000000" sensor-t 10.0.0.77 4421 192.0.2.53 53 UDP DNS (%s).maltrail-test.example.org "detection test" (static)\n' % (self.date, state["name"].split(".")[0]))
+        found = json.loads(_http(self.port, "GET", "/test", cookie=admin)[2].decode("utf8"))["found"]
+        self.assertEqual((found["sensor"], found["source"]), ("sensor-t", "10.0.0.77"))
 
     def test_contacts_lists_every_device(self):
         self.assertEqual(_http(self.port, "GET", "/contacts?observable=evil.com")[0], 401)

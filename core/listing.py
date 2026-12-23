@@ -59,7 +59,7 @@ _UNPACK_Q = struct.Struct("<q").unpack_from
 
 
 def _hash(trail, _md5=hashlib.md5, _unpack=_UNPACK_Q):
-    """trailsbin.stable_hash() as a signed 64-bit SQLite INTEGER. Spelled out: it runs 2M times an update."""
+    """A hash of a trail as a signed 64-bit SQLite INTEGER. Spelled out: it runs 2M times an update."""
     return _unpack(_md5(trail.encode("utf-8", "replace")).digest())[0]
 
 

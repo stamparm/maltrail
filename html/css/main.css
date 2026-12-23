@@ -643,6 +643,10 @@ header #logout[hidden]{display:none}
 /* a sensor stopped checking in (markSensors in main.js) */
 .hamburger.has-stale{position:relative;color:var(--sev-high);border-color:var(--sev-high)}
 .hamburger.has-stale::after{content:"";position:absolute;top:-4px;right:-4px;width:9px;height:9px;border-radius:50%;background:var(--sev-high)}
+.sens-test{display:flex;align-items:flex-start;gap:12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line-solid);font-size:12.5px;line-height:1.5;color:var(--muted)}
+.sens-test>button{flex:none} #sens_said{flex:1;min-width:0;padding-top:7px} #sens_said b{color:var(--text)} #sens_said.good b{color:#34D399} #sens_said.bad b{color:var(--sev-med)}
+body.light #sens_said.good b{color:#0f7a52}
+#sens_said ul{margin:4px 0;padding-left:18px} #sens_said code{font-family:var(--mono);color:var(--text);overflow-wrap:anywhere;user-select:all}
 .sens-badge{margin-left:auto;font-size:11px;font-weight:700;color:var(--sev-high)}
 /* labeled link rows inside the hamburger menu (reuses .ctxitem for padding/hover) */
 .ctxmenu a.navitem,.ctxmenu button.navitem{display:flex;align-items:center;gap:11px;text-decoration:none;color:var(--text)}

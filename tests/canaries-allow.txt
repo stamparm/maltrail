@@ -12,7 +12,6 @@
 # were all found this way and REMOVED, not allowed.
 
 713mtauburnctcolumbusoh43085.st  # Mirai host; also in alexa1m.py's IGNORE
-meusitehostgator.com.br          # HostGator BR shared-hosting slot used by a powershell injector
 vialotadom.com                   # one of an alphabetical DGA block in android_hiddad
 ycxrl.com                        # android triada
 cbphe.com                        # android triada

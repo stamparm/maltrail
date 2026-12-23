@@ -170,7 +170,7 @@
   // Matched against "<info> <reference>": whether a verdict was corroborated lives in the
   // reference - "(heuristic)" is the sensor's own guess, "(static)" is a feed hit - and the rule
   // that a guess ranks below a feed hit cannot be written without it.
-  var SEVERITY_FALLBACK = "(?P<high>(remote )?custom\\)|malwaredomainlist|malware(?! (distribution|site))|adversary|ransomware)|(?P<medium>potential malware site|malware distribution|c2 cert|iot-malware|potential infection)|(?P<low>mass scanner|reputation|attacker|spammer|compromised|crawler|scanning|^(ipinfo|domain) \\(suspicious\\)|\\(suspicious\\) \\(heuristic\\))";
+  var SEVERITY_FALLBACK = "(?P<high>(remote )?custom\\)|malwaredomainlist|malware(?! (distribution|site))|adversary|ransomware)|(?P<medium>potential malware site|malware distribution|c2 cert|iot-malware|potential infection)|(?P<low>mass scanner|reputation|attacker|spammer|compromised|crawler|scanning|^(ipinfo|domain) \\(suspicious\\)|detection test|\\(suspicious\\) \\(heuristic\\))";
   var _sevRe = null;
   // The page hands over the regex it was served (<meta name="mt-severity">, read in main.js), and
   // the worker gets the same string in its first message. Python named groups (?P<x>) are a

@@ -15,7 +15,7 @@ See the file 'LICENSE' for copying permission
 # So it ships as a sidecar. 1.6M trails resolve to ~105k distinct (file, reference) pairs, which is
 # what makes this affordable: the index is a sorted array of (trail hash, pair id) searched by
 # bisect over an mmap, and the pairs themselves are a small JSON table. An open-addressing table
-# like core/trailsbin.py's would be ~80 MB of mostly-empty slots; sorted is ~20 MB and the lookup
+# would be ~80 MB of mostly-empty slots; sorted is ~20 MB and the lookup
 # is a handful of page touches either way, because this is an analyst clicking one row, not a
 # packet path.
 #

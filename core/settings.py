@@ -284,7 +284,7 @@ except ImportError:
 # renders as, and 1,093 entries sat in every deployment's trail set matching nothing. Expanding it
 # instead would have added 1,316,104 addresses nobody observed scanning - 79x the 16,842 in
 # mass_scanner.txt, which already carries the addresses that WERE observed.
-LOCAL_STATIC_TRAIL_FILES = ("mass_scanner.txt",)
+LOCAL_STATIC_TRAIL_FILES = ("mass_scanner.txt", "detection_test.txt")
 
 KNOWN_CONFIG_OPTIONS = frozenset(set(options.BY_NAME) | set(options.DEPRECATED) | set(options.INTERNAL) | {"USERS"})
 

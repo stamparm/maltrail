@@ -25,6 +25,10 @@
     the last time, also from before it was listed. 'maltrail who NAME' does the same. A retro detection is an
     event for each of those devices, it was one for the last of them.
 [!] Sensor: names are read from QUIC draft-29 too, which phones without updates still use for Google services.
+[+] "Test detection" in the Sensors window and 'maltrail test': asks for a harmless name that is on the list and
+    waits for its event, so capture, trails, sensor and log are checked at once. Says what is wrong otherwise.
+[!] /check answered 'trail store unavailable' on every installation: the file it read was written by the Python
+    sensor. It reads trails.csv now.
 [+] Dashboard: Settings, behind the gear. Every option, users, alerts, trails, own lists, backup and earlier
     versions. Changing anything needs an admin's login, also where viewing needs none. A new address or
     certificate goes back by itself unless somebody confirms it from there.

@@ -1,0 +1,7 @@
+# Copyright (c) 2014-present Maltrail developers (https://github.com/stamparm/maltrail/)
+# See the file 'LICENSE' for copying permission
+
+# The harmless name behind "Test detection" in the dashboard and `maltrail test` (core/detection.py). example.org is
+# reserved for documentation (RFC 2606), nobody can register it and nothing uses this name.
+
+maltrail-test.example.org

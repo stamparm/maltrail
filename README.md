@@ -640,7 +640,17 @@ custom-only lookup is reported as a miss. Event data remains authenticated.
 Use `maltrail-sensor -T` as a deployment and configuration gate. The supplied systemd unit runs it
 as `ExecStartPre`.
 
-To confirm that detection itself works — not just that the processes start — run:
+To confirm that detection works, press **Test detection** in the Sensors window of the dashboard, or run:
+
+```bash
+sudo maltrail test
+```
+
+The server asks for a harmless name that is on the list of trails and waits for its event. That takes a few seconds and
+covers the running sensor from the network card to the log. When nothing arrives it says why. It also prints a command
+to run on another device, for a sensor that watches a different part of the network.
+
+To try every kind of detection without the network, for example after a build from source:
 
 ```bash
 cd /opt/maltrail && python3 server.py --detect-test

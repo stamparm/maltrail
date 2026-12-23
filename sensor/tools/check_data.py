@@ -104,6 +104,7 @@ def _ignore(line):
 CHECKS = {
     "bogon_ranges.txt": lambda line: _net(line),
     "cdn_ranges.txt": lambda line: _net(line),
+    "detection_test.txt": None,  # a trail list too, of one name
     "drop.txt": lambda line: _commented_cidr(line, (4, 6)),
     "ignore_events.txt": _ignore,
     "mass_scanner.txt": None,  # a trail list: sensor/tools/check_trails.py gates its entries

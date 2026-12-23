@@ -313,7 +313,7 @@ OPTIONS = (
       unset="not set", sensor=True, example="logstash.example.com:5000"),
     _("REMOTE_SEVERITY_REGEX", "forwarding", "regex", "Severity rules",
       "A regular expression with the groups 'high', 'medium' and 'low' that decides the severity of an event.",
-      default="(?P<high>(remote )?custom\\)|malwaredomainlist|malware(?! (distribution|site))|adversary|ransomware)|(?P<medium>potential malware site|malware distribution|c2 cert|iot-malware|potential infection)|(?P<low>mass scanner|reputation|attacker|spammer|compromised|crawler|scanning|^(ipinfo|domain) \\(suspicious\\)|\\(suspicious\\) \\(heuristic\\))", sensor=True, advanced=True),
+      default="(?P<high>(remote )?custom\\)|malwaredomainlist|malware(?! (distribution|site))|adversary|ransomware)|(?P<medium>potential malware site|malware distribution|c2 cert|iot-malware|potential infection)|(?P<low>mass scanner|reputation|attacker|spammer|compromised|crawler|scanning|^(ipinfo|domain) \\(suspicious\\)|detection test|\\(suspicious\\) \\(heuristic\\))", sensor=True, advanced=True),
     _("FAIL2BAN_ALLOWLIST", "blocking", "networks", "Who can read /fail2ban",
       "IP addresses and networks that can download this list. If it is empty, nobody can.",
       default="127.0.0.1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16", live=True, example="127.0.0.1, 192.168.0.0/16"),
@@ -358,7 +358,7 @@ FORMER_DEFAULTS = {
     "CAPTURE_FILTER": ("670562c4ce6c0421", "9a0e58be5a219aa6", "a6d6a0e91e092fd4", "ab40e5ab6d7745ba", "c83f160cedce7016", "d5d394f686b407e2", "f337a403be1bda16",),
     "CHECK_HOST_DOMAINS": ("fcbcf165908dd18a",),
     "FAIL2BAN_REGEX": ("f4d09b89d847879c", "f846c535280eee13",),
-    "REMOTE_SEVERITY_REGEX": ("63cb578a1a8d8272", "65877d956185f247", "e505b748669b1924", "77c60159c5d4a9da",),
+    "REMOTE_SEVERITY_REGEX": ("63cb578a1a8d8272", "65877d956185f247", "e505b748669b1924", "77c60159c5d4a9da", "b96bdd913b6f5a29",),
     "STATIC_TRAILS_URL": ("53d8e6b143ff374b",),
 }
 

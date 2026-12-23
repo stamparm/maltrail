@@ -7,6 +7,7 @@ It works on settings.json directly (core/store.py), through the same checks as t
 server and sensor notice the change by themselves, and nothing has to run for it to work.
 """
 
+import contextlib
 import getpass
 import io
 import json
@@ -80,6 +81,7 @@ Earlier versions and backup
 Looking back
   maltrail who NAME                      which devices contacted this domain or address, and when
 
+  maltrail test                          is anything detected? Asks for a harmless name and waits for the event
   maltrail doctor                        check the installation
   maltrail url                           where the dashboard is
   maltrail ping                          does it answer? For a health check
@@ -533,11 +535,10 @@ def who(arguments):
     """The same as "Devices" of a threat in the dashboard, without its time limit."""
 
     from core import httpd, meta
-    from core.settings import config
     observable = meta.normalize(arguments[0]) if len(arguments) == 1 else None
     if not observable:
         raise Problem("usage: maltrail who NAME, where NAME is a domain or an IP address")
-    config.LOG_DIR = store.effective(store.load_or_empty()).get("LOG_DIR") or config.LOG_DIR
+    _configured()
     found = httpd.devices(observable, lambda lines: (_.decode("utf8", "ignore") for _ in lines), budget=float("inf"))
     if not found["hosts"]:
         print("no device is known to have contacted %s" % observable)
@@ -550,6 +551,41 @@ def who(arguments):
         print("and %d more" % (found["total"] - len(found["hosts"])))
 
 
+def _configured():
+    """The settings as the server has them, for what is not only about settings.json."""
+
+    from core import settings as running
+    with contextlib.redirect_stdout(io.StringIO()):
+        running.read_config(store.settings_path())
+
+
+def test(arguments):
+    from core import detection, log
+    if arguments:
+        raise Problem("usage: maltrail test")
+    _configured()
+    log.load_sensor_status()
+    log.read_local_heartbeats()
+    detection.start()
+    state, told = detection.state(), False
+    print("asked for %s, waiting for the event..." % state["name"])
+    while not state["found"] and not state["over"]:
+        if state["late"] and not told:
+            told = True
+            print("nothing was detected")
+            for reason in state["why"] or ["the sensors run, but none saw the traffic of this computer"]:
+                print("  %s" % reason)
+            print("To test a sensor somewhere else, run this on a device it watches:\n  nslookup %s" % state["name"])
+            if not sys.stdout.isatty():
+                raise SystemExit(1)
+            print("Still listening for five minutes, Ctrl+C ends it")
+        time.sleep(1)
+        state = detection.state()
+    if not state["found"]:
+        raise SystemExit(1)
+    print("detected after %d seconds, by sensor '%s' (asked by %s)" % (state["found"]["seconds"], state["found"]["sensor"], state["found"]["source"]))
+
+
 def doctor(arguments):
     server = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "server.py")
     os.execv(sys.executable, [sys.executable, "-B", server, "--doctor"])
@@ -559,7 +595,7 @@ COMMANDS = {
     "settings": settings, "get": get, "set": set_, "reset": reset, "history": history, "undo": undo, "go-back": go_back,
     "restore": restore, "import": import_, "doctor": doctor, "users": users_, "user": user, "setup": setup, "trails": trails,
     "list": list_, "certificate": certificate, "confirm": confirm, "locate": locate, "alerts": alerts, "alert": alert,
-    "url": url, "ping": ping, "who": who,
+    "url": url, "ping": ping, "who": who, "test": test,
 }
 
 
