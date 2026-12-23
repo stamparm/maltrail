@@ -2812,3 +2812,27 @@ fn a_listed_target_of_an_https_record_is_reported() {
     assert_eq!(trail(1, b"\x0aevil-cname\x03com\x00"), want);
     assert_eq!(trail(1, b"\x00"), []);
 }
+
+/// GitHub, Apple and the CDNs have whitelisted addresses. What is listed there by name was silent over HTTP.
+#[test]
+fn a_whitelisted_server_does_not_hide_a_listed_url() {
+    let path = std::env::temp_dir().join(format!("mt-wl-url-{}", std::process::id()));
+    std::fs::write(&path, "17.0.0.0/8\n").expect("write user whitelist");
+    let hits = |src: &str, dst: &str, host: &str| {
+        let extra = vec![format!("USER_WHITELIST {}", path.display())];
+        let list = [
+            ("good.com/bad.exe", MALWARE.0, "(static)"),
+            ("17.253.144.10/bad.exe", MALWARE.0, "(static)"),
+            ("17.253.144.10", MALWARE.0, "(static)"),
+        ];
+        let mut h = Harness::with_options(&list, HarnessOptions { extra, ..HarnessOptions::quiet() });
+        let request = http_get("/bad.exe", Some(host), "Mozilla/5.0");
+        h.feed_ip(&ipv4(6, src, dst, &tcp(40000, 80, 0x18, &request)), 1);
+        h.trails()
+    };
+    assert_eq!(hits("10.0.0.5", "93.184.216.34", "good.com"), ["good.com/bad.exe"]);
+    assert_eq!(hits("10.0.0.5", "17.253.144.10", "good.com"), ["good.com/bad.exe"]);
+    assert!(hits("10.0.0.5", "17.253.144.10", "17.253.144.10").is_empty(), "the address itself is whitelisted");
+    assert!(hits("17.1.2.3", "93.184.216.34", "good.com").is_empty(), "so is this client");
+    let _ = std::fs::remove_file(&path);
+}

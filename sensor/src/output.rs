@@ -277,7 +277,7 @@ impl EventSink {
 
         // DNS requests/responses can't be whitelisted based on src_ip/dst_ip.
         let whitelisted = self.cfg.whitelist.check_whitelisted(&event.src_ip)
-            || self.cfg.whitelist.check_whitelisted(&event.dst_ip.as_plain());
+            || (self.cfg.whitelist.check_whitelisted(&event.dst_ip.as_plain()) && !self.names_a_bad_site(event));
         if whitelisted && event.trail_type != crate::event::trail_type::DNS {
             return Admit::Drop;
         }
@@ -322,6 +322,18 @@ impl EventSink {
         }
 
         Admit::Write
+    }
+
+    /// A listed "good.com/bad.exe" is about that site, not about the address it is served from: on GitHub, Apple
+    /// or a CDN that one is whitelisted.
+    fn names_a_bad_site(&self, event: &Event) -> bool {
+        if event.trail_type != crate::event::trail_type::URL || event.reference == "(heuristic)" {
+            return false;
+        }
+        let trail = event.trail.as_plain();
+        // "(good.com)/bad.exe" is a hit on the path alone
+        let site = trail.split(['/', ':']).next().unwrap_or("");
+        !site.starts_with('(') && !self.cfg.whitelist.check_whitelisted(site)
     }
 
     /// Render and emit one event line to every configured sink.
