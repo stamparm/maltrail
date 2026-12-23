@@ -82,7 +82,12 @@ The sensor shares its files with the Maltrail server, so the formats below are a
   seconds for the answer - `(NXDOMAIN)`, `(SERVFAIL)`, `(sinkholed 6.6.6.6)` - and, given addresses, up
   to 10 more for the client to reach one: `evil.com (connected 93.184.216.34:443)` or
   `(resolved 93.184.216.34, no connection)`. Facts, never a severity; the threat stays one threat.
-  Condensed events are written without them.
+  Condensed events are written without them. A sensor that stops in the middle of a wait writes the event
+  without a verdict.
+* The first answer of each kind a threat gets in a day (UTC) is always written, also when the event itself
+  is over the throttle's budget: nine SYNs nobody answered and a tenth that connected end with a
+  `(connected)` line, a scan answered 404 all along with the one `(HTTP 200)`. That event is in the
+  summary as well.
 * `LOG_DIR/error.log` records problems, each distinct message once.
 
 ### Condensed observable store
@@ -125,8 +130,8 @@ rows on a 362k-row store, and ~2x the file per flush at the 2M-row cap.
 | detection | what triggers it |
 | --- | --- |
 | IP and IP:port trails on TCP | the SYN of a connection to or from a listed address (ECN-setup SYNs included: ECE/CWR are ignored); `IPORT` when the `address:port` key matched. To a listed host, `attacker` listings are not reported (noise the host provoked); from one, `malware` listings are not (backscatter); `parking site` only on ports 80/443 |
-| IP and IP:port trails on UDP, IP trails on other protocols | the same two-sided rule for non-DNS UDP, where an answer to a peer that spoke first is not our host reaching out; echo requests only for ICMP |
-| Domain trails | DNS queries over UDP and TCP (every type but PTR; the A and AAAA questions of one dual-stack lookup are one event), HTTP `Host` (header names in any case), TLS and QUIC SNI: exact names, parent domains (`(sub).listed.example`), `.onion` gateways, wildcard trails; infrastructure names under a suspicious parent and the bare domain of a dynamic-DNS provider are skipped |
+| IP and IP:port trails on UDP, IP trails on other protocols | the same two-sided rule for UDP, on port 53 when the datagram is no DNS question that is looked up (a PTR question, `foo.local`, not DNS at all), where an answer to a peer that spoke first is not our host reaching out; echo requests only for ICMP |
+| Domain trails | DNS queries over UDP and TCP (every type but PTR; the A and AAAA questions of one dual-stack lookup are one event), HTTP `Host` (header names in any case; when the server's address is listed too, the graver of the two is the event), TLS and QUIC SNI: exact names, parent domains (`(sub).listed.example`), `.onion` gateways, wildcard trails; infrastructure names under a suspicious parent and the bare domain of a dynamic-DNS provider are skipped |
 | DNS answers | listed IPs in A/AAAA answers, with the query in the trail; sinkhole and parking answers |
 | URL, path and host trails | the full candidate list from the request line, including the POST body |
 | HTTP heuristics | SQL/XML/PHP/LDAP/XSS/XXE/SSTI injection, data leakage, config-file access, remote code execution, directory traversal, web scanners, DNS changers, direct-download extensions, suspicious paths, missing `Host`, proxy probes, IoT-malware downloads from a bare IP |
@@ -136,12 +141,12 @@ rows on a 362k-row store, and ~2x the file per flush at the 2M-row cap.
 | `port_scanning` | SYN and the NULL/FIN/XMAS stealth flags to many ports of one host within `SCAN_WINDOW` |
 | `udp_scanning` | UDP to many ports of one host |
 | `infection` | one local source reaching `POTENTIAL_INFECTION_PORTS` on many hosts |
-| `web_scanning` | many distinct paths from one source, except internal-to-internal |
+| `web_scanning` | many distinct paths (without their queries) from one source, except internal-to-internal |
 | `dns_exhaustion` | many subdomains of one domain in a minute |
 | `dns_tunneling` | sustained high-entropy queries to one zone that is not a known reputation or DNSBL service |
 | excessive NXDOMAIN | many NXDOMAIN answers for one domain within an hour |
 | `idn_homograph` | an `xn--` name whose Cyrillic, Greek or Armenian lookalike letters spell a whitelisted domain it is not |
-| `beaconing` | TCP SYNs from one source to one public destination port at timer-like intervals; the trail names what the source resolved or sent as SNI for that address, e.g. `203.0.113.7:443 (cdn.example.com)` |
+| `beaconing` | TCP SYNs from one source to one public destination port at timer-like intervals; the trail names what the source resolved or sent as SNI for that address, e.g. `203.0.113.7:443 (cdn.example.com)`. Not for a whitelisted name, nor for a source with timers to eight or more destinations on ports from 1024 up (a BitTorrent client) |
 | `icmp_tunneling` | echo requests to a public address carrying ever-changing payloads unlike any ping tool's |
 
 Heuristics are switched off as a group with `USE_HEURISTICS false`, or by name with
@@ -174,10 +179,14 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
    as on TCP: `attacker` listings are dropped on the destination side, `malware` on the source
    side. A datagram to a listed host is the detection worth having; one from it is usually
    backscatter. An answer to a datagram the listed host sent first (a BitTorrent node answering a
-   botted router's DHT query) is matched only on the datagram that came in.
+   botted router's DHT query) is matched only on the datagram that came in. For a `malware` listing
+   that holds for two to four minutes after the peer's last datagram; what our host sends it later is reported.
 7. **Malware goes out.** A `malware` listing found in what an outside client sends one of our
    servers - URL or path, `Host`, SNI, JA3/JA4 - is not reported: it is a scanner or a bot, not an
-   infection here. "Ours" is private address space or the learned local prefix. Attacks on the
+   infection here. "Ours" is private address space (IPv6: `fc00::/7`, `fe80::/10`), an address of the
+   sensor's own machine, or the learned local prefix (the busiest IPv4 /16 and IPv6 /48 among the
+   sources). When only one end is private or the machine's own, that end is ours and the prefix is not
+   asked. A quiet public server watched from a mirror port can still be mistaken for its visitor. Attacks on the
    server found by heuristics (traversal, an IoT dropper in the URL) are reported.
 8. **Burst suppression compares the payload too.** A byte-for-byte repeat of a datagram within a
    second is skipped, but two different DNS queries on one socket are both examined: a stub
@@ -195,7 +204,9 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
 11. **Event-log throttling summarizes instead of discarding** (`EVENT_THROTTLE_MODE`). The first
     `EVENT_THROTTLE_BURST` (3) events per `(ip, trail)` per `EVENT_THROTTLE_WINDOW` (60 s) are
     written at once; the rest are held and written as one line when the window closes, with the
-    varying fields comma-joined in place. A flood beyond the held-buffer cap appends `(+N more)`.
+    varying fields comma-joined in place. A reader takes the longest list for the number of events;
+    `(+N more)` behind the info adds the ones no list shows (repeats from one port, a very long flood).
+    Windows also close at the full hour, and the line has the time of its last event.
     `legacy` reproduces the server's `core/log.py` suppression (two events per
     `sec // PROCESS_COUNT` bucket, the rest discarded); `off` writes everything.
 12. **Deterministic output.** Bundled NXDOMAIN names are sorted, scan events report their first
@@ -222,7 +233,7 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
     often in the second TCP segment, and every QUIC ClientHello now spans two Initials. Up to 64
     handshakes of 4 KB per worker are reassembled (stale after 3 s), and JA3/JA4 are computed
     over the whole hello. TLS SNI is read over IPv6 too. The shipped `CAPTURE_FILTER` passes a
-    handshake record's first segment on any port, and the continuation segment on port 443 for
+    handshake record's first segment on any port, and the continuation segment on ports 443, 8443 and 8888 for
     both families (`tests/capture_filter.rs`).
 18. **HTTP requests and DNS over TCP split across segments are examined again once whole.** Every
     segment is still read on its own, as before. When a request's headers or its `Content-Length`

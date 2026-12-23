@@ -42,6 +42,18 @@
     client is logged now. An accented User-Agent no longer holds up the capture.
 [!] Sensor: a restart from the settings during a trail update could lose half of the traffic. A log that is
     deleted or renamed while the sensor runs is opened again, and a full disk leaves no cut line behind.
+[!] Sensor: a name that was looked up before a trail update was not matched after it, for as long as it was asked for.
+[!] Sensor: a repeated threat shows how it ended. The first '(connected)', '(HTTP 200)' and the like is always written.
+    A C2 that came up later, or the one attempt that worked, looked like all the failed ones before it.
+[!] Sensor: a line for many repeats has their true number, the hour they were in and the time of the last one.
+    A beacon from one port was 7 events for 300. Its severity in alerts no longer changes with the number.
+[!] Sensor: listed addresses on UDP port 53 and malware that spoke first are reported. Malware listings in what a
+    stranger sends to your server are not an infection, also on a quiet server. An infected IPv6 device, or one outside the
+    largest network, is found.
+[=] CAPTURE_FILTER sees HTTP answers on every port, and long TLS hellos and requests on 8443 and 8888. If you have your
+    own filter, compare it with 'maltrail get CAPTURE_FILTER'.
+[=] Sensor: fewer false alarms. A torrent tracker is no web scan. Whitelisted services and torrent peers are no
+    beacons. VirusTotal is no virus.
 [=] CAPTURE_TIMEOUT is at most 1000 ms. A higher one only made the sensor slow to stop.
 [!] Dashboard: a large day shows the same threats however it arrives (one flood had been counted as thousands).
     The IOC export lists the attackers, and no longer DNS servers or the attacked host. 'Whitelist trail' is not
