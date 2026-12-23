@@ -132,10 +132,11 @@ available daily logs. Events are streamed from `/events` and aggregated in the b
 | Live mode | Appended events arrive over Server-Sent Events (`/live`) and are merged into the current view. When SSE is unavailable, or the stream cannot serve the session, the interface falls back to polling byte ranges of the daily log. New high-severity threats can raise desktop and audible alerts; both can be muted |
 | Raw view | Every event line as it arrives, like `--console`, in place of the grid (toggle with the backquote key). `/tail` returns the end of one day — at most 2,000 lines, so memory does not grow with the day — and new lines are polled from a byte offset. An optional grep (all words, `-word` to exclude) runs on the server after the session's network scope and custom-trail masking |
 | Search | Field-aware queries support `src:`, `dst:`, `port:`, `proto:`, `type:`, `trail:`, `info:`, `family:`, `tag:`, `uid:`, `sev:`, `dir:` and `status:` selectors, plus exclusions, wildcards, CIDR matching and numeric comparisons. Active filters appear as removable chips |
-| Retro hunt | `/hunt` searches all retained daily logs for one indicator rather than only the selected day. Searches are bounded by configurable limits; an optional per-day sidecar index accelerates the sweep and makes `/counts` exact |
+| Retro hunt | `/hunt` searches all retained daily logs for one indicator rather than only the selected day. It also lists every device that contacted it, with the first and the last time, from before it was listed too. Searches are bounded by configurable limits |
 | World map | `/geo` shows per-country event density for the selected day using the external endpoint of each event. Unattributable events remain unmapped rather than being guessed. Set your location to draw a line from each attacker to you |
 | Triage | Per-threat status (new / investigating / resolved / false positive), free-text notes, tags and hiding. Whitelist rules and OSINT pivots are available from the row context menu |
-| Sensor status | `/sensors` shows which sensors are reporting, the version each runs, how long ago it last checked in and how many of its events never arrived (`lost`) |
+| Threat details | Which devices contacted the same name or address and when (`/contacts`), its last 30 days, raw events, related threats, and what the answer or connection says about the outcome |
+| Sensor status | **Test detection** asks for a harmless name and waits for its event. `/sensors` shows which sensors are reporting, the version each runs, how long ago it last checked in and how many of its events never arrived (`lost`) |
 | Saved views | Named filter presets |
 | Export | The current filtered view as CSV, JSON, or defanged indicators |
 | Appearance | Dark and light themes, with discrete text-size steps |
@@ -685,7 +686,7 @@ the sensor.
 The condensed observable store (`USE_CONDENSED_STORAGE`, `meta.sqlite`) supports the server's
 novelty and retro-hunt views. It also powers retro events. When a trail update lists a domain or
 address that this network had already contacted, an ordinary event is written for it, with
-`(retro, seen since <date>)` in its info. It reaches the dashboard, the alerts and every
+`(retro, seen since <date>)` in its info, one for each device that contacted it. It reaches the dashboard, the alerts and every
 remote sink like any other detection. Low severity trails (scanners, reputation lists) are left out. What the sensor reads and writes, every detection, and its design
 decisions and limitations are documented in [`sensor/docs/BEHAVIOUR.md`](sensor/docs/BEHAVIOUR.md).
 

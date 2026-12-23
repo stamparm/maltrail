@@ -23,6 +23,9 @@ Your settings, users, passwords, own trails, events and whitelist stay. You log 
   or more easily in the dashboard. The upgrade puts a fresh copy there and brings along your
   `trails/custom`, a `maltrail.conf` that was in there and the files it names. The old folder stays beside the new one
   as `/opt/maltrail.old-<date>`. Remove it when there is nothing of yours in it.
+* **Two questions have an answer now.** "Does it detect anything?": `sudo maltrail test`, or **Test detection** in the
+  Sensors window. "Who else contacted this?": every threat lists the devices, and so does `sudo maltrail who NAME`.
+  The sensor remembers all of them from the upgrade on. For earlier contacts it may know only the last device.
 * **Values you never changed get the new defaults.** An old `maltrail.conf` also held the defaults of its time, first
   of all a capture filter that hid answers from the sensor. The upgrade lists each of them.
 

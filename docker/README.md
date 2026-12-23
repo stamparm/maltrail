@@ -134,6 +134,15 @@ docker compose -f docker/docker-compose.yml run --rm sensor maltrail-sensor -T
 `-T` validates the configuration, trails, whitelist, log directory, capture filter and privileges,
 then exits non-zero if the sensor would not work.
 
+To see it detect something, with both containers running:
+
+```bash
+docker exec maltrail-server maltrail test
+```
+
+It asks for a harmless name that is on the list of trails and waits for the event. **Test detection** in the Sensors
+window of the dashboard does the same.
+
 ## Security posture
 
 Both processes run as the unprivileged user `maltrail` (uid 10001 by default), matching the

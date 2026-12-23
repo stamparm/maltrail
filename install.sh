@@ -1145,6 +1145,7 @@ summary() {
         case $roles in *server*) info "  (cd $PREFIX && sudo -u $RUN_USER $PYTHON server.py$with)" ;; esac
         case $roles in *sensor*) info "  sudo -u $RUN_USER $PREFIX/sensor/target/release/maltrail-sensor$with" ;; esac
     fi
+    if has_settings; then case $roles in "server sensor") info "test     maltrail test, does it detect? (once the first trails are there)" ;; esac; fi
     [ -s "$STATE_DIR/trails.csv" ] || info "The first trail build takes a few minutes; until it finishes nothing is detected."
     [ "$warned" -gt 0 ] && info "$warned warning(s) above - worth reading."
     if [ -n "$DASHBOARD_LINK" ]; then

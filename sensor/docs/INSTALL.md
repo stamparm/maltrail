@@ -492,10 +492,13 @@ Nothing here is required to run the sensor; it is how to convince yourself befor
    sh sensor/tools/check.sh
    ```
 
-2. **Watch it detect.** `python3 server.py --detect-test` drives synthetic traffic for every
+2. **Test the running sensor.** `sudo maltrail test`, or **Test detection** in the dashboard's Sensors window, asks for a
+   harmless listed name and waits for its event. When nothing arrives it says why.
+
+3. **Watch every detection.** `python3 server.py --detect-test` drives synthetic traffic for every
    detection through the sensor binary and fails if any of them does not fire.
 
-3. **Scale out only if you need to.** Measure one worker on the target box with
+4. **Scale out only if you need to.** Measure one worker on the target box with
    `cargo bench --bench hotpath`. If `maltrail_capture_dropped_total` is climbing, set
    `CAPTURE_WORKERS`, keep `CAPTURE_FANOUT_MODE source`, and re-run `fanout_check.py`.
 
