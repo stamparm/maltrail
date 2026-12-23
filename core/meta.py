@@ -295,6 +295,35 @@ def _with_names(con, observable, names):
     return retval
 
 
+def contacts(observable):
+    """{local host: (first, last)} of everybody who used a name or one below it, or opened a connection to an address.
+    `first` is None for a host that is only known as the last one, from before the sensor kept them all."""
+
+    observable = normalize(observable)
+    return _query(None, {}, lambda con: _contacts_with(con, observable)) if observable else {}
+
+
+def _contacts_with(con, observable, under=True):
+    key, kind = _pack_lookup(observable)
+    keys = [key]
+    if kind == "dns" and under and "." in observable:
+        keys += sorted(_names_under(con, [observable]).get(observable, ()))[:MAX_NAMES_UNDER]
+    retval, tables = {}, [_ for _ in ("contacts", "contacts_delta") if _columns(con, _)]
+    for key in keys:
+        found = False
+        for table in tables:
+            for host, first, last in con.execute("SELECT host, first_seen, last_seen FROM %s WHERE observable = ?" % table, (key,)):  # nosec B608 (table from a literal tuple)
+                host, found = _render_address(host), True
+                known = retval.get(host)
+                retval[host] = (min(known[0] or first, first), max(known[1], last)) if known else (first, last)
+        # the last one of an address may be who was knocked at from there
+        row = _read(con, key) if kind == "dns" and not found else None
+        if row and row.get("peer"):
+            known = retval.get(row["peer"])
+            retval[row["peer"]] = (known[0], max(known[1], row["last_seen"])) if known else (None, row["last_seen"])
+    return retval
+
+
 def _lookup_with(con, observable):
     key, _ = _pack_lookup(observable)
     row = _read(con, key)

@@ -45,6 +45,7 @@ from core import password
 from core import store
 from core import trailsbin
 from core import users
+from core import verdict
 from core import webconfig
 from core.common import get_regex
 from core.common import port_holder
@@ -69,10 +70,12 @@ from core.settings import DATE_FORMAT
 from core.settings import DISABLED_CONTENT_EXTENSIONS
 from core.settings import HTML_DIR
 from core.settings import ROOT_DIR
+from core.settings import CONTACTS_TIME_BUDGET
 from core.settings import HUNT_MAX_DAYS
 from core.settings import HUNT_TIME_BUDGET
 from core.settings import HUNT_MAX_SAMPLES
 from core.settings import HUNT_MIN_QUERY
+from core.settings import MAX_CONTACTS
 from core.settings import HTTP_TIME_FORMAT
 from core.settings import IS_WIN
 from core.settings import MAX_NOFILE
@@ -492,6 +495,114 @@ def _candidates(f, needles, fold=False):
             yield chunk[start:] if end < 0 else chunk[start:end + 1]
         if not fold and len(starts) * 2 > chunk.count(b"\n"):
             sieve = False
+
+
+class _Contacts(object):
+    """The local side of every event about one name (or a name below it) or address: {host: [first, last, came to it]}.
+
+    >>> found = _Contacts("evil.com")
+    >>> found.line('"2026-12-21 09:00:00.000000" s 10.0.0.5 4421 8.8.8.8 53 UDP DNS (cdn).evil.com "x (malware)" (static)')
+    >>> found.line('"2026-12-21 09:00:00.000000" s 10.0.0.6 4421 8.8.8.8 53 UDP DNS notevil.com "x (malware)" (static)')
+    >>> found.line('"2026-12-21 09:00:00.000000" s 10.0.0.7 - - - - DNS evil.com "x (malware) (retro, seen since 2026-12-19)" (static)')
+    >>> [(_["host"], time.strftime("%d %H", time.localtime(_["first"]))) for _ in found.sorted()]
+    [('10.0.0.7', '19 00'), ('10.0.0.5', '21 09')]
+    """
+
+    def __init__(self, observable):
+        self.observable, self.address = observable, ":" in observable or bool(re.match(r"\A[\d.]+\Z", observable))
+        self.needle = observable if self.address else _hunt_needle(observable)
+        self.hosts, self._alike = {}, {}
+
+    def note(self, host, first, last, inbound=False):
+        if not host or host in ("-", self.observable) or not self.address and verdict.outside(host):
+            return
+        known = self.hosts.setdefault(host, [None, None, inbound])
+        known[0] = min(_ for _ in (known[0], first) if _) if known[0] or first else None
+        known[1] = max(known[1] or 0, last or 0) or None
+        known[2] = known[2] and inbound
+
+    def line(self, line):
+        # A busy one is the same line 300,000 times but for its time and source port: one of them is parsed.
+        fields = line.split(" ", 9)
+        if len(fields) < 10 or line[:1] != '"' or fields[2][:1] == '"' or "(retro," in fields[9]:
+            return self._read(line)
+        when, key = line[1:20], (fields[3], fields[5], fields[9])
+        known = self._alike.get(key)
+        if known:
+            known[0], known[1] = min(known[0], when), max(known[1], when)
+            return
+        self._alike[key] = [when, when, line]
+        if len(self._alike) > 20000:
+            self._settle()
+
+    def _settle(self):
+        alike, self._alike = self._alike, {}
+        for first, last, line in alike.values():
+            self._read(line, first, last)
+
+    def _read(self, line, first=None, last=None):
+        event = _alert.parse_event_line(line)
+        if event is None:
+            return
+        sources, targets = event["src_ip"].split(","), event["dst_ip"].split(",")
+        name = verdict.full_name(event["trail"]).split("/")[0]
+        if self.address:
+            inbound = self.observable in sources
+            hosts = targets if inbound else sources if self.observable in targets or meta.normalize(name) == self.observable else ()
+        else:
+            name = name.split(":")[0]
+            inbound, hosts = False, sources if name == self.observable or name.endswith("." + self.observable) else ()
+        if hosts:
+            # a retro event has the time of the trail update, the contact was before
+            retro = re.search(r"\(retro, seen since (\d{4}-\d\d-\d\d)( \d\d:\d\d:\d\d)?", event["info"])
+            first = _local_seconds(retro.group(1) + (retro.group(2) or " 00:00:00") if retro else first) or event["timestamp"]
+            last = first if retro else _local_seconds(last) or event["timestamp"]
+            for host in hosts:
+                self.note(host, first, last, inbound)
+
+    def sorted(self):
+        self._settle()
+        rows = [{"host": host, "first": first, "last": last, "inbound": inbound} for host, (first, last, inbound) in self.hosts.items()]
+        return sorted(rows, key=lambda _: (_["first"] is None, _["first"] or _["last"] or 0, _["host"]))
+
+
+def devices(observable, lines_of, memory=True, budget=CONTACTS_TIME_BUDGET):
+    """Everybody who had to do with `observable`, for the dashboard and for `maltrail who`. `lines_of` turns the raw
+    lines of a log into the ones that may be seen, as text."""
+
+    found = _Contacts(observable)
+    memory = memory and meta.available()
+    if memory:
+        try:
+            for host, (first, last) in meta.contacts(observable).items():
+                found.note(host, first, last)
+        except meta.Busy:
+            memory = False
+
+    truncated, deadline = False, time.time() + budget
+    paths = [_ for _ in glob.glob(os.path.join(config.LOG_DIR, "*.log")) if re.search(r"\A\d{4}-\d{2}-\d{2}\.log\Z", os.path.basename(_))]
+    for path in sorted(paths, reverse=True)[:HUNT_MAX_DAYS]:
+        if time.time() > deadline:
+            truncated = True
+            break
+        if not _readable(path):
+            continue
+        with open(path, "rb") as f:
+            for count, line in enumerate(lines_of(_hunt_candidates(f, found.needle))):
+                if not count & 0xFF and time.time() > deadline:
+                    truncated = True
+                    break
+                found.line(line)
+
+    hosts = found.sorted()
+    return {"observable": observable, "hosts": hosts[:MAX_CONTACTS], "total": len(hosts), "truncated": truncated, "memory": memory}
+
+
+def _local_seconds(text):
+    try:
+        return int(time.mktime(time.strptime(text, "%Y-%m-%d %H:%M:%S")))
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _hunt_ip_query(query):
@@ -1232,7 +1343,7 @@ def estimate_event_count(filepath, size):
 # and the endpoint becomes a cheap way to occupy a worker.
 MAX_RANGE_DAYS = 92
 
-ENDPOINTS = ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "triage", "reference", "aliases", "names", "countries", "ripe", "ptr", "sensors", "config")
+ENDPOINTS = ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "contacts", "triage", "reference", "aliases", "names", "countries", "ripe", "ptr", "sensors", "config")
 
 
 def _readable(path):
@@ -3958,6 +4069,30 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             out = dict(result)
             out["home"] = _geo_home()  # config, not part of the per-day cache: cheap and may change on reload
             return json.dumps(out)
+
+        def _contacts(self, params):
+            """Which devices had to do with a name or an address, each with the first and the last time.
+
+            From the event logs, and from network memory, which also has the time before it was listed. A user
+            who sees only a part of the network gets the logs of that part, as the memory cannot be divided."""
+
+            session = self.get_session()
+            built = self._build_netfilters(session) if session is not None else None
+
+            if session is None or built is None:
+                self.send_response(_http_client.UNAUTHORIZED if session is None else _http_client.FORBIDDEN)
+                self.send_header(HTTP_HEADER.CONNECTION, "close")
+                return None
+
+            self.send_response(_http_client.OK)
+            self.send_header(HTTP_HEADER.CONNECTION, "close")
+            self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
+
+            observable = meta.normalize(params.get("observable") or "")
+            if not observable:
+                return json.dumps({"error": "not a domain or an address"})
+
+            return json.dumps(devices(observable, lambda lines: self._filter_events(lines, session, *built), getattr(session, "netfilters", None) is None))
 
         def _hunt(self, params):
             # Retro-hunt: sweep historical daily logs for an IOC and return per-day hit counts + capped sample lines.

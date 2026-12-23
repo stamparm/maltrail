@@ -77,6 +77,16 @@ maltrail list whitelist add 10.0.0.0/8 good.example
 maltrail list trails/apt load apt.txt           a list of your own trails, from a file
 ```
 
+## Which devices contacted it
+
+```
+maltrail who evil.example          every device that asked for this name or one below it, first and last time
+maltrail who 203.0.113.5           the same for an address. It also lists who was contacted from there
+```
+
+It reads all event logs and the sensor's memory of names and addresses, which also covers the time before something was
+listed. The dashboard shows the same list when a threat is opened, and in Retro-hunt.
+
 ## The dashboard's address
 
 ```

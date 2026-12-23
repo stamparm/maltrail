@@ -84,6 +84,21 @@ class TestLookup(MetaTestCase):
             os.chmod(self.tmp, stat.S_IRWXU)
 
 
+class TestContacts(MetaTestCase):
+    def test_devices_of_a_name_and_the_names_below_it(self):
+        write_store(self.db, [("evil.com", M.FLAG_DNS, 100, 200, 5), ("a.evil.com", M.FLAG_DNS, 100, 200, 5), ("notevil.com", M.FLAG_DNS, 100, 200, 5)])
+        self.assertEqual(M.contacts("evil.com"), {}, "a store from before the table")
+        con = sqlite3.connect(self.db)
+        key = lambda address: M._pack_lookup(address)[0]
+        for table in ("contacts", "contacts_delta"):
+            con.execute("CREATE TABLE %s (observable, host BLOB, first_seen INTEGER, last_seen INTEGER, count INTEGER)" % table)
+        con.executemany("INSERT INTO contacts VALUES (?, ?, ?, ?, 1)", [("evil.com", key("10.0.0.1"), 100, 150), ("notevil.com", key("10.0.0.9"), 1, 2)])
+        con.executemany("INSERT INTO contacts_delta VALUES (?, ?, ?, ?, 1)", [("a.evil.com", key("10.0.0.1"), 50, 60), ("evil.com", key("fd00::1"), 160, 200)])
+        con.commit()
+        con.close()
+        self.assertEqual(M.contacts("EVIL.com"), {"10.0.0.1": (50, 150), "fd00::1": (160, 200)})
+
+
 class TestNoStore(MetaTestCase):
     def test_a_missing_store_answers_none_and_is_not_created(self):
         self.assertIsNone(M.lookup("evil.com"))

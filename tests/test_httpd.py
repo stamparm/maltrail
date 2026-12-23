@@ -1005,6 +1005,20 @@ class TestHttpd(unittest.TestCase):
             holder.close()
         self.assertIn("busy", obj.get("error", ""), obj)
 
+    def test_contacts_lists_every_device(self):
+        self.assertEqual(_http(self.port, "GET", "/contacts?observable=evil.com")[0], 401)
+        def ask(what, cookie):
+            answer = json.loads(_http(self.port, "GET", "/contacts?observable=" + _urllib_quote(what), cookie=cookie)[2].decode("utf8"))
+            return [(_["host"], _["inbound"]) for _ in answer["hosts"]], answer.get("memory")
+        admin, analyst, single = self._login(), self._login("analyst"), self._login("analyst3")
+        self.assertEqual(ask("hxxp://EVIL[.]com/x", admin), ([("10.0.0.5", False)], True))
+        self.assertEqual(ask("evil.com", analyst), ([("10.0.0.5", False)], False), "the memory cannot be divided by network")
+        self.assertEqual(ask("66.66.66.66", admin)[0], [("10.0.0.6", False)])
+        self.assertEqual(ask("66.66.66.66", single)[0], [], "analyst3 may see 10.0.0.5 only")
+        self.assertEqual(ask("203.0.113.7", admin)[0], [("10.9.9.9", True)], "an address from outside came to it")
+        self.assertEqual(ask("vil.com", admin)[0], [], "a part of a name is another name")
+        self.assertIn("error", json.loads(_http(self.port, "GET", "/contacts?observable=(", cookie=admin)[2].decode("utf8")))
+
     def test_triage_state_merges_per_item(self):
         st, _, _ = _http(self.port, "GET", "/triage")
         self.assertEqual(st, 401)

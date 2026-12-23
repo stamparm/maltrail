@@ -183,7 +183,7 @@ fn counts_sum_and_bounds_widen_across_out_of_order_flushes() {
 fn a_flush_empties_the_window() {
     let mut h = harness();
     query("a.com", 1, &mut h);
-    assert_eq!(h.state.meta.pending(), 3); // a.com + both endpoints of the query packet
+    assert_eq!(h.state.meta.pending(), 4); // a.com, who asked, and both endpoints of the query packet
     h.state.meta.flush();
     assert_eq!(h.state.meta.pending(), 0);
     // A second flush with nothing pending must not fail or duplicate anything.
@@ -454,4 +454,43 @@ fn a_v1_store_is_upgraded_in_place() {
         con.query_row("SELECT value FROM meta_info WHERE key = 'schema_version'", [], |r| r.get(0)).unwrap();
     assert_eq!(version, meta::SCHEMA_VERSION);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// "Who else?": every host of ours that used a name or opened a connection, not only the latest.
+#[test]
+fn every_local_host_of_a_name_and_of_an_address_is_kept() {
+    let mut h = harness();
+    let ask = |h: &mut Harness, client: &str, sec: u64| {
+        let packet = ipv4(17, client, "8.8.8.8", &udp(33333, 53, &dns_query("c2.badsite.org", 1, 1, 0x0100)));
+        h.feed_ip(&packet, sec);
+    };
+    ask(&mut h, "192.168.0.11", 100);
+    ask(&mut h, "192.168.0.13", 150); // both in one window
+    syn("192.168.0.11", "203.0.113.9", 160, &mut h);
+    syn("198.51.100.77", "192.168.0.11", 170, &mut h); // a scanner knocking: nobody of ours contacted it
+    h.state.meta.flush();
+    ask(&mut h, "192.168.0.11", 300);
+    h.state.meta.flush();
+    let read = |table: &str| -> Vec<(String, String, i64, i64)> {
+        let con = rusqlite::Connection::open(db_of(&h)).unwrap();
+        let rows = con
+            .prepare(&format!(
+                "SELECT CASE typeof(observable) WHEN 'text' THEN observable ELSE hex(observable) END, hex(host), \
+                 MIN(first_seen), MAX(last_seen) FROM {table} GROUP BY observable, host ORDER BY 1, 2"
+            ))
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        rows
+    };
+    let expected: Vec<(String, String, i64, i64)> = vec![
+        ("CB007109".into(), "C0A8000B".into(), 160, 160),
+        ("c2.badsite.org".into(), "C0A8000B".into(), 100, 300),
+        ("c2.badsite.org".into(), "C0A8000D".into(), 150, 150),
+    ];
+    assert_eq!(read("contacts_delta"), expected);
+    meta::prune(&db_of(&h), usize::MAX).unwrap();
+    assert_eq!((read("contacts"), read("contacts_delta").len()), (expected, 0));
 }

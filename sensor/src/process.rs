@@ -1140,6 +1140,7 @@ fn tcp(st: &mut WorkerState, packet_bytes: &[u8], ip_data: &[u8], header: &packe
     // SYN set, ACK/FIN/RST/PSH/URG clear. ECE and CWR are ignored: an ECN-setup SYN (RFC 3168)
     // carries both, and is still the start of a connection.
     if tcph.flags & 0x3f == 0x02 {
+        st.meta.observe_open(ep.src, ep.dst, sec);
         syn(st, ep, sec, usec);
         return;
     }

@@ -98,6 +98,8 @@ GEO_IP2CC6_FILE = os.path.join(USERS_DIR, "ip2cc6.csv.gz")
 HUNT_MAX_DAYS = 365          # never scan more than this many (most-recent) daily logs
 HUNT_TIME_BUDGET = 10.0      # seconds of wall-clock scanning before returning partial results (override per-deployment with HUNT_TIME_BUDGET in the config; slow storage may want more)
 HUNT_MAX_SAMPLES = 200       # cap on returned sample matches, all rendered by the UI (a day the budget cut short is reported in "partial", NOT in "counts" - see _hunt)
+CONTACTS_TIME_BUDGET = 2.0   # seconds of reading logs for the devices of one name, asked for on every threat opened
+MAX_CONTACTS = 200           # devices listed for one name or address
 HUNT_MIN_QUERY = 3           # reject shorter queries (a 1-2 char substring would match ~everything)
 
 # Condensed observable store (LOG_DIR/meta.sqlite): one cumulative aggregate row per observable

@@ -177,13 +177,13 @@ def hunt(new, listed_at, db_path=None):
             # The store keeps both ends of every packet, so an address alone is mostly inbound noise: on
             # tripice every listed address it had ever seen (2,784) was a scanner or tor exit hitting the
             # box, and the first live run wrote 5 of 5 such. An address a local client RESOLVED a name to
-            # (dns_pairs and its unfolded delta, schema 2) is one this network chose to contact.
-            # ponytail: an address contacted without DNS is missed; needs a "local side initiated" flag in the store.
-            for table in ("dns_pairs", "dns_pairs_delta"):
+            # (dns_pairs and its unfolded delta, schema 2) is one this network chose to contact, and so is one
+            # a local host opened a connection to (contacts).
+            for table, column in (("dns_pairs", "address"), ("dns_pairs_delta", "address"), ("contacts", "observable"), ("contacts_delta", "observable")):
                 if meta._columns(con, table):
                     for trail in ips:
                         key = meta._pack_lookup(trail)[0]
-                        if trail not in resolved_ips and con.execute("SELECT 1 FROM %s WHERE address = ? LIMIT 1" % table, (key,)).fetchone():  # nosec B608 (table from a literal tuple)
+                        if trail not in resolved_ips and con.execute("SELECT 1 FROM %s WHERE %s = ? LIMIT 1" % (table, column), (key,)).fetchone():  # nosec B608 (both from a literal tuple)
                             resolved_ips.add(trail)
         names = []
         if domains:
@@ -221,8 +221,10 @@ def hunt(new, listed_at, db_path=None):
             if row and row["first_seen"] < listed_at:
                 kind = "ip" if observable in ips else "dns"
                 resolved = meta._related_with(con, observable, limit=1) if kind == "dns" else []
-                hits.append(dict(row, observable=observable, trail=trail, info=info, reference=reference, kind=kind,
-                                 resolved=resolved[0]["observable"] if resolved else None))
+                hit = dict(row, observable=observable, trail=trail, info=info, reference=reference, kind=kind,
+                           resolved=resolved[0]["observable"] if resolved else None)
+                devices = [(host, first or row["first_seen"]) for host, (first, _) in meta._contacts_with(con, observable, under=False).items()]
+                hits.extend(dict(hit, peer=host, first_seen=first) for host, first in devices or [(row.get("peer"), row["first_seen"])] if first < listed_at)
     finally:
         con.close()
     # One event per trail and device, the earliest contact, with how many names it stands for: every
@@ -232,7 +234,13 @@ def hunt(new, listed_at, db_path=None):
     for hit in hits:
         first = merged.setdefault((hit["trail"], hit.get("peer")), hit)
         first["names"] = first.get("names", 0) + 1
-    return sorted(merged.values(), key=lambda _: ({"high": 0, "medium": 1}.get(_log.severity_of(_["info"], _["reference"]), 2), _["first_seen"]))
+    # The first device of every trail comes before the second of any: a name that half of the network used must
+    # not push the others out either.
+    devices = collections.Counter()
+    for hit in merged.values():
+        hit["nth"] = devices[hit["trail"]]
+        devices[hit["trail"]] += 1
+    return sorted(merged.values(), key=lambda _: ({"high": 0, "medium": 1}.get(_log.severity_of(_["info"], _["reference"]), 2), _["nth"], _["first_seen"]))
 
 
 def _event(hit, sec):

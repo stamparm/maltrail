@@ -106,7 +106,8 @@ The sensor shares its files with the Maltrail server, so the formats below are a
 `USE_CONDENSED_STORAGE` (on by default) writes `LOG_DIR/meta.sqlite`, one cumulative row per
 domain or address with `first_seen`, `last_seen`, `count`, `days` (distinct UTC days seen) and
 `peer` (a local host on the other side), plus `dns_pairs`, the name-to-address answers seen
-(local passive DNS). Names come from DNS questions and also from SNI, HTTP `Host` and proxy
+(local passive DNS), and `contacts`, every local host that used a name or opened a TCP connection to
+an address, with its first and last time ("Devices that contacted it" in the dashboard, `maltrail who`). Names come from DNS questions and also from SNI, HTTP `Host` and proxy
 requests, so a client using DoH still leaves its names here. The server's `/meta` novelty and
 retro-hunt views read it through `core/meta.py`. The file is that module's format exactly: the
 same schema (`WITHOUT ROWID`, `meta_info.schema_version = 2`, a v1 store is upgraded in place on
@@ -117,7 +118,7 @@ window is capped at `CONDENSED_MAX_WINDOW_KEYS`, and the file is pruned to `META
 score on the trail-update cycle. Workers hand their window to one writer thread, so a slow disk
 never stalls capture, and the prune runs on that thread too, so it never competes with a window
 for the lock. A window is flushed every `CONDENSED_FLUSH_PERIOD` (5 min) by appending it
-to `observables_delta`. That table is folded into `observables` when it passes 500k rows and on each
+to `observables_delta`, and to the `_delta` table beside each of the others. They are folded into the main ones when they pass 500k rows and on each
 prune (not at shutdown, where a slow disk outlasts the stop), and the server's lookup combines the two.
 A fold gets a 64 MB page cache, so it holds readers off only while it commits: a day's fold on a
 Raspberry Pi's USB stick took 45 s with the default cache, and 18 s with this. A shutdown interrupts

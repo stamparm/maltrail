@@ -77,6 +77,9 @@ Earlier versions and backup
   maltrail restore FILE                  load a saved setup
   maltrail import FILE                   take over a maltrail.conf
 
+Looking back
+  maltrail who NAME                      which devices contacted this domain or address, and when
+
   maltrail doctor                        check the installation
   maltrail url                           where the dashboard is
   maltrail ping                          does it answer? For a health check
@@ -526,6 +529,27 @@ def ping(arguments):
     print("the dashboard answers at %s" % address)
 
 
+def who(arguments):
+    """The same as "Devices" of a threat in the dashboard, without its time limit."""
+
+    from core import httpd, meta
+    from core.settings import config
+    observable = meta.normalize(arguments[0]) if len(arguments) == 1 else None
+    if not observable:
+        raise Problem("usage: maltrail who NAME, where NAME is a domain or an IP address")
+    config.LOG_DIR = store.effective(store.load_or_empty()).get("LOG_DIR") or config.LOG_DIR
+    found = httpd.devices(observable, lambda lines: (_.decode("utf8", "ignore") for _ in lines), budget=float("inf"))
+    if not found["hosts"]:
+        print("no device is known to have contacted %s" % observable)
+        return
+    shown = lambda seconds: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(seconds)).replace(" 00:00:00", "") if seconds else "not known"
+    print("%-39s  %-19s  %-19s" % ("DEVICE", "FIRST", "LAST"))
+    for row in found["hosts"]:
+        print("%-39s  %-19s  %-19s%s" % (row["host"], shown(row["first"]), shown(row["last"]), "  contacted by it" if row["inbound"] else ""))
+    if found["total"] > len(found["hosts"]):
+        print("and %d more" % (found["total"] - len(found["hosts"])))
+
+
 def doctor(arguments):
     server = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "server.py")
     os.execv(sys.executable, [sys.executable, "-B", server, "--doctor"])
@@ -535,7 +559,7 @@ COMMANDS = {
     "settings": settings, "get": get, "set": set_, "reset": reset, "history": history, "undo": undo, "go-back": go_back,
     "restore": restore, "import": import_, "doctor": doctor, "users": users_, "user": user, "setup": setup, "trails": trails,
     "list": list_, "certificate": certificate, "confirm": confirm, "locate": locate, "alerts": alerts, "alert": alert,
-    "url": url, "ping": ping,
+    "url": url, "ping": ping, "who": who,
 }
 
 

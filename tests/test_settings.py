@@ -154,6 +154,19 @@ class TestTheTable(unittest.TestCase):
             self.assertEqual(f.read(), options.markdown(), "run: python3 core/options.py > docs/settings.md")
 
 
+class TestWho(_Case):
+    def test_it_lists_the_devices_of_a_name(self):
+        with open(os.path.join(self.dir, "2026-12-01.log"), "w") as f:
+            for host, name in (("10.0.0.5", "(cdn).evil.example.org"), ("10.0.0.6", "evil.example.org"), ("10.0.0.7", "notevil.example.org")):
+                f.write('"2026-12-01 10:00:00.000000" s %s 4421 9.9.9.9 53 UDP DNS %s "x (malware)" (static)\n' % (host, name))
+        self.run_cli("set", "LOG_DIR", self.dir)
+        code, text = self.run_cli("who", "evil.example.org")
+        self.assertEqual((code, [_.split()[0] for _ in text.splitlines()]), (0, ["DEVICE", "10.0.0.5", "10.0.0.6"]), text)
+        self.assertIn("2026-12-01 10:00:00", text)
+        self.assertIn("no device", self.run_cli("who", "never.example.org")[1])
+        self.assertEqual(self.run_cli("who")[0], 1)
+
+
 class TestTheDocumentation(unittest.TestCase):
     def test_every_command_is_explained(self):
         from core import cli

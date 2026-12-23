@@ -3,6 +3,7 @@
 Pure stdlib, no network. The store fixtures are schema 2 as sensor/src/meta.rs writes it."""
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -120,6 +121,20 @@ class TestHunt(ListingTestCase):
         self.assertEqual([(_["observable"], _["trail"]) for _ in hits], [("www.evil.com", "evil.com"), ("203.0.113.5", "203.0.113.5")])
         self.assertEqual((hits[0]["count"], hits[0]["peer"], hits[0]["days"]), (6, "192.168.0.8", 4))
         self.assertNotIn("evil.com.example.org", [_["observable"] for _ in hits], "a suffix match, not a substring one")
+
+    def test_every_device_gets_its_event(self):
+        con = sqlite3.connect(self.db)
+        key = lambda address: M._pack_lookup(address)[0]
+        con.execute("CREATE TABLE contacts (observable, host BLOB, first_seen INTEGER, last_seen INTEGER, count INTEGER, PRIMARY KEY(observable, host)) WITHOUT ROWID")
+        con.executemany("INSERT INTO contacts VALUES (?, ?, ?, ?, 1)", [
+            ("www.evil.com", key("192.168.0.7"), 10 * DAY, 12 * DAY), ("www.evil.com", key("192.168.0.8"), 13 * DAY, 13 * DAY),
+            ("www.evil.com", key("192.168.0.9"), 21 * DAY, 21 * DAY),                # after it was listed: the sensor's own event
+            (key("198.51.100.77"), key("192.168.0.9"), 11 * DAY, 11 * DAY)])         # contacted without asking for a name
+        con.commit()
+        con.close()
+        hits = L.hunt([("evil.com", "apt x (malware)", "(static)"), ("198.51.100.77", "c2 y (malware)", "feed")], 20 * DAY, self.db)
+        self.assertEqual([(_["trail"], _["peer"], _["first_seen"] // DAY) for _ in hits],
+                         [("evil.com", "192.168.0.7", 10), ("198.51.100.77", "192.168.0.9", 11), ("evil.com", "192.168.0.8", 13)])
 
     def test_one_tunnel_does_not_use_up_the_events(self):
         dns = M.FLAG_DNS

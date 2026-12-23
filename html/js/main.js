@@ -1589,7 +1589,7 @@
         '<div class="dwr-info">' + esc(("" + t.info).replace(RETRO_RX, "")) + (t.ref ? '  <span class="dwr-ref">' + esc(t.ref) + '</span>' : '') + ' <span class="dwr-source" id="dwr_source"></span></div>' +
         (aka.length ? '<div class="dwr-aka" title="' + esc(aka.join(", ")) + '">also known as ' + esc(aka.slice(0, 8).join(", ")) + (aka.length > 8 ? ' <span class="dwr-ref">+' + (aka.length - 8) + '</span>' : '') + '</div>' : '') +
         attackChipsHTML(t.info) +
-        (RETRO_RX.test(t.info) ? '<div class="dwr-retro"><b>RETRO detection.</b> This was first seen on your network on <b>' + esc(RETRO_RX.exec(t.info)[1]) + '</b>, before the trail was listed' + (RETRO_RX.exec(t.info)[2] ? ', under ' + RETRO_RX.exec(t.info)[2] + ' names' : '') + '. The event time is when the trail update found it.' + (t.src === "-" ? '' : ' The source is the last device that contacted it, others may have too.') + '</div>' : '') +
+        (RETRO_RX.test(t.info) ? '<div class="dwr-retro"><b>RETRO detection.</b> This was first seen on your network on <b>' + esc(RETRO_RX.exec(t.info)[1]) + '</b>, before the trail was listed' + (RETRO_RX.exec(t.info)[2] ? ', under ' + RETRO_RX.exec(t.info)[2] + ' names' : '') + '. The event time is when the trail update found it.' + (t.src === "-" ? '' : ' Every device that contacted it has an event of its own.') + '</div>' : '') +
         '<div class="dwr-verdict v-' + v[0] + '"><b>' + esc(v[1]) + '</b><span>' + esc(v[2]) + '</span></div>' +
         '<div class="dwr-flow">' + end(srcs, role(srcs[0]), "") +
           '<div class="fl-mid' + (back ? ' back' : '') + '"' + (back ? ' title="' + REPLY_TIP + '"' : '') + '><b>' + fmtN(t.count) + '\u00d7</b><i></i><span' + (rk.length ? ' class="risky" title="' + esc(rk.join("; ")) + '"' : '') + '>' +
@@ -1598,7 +1598,7 @@
         (ext.length ? '<div class="dwr-look">Look up ' + ext.map(function (x, i) { return '<button data-x="' + i + '" title="' + esc(x[2] + " \u00b7 " + x[1]) + '">' + x[2] + ' \u2197</button>'; }).join("") + '</div>' : '') +
         '<div class="dwr-sec dwr-lanes"><h4>' + hdrIcon("events") + (isRange(currentDate()) ? 'Time of day' : 'The day') + '<span class="h4r">' + esc(hms(t.first)) + (t.first === t.last ? '' : ' \u2192 ' + esc(hms(t.last)) + ' \u00b7 ' + durationStr(t.first, t.last)) + '</span></h4>' + lanesHtml(t) + '</div>' +
         (DEMO ? '' : '<div class="dwr-sec dwr-hist"><h4>' + hdrIcon("history") + 'History</h4><div class="hist" id="dwr_hist"></div><div class="hist" id="dwr_hist2"></div>' +
-          '<div class="dwr-netfirst" id="dwr_netfirst"></div><div class="dwr-netfirst" id="dwr_attacker"></div></div>') +
+          '<div class="dwr-netfirst" id="dwr_netfirst"></div><div class="dwr-netfirst" id="dwr_attacker"></div></div><div class="dwr-sec" id="dwr_devs" hidden></div>') +
         '<div class="dwr-sec"><h4>' + hdrIcon("events") + 'Raw events \u00b7 ' + ev.length + (ev.length >= 500 ? "+" : "") + (evShown < ev.length ? " (showing " + evShown + ")" : "") + '<span class="h4r">' + esc(setList(t.sensorS).slice(0, 4).join(", ")) + '</span></h4><div class="dwr-events"><table><thead><tr><th>Time</th>' + COLS.map(function (c) { return '<th>' + c[0] + '</th>'; }).join("") + '<th>Trail</th></tr></thead><tbody>' + evRows + '</tbody></table></div></div>' +
         many(srcs, "sources", 'Sources \u00b7 ', ipChips) +
         many(dsts, "destinations", 'Destinations \u00b7 ', ipChips) +
@@ -1675,6 +1675,8 @@
       var heur = /heuristic/i.test(t.ref), out = fromOutside(t);
       if (!heur && _nt !== t.src) drawerHistory(d, _huntObservable(_obs) || _obs, "dwr_hist", "This trail");
       drawerAnswers(d, t);
+      // whoever else did the same is the first question after a hit. A name under a shared one (dynamic DNS) is only itself
+      if (!heur) devicesOf(d.querySelector("#dwr_devs"), out ? t.src : /\(suspicious\)/i.test(t.info) ? seenAs(t) : _obs);
       if (heur || out) drawerHistory(d, t.src, "dwr_hist2", out ? "This source" : "This host");
       // move focus into the dialog; after a mouse click Firefox still drew the keyboard ring on it (programmatic
       // focus counted as :focus-visible), so say which one this is
@@ -3776,11 +3778,35 @@
         el.innerHTML = "Source: " + body + conf;
       }).catch(function () {});
   }
+  // Every device that contacted a name or an address (or was contacted by it), from the logs and network memory.
+  function devicesOf(el, q) {
+    var key = _huntObservable(q || ""); if (DEMO || !el || !key) return;
+    setTimeout(function () {   // not for every threat stepped over with the arrow keys
+      if (!el.isConnected) return;
+      fetch("/contacts" + E.quiet("observable=" + encodeURIComponent(key)), { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (j) {
+          if (!j || !j.hosts || !j.hosts.length || !el.isConnected) return;
+          var inbound = j.hosts.every(function (h) { return h.inbound; }), when = function (s) { return srvDateTime(s).replace(" 00:00:00", "").slice(0, 16); };   // some retro events know only the day
+          el.innerHTML = '<h4>' + hdrIcon("sources") + (inbound ? "Devices it contacted" : "Devices that contacted it") + ' \u00b7 ' + fmtN(j.total) + '<span class="h4r">' + esc(key) + '</span></h4>' +
+            '<div class="dwr-events"><table><thead><tr><th>Device</th><th>First</th><th>Last</th></tr></thead><tbody>' + j.hosts.map(function (h) {
+              var a = aliasOf(h.host);
+              return '<tr><td title="' + esc(h.host) + '">' + esc(a || h.host) + (a ? ' <i>' + esc(h.host) + '</i>' : '') + (h.inbound && !inbound ? ' <i>contacted by it</i>' : state._resolver && state._resolver.ip === h.host ? ' <i title="It looks names up for other devices. Its query log says for which">DNS resolver</i>' : '') + '</td><td>' +
+                (h.first ? when(h.first) : '<i title="Network memory knew only the last device of a name before version 4.0">not known</i>') + '</td><td>' + (h.last ? when(h.last) : "") + '</td></tr>';
+            }).join("") + '</tbody></table></div>' +
+            (j.total > j.hosts.length ? '<div class="devs-n">The first ' + j.hosts.length + ' of ' + fmtN(j.total) + ' devices.</div>' : '') +
+            (j.truncated ? '<div class="devs-n">Only the latest logs were searched, all of them would take too long. Older devices and times may be missing.</div>' : '');
+          el.hidden = false;
+        }).catch(function () {});
+    }, 250);
+  }
   function _huntFirstSeen(o, q) {
     // novelty / first-contact banner from the condensed observable store (meta.sqlite): answers "have I EVER
     // seen this, since when, how often" — including traffic that was never an event (so it can show even with 0 hits)
     if (DEMO) return;
     var obs = _huntObservable(q); if (!obs) return;
+    var devs = document.createElement("div"); devs.className = "dwr-sec hunt-devs"; devs.hidden = true;
+    o.querySelector("#hunt_results").insertBefore(devs, o.querySelector("#hunt_results").firstChild); devicesOf(devs, q);
     fetch("/meta" + E.quiet("under=1&observable=" + encodeURIComponent(obs)), { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (m) {

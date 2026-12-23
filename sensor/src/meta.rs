@@ -33,7 +33,10 @@
 //!   - `days` (main table only): on how many distinct UTC days the observable was seen. The fold
 //!     counts the delta's distinct days and does not count the main row's last day twice. A row
 //!     carried over from v1 starts at the lower bound its first/last seen allow (1 or 2);
-//!   - `dns_pairs` (+ `dns_pairs_delta`): local passive DNS, which name resolved to which address.
+//!   - `dns_pairs` (+ `dns_pairs_delta`): local passive DNS, which name resolved to which address;
+//!   - `contacts` (+ `contacts_delta`): every LOCAL host that used a name, or opened a TCP connection to
+//!     an address elsewhere, with its first and last time. `peer` is one of them, this is all of them.
+//!     An address that only knocked from outside has no row here.
 //!
 //! # Concurrency
 //!
@@ -98,6 +101,14 @@ impl Row {
 /// bumps, which cost 4 ns of the 14 ns an `observe_conn` takes.
 type PeerRow = (Row, Option<Ip>);
 
+/// Which local host used what, for the `contacts` table: by name, and by (address, host).
+#[derive(Default)]
+struct Contacts {
+    names: StrMap<String, Vec<(Ip, Row)>>,
+    ips: StrMap<(Ip, Ip), Row>,
+    rows: usize,
+}
+
 /// Is `ip` a host of this network, for `peer`.
 #[inline]
 pub fn is_local_peer(ip: Ip) -> bool {
@@ -120,6 +131,7 @@ pub struct MetaStore {
     /// answer). Keyed by name so a repeat answer is found without allocating.
     pairs: StrMap<String, Vec<(Ip, Row)>>,
     pair_rows: usize,
+    contacts: Contacts,
     max_window_keys: usize,
     flush_period: u64,
     last_flush: u64,
@@ -181,6 +193,7 @@ enum Job {
         ip_peers: Vec<Option<Ip>>,
         names: StrMap<String, PeerRow>,
         pairs: StrMap<String, Vec<(Ip, Row)>>,
+        contacts: Contacts,
         results: Arc<FlushResults>,
     },
     Barrier(mpsc::Sender<()>),
@@ -230,9 +243,11 @@ fn writer() -> &'static Mutex<mpsc::SyncSender<Job>> {
             .spawn(move || {
                 for job in rx {
                     match job {
-                        Job::Write { db_path, ips, ip_peers, names, pairs, results } => {
-                            let rows = (ips.len() + names.len() + pairs.values().map(Vec::len).sum::<usize>()) as u64;
-                            match write(&db_path, &ips, &ip_peers, &names, &pairs, false) {
+                        Job::Write { db_path, ips, ip_peers, names, pairs, contacts, results } => {
+                            let rows =
+                                (ips.len() + names.len() + pairs.values().map(Vec::len).sum::<usize>() + contacts.rows)
+                                    as u64;
+                            match write(&db_path, &ips, &ip_peers, &names, &pairs, &contacts, false) {
                                 Ok(()) => {
                                     results.flushed.fetch_add(rows, Ordering::Relaxed);
                                 }
@@ -272,6 +287,7 @@ impl MetaStore {
             names: StrMap::default(),
             pairs: StrMap::default(),
             pair_rows: 0,
+            contacts: Contacts::default(),
             max_window_keys: settings::CONDENSED_MAX_WINDOW_KEYS,
             flush_period: settings::CONDENSED_FLUSH_PERIOD,
             last_flush: 0,
@@ -310,7 +326,7 @@ impl MetaStore {
 
     #[inline]
     pub fn pending(&self) -> usize {
-        self.ips.len() + self.names.len() + self.pair_rows
+        self.ips.len() + self.names.len() + self.pair_rows + self.contacts.rows
     }
 
     /// Hot path: record both endpoints of a connection. `core/meta.py:observe_conn()`.
@@ -378,6 +394,9 @@ impl MetaStore {
             return;
         }
         let peer = is_local_peer(client).then_some(client);
+        if let Some(host) = peer {
+            self.contact(name, host, sec);
+        }
         if let Some((row, last)) = self.names.get_mut(name) {
             row.bump(sec);
             if peer.is_some() {
@@ -390,6 +409,44 @@ impl MetaStore {
             return;
         }
         self.names.insert(name.to_string(), (Row::new(FLAG_DNS, sec), peer));
+    }
+
+    fn contact(&mut self, name: &str, host: Ip, sec: u64) {
+        let full = self.pending() >= self.max_window_keys;
+        if let Some(hosts) = self.contacts.names.get_mut(name) {
+            if let Some((_, row)) = hosts.iter_mut().find(|(h, _)| *h == host) {
+                row.bump(sec);
+                return;
+            }
+        }
+        if full {
+            self.saturations += 1;
+            return;
+        }
+        self.contacts.rows += 1;
+        let new = (host, Row::new(0, sec));
+        match self.contacts.names.get_mut(name) {
+            Some(hosts) => hosts.push(new),
+            None => {
+                self.contacts.names.insert(name.to_string(), vec![new]);
+            }
+        }
+    }
+
+    /// `src` opens a TCP connection to `dst`: once per SYN, not per packet.
+    /// ponytail: UDP to a bare address is not remembered by host, it would be a map lookup per packet
+    pub fn observe_open(&mut self, src: Ip, dst: Ip, sec: u64) {
+        if !self.enabled || !is_local_peer(src) || is_local_peer(dst) || is_junk_ip(dst) {
+            return;
+        }
+        if let Some(row) = self.contacts.ips.get_mut(&(dst, src)) {
+            row.bump(sec);
+        } else if self.pending() >= self.max_window_keys {
+            self.saturations += 1;
+        } else {
+            self.contacts.rows += 1;
+            self.contacts.ips.insert((dst, src), Row::new(0, sec));
+        }
     }
 
     /// Hot path: `name` resolved to `addr` in a successful DNS answer (local passive DNS).
@@ -454,8 +511,9 @@ impl MetaStore {
         let (ips, ip_peers) = self.take_ips();
         let names = std::mem::take(&mut self.names);
         let pairs = self.take_pairs();
-        let job =
-            Job::Write { db_path: self.db_path.clone(), ips, ip_peers, names, pairs, results: self.results.clone() };
+        let contacts = std::mem::take(&mut self.contacts);
+        let (db_path, results) = (self.db_path.clone(), self.results.clone());
+        let job = Job::Write { db_path, ips, ip_peers, names, pairs, contacts, results };
         let sent = match writer().lock() {
             Ok(tx) => tx.try_send(job).is_ok(),
             Err(_) => false,
@@ -478,8 +536,9 @@ impl MetaStore {
         let (ips, ip_peers) = self.take_ips();
         let names = std::mem::take(&mut self.names);
         let pairs = self.take_pairs();
-        let job =
-            Job::Write { db_path: self.db_path.clone(), ips, ip_peers, names, pairs, results: self.results.clone() };
+        let contacts = std::mem::take(&mut self.contacts);
+        let (db_path, results) = (self.db_path.clone(), self.results.clone());
+        let job = Job::Write { db_path, ips, ip_peers, names, pairs, contacts, results };
         // Blocking here is right: nothing is capturing any more, and this window is the tail.
         let tx = match writer().lock() {
             Ok(tx) => tx.clone(),
@@ -529,7 +588,12 @@ const FOLD_SQL: &str = "INSERT INTO observables (observable, flags, first_seen, 
      SELECT name, address, MIN(first_seen), MAX(last_seen), SUM(count) FROM dns_pairs_delta WHERE true GROUP BY name, address \
      ON CONFLICT(name, address) DO UPDATE SET first_seen = MIN(first_seen, excluded.first_seen), \
      last_seen = MAX(last_seen, excluded.last_seen), count = count + excluded.count; \
-     DELETE FROM dns_pairs_delta;";
+     DELETE FROM dns_pairs_delta; \
+     INSERT INTO contacts (observable, host, first_seen, last_seen, count) \
+     SELECT observable, host, MIN(first_seen), MAX(last_seen), SUM(count) FROM contacts_delta WHERE true GROUP BY observable, host \
+     ON CONFLICT(observable, host) DO UPDATE SET first_seen = MIN(first_seen, excluded.first_seen), \
+     last_seen = MAX(last_seen, excluded.last_seen), count = count + excluded.count; \
+     DELETE FROM contacts_delta;";
 
 /// Page cache for a fold or an eviction: 64 MB (the default is 2 MB). With the default the dirty
 /// pages spilled to the file mid-transaction, which takes the EXCLUSIVE lock early and shuts readers
@@ -583,11 +647,12 @@ fn write(
     ip_peers: &[Option<Ip>],
     names: &StrMap<String, PeerRow>,
     pairs: &StrMap<String, Vec<(Ip, Row)>>,
+    contacts: &Contacts,
     fold: bool,
 ) -> rusqlite::Result<()> {
     let mut tries = 1;
     let (con, held) = loop {
-        match append(db_path, ips, ip_peers, names, pairs) {
+        match append(db_path, ips, ip_peers, names, pairs, contacts) {
             Err(e) if is_locked(&e) && tries < LOCKED_TRIES && !STOP.load(Ordering::Relaxed) => tries += 1,
             done => break done?,
         }
@@ -619,6 +684,7 @@ fn append(
     ip_peers: &[Option<Ip>],
     names: &StrMap<String, PeerRow>,
     pairs: &StrMap<String, Vec<(Ip, Row)>>,
+    contacts: &Contacts,
 ) -> rusqlite::Result<(Connection, i64)> {
     let mut con = open_rw(db_path)?;
     // IMMEDIATE, not the default DEFERRED: this transaction only ever writes, and taking the
@@ -668,10 +734,26 @@ fn append(
                 ])?;
             }
         }
+        let mut append = tx.prepare_cached(
+            "INSERT INTO contacts_delta (observable, host, first_seen, last_seen, count) VALUES (?, ?, ?, ?, ?)",
+        )?;
+        let mut contact = |key: &dyn rusqlite::ToSql, host: Ip, row: &Row| {
+            let (first, last, count) = (row.first_seen as i64, row.last_seen as i64, row.count as i64);
+            append.execute(rusqlite::params![key, pack_ip(host).as_slice(), first, last, count]).map(|_| ())
+        };
+        for (name, hosts) in &contacts.names {
+            for (host, row) in hosts {
+                contact(name, *host, row)?;
+            }
+        }
+        for ((ip, host), row) in &contacts.ips {
+            contact(&pack_ip(*ip).as_slice(), *host, row)?;
+        }
     }
     // MAX(rowid) is a B-tree edge read, and the table is emptied by every fold, so it is the row count.
     let held: i64 = tx.query_row(
-        "SELECT MAX((SELECT IFNULL(MAX(rowid), 0) FROM observables_delta), (SELECT IFNULL(MAX(rowid), 0) FROM dns_pairs_delta))",
+        "SELECT MAX((SELECT IFNULL(MAX(rowid), 0) FROM observables_delta), (SELECT IFNULL(MAX(rowid), 0) FROM dns_pairs_delta), \
+         (SELECT IFNULL(MAX(rowid), 0) FROM contacts_delta))",
         [],
         |r| r.get(0),
     )?;
@@ -784,6 +866,9 @@ fn install_schema(con: &Connection) -> rusqlite::Result<()> {
          CREATE TABLE IF NOT EXISTS dns_pairs_delta (name TEXT, address BLOB, first_seen INTEGER, last_seen INTEGER, count INTEGER);
          CREATE INDEX IF NOT EXISTS dns_pairs_delta_key ON dns_pairs_delta (name);
          CREATE INDEX IF NOT EXISTS dns_pairs_delta_address ON dns_pairs_delta (address);
+         CREATE TABLE IF NOT EXISTS contacts (observable, host BLOB, first_seen INTEGER, last_seen INTEGER, count INTEGER, PRIMARY KEY(observable, host)) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS contacts_delta (observable, host BLOB, first_seen INTEGER, last_seen INTEGER, count INTEGER);
+         CREATE INDEX IF NOT EXISTS contacts_delta_key ON contacts_delta (observable);
          CREATE TABLE IF NOT EXISTS meta_info (key TEXT PRIMARY KEY, value);
          INSERT OR IGNORE INTO meta_info (key, value) VALUES ('schema_version', {SCHEMA_VERSION});"
     ))?;
@@ -970,7 +1055,9 @@ fn prune_now(db_path: &Path, max_rows: usize, stop: &AtomicBool) -> rusqlite::Re
     // without a bound of its own this table would grow while `observables` stays under its cap.
     let pairs: i64 = con.query_row("SELECT COUNT(*) FROM dns_pairs", [], |r| r.get(0))?;
     let pairs_overflow = (pairs.max(0) as usize).saturating_sub(max_rows / 4);
-    if overflow == 0 && pairs_overflow == 0 {
+    let contacts: i64 = con.query_row("SELECT COUNT(*) FROM contacts", [], |r| r.get(0))?;
+    let contacts_overflow = (contacts.max(0) as usize).saturating_sub(max_rows / 2);
+    if overflow == 0 && pairs_overflow == 0 && contacts_overflow == 0 {
         return Ok(0);
     }
 
@@ -986,9 +1073,10 @@ fn prune_now(db_path: &Path, max_rows: usize, stop: &AtomicBool) -> rusqlite::Re
     // file under an EXCLUSIVE lock every cycle at the cap, and needed as much free space again.
     let evict = format!(
         "DELETE FROM observables WHERE observable IN (SELECT observable FROM observables ORDER BY meta_score(count, first_seen, last_seen) ASC LIMIT {overflow}); \
-         DELETE FROM dns_pairs WHERE (name, address) IN (SELECT name, address FROM dns_pairs ORDER BY meta_score(count, first_seen, last_seen) ASC LIMIT {pairs_overflow});"
+         DELETE FROM dns_pairs WHERE (name, address) IN (SELECT name, address FROM dns_pairs ORDER BY meta_score(count, first_seen, last_seen) ASC LIMIT {pairs_overflow}); \
+         DELETE FROM contacts WHERE (observable, host) IN (SELECT observable, host FROM contacts ORDER BY meta_score(count, first_seen, last_seen) ASC LIMIT {contacts_overflow});"
     );
-    Ok(if interruptible(&con, &evict, stop)? { overflow + pairs_overflow } else { 0 })
+    Ok(if interruptible(&con, &evict, stop)? { overflow + pairs_overflow + contacts_overflow } else { 0 })
 }
 
 #[cfg(test)]
@@ -1101,8 +1189,16 @@ mod tests {
         assert_eq!((got.first_seen, got.last_seen, got.count), (100, 200, 5));
 
         // A flush appends: observables is not touched, the lookup combines both.
-        write(&db, &[], &[], &window(&[("evil.com", 50, 300, 2), ("new.com", 400, 400, 1)]), &StrMap::default(), false)
-            .unwrap();
+        write(
+            &db,
+            &[],
+            &[],
+            &window(&[("evil.com", 50, 300, 2), ("new.com", 400, 400, 1)]),
+            &StrMap::default(),
+            &Contacts::default(),
+            false,
+        )
+        .unwrap();
         assert_eq!(rows_in(&db, "observables"), 1);
         assert_eq!(rows_in(&db, "observables_delta"), 2);
         let got = lookup(&db, "evil.com").unwrap();
@@ -1131,17 +1227,17 @@ mod tests {
             map
         };
         let none: StrMap<String, Vec<(Ip, Row)>> = StrMap::default();
-        write(&db, &[], &[], &w("a.com", 10, peer(1)), &none, true).unwrap(); // main: day 0
-        write(&db, &[], &[], &w("a.com", 20, None), &none, false).unwrap(); // delta: day 0 again
-        write(&db, &[], &[], &w("a.com", 2 * day, peer(2)), &none, false).unwrap(); // delta: day 2
-        write(&db, &[], &[], &w("a.com", 2 * day + 9, None), &none, false).unwrap(); // delta: day 2 again
+        write(&db, &[], &[], &w("a.com", 10, peer(1)), &none, &Contacts::default(), true).unwrap(); // main: day 0
+        write(&db, &[], &[], &w("a.com", 20, None), &none, &Contacts::default(), false).unwrap(); // delta: day 0 again
+        write(&db, &[], &[], &w("a.com", 2 * day, peer(2)), &none, &Contacts::default(), false).unwrap(); // delta: day 2
+        write(&db, &[], &[], &w("a.com", 2 * day + 9, None), &none, &Contacts::default(), false).unwrap(); // delta: day 2 again
         let read = lookup(&db, "a.com").unwrap();
         assert_eq!((read.count, read.days, read.peer.as_deref()), (4, 2, Some("192.168.0.2")));
-        write(&db, &[], &[], &StrMap::default(), &none, true).unwrap();
+        write(&db, &[], &[], &StrMap::default(), &none, &Contacts::default(), true).unwrap();
         let folded = lookup(&db, "a.com").unwrap();
         assert_eq!(folded, read, "a fold changes nothing a reader sees");
         // an older window with a peer does not displace the newer peer
-        write(&db, &[], &[], &w("a.com", 5, peer(9)), &none, true).unwrap();
+        write(&db, &[], &[], &w("a.com", 5, peer(9)), &none, &Contacts::default(), true).unwrap();
         assert_eq!(lookup(&db, "a.com").unwrap().peer.as_deref(), Some("192.168.0.2"));
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
     }
@@ -1169,16 +1265,16 @@ mod tests {
     #[test]
     fn a_flush_folds_on_request_and_past_the_delta_cap() {
         let db = scratch_db("fold");
-        write(&db, &[], &[], &window(&[("a.com", 1, 1, 1)]), &StrMap::default(), false).unwrap();
+        write(&db, &[], &[], &window(&[("a.com", 1, 1, 1)]), &StrMap::default(), &Contacts::default(), false).unwrap();
         assert_eq!((rows_in(&db, "observables"), rows_in(&db, "observables_delta")), (0, 1));
-        write(&db, &[], &[], &window(&[("a.com", 2, 2, 1)]), &StrMap::default(), true).unwrap();
+        write(&db, &[], &[], &window(&[("a.com", 2, 2, 1)]), &StrMap::default(), &Contacts::default(), true).unwrap();
         assert_eq!((rows_in(&db, "observables"), rows_in(&db, "observables_delta")), (1, 0));
         // Past the cap the delta folds by itself. MAX(rowid) is the trigger, so jump it there.
         Connection::open(&db)
             .unwrap()
             .execute("INSERT INTO observables_delta (rowid, observable, flags, first_seen, last_seen, count) VALUES (?, 'b.com', 1, 3, 3, 1)", [DELTA_MAX_ROWS])
             .unwrap();
-        write(&db, &[], &[], &window(&[("c.com", 4, 4, 1)]), &StrMap::default(), false).unwrap();
+        write(&db, &[], &[], &window(&[("c.com", 4, 4, 1)]), &StrMap::default(), &Contacts::default(), false).unwrap();
         assert_eq!((rows_in(&db, "observables"), rows_in(&db, "observables_delta")), (3, 0));
         assert_eq!(lookup(&db, "a.com").unwrap().count, 2);
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
@@ -1265,12 +1361,12 @@ mod tests {
             map
         };
         let none: StrMap<String, Vec<(Ip, Row)>> = StrMap::default();
-        write(&db, &[], &[], &w(100, Some(v4(192, 168, 0, 1))), &none, true).unwrap();
-        write(&db, &[], &[], &w(50, Some(v4(192, 168, 0, 2))), &none, false).unwrap();
-        write(&db, &[], &[], &w(200, None), &none, false).unwrap();
+        write(&db, &[], &[], &w(100, Some(v4(192, 168, 0, 1))), &none, &Contacts::default(), true).unwrap();
+        write(&db, &[], &[], &w(50, Some(v4(192, 168, 0, 2))), &none, &Contacts::default(), false).unwrap();
+        write(&db, &[], &[], &w(200, None), &none, &Contacts::default(), false).unwrap();
         let read = lookup(&db, "a.com").unwrap();
         assert_eq!(read.peer.as_deref(), Some("192.168.0.1"));
-        write(&db, &[], &[], &StrMap::default(), &none, true).unwrap();
+        write(&db, &[], &[], &StrMap::default(), &none, &Contacts::default(), true).unwrap();
         assert_eq!(lookup(&db, "a.com").unwrap(), read, "a fold changes nothing a reader sees");
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
     }
@@ -1291,7 +1387,7 @@ mod tests {
                 vec![(v4(10, 0, 0, 1), Row { flags: 0, first_seen: *sec, last_seen: *sec, count: 1 })],
             );
         }
-        write(&db, &[], &[], &map, &pairs, false).unwrap();
+        write(&db, &[], &[], &map, &pairs, &Contacts::default(), false).unwrap();
         let con = open_rw(&db).unwrap();
         // Stopped: nothing moves, and the delta waits for the next cycle.
         assert!(!fold(&con, &AtomicBool::new(true)).unwrap());
