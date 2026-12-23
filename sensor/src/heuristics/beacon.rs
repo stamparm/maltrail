@@ -42,6 +42,9 @@ pub const MAX_INTERVAL_SECS: u64 = 6 * 3600;
 /// swarm client rather than a beacon. See `BeaconTracker::is_swarm`.
 pub const SWARM_PEERS: usize = 8;
 
+/// Gaps after which such a destination counts.
+const SWARM_GAPS: usize = 2;
+
 /// An hourly tick drops flows whose last SYN is older than this.
 pub const STALE_AFTER_SECS: u64 = 24 * 3600;
 
@@ -149,12 +152,14 @@ impl BeaconTracker {
 
     /// Is `src` keeping a timer to many peers at once? An implant beacons to one or two addresses;
     /// a BitTorrent client retries every peer in its swarm on a timer, and on a live network that
-    /// was 28 "beacons" from one host in 3 hours, one per peer. Only asked on a verdict, which is
+    /// was 28 "beacons" from one host in 3 hours, one per peer. Peers listen on high ports: a workstation
+    /// polling eight services on 443 is no swarm. Two gaps are enough to be one: with more, the first peers
+    /// of a client just started were judged before the rest could count. Only asked on a verdict, which is
     /// rare, so a scan of the table here costs nothing on the packet path.
     fn is_swarm(&self, src: Ip, sec: u64) -> bool {
         let mut peers = 0;
-        for (&(s, _, _), flow) in &self.flows {
-            if s == src && flow.len >= MIN_INTERVALS / 2 && sec - flow.last_sec.min(sec) <= MAX_INTERVAL_SECS {
+        for (&(s, _, port), flow) in &self.flows {
+            if s == src && port >= 1024 && flow.len >= SWARM_GAPS && sec - flow.last_sec.min(sec) <= MAX_INTERVAL_SECS {
                 peers += 1;
                 if peers >= SWARM_PEERS {
                     return true;

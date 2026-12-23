@@ -2626,3 +2626,42 @@ fn one_path_with_many_queries_is_no_web_scan() {
     assert_eq!(scans(&|i| format!("/?info_hash={i}")), 0);
     assert_eq!(scans(&|i| format!("/page{i}.php?x=1")), 1);
 }
+
+/// A browser's push service is polled like a C2, but its name is whitelisted.
+#[test]
+fn a_timer_to_a_whitelisted_name_is_not_a_beacon() {
+    let path = std::env::temp_dir().join(format!("mt-beacon-name-{}", std::process::id()));
+    std::fs::write(&path, "mozilla.org\n").expect("write user whitelist");
+    let beacons = |name: &str| {
+        let extra = vec![format!("USER_WHITELIST {}", path.display())];
+        let mut h = Harness::with_options(&[], HarnessOptions { extra, ..HarnessOptions::heuristics() });
+        h.feed_ip(&answer(name, 0, &[[93, 184, 216, 34]]), 999);
+        for i in 0..12u64 {
+            h.feed_ip(&ipv4(6, "10.0.0.5", "93.184.216.34", &tcp(50000, 443, 0x02, b"")), 1000 + 60 * i);
+        }
+        h.events().len()
+    };
+    assert_eq!((beacons("push.mozilla.org"), beacons("timer.org")), (0, 1));
+    let _ = std::fs::remove_file(&path);
+}
+
+/// The first peers of a BitTorrent client just started had their eight gaps before eight others had four.
+/// Eight services polled on 443 are no swarm: an implant beside them is seen.
+#[test]
+fn a_swarm_is_known_by_its_high_ports_from_the_start() {
+    let beacons = |port: u16| {
+        let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+        // one peer every 60 s from the start, another seven that join when it is nearly judged
+        for i in 0..12u64 {
+            let peers = if i < 5 { 1..=1u8 } else { 1..=8 };
+            for peer in peers {
+                let syn = tcp(51413, port + u16::from(peer), 0x02, b"");
+                let sec = 1000 + 60 * i + u64::from(peer);
+                h.feed_ip(&ipv4(6, "192.168.0.240", &format!("91.54.121.{peer}"), &syn), sec);
+            }
+        }
+        h.events().iter().filter(|e| e.info.contains("beaconing")).count()
+    };
+    assert_eq!(beacons(50000), 0);
+    assert_eq!(beacons(440), 1);
+}

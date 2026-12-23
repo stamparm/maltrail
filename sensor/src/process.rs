@@ -1405,13 +1405,17 @@ fn syn(st: &mut WorkerState, ep: Endpoints, sec: u64, usec: u32) {
         && !st.whitelist.check_whitelisted_ip(ep.src)
         && !st.whitelist.check_whitelisted_ip(ep.dst)
     {
+        let name = st.shared.names.get(ep.src, ep.dst);
+        if name.as_deref().is_some_and(|name| st.check_domain_whitelisted(name)) {
+            return; // a browser's push service, a phone's connectivity check
+        }
         // Named by what the client resolved or sent as SNI (#19667): a bare address costs a manual
         // lookup per event, and its absence is a signal too - a timer to an IP nobody resolved. The
         // name is an annotation in the trail, as a CNAME's queried name is ('a.b.com (c.com)'), never
         // in the info: severity is read from the info by regex, and 'antimalware.example.com' there
         // turned this LOW event HIGH.
         let mut trail = ep.dst.addr_port(ep.dst_port).as_str().to_string();
-        if let Some(name) = st.shared.names.get(ep.src, ep.dst) {
+        if let Some(name) = name {
             trail = format!("{trail} ({name})");
         }
         emit_ep(
