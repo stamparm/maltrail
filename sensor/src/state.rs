@@ -376,6 +376,15 @@ impl WorkerState {
         }
     }
 
+    /// Adopts reloaded trails, and forgets the names found clean in the old ones: a name asked for again and
+    /// again never left that cache, so a listing that arrived later was never matched. The other caches
+    /// hold verdicts of regexes and of the whitelist, which a reload does not change.
+    pub fn refresh_trails(&mut self) {
+        if self.trails.refresh() {
+            self.domain_clean.clear();
+        }
+    }
+
     /// Whitelist verdict for a domain, through the result cache.
     pub fn check_domain_whitelisted(&mut self, query: &str) -> bool {
         self.check_domain_whitelist_depth(query) != 0

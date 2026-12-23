@@ -280,7 +280,7 @@ pub fn run_all(handles: Vec<(Handle, String)>, ctx: WorkerContext) -> Result<Wor
         if since_housekeeping >= HOUSEKEEPING_INTERVAL || last_housekeeping.elapsed() >= HOUSEKEEPING_MAX_IDLE {
             since_housekeeping = 0;
             last_housekeeping = Instant::now();
-            st.trails.refresh();
+            st.refresh_trails();
             st.sink.maybe_flush_condensed();
             // Close throttle windows on the same coarse tick.
             //

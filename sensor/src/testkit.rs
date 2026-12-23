@@ -62,6 +62,7 @@ impl HarnessOptions {
 
 pub struct Harness {
     pub dir: PathBuf,
+    store: Arc<TrailStore>,
     pub state: WorkerState,
 }
 
@@ -143,7 +144,7 @@ impl Harness {
 
         let db = build_db(trails);
         let store = Arc::new(TrailStore::new(db));
-        let view = TrailView::new(store);
+        let view = TrailView::new(store.clone());
 
         let output = Arc::new(OutputConfig {
             sensor_name: cfg.sensor_name.clone(),
@@ -172,7 +173,13 @@ impl Harness {
 
         let sink = EventSink::new(output);
         let state = WorkerState::new(0, cfg, whitelist, view, sink);
-        Harness { dir, state }
+        Harness { dir, store, state }
+    }
+
+    /// A trail reload, as the worker loop adopts it.
+    pub fn reload(&mut self, trails: &[(&str, &str, &str)]) {
+        self.store.publish(build_db(trails));
+        self.state.refresh_trails();
     }
 
     /// Feed one raw packet (`ip_offset` is where the IP header starts).

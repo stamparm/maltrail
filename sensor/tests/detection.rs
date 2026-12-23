@@ -62,6 +62,23 @@ fn ip_adress_com_relation() {
 }
 
 #[test]
+fn a_name_seen_before_a_reload_is_matched_after_it() {
+    let mut h = trails(&[("other.com", MALWARE.0, MALWARE.1)]);
+    let hello = maltrail_sensor::protocols::tls::build_client_hello("evil.com", true);
+    let mut ask = |h: &mut Harness, at: u64| {
+        h.feed_ip(&ipv4(17, "10.0.0.5", "8.8.8.8", &udp(40000, 53, &dns("evil.com"))), at);
+        h.feed_ip(&ipv4(6, "10.0.0.5", "203.0.113.30", &tcp(50400, 443, 0x18, &hello)), at + 1);
+    };
+    for i in 0..4 {
+        ask(&mut h, 10 * i); // often enough to be remembered as clean
+    }
+    assert!(h.events().is_empty());
+    h.reload(&[("evil.com", MALWARE.0, MALWARE.1)]);
+    ask(&mut h, 100);
+    assert_eq!(h.trails(), ["evil.com"; 2]);
+}
+
+#[test]
 fn clean_domain_is_silent() {
     let mut h = trails(&[("evil.com", MALWARE.0, MALWARE.1)]);
     h.feed_ip(&ipv4(17, "10.0.0.5", "8.8.8.8", &udp(40000, 53, &dns("good.com"))), 1);
