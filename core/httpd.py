@@ -4256,7 +4256,9 @@ def start_httpd(address=None, port=None, join=False, pem=None):
         else:
             raise
 
-    print("[i] dashboard: http%s://%s:%d/" % ('s' if pem else "", server.server_address[0], server.server_address[1]))
+    # an address to click on: 0.0.0.0 is none
+    print("[i] dashboard: %s/" % users.dashboard({"DASHBOARD_URL": config.get("DASHBOARD_URL"), "HTTP_ADDRESS": server.server_address[0],
+                                                  "HTTP_PORT": server.server_address[1], "USE_SSL": bool(pem)}))
 
     print("[^] running...")
 
