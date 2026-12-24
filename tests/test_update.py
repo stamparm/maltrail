@@ -634,6 +634,17 @@ class ScheduleTest(_Quiet):
         self.write(age=-10 * 365 * 86400)
         self.assertGreater(U._age(self.trails), config.UPDATE_PERIOD)
 
+    def test_a_detection_test_right_after_an_update_says_so(self):
+        # after an upgrade it said that no sensor sees the traffic: the sensor still had the trails from before
+        from core import detection
+        self.put(detection, "_listed", lambda: True)
+        test = {"started": time.time(), "unsent": None}
+        told = lambda: [_ for _ in detection._why(test) if "updated just now" in _]
+        self.write()
+        self.assertEqual(len(told()), 1)
+        self.write(age=3600)
+        self.assertEqual(told(), [])
+
     def test_the_server_goes_by_it(self):
         import subprocess
         self.write(age=23 * 3600)

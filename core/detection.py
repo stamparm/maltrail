@@ -121,6 +121,12 @@ def _why(test):
             reasons.append("Sensor '%s': %s" % (row["sensor"], problem[1]))
     if _listed() is False:
         reasons.append("The trails are older than this test, update them first ('maltrail trails update')")
+    else:
+        try:
+            if os.path.getmtime(config.TRAILS_FILE) > test["started"] - 60:     # after an upgrade: the sensor had not read them yet
+                reasons.append("The trails were updated just now, and a sensor needs a minute to read them. Try again")
+        except (IOError, OSError, TypeError):
+            pass
     if test["unsent"]:
         reasons.append("This computer could not send the question (%s)" % test["unsent"])
     return reasons
