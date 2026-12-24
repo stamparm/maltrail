@@ -17,6 +17,7 @@ Stdlib only, no import of core/settings.py: `maltrail` has to work when the sett
 
 import collections
 import contextlib
+import glob
 import hashlib
 import json
 import os
@@ -440,6 +441,15 @@ def _with_environment(name, value, notes):
     return value
 
 
+OLD_CUSTOM_TRAILS = "./trails/custom"
+
+
+def old_custom_trails():
+    """The lists in the folder that own trails used to be in."""
+
+    return sorted(glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), OLD_CUSTOM_TRAILS, "*.txt")))
+
+
 def from_conf(raw, published=lambda field: False, default_trails_file=None):
     """
     (settings, notes) for a parsed maltrail.conf: what has to be stored so that it means the same.
@@ -493,9 +503,18 @@ def from_conf(raw, published=lambda field: False, default_trails_file=None):
     if not raw.get("USERS"):
         stored["USE_LOGIN"] = "false"       # no users meant no login, and that was somebody's choice
 
+    # Up to 3.1 the trails came with the program. "No address" would leave such an upgrade without nearly all of them.
+    older = not any(_ in raw for _ in options.SINCE_3_2)
     for option in options.OPTIONS:
+        if older and option.name in options.SINCE_3_2:
+            continue
         if option.name != "USE_LOGIN" and option.default is not None and option.name not in raw and option.name not in options.REQUIRED:
             stored[option.name] = None
+
+    # the default up to 3.1; whoever kept files there since then had them ignored without a word
+    if not stored.get("CUSTOM_TRAILS_DIR") and not raw.get("CUSTOM_TRAILS_DIR") and old_custom_trails():
+        stored["CUSTOM_TRAILS_DIR"] = OLD_CUSTOM_TRAILS
+        notes.append("your own trails in '%s' were not read, as CUSTOM_TRAILS_DIR was not set. It is now" % OLD_CUSTOM_TRAILS)
 
     if stored.get("LOG_DIR") and "$" not in stored["LOG_DIR"] and os.path.normpath(stored["LOG_DIR"]) == "/var/log/maltrail":
         del stored["LOG_DIR"]           # what the default comes to

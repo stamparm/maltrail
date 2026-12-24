@@ -196,7 +196,9 @@ impl Held {
         held.retain(|_, queue| {
             queue.retain_mut(|(until, awaits, events)| {
                 let over = *until <= now;
-                if all || over {
+                // No wait is this long: the clock went back (NTP, a resumed VM). It would be held until it is there again.
+                let set_back = *until > now.saturating_add(2 * CONNECT_WAIT_SECS);
+                if all || over || set_back {
                     out.push((awaits.timed_out(over), std::mem::take(events)));
                     return false;
                 }

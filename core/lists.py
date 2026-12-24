@@ -191,6 +191,14 @@ def save(kind, name, entries, who):
     return len(entries)
 
 
+def never_match(entries):
+    """Own trails that are on a whitelist as well. The trail update leaves those out."""
+
+    from core.common import check_whitelisted
+    own = set(_.lower() for _ in read("whitelist")["lists"]["whitelist"])
+    return [_ for _ in entries if _.lower() in own or check_whitelisted(_.lower())]
+
+
 def _write(path, entries):
     store.write_private(path, ("\n".join(entries) + "\n" if entries else "").encode("utf8"))
 

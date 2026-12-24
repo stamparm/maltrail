@@ -134,11 +134,32 @@ fn dynamic_dns_parents_are_skipped_for_bare_and_www() {
 fn dns_queries_with_ignored_suffixes_are_dropped() {
     // IGNORE_DNS_QUERY_SUFFIXES / the ".intranet." guard short-circuit the whole DNS path,
     // before any trail or heuristic check.
-    let mut h = trails(&[("evil.example", MALWARE.0, MALWARE.1), ("evil.local", MALWARE.0, MALWARE.1)]);
-    for (i, name) in ["evil.example", "evil.local", "1.0.0.127.in-addr.arpa", "x.intranet.corp"].iter().enumerate() {
+    let mut h = trails(&[("evil.com", MALWARE.0, MALWARE.1), ("corp", MALWARE.0, MALWARE.1)]);
+    let quiet = ["qzxkvjwqpbdfgh.example", "evil.local", "1.0.0.127.in-addr.arpa", "x.intranet.corp", "files.corp"];
+    for (i, name) in quiet.iter().enumerate() {
         h.feed_ip(&ipv4(17, "10.0.0.5", "8.8.8.8", &udp(40000 + i as u16, 53, &dns(name))), 1 + i as u64);
     }
     assert!(h.events().is_empty(), "{:?}", h.events());
+}
+
+#[test]
+fn an_own_trail_with_an_ignored_suffix_is_detected() {
+    // A decoy, "backup.corp": saved without a complaint, found in HTTP and never in DNS.
+    let mut h = trails(&[("backup.corp", MALWARE.0, MALWARE.1)]);
+    for (i, name) in ["backup.corp", "www.backup.corp", "xbackup.corp", "files.corp"].iter().enumerate() {
+        h.feed_ip(&ipv4(17, "10.0.0.5", "8.8.8.8", &udp(40000 + i as u16, 53, &dns(name))), 1 + i as u64);
+    }
+    assert_eq!(h.trails(), vec!["backup.corp", "(www).backup.corp"]);
+}
+
+#[test]
+fn an_event_that_waits_is_written_when_the_clock_goes_back() {
+    let mut h = trails(&[("evil.com", MALWARE.0, MALWARE.1)]);
+    h.feed_ip(&ipv4(17, "10.0.0.5", "8.8.8.8", &udp(40000, 53, &dns("evil.com"))), 100_000);
+    maltrail_sensor::process::release_held(&mut h.state, 100_001, false);
+    assert_eq!(h.state.shared.held.len(), 1, "the control: it still waits for its answer");
+    maltrail_sensor::process::release_held(&mut h.state, 100_000 - 3600, false);
+    assert!(h.state.shared.held.is_empty(), "held until the clock is there again");
 }
 
 #[test]

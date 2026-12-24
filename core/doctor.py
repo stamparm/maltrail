@@ -114,6 +114,8 @@ def check_trails():
 
 
 def check_own_trails():
+    if not config.CUSTOM_TRAILS_DIR and store.old_custom_trails():
+        return [(WARN, "'%s' in the installation has own trails, but nothing reads them\n[?] (hint: 'maltrail set CUSTOM_TRAILS_DIR %s')" % (store.OLD_CUSTOM_TRAILS, store.OLD_CUSTOM_TRAILS))]
     missed = custom_trails.unread()
     return [(WARN, "not read: %s in '%s'\n[?] (hint: only files directly in there and named like 'name.txt' are)" % (", ".join("'%s'" % _ for _ in missed[:5]) + (" and %d more" % (len(missed) - 5) if len(missed) > 5 else ""), custom_trails.directory()))] if missed else []
 

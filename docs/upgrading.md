@@ -21,7 +21,7 @@ Your settings, users, passwords, own trails, events and whitelist stay. You log 
   Its certificate is checked from now on, so a self-signed one has to be trusted by the machine.
 * **The program's folder belongs to root** (`/opt/maltrail`), so own trails in `trails/custom` are edited as root,
   or more easily in the dashboard. The upgrade puts a fresh copy there and brings along your
-  `trails/custom`, a `maltrail.conf` that was in there and the files it names. The old folder stays beside the new one
+  `trails/custom`, which is read again if nothing else was set, a `maltrail.conf` that was in there and the files it names. The old folder stays beside the new one
   as `/opt/maltrail.old-<date>`. Remove it when there is nothing of yours in it.
 * **Two questions have an answer now.** "Does it detect anything?": `sudo maltrail test`, or **Test detection** in the
   Sensors window. "Who else contacted this?": every threat lists the devices, and so does `sudo maltrail who NAME`.

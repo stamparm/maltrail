@@ -467,6 +467,9 @@ def list_(arguments, content=None):
     count = lists.save(kind, name, entries, _who())
     print("%d %s now" % (count, "entry" if count == 1 else "entries"))
     if kind == "trails":
+        unused = lists.never_match(given if command == "add" else entries if command == "load" else [])
+        if unused:
+            print("On the whitelist, so never detected: %s" % ", ".join(unused[:5]))
         print("They count from the next update on, 'maltrail trails update' does it now")
 
 

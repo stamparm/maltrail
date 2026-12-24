@@ -357,10 +357,15 @@ FORMER_DEFAULTS = {
     "ALERT_THROTTLE": ("983bd614bb5afece",),
     "CAPTURE_FILTER": ("670562c4ce6c0421", "9a0e58be5a219aa6", "a6d6a0e91e092fd4", "ab40e5ab6d7745ba", "c83f160cedce7016", "d5d394f686b407e2", "f337a403be1bda16",),
     "CHECK_HOST_DOMAINS": ("fcbcf165908dd18a",),
+    "DISABLED_FEEDS": ("f88ce5cefbb147de",),
     "FAIL2BAN_REGEX": ("f4d09b89d847879c", "f846c535280eee13",),
     "REMOTE_SEVERITY_REGEX": ("63cb578a1a8d8272", "65877d956185f247", "e505b748669b1924", "77c60159c5d4a9da", "b96bdd913b6f5a29",),
+    "PROCESS_COUNT": ("6b86b273ff34fce1", "b17ef6d19c7a5b1e",),
     "STATIC_TRAILS_URL": ("53d8e6b143ff374b",),
 }
+
+# Came with 3.2, each with a default. A maltrail.conf without any of them is older and says nothing about them.
+SINCE_3_2 = ("ALERT_FORMAT", "ALERT_SEVERITY", "ALERT_THROTTLE", "STATIC_TRAILS_URL")
 
 # BLACKLIST_<NAME> is open-ended: each is served at /blacklist/<name>
 NAMED_BLACKLIST = re.compile(r"\ABLACKLIST_[A-Z0-9_]+\Z")

@@ -52,6 +52,7 @@ USE_MULTIPROCESSING 1
 LOG_SERVER_SECRET 123456
 UDP_ADDRESS 0.0.0.0
 UDP_PORT 8337
+ALERT_THROTTLE 3600
 CHECK_TLS_CERTIFICATES 0
 HEADER_LOGO
 """
@@ -223,6 +224,30 @@ class TestImport(_Case):
         self.assertNotIn("CHECK_HOST_DOMAINS", stored)
         self.assertEqual(len([_ for _ in notes if "older version" in _]), 2)
         self.assertGreater(len(options.FORMER_DEFAULTS["CAPTURE_FILTER"]), 4)
+
+    def test_a_file_from_before_an_option_says_nothing_about_it(self):
+        """Up to 3.1 the trails came with the program. Its file, taken over, left 4.0 without 1.9 of 2 million."""
+
+        old, _ = store.import_conf(self.write("old.conf", "UPDATE_PERIOD 86400\nUSE_HEURISTICS true\n"), "test")
+        self.assertEqual([_ for _ in options.SINCE_3_2 if _ in old], [])
+        config, _ = self.config(store.settings_path())
+        self.assertIn("trails.csv.gz", config["STATIC_TRAILS_URL"])
+        self.assertEqual(config["ALERT_THROTTLE"], 86400)
+        off, _ = store.import_conf(self.write("off.conf", "ALERT_THROTTLE 60\nUSE_HEURISTICS true\n"), "test")       # the control: 3.2 or newer
+        self.assertIsNone(off["STATIC_TRAILS_URL"])
+
+    def test_own_trails_in_the_old_folder_are_read_again(self):
+        with mock.patch.object(store, "old_custom_trails", lambda: ["mine.txt"]):
+            stored, notes = store.import_conf(self.write("a.conf", "HTTP_PORT 8111\n"), "test")
+            self.assertEqual(stored["CUSTOM_TRAILS_DIR"], "./trails/custom")
+            self.assertTrue([_ for _ in notes if "were not read" in _])
+            stored, _ = store.import_conf(self.write("b.conf", "CUSTOM_TRAILS_DIR %s\n" % self.dir), "test")
+            self.assertEqual(stored["CUSTOM_TRAILS_DIR"], self.dir)
+        self.assertNotIn("CUSTOM_TRAILS_DIR", store.import_conf(self.write("c.conf", "HTTP_PORT 8111\n"), "test")[0])
+
+    def test_an_own_trail_on_the_whitelist_is_told(self):
+        said = self.run_cli("list", "trails/own", "add", "google.com", "evil-own-trail.com")[1]
+        self.assertIn("never detected: google.com\n", said)
 
     def test_a_filter_somebody_wrote_stays(self):
         stored, _ = store.import_conf(self.write("own.conf", "CAPTURE_FILTER udp port 53\n"), "test")

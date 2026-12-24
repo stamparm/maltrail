@@ -629,6 +629,7 @@
             busy(go, api("list/save", { kind: kind, name: name, entries: area.value.split("\n"), was: l.lists[name] || [] })).then(function (r) {
               delete drafts[kind + "/" + name]; if (r.kept) { toast(r.kept + (r.kept === 1 ? " entry that somebody else added meanwhile was kept" : " entries that somebody else added meanwhile were kept")); area.value = (r.lists[name] || []).join("\n"); }
               l = data.lists[kind] = r; go.textContent = "Saved, " + r.count + (r.count === 1 ? " entry" : " entries");
+              if (r.unused && r.unused.length) err.textContent = "On the whitelist, so never detected: " + r.unused.join(", ");
               if (kind === "trails") setTimeout(function () { load().then(function () { toast("List saved. Trails are being updated"); }); }, 600);
             }, function (e) { err.textContent = e.message; });
           });

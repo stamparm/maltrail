@@ -581,7 +581,8 @@ def list_save(request, body):
     count = lists.save(kind, body.get("name"), entries, _who(request))
     if kind == "trails":
         update_trails()
-    return dict(lists.read(kind), count=count, kept=kept, title=lists.KINDS[kind].title, hint=lists.KINDS[kind].hint)
+    unused = lists.never_match(entries) if kind == "trails" else []
+    return dict(lists.read(kind), count=count, kept=kept, unused=unused[:5], title=lists.KINDS[kind].title, hint=lists.KINDS[kind].hint)
 
 
 # alerts

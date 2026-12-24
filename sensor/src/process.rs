@@ -2389,6 +2389,19 @@ fn dns_packet(st: &mut WorkerState, dns_data: &[u8], ep: Endpoints, proto: &str,
     matched
 }
 
+/// Is there a trail for `query` or a name above it? Of "backup.corp" and the like only somebody's own trail
+/// says so, a decoy for instance: such a name is looked at, the rest of these endings is noise.
+fn listed_name(st: &WorkerState, query: &str) -> bool {
+    let mut name = query;
+    while let Some(dot) = name.find('.') {
+        if st.trails.db().get(name).is_some() {
+            return true;
+        }
+        name = &name[dot + 1..];
+    }
+    false
+}
+
 /// The DNS path past the question decode; `query` is the lower-cased name and `name_end` the
 /// offset of its terminating label.
 #[allow(clippy::too_many_arguments)]
@@ -2411,7 +2424,7 @@ fn dns_name(
     if query.is_empty()
         || !settings::is_valid_dns_name(query)
         || query.bytes().enumerate().any(|(i, b)| b == b'.' && query.as_bytes()[i..].starts_with(b".intranet."))
-        || st.statics.ignore_dns_query_suffixes.contains(dots.last_label(query))
+        || (st.statics.ignore_dns_query_suffixes.contains(dots.last_label(query)) && !listed_name(st, query))
     {
         return false;
     }
