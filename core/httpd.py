@@ -3070,13 +3070,13 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 return None
 
             try:
-                re.compile(config.FAIL2BAN_REGEX or "")
+                re.compile(config.FAIL2BAN_REGEX or "(")    # empty: nobody chose what to block
             except re.error:        # not a 200: a firewall script would take the sentence for the list, and stop blocking
-                _log.log_error("/fail2ban does not work, FAIL2BAN_REGEX is not a valid regular expression", single=True)
+                _log.log_error("/fail2ban does not work, FAIL2BAN_REGEX is empty or not a valid regular expression", single=True)
                 self.send_response(_http_client.INTERNAL_SERVER_ERROR)
                 self.send_header(HTTP_HEADER.CONNECTION, "close")
                 self.send_header(HTTP_HEADER.CONTENT_TYPE, "text/plain")
-                return "invalid regular expression used in option FAIL2BAN_REGEX"
+                return "option FAIL2BAN_REGEX is empty or not a valid regular expression"
 
             self.send_response(_http_client.OK)
             self.send_header(HTTP_HEADER.CONNECTION, "close")
@@ -3089,28 +3089,25 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             cleared = _cleared_sources()
             key = (int(time.time()) >> 3, _cleared_cache[0])
 
-            if config.FAIL2BAN_REGEX:
-                if key == _fail2ban_key:
-                    content = _fail2ban_cache
-                else:
-                    # logfmt.fields(), not line.split(): the naive split assumed the quoted
-                    # timestamp costs exactly two tokens and the sensor name exactly one, so a
-                    # SENSOR_NAME with a space ("DMZ firewall") shifted every field right and
-                    # this endpoint published a fragment of the sensor name instead of the
-                    # attacker's address - to fail2ban, which bans what it is given. It also
-                    # could not read a JSON line at all.
-                    pattern = re.compile(config.FAIL2BAN_REGEX, re.I)
-                    _ = os.path.join(config.LOG_DIR, "%s.log" % datetime.datetime.now().strftime("%Y-%m-%d"))
-                    def attacker(raw):
-                        fields = logfmt.fields(raw) if pattern.search(raw) else None
-                        return fields if fields and _is_attacker(fields) else None
-                    sources = _matching_sources(("fail2ban", config.FAIL2BAN_REGEX), _, attacker)
-                    content = "\n".join(_not_cleared(sources, cleared))
-
-                    _fail2ban_cache = content
-                    _fail2ban_key = key
+            if key == _fail2ban_key:
+                content = _fail2ban_cache
             else:
-                content = "configuration option FAIL2BAN_REGEX not set"
+                # logfmt.fields(), not line.split(): the naive split assumed the quoted
+                # timestamp costs exactly two tokens and the sensor name exactly one, so a
+                # SENSOR_NAME with a space ("DMZ firewall") shifted every field right and
+                # this endpoint published a fragment of the sensor name instead of the
+                # attacker's address - to fail2ban, which bans what it is given. It also
+                # could not read a JSON line at all.
+                pattern = re.compile(config.FAIL2BAN_REGEX, re.I)
+                _ = os.path.join(config.LOG_DIR, "%s.log" % datetime.datetime.now().strftime("%Y-%m-%d"))
+                def attacker(raw):
+                    fields = logfmt.fields(raw) if pattern.search(raw) else None
+                    return fields if fields and _is_attacker(fields) else None
+                sources = _matching_sources(("fail2ban", config.FAIL2BAN_REGEX), _, attacker)
+                content = "\n".join(_not_cleared(sources, cleared))
+
+                _fail2ban_cache = content
+                _fail2ban_key = key
 
             return content
 

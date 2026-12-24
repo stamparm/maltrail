@@ -127,7 +127,7 @@ Everything is set in the dashboard, behind the gear: users, alerts, sensors, tra
 are checked before they are saved, and work without a restart. Changing a setting always needs an admin, also where
 everybody may look without a login.
 
-![Settings](docs/settings.png)
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/settings-dark.png"><img src="docs/settings-light.png" alt="Settings"></picture>
 
 The command `maltrail` does the same in a terminal:
 
@@ -160,7 +160,7 @@ other publishers that it knows. You can add your own trails, and a whitelist of 
 | be told about threats | [Alerts](docs/alerts.md) |
 | put it behind nginx, Caddy or Traefik | [Behind a reverse proxy](docs/reverse-proxy.md) |
 | add my own indicators, or silence something | [Trails](docs/trails.md) |
-| use the events in a script, a firewall or a SIEM | [Events and API](docs/events-and-api.md), [Wazuh](integrations/wazuh/) |
+| use the events in a script, a firewall or a SIEM | [Events and API](docs/events-and-api.md), [ready-made integrations](integrations/) |
 | keep it running well | [Operations](docs/operations.md), [Performance](docs/performance.md) |
 | build the sensor, tune it, fix a problem | [Sensor guide](sensor/docs/INSTALL.md) |
 | know exactly what is detected and how | [Sensor behaviour](sensor/docs/BEHAVIOUR.md), [Sensor architecture](sensor/docs/ARCHITECTURE.md) |
@@ -223,7 +223,6 @@ MDR offering, or a feed that passes the trails on needs a license for them.
 - [BlackArch Linux](https://github.com/BlackArch/blackarch/blob/master/packages/maltrail/PKGBUILD)
 - [Validin](https://x.com/ValidinLLC/status/1719666086390517762)
 - [Maltrail Add-on for Splunk](https://splunkbase.splunk.com/app/7211)
-- [Maltrail decoder and rules for Wazuh](integrations/wazuh/)
 - [GScan](https://github.com/grayddq/GScan) (trails only)
 - [MalwareWorld](https://www.malwareworld.com/) (trails only)
 - [oisd domain blocklist](https://oisd.nl/?p=inc) (trails only)

@@ -45,7 +45,7 @@ equal events in a short time become one line that says how many there were.
 | Setting | What is sent |
 | --- | --- |
 | `SYSLOG_SERVER` | CEF over syslog (UDP). For [Wazuh](../integrations/wazuh/) there are ready rules |
-| `LOGSTASH_SERVER` | JSON over UDP |
+| `LOGSTASH_SERVER` | JSON over UDP. For [Elasticsearch](../integrations/elastic/) there is a ready pipeline |
 | `LOG_SERVER` | to another Maltrail server |
 
 ```bash
@@ -87,6 +87,15 @@ yours have 100. It is `null` when it is not known. Look twice at a 40 before you
 
 They need no login, so a firewall can fetch them. Instead, only the addresses in `FAIL2BAN_ALLOWLIST` and
 `BLACKLIST_ALLOWLIST` get an answer. All others get a 404. Set the rules under Settings, Integrations.
+
+An address stays on the list until midnight. To take one off earlier, for example a computer you have cleaned, add it to
+`cleared.txt` beside the logs. It comes back when it does something new:
+
+```bash
+echo 192.0.2.7 | sudo tee -a /var/log/maltrail/cleared.txt
+```
+
+Ready to use for [nftables, OPNsense, pfSense](../integrations/firewall/) and [fail2ban](../integrations/fail2ban/).
 
 ## All addresses
 

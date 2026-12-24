@@ -2889,6 +2889,28 @@ class TestFail2banNamesTheOutsideParty(unittest.TestCase):
         self.assertEqual((status, body.split()), (200, [b"203.0.113.9"]))
 
 
+class TestFail2banWithoutARegex(unittest.TestCase):
+    def test_it_is_an_error_and_no_list(self):
+        # it answered 200 with a sentence, which a firewall script takes for the list
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        port = _free_port()
+        cfg = os.path.join(tmp, "srv.conf")
+        with open(cfg, "w") as f:
+            f.write("HTTP_ADDRESS 127.0.0.1\nHTTP_PORT %d\nFAIL2BAN_ALLOWLIST 127.0.0.1\nUSE_SERVER_UPDATE_TRAILS false\nMONITOR_INTERFACE any\n"
+                    "CAPTURE_BUFFER 10MB\nLOG_DIR %s\nUPDATE_PERIOD 86400\nDISABLE_CHECK_SUDO true\n" % (port, tmp))
+        proc = subprocess.Popen([sys.executable, "server.py", "-c", cfg], cwd=REPO, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(_stop_server, proc)
+        for _ in range(60):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+                break
+            except OSError:
+                time.sleep(0.25)
+        status, _, _ = _http(port, "GET", "/fail2ban")
+        self.assertEqual(status, 500)
+
+
 class TestClearedSources(unittest.TestCase):
     """A remediated host can be taken off the derived lists without being whitelisted forever.
 

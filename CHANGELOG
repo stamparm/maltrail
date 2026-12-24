@@ -35,6 +35,8 @@
 [!] Sensor on OpenBSD detected nothing: its libpcap refuses the capture filter, and packets came only when
     the whole buffer was full, with a wrong time and length.
 [!] The server started 20 seconds late where DNS did not answer, it asked for a name it never used.
+[+] integrations: ready-made files for Linux firewalls (nftables), fail2ban and Elasticsearch, beside those for Wazuh.
+[!] /fail2ban answered with a sentence instead of an error when FAIL2BAN_REGEX was empty.
 [!] Sensor: names are read from QUIC draft-29 too, which phones without updates still use for Google services.
 [!] Watching a torrent was reported as malware: the servers where every torrent client starts, and some public
     trackers, are whitelisted by name and by address.
