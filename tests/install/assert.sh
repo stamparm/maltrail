@@ -385,6 +385,34 @@ if [ "$(uname)" = Linux ] && [ ! -d /run/systemd/system ]; then
     rm -rf /run/systemd /tmp/stub-bin
 fi
 
+# 5b-2. The same on FreeBSD and macOS, with their real services: the commands the installer prints start both,
+#       another run restarts them, and --uninstall leaves none. Without --unit-dir: every run here had it, and
+#       for months nobody saw that the files went to /etc/systemd/system without it.
+case $(uname -s) in FreeBSD|Darwin)
+    pkill -f 'server\.py' 2>/dev/null || true
+    plain=""; skip=0
+    for a in "$@"; do
+        if [ "$skip" = 1 ]; then skip=0; continue; fi
+        case $a in --no-service) continue ;; --unit-dir) skip=1; continue ;; esac
+        plain="$plain '$a'"
+    done
+    pids() { pgrep -f "$PREFIX/server.py" | sort | tr '\n' ' '; pgrep -f 'release/maltrail-sensor' | sort | tr '\n' ' '; }
+    eval "sh \"\$SRC\"/install.sh $plain" >/tmp/native.log 2>&1
+    grep -E '^ *sudo (sysrc|launchctl)' /tmp/native.log | sed 's/sudo //g' > /tmp/native.sh
+    sh /tmp/native.sh; sleep 15
+    if "$python" -c 'import urllib.request as u; assert u.urlopen("http://127.0.0.1:8338/ping", timeout=5).read().strip() == b"pong"' &&
+        pgrep -f 'release/maltrail-sensor' >/dev/null; then echo "A native-services-run"; else
+        echo "F the printed commands did not start both services"; cat /tmp/native.sh; tail -30 /tmp/native.log; tail -20 /var/log/maltrail/*.log; fi
+    before=$(pids)
+    eval "sh \"\$SRC\"/install.sh $plain" >/tmp/native.log 2>&1; sleep 5
+    if [ -n "$(pids)" ] && [ "$(pids)" != "$before" ] && ! grep -q 'at every boot' /tmp/native.log; then echo "A native-services-restarted"; else
+        echo "F the upgrade did not restart the services: '$before' '$(pids)'"; tail -20 /tmp/native.log; fi
+    sh "$SRC"/install.sh --uninstall >/tmp/native.log 2>&1; sleep 3
+    if [ -z "$(pids)" ] && ! ls /usr/local/etc/rc.d/maltrail_* /Library/LaunchDaemons/io.maltrail.* 2>/dev/null; then echo "A native-services-removed"; else
+        echo "F uninstall left a service: '$(pids)'"; tail -20 /tmp/native.log; fi
+    sh "$SRC"/install.sh "$@" >/dev/null 2>&1 ;;
+esac
+
 # 5c. an install of 3.7: its maltrail.conf is taken over, users and all, and the file is left as it was
 mv "$SETTINGS" /tmp/settings.new
 cat > "$CONF" <<'OLD'

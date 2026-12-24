@@ -20,8 +20,8 @@ Type=exec
 # creates a matching group on distributions that default to per-user groups.
 #
 # StateDirectory/LogsDirectory create and chown the rest, so there is nothing else to set up:
-#   /var/lib/maltrail   the trail set  (point TRAILS_FILE here)
-#   /var/log/maltrail   the event logs (LOG_DIR)
+#   /var/lib/maltrail   the settings and the trails
+#   /var/log/maltrail   the event logs
 DynamicUser=no
 User=maltrail
 Group=maltrail

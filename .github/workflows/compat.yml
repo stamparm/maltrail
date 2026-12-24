@@ -162,6 +162,7 @@ jobs:
               python3 tests/install/record.py record freebsd --native || true
             echo "===== assert.sh transcript ====="
             cat .compat-raw/freebsd.out || echo "(no transcript)"
+            [ "$(grep -c '^A native-services' .compat-raw/freebsd.out)" = 3 ]
 
       # The `rm` above runs INSIDE the VM, and copyback rsyncs the VM's files onto the host
       # without propagating deletions - so the host still holds every committed row and this job
@@ -352,6 +353,7 @@ jobs:
           # the diagnostics were filtered out of the log as well.
           echo "===== assert.sh transcript ====="
           cat .compat-raw/${{ matrix.label }}.out || echo "(no transcript)"
+          [ "$(grep -c '^A native-services' .compat-raw/${{ matrix.label }}.out)" = 3 ]
       - uses: actions/upload-artifact@v4
         with:
           name: compat-row-${{ matrix.label }}

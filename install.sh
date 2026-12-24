@@ -972,11 +972,49 @@ init_system() {
     printf 'none'
 }
 
+# Where the system reads its services from. --unit-dir names another folder.
+service_dir() {
+    if [ "$UNIT_DIR_SET" = 1 ]; then printf '%s' "$UNIT_DIR"
+    elif [ "$OS" = Darwin ]; then printf '/Library/LaunchDaemons'
+    else printf '/usr/local/etc/rc.d'; fi
+}
+
+# FreeBSD's and macOS's 'systemctl', silent: status, restart or stop, and the role
+service_ctl() {
+    case $OS:$1 in
+        FreeBSD:*)      [ -f "/usr/local/etc/rc.d/maltrail_$2" ] && service "maltrail_$2" "one$1" ;;
+        Darwin:status)  launchctl print "system/io.maltrail.$2" ;;
+        Darwin:restart) launchctl kickstart -k "system/io.maltrail.$2" ;;
+        Darwin:stop)    launchctl bootout "system/io.maltrail.$2" ;;
+        *) false ;;
+    esac >/dev/null 2>&1
+}
+
+# An upgrade reaches what is running. What never ran is started by whoever installs, see service_commands.
+restart_services() {
+    [ "$DRY" = 0 ] && [ "$SERVICE" = 1 ] || return 0
+    for role in $1; do
+        service_ctl status "$role" || continue
+        say "restarting maltrail $role"
+        service_ctl restart "$role" || warn "maltrail $role did not restart"
+    done
+}
+
+service_commands() {
+    for role in $1; do
+        service_ctl status "$role" && continue
+        case $OS in
+            FreeBSD) info "  sudo sysrc maltrail_${role}_enable=YES && sudo service maltrail_$role start" ;;
+            Darwin)  info "  sudo launchctl load -w $(service_dir)/io.maltrail.$role.plist" ;;
+        esac
+    done
+}
+
 # rc.d and launchd take the same three substitutions the systemd units do, from the same templates
 # in packaging/. Nothing is maintained twice, on any platform.
 install_rcd() {
     say "installing rc.d scripts"
-    dir=${UNIT_DIR_SET:+$UNIT_DIR}; dir=${dir:-/usr/local/etc/rc.d}
+    dir=$(service_dir)
     [ -d "$dir" ] || run mkdir -p "$dir"
     for role in $1; do
         src="$PREFIX/packaging/rc.d/maltrail_$role"
@@ -987,12 +1025,12 @@ install_rcd() {
         chmod 0755 "$dir/maltrail_$role"
         info "$dir/maltrail_$role"
     done
-    say "enable with: sysrc maltrail_${1%% *}_enable=YES && service maltrail_${1%% *} start"
+    restart_services "$1"
 }
 
 install_launchd() {
     say "installing launchd jobs"
-    dir=${UNIT_DIR_SET:+$UNIT_DIR}; dir=${dir:-/Library/LaunchDaemons}
+    dir=$(service_dir)
     [ -d "$dir" ] || run mkdir -p "$dir"
     for role in $1; do
         src="$PREFIX/packaging/launchd/io.maltrail.$role.plist"
@@ -1003,7 +1041,7 @@ install_launchd() {
         chmod 0644 "$dir/io.maltrail.$role.plist"
         info "$dir/io.maltrail.$role.plist"
     done
-    say "load with: sudo launchctl load -w $dir/io.maltrail.${1%% *}.plist"
+    restart_services "$1"
 }
 
 install_units() {
@@ -1074,7 +1112,10 @@ do_uninstall() {
         done
         run systemctl daemon-reload 2>/dev/null || true
     else
-        run rm -f "$UNIT_DIR/maltrail-server.service" "$UNIT_DIR/maltrail-sensor.service"
+        for role in sensor server; do
+            [ "$DRY" = 1 ] || [ "$UNIT_DIR_SET" = 1 ] || service_ctl stop "$role" || true
+            run rm -f "$UNIT_DIR/maltrail-$role.service" "$(service_dir)/maltrail_$role" "$(service_dir)/io.maltrail.$role.plist"
+        done
     fi
     run rm -f "$SENSOR_LINK" "$COMMAND_LINK"
     # Never delete a tree this script did not create. A checkout it merely adopted, or any
@@ -1144,15 +1185,18 @@ summary() {
         info "status   systemctl status$units"
     elif have_systemd; then
         info "start    systemctl enable --now$units"
+    elif [ "$OS" = FreeBSD ] || [ "$OS" = Darwin ]; then
+        commands=$(service_commands "$roles")
+        [ -z "$commands" ] || { info "start    now and at every boot, with"; printf '%s\n' "$commands"; }
     else
-        info "no systemd here, so nothing was started. Run it by hand:"
+        info "no systemd here, so nothing was started. To run it by hand:"
         with=" -c $CONF"; if has_settings; then with=""; fi
         case $roles in *server*) info "  (cd $PREFIX && sudo -u $RUN_USER $PYTHON server.py$with)" ;; esac
         case $roles in *sensor*) info "  sudo -u $RUN_USER $PREFIX/sensor/target/release/maltrail-sensor$with" ;; esac
     fi
     if has_settings; then case $roles in "server sensor") info "test     maltrail test, does it detect? (once the first trails are there)" ;; esac; fi
-    [ -s "$STATE_DIR/trails.csv" ] || info "The first trail build takes a few minutes; until it finishes nothing is detected."
-    [ "$warned" -gt 0 ] && info "$warned warning(s) above - worth reading."
+    [ -s "$STATE_DIR/trails.csv" ] || info "The first download of the trails takes a few minutes. Until it is done nothing is detected."
+    [ "$warned" -gt 0 ] && info "$warned warning(s) above, please read them."
     if [ -n "$DASHBOARD_LINK" ]; then
         printf '\n'
         say "Create your admin account here. The link works once, for 7 days:"

@@ -57,29 +57,36 @@ function Assert-Administrator {
     }
 }
 
+# The program cannot be replaced or removed while it runs. And WAIT for the end of it: Stop-Process returns as
+# soon as the kill is requested, and the sensor holds its own folder open for as long as it lives.
+function Stop-Sensor {
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    $running = @(Get-Process -Name 'maltrail-sensor' -ErrorAction SilentlyContinue)
+    if ($running) {
+        $running | Stop-Process -Force -ErrorAction SilentlyContinue
+        $running | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue
+        Say "stopped the running sensor"
+    }
+    return
+}
+
 function Remove-Maltrail {
+    # Before unregistering: that would leave the process behind.
+    Stop-Sensor
     if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-        # Stopped before unregistered: unregistering a running task leaves the process behind,
-        # still holding its working directory, and the delete below then fails.
-        Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
         Say "removed the scheduled task"
     } else {
         Say "no scheduled task to remove"
     }
 
-    # And WAIT for it. Stop-Process returns as soon as the kill is requested; the handles are
-    # released asynchronously, so deleting immediately failed with "the process cannot access the
-    # file ... because it is being used by another process" - the directory is the sensor's
-    # working directory, so it is held open for as long as the process lives.
-    $running = Get-Process -Name 'maltrail-sensor' -ErrorAction SilentlyContinue
-    if ($running) {
-        $running | Stop-Process -Force -ErrorAction SilentlyContinue
-        $running | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue
-        Say "stopped $($running.Count) running sensor process(es)"
-    }
-
     if (Test-Path $Prefix) {
+        # The configuration is in there, and it is not ours to delete.
+        $conf = Join-Path $Prefix 'maltrail.conf'
+        if (Test-Path $conf) {
+            New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
+            Copy-Item -Force $conf (Join-Path $DataRoot 'maltrail.conf')
+        }
         # Retried rather than attempted once, for the same asynchronous reason: even after the
         # process is gone the directory can stay briefly locked.
         for ($attempt = 1; $attempt -le 10 -and (Test-Path $Prefix); $attempt++) {
@@ -97,7 +104,8 @@ function Remove-Maltrail {
     }
     # Kept on purpose, same as install.sh: a configuration someone edited and the events they
     # collected are not ours to delete on the way out.
-    Say "kept $DataRoot (configuration and event logs)"
+    Say "kept $DataRoot (configuration, trails and event logs)"
+    Say "to use that configuration again after another installation, copy maltrail.conf from there to $Prefix"
 }
 
 if ($Uninstall) { Assert-Administrator; Remove-Maltrail; Say "done"; exit 0 }
@@ -144,6 +152,7 @@ Say "data directory:    $DataRoot"
 #
 # resolve_root() looks for data/ next to the configuration file, so this is also what makes the
 # config path above resolve to a root at all.
+Stop-Sensor
 $fromCheckout = $true
 foreach ($needed in @('data', 'core')) {
     if (-not (Test-Path (Join-Path $PSScriptRoot $needed))) { $fromCheckout = $false }
@@ -152,7 +161,11 @@ if ($fromCheckout) {
     foreach ($tree in @('data', 'core', 'html')) {
         $src = Join-Path $PSScriptRoot $tree
         if (Test-Path $src) {
-            Copy-Item -Recurse -Force $src (Join-Path $Prefix $tree)
+            # Replaced, not copied over: into a folder that exists, Copy-Item puts it as core\core
+            $target = Join-Path $Prefix $tree
+            if ($PSScriptRoot -eq $Prefix) { continue }     # run from the program's own folder
+            if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+            Copy-Item -Recurse -Force $src $target
         }
     }
     $tools = Join-Path $Prefix 'sensor\tools'
