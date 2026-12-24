@@ -1299,7 +1299,10 @@ impl Config {
             capture_timeout_ms: get_u64(&raw, "CAPTURE_TIMEOUT")
                 .unwrap_or(settings::CAPTURE_TIMEOUT_MS as u64)
                 .min(i32::MAX as u64) as i32,
-            capture_immediate: cfg_bool(raw.get("CAPTURE_IMMEDIATE")),
+            // OpenBSD wakes a poll() only when the whole capture buffer is full, unless told to deliver at once:
+            // on a quiet network the sensor saw nothing for hours.
+            // ponytail: BIOCSWTIMEOUT would batch the packets there, if the CPU ever matters
+            capture_immediate: cfg!(target_os = "openbsd") || cfg_bool(raw.get("CAPTURE_IMMEDIATE")),
             capture_fanout_mode,
             // On unless switched off: without it a fragmented packet is invisible (see main.rs).
             capture_fanout_defrag: raw.get("CAPTURE_FANOUT_DEFRAG").map_or(true, |v| cfg_bool(Some(v))),

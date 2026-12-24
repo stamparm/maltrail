@@ -301,14 +301,15 @@ for _ in range(2):
         tcp.close()
 PROBE
                 grep -q 'maltrail-capture-probe' /tmp/live.log 2>/dev/null \
-                    && grep -q '192\.0\.2\.66' /tmp/live.log 2>/dev/null && break
+                    && grep -q "$probe_dst" /tmp/live.log 2>/dev/null && break
                 sleep 1
             done
             # The interface lines are the first thing worth seeing when nothing was captured, and
             # a 12-line tail cut them off - on OpenBSD that left "captured nothing" with no way to
             # tell whether anything was opened at all.
             _dns=no; _ip=no
-            grep -q 'maltrail-capture-probe' /tmp/live.log && _dns=yes
+            # with a sane time: OpenBSD events said the year 27593460, and passed
+            grep -q "^\"$(date +%Y)-.*maltrail-capture-probe" /tmp/live.log && _dns=yes
             grep -q "$probe_dst" /tmp/live.log && _ip=yes
             [ "$_dns" = yes ] && echo "A sensor-captures"
             [ "$_ip" = yes ] && echo "A sensor-captures-ip"
@@ -356,6 +357,7 @@ fi
 maltrail list trails/harness add own.harness.example >/dev/null
 # the country data comes after the trails and is no part of this: a slow registry held the run up for minutes
 for _ in arin ripe apnic afrinic lacnic; do echo "127.0.0.1 ftp.$_.net" >> /etc/hosts; done
+command -v timeout >/dev/null || timeout() { shift; "$@"; }     # macOS has none
 MALTRAIL_USE_FEED_UPDATES=false MALTRAIL_STATIC_TRAILS_URL=http://127.0.0.1:9/none timeout 240 maltrail trails update >/tmp/trails.log 2>&1
 if grep -q '^own.harness.example,' /var/lib/maltrail/trails.csv 2>/dev/null; then echo "A trails-update-by-hand"; else echo "trails update failed:"; tail -5 /tmp/trails.log; fi
 grep -q 'Create your admin account' /tmp/rerun.log || echo "A rerun-asks-no-new-admin"

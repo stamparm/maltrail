@@ -262,6 +262,50 @@ impl Handle {
 
     /// Blocking read of the next packet. `Ok(None)` means a capture timeout (live) or
     /// end-of-file (offline); use [`Handle::stats`] to tell them apart.
+    #[cfg(target_os = "openbsd")]
+    pub fn next_packet(&mut self) -> Result<Option<Captured<'_>>, pcap::Error> {
+        // OpenBSD's packet header has 32-bit times. The pcap crate reads it with 64-bit ones, so the time was
+        // nonsense and the length was whatever lay behind the header.
+        #[repr(C)]
+        struct Header {
+            sec: u32,
+            usec: u32,
+            caplen: u32,
+            len: u32,
+        }
+        extern "C" {
+            fn pcap_next_ex(p: *mut libc::c_void, header: *mut *const Header, data: *mut *const u8) -> libc::c_int;
+            fn pcap_geterr(p: *mut libc::c_void) -> *const libc::c_char;
+        }
+        let p: *mut libc::c_void = match self {
+            Handle::Live(c) => c.as_ptr().cast(),
+            Handle::Offline(c) => c.as_ptr().cast(),
+        };
+        let (mut header, mut data) = (std::ptr::null(), std::ptr::null());
+        // SAFETY: `p` is the open handle behind `self`. On 1 libpcap has filled in both pointers, and they stay
+        // valid until the next call, which needs the `&mut self` that the returned value borrows.
+        unsafe {
+            match pcap_next_ex(p, &mut header, &mut data) {
+                1 => {
+                    let h: &Header = &*header;
+                    Ok(Some(Captured {
+                        sec: h.sec as u64,
+                        usec: h.usec,
+                        caplen: h.caplen,
+                        len: h.len,
+                        data: std::slice::from_raw_parts(data, h.caplen as usize),
+                    }))
+                }
+                -1 => {
+                    let error = std::ffi::CStr::from_ptr(pcap_geterr(p));
+                    Err(pcap::Error::PcapError(error.to_string_lossy().into_owned()))
+                }
+                _ => Ok(None), // a timeout, or the end of the file
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "openbsd"))]
     pub fn next_packet(&mut self) -> Result<Option<Captured<'_>>, pcap::Error> {
         let packet = match self {
             Handle::Live(c) => c.next_packet(),
@@ -310,6 +354,12 @@ impl Handle {
             Handle::Offline(_) => None,
         }
     }
+}
+
+/// Does this frame pass the filter? Not known on OpenBSD, where the pcap crate hands over a header of the wrong
+/// layout and every frame "fails" (see `next_packet`): taken as passed.
+pub fn passes(program: &pcap::BpfProgram, frame: &[u8]) -> bool {
+    cfg!(target_os = "openbsd") || program.filter(frame)
 }
 
 /// Apply the filter, or none where this system's libpcap cannot hold it (then the flag is true). OpenBSD's has

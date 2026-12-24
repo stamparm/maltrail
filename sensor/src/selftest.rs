@@ -680,7 +680,7 @@ pub fn filter_hides_answers(filter: &str) -> bool {
         1, 0xbb, 0x9c, 0x40, 0, 0, 0, 1, 0, 0, 0, 2, 0x50, 0x12, 0xff, 0xff, 0, 0, 0, 0, // 443 -> 40000
     ];
     let program = pcap::Capture::dead(pcap::Linktype::ETHERNET).and_then(|cap| cap.compile(filter, true));
-    program.is_ok_and(|p| !p.filter(&SYN_ACK))
+    program.is_ok_and(|p| !crate::capture::passes(&p, &SYN_ACK))
 }
 
 #[cfg(test)]

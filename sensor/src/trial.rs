@@ -106,7 +106,7 @@ pub fn run(cfg: &Config, whitelist: &Arc<Whitelist>, db: TrailDb) -> Verdict {
     };
     let all_whitelisted = Arc::new(Whitelist::default());
     let filter = pcap::Capture::dead(pcap::Linktype::ETHERNET).and_then(|cap| cap.compile(&cfg.capture_filter, true));
-    let passes = |frame: &[u8]| filter.as_ref().map_or(true, |program| program.filter(frame));
+    let passes = |frame: &[u8]| filter.as_ref().map_or(true, |program| crate::capture::passes(program, frame));
     let mut real = Rig::new(&cfg, &store, whitelist, rules(true, true));
 
     let (mut heard, mut lost, mut only) = (Vec::new(), Vec::new(), None);
