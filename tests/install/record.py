@@ -121,7 +121,11 @@ def record_native(label):
     # install.sh writes wherever --unit-dir says; passing different paths made every service-file
     # check look for files that had been written somewhere else.
     units = os.path.join(raw, "units")
-    args = ["sh", os.path.join(HERE, "assert.sh"), "--repo", "file://%s" % ROOT,
+    # The commit under test. Without --ref install.sh asks for master, which a checkout of another branch
+    # does not have: nothing got installed, and the checks for "nothing left behind" passed.
+    # --git-dir: root does not own this checkout, and git refuses to look for one that is not its own.
+    ref = subprocess.check_output(["git", "--git-dir", os.path.join(ROOT, ".git"), "rev-parse", "HEAD"]).decode().strip()
+    args = ["sh", os.path.join(HERE, "assert.sh"), "--repo", "file://%s" % ROOT, "--ref", ref,
             "--no-service", "--unit-dir", units]
     sensor = os.environ.get("MALTRAIL_TEST_SENSOR")
     if sensor:

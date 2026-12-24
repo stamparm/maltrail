@@ -408,8 +408,8 @@ case $(uname -s) in FreeBSD|Darwin)
     if [ -n "$(pids)" ] && [ "$(pids)" != "$before" ] && ! grep -q 'at every boot' /tmp/native.log; then echo "A native-services-restarted"; else
         echo "F the upgrade did not restart the services: '$before' '$(pids)'"; tail -20 /tmp/native.log; fi
     sh "$SRC"/install.sh --uninstall >/tmp/native.log 2>&1; sleep 3
-    if [ -z "$(pids)" ] && ! ls /usr/local/etc/rc.d/maltrail_* /Library/LaunchDaemons/io.maltrail.* 2>/dev/null; then echo "A native-services-removed"; else
-        echo "F uninstall left a service: '$(pids)'"; tail -20 /tmp/native.log; fi
+    if [ -n "$before" ] && [ -z "$(pids)" ] && ! ls /usr/local/etc/rc.d/maltrail_* /Library/LaunchDaemons/io.maltrail.* 2>/dev/null; then echo "A native-services-removed"; else
+        echo "F uninstall left a service, or none ever ran: '$before' '$(pids)'"; tail -20 /tmp/native.log; fi
     sh "$SRC"/install.sh "$@" >/dev/null 2>&1 ;;
 esac
 

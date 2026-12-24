@@ -244,6 +244,7 @@ jobs:
               python3 tests/install/record.py record netbsd --native || true
             echo "===== assert.sh transcript ====="
             cat .compat-raw/netbsd.out || echo "(no transcript)"
+            grep -qx 'A tree' .compat-raw/netbsd.out
 
       - name: Keep only the row this job recorded
         run: |
@@ -311,6 +312,7 @@ jobs:
               python3 tests/install/record.py record openbsd --native || true
             echo "===== assert.sh transcript ====="
             cat .compat-raw/openbsd.out || echo "(no transcript)"
+            grep -qx 'A tree' .compat-raw/openbsd.out
 
       - name: Keep only the row this job recorded
         run: |
