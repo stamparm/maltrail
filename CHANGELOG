@@ -249,7 +249,7 @@
     'suspicious' is a warning triangle. On a phone a threat is a card of four or five lines.
 [=] Dashboard: a trail is shown whole, the finding in full colour and the rest dimmed. For a list
     hit the finding is the listed entry ('.ipify.org' in api.ipify.org), for a heuristic what it
-    flagged ('/.env' on 188.129.18.159), for a user agent its matched word. In a narrow column a
+    flagged ('/.env' on 203.0.113.9), for a user agent its matched word. In a narrow column a
     host gives way first, the finding last, and HTTP/outcome chips before the trail. A click anywhere on a row
     opens the drawer; the chips in it no longer filter or copy on a click of their own (filters are
     on the right-click menu, which gains type and severity).
@@ -260,8 +260,7 @@
     footer. For an inbound threat it shows what network memory knows about the attacker.
 [!] Dashboard: a lookup by the network's own resolver said 'no connection', because the sensor waits
     for the resolver to connect and it never does. When a local host then connected under the same
-    name within 10 s, the lookup now says 'connected' and names that host (Dec 19: encode.su, looked
-    up by the Pi-hole for 192.168.0.105, which opened TLS 0.14 s later). Otherwise it says 'resolved'.
+    name within 10 s, the lookup now says 'connected' and names that host. Otherwise it says 'resolved'.
 [!] Dashboard: VirusTotal/AbuseIPDB/Shodan on a DNS threat looked up the resolver (9.9.9.9).
     VirusTotal now opens the domain, and the IP lookups are left out.
 [!] Sensor: behind a CDN, an IPv6 client was logged as its first hex digit ('172.71.1.1,2').

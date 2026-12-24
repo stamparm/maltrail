@@ -2519,7 +2519,7 @@
   // Which of the two is the finding depends on who wrote it:
   //   a list hit (static, feed, custom): bare = the listed entry. "(api).ipify.org" is ipify.org seen as
   //     api.ipify.org, "(misc.example.com/admin.php)/ass.php" the web shell /ass.php (process.rs:bracket_around)
-  //   a heuristic: bare = the host it happened on, bracketed = what was flagged. "188.129.18.159(/.env)" is
+  //   a heuristic: bare = the host it happened on, bracketed = what was flagged. "203.0.113.9(/.env)" is
   //     a request for /.env, "(a8f3kq).com" a generated label; except a user agent, whose matched word is
   //     bare: "r00ts3c(-owned-you)", "virus (Mozilla/5.0 ...)" (process.rs:ua_trail)
   // The finding is shown in full colour, the rest dimmed. Annotations after a space at the end ("(HTTP 404)",
@@ -2744,7 +2744,7 @@
   }
   // Who the resolver asked for. A lookup through the network's resolver is followed, when the client goes
   // ahead, by that client's own flagged event for the same name (its TLS SNI or HTTP Host) to the address
-  // it was given: on Dec 19 the Pi-hole looked up encode.su and 192.168.0.105 opened TLS to the answer
+  // it was given: the Pi-hole looked up a name and another host opened TLS to the answer
   // 0.14 s later, while the lookup's trail said "no connection" (the sensor waits for the RESOLVER to
   // connect, which it never does). Same name, another local host, within the sensor's 10 s wait.
   var ASK_WAIT_SECS = 10;   // state.rs:CONNECT_WAIT_SECS

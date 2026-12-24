@@ -2445,7 +2445,7 @@ class TestTrailCell(unittest.TestCase):
 
     The sensor brackets the part that varies and leaves the common denominator bare. For a list hit
     the bare part is the listed entry; for a heuristic it is the host, and the finding is in the
-    brackets ("188.129.18.159(/.env)" is a request for /.env), except a user agent's matched word.
+    brackets ("203.0.113.9(/.env)" is a request for /.env), except a user agent's matched word.
     Coloured by brackets alone, the IP was bright and /.env grey. Shapes from a week of tripice logs.
     """
 
@@ -2457,7 +2457,7 @@ class TestTrailCell(unittest.TestCase):
         ("(misc.sekuripy.hr/admin.php)/ass.php", S, "URL", "/ass.php"),
         ("(192.168.0.200)/boaform/admin/formlogin?username=(admin&psd=admin)", S, "URL", "/boaform/admin/formlogin?username="),
         ("82.192.89.2:443 (secure.leaseweb.com)", S, "IPORT", "82.192.89.2:443"),
-        ("188.129.18.159(/.env)", H, "URL", "/.env"),
+        ("203.0.113.9(/.env)", H, "URL", "/.env"),
         ("www.sekuripy.hr(/labs/sekumart/?id=123+and+1%3d1)", H, "URL", "/labs/sekumart/?id=123+and+1%3d1"),
         (r"188.129.22.164(/server-status \(GET GET%20/.env\))", H, "HTTP", "/server-status (GET GET%20/.env)"),
         ("(a8f3kq).com", H, "DNS", "a8f3kq"),
@@ -2488,14 +2488,14 @@ console.log(JSON.stringify(%s.map(function (c) { var g = trailSegs(c[0], c[1], c
 class TestAskedThroughTheResolver(unittest.TestCase):
     """A lookup by the network's resolver names the client that then connected under the same name.
 
-    Dec 19 on tripice: the Pi-hole (.100) looked up encode.su, the trail said "no connection" (the
-    sensor waits for the RESOLVER to connect), and 192.168.0.105 opened TLS to the answer 0.14 s later.
+    The Pi-hole (.100) looked up evil.su, the trail said "no connection" (the
+    sensor waits for the RESOLVER to connect), and 192.168.1.105 opened TLS to the answer 0.14 s later.
     """
 
-    LOOKUP = ["2026-12-19 10:44:43.772102", "tripice", "192.168.0.100", "44958", "9.9.9.10", "53", "UDP", "DNS",
-              "(encode).su (resolved 104.21.46.107 +1, no connection)", "domain (suspicious)", "(static)"]
-    CLIENT = ["2026-12-19 10:44:43.911172", "tripice", "192.168.0.105", "45172", "104.21.46.107", "443", "TCP", "DNS",
-              "(encode).su", "domain (suspicious)", "(static)"]
+    LOOKUP = ["2026-12-19 10:44:43.772102", "office", "192.168.1.100", "44958", "9.9.9.10", "53", "UDP", "DNS",
+              "(evil).su (resolved 104.21.46.107 +1, no connection)", "domain (suspicious)", "(static)"]
+    CLIENT = ["2026-12-19 10:44:43.911172", "office", "192.168.1.105", "45172", "104.21.46.107", "443", "TCP", "DNS",
+              "(evil).su", "domain (suspicious)", "(static)"]
 
     def _asked(self, client):
         import subprocess
@@ -2512,15 +2512,15 @@ class TestAskedThroughTheResolver(unittest.TestCase):
         nt = re.search(r"\n  function normTrail\(.*?\n", eng).group(0)
         helpers = "".join(re.search(r"\n  (?:var|function) %s\b.*?\n" % n, eng).group(0) for n in ("PATH_LIST_RE", "charTrim", "unescParen"))
         script = ("var _ntCache = Object.create(null), _ntCacheN = 0;" + helpers + nt + "".join(consts) + "".join(f.group(0) for f in fns) +
-                  "var state = {_resolver: {ip: '192.168.0.100'}, all: [" +
-                  "{uidc: 'a', src: '192.168.0.100', type: 'DNS', trail: %s, events: [%s]}," % (json.dumps(self.LOOKUP[8]), json.dumps(self.LOOKUP)) +
+                  "var state = {_resolver: {ip: '192.168.1.100'}, all: [" +
+                  "{uidc: 'a', src: '192.168.1.100', type: 'DNS', trail: %s, events: [%s]}," % (json.dumps(self.LOOKUP[8]), json.dumps(self.LOOKUP)) +
                   "{uidc: 'b', src: %s, type: 'DNS', trail: %s, events: [%s]}]};" % (json.dumps(client[2]), json.dumps(client[8]), json.dumps(client)) +
                   "console.log(JSON.stringify(askedBy()));")
         return json.loads(subprocess.check_output([node, "-e", script]).decode("utf8"))
 
     def test_the_client_that_connected_is_named(self):
         hit = self._asked(self.CLIENT)["a"]
-        self.assertEqual(("192.168.0.105", "104.21.46.107", "443"), (hit["src"], hit["dst"], hit["dport"]))
+        self.assertEqual(("192.168.1.105", "104.21.46.107", "443"), (hit["src"], hit["dst"], hit["dport"]))
         self.assertLess(hit["dt"], 0.2)
 
     def test_not_another_name_nor_a_later_connection(self):
