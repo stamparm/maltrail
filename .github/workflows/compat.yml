@@ -163,6 +163,7 @@ jobs:
             echo "===== assert.sh transcript ====="
             cat .compat-raw/freebsd.out || echo "(no transcript)"
             [ "$(grep -c '^A native-services' .compat-raw/freebsd.out)" = 3 ]
+            grep -qx 'A sensor-captures' .compat-raw/freebsd.out
 
       # The `rm` above runs INSIDE the VM, and copyback rsyncs the VM's files onto the host
       # without propagating deletions - so the host still holds every committed row and this job
@@ -244,7 +245,7 @@ jobs:
               python3 tests/install/record.py record netbsd --native || true
             echo "===== assert.sh transcript ====="
             cat .compat-raw/netbsd.out || echo "(no transcript)"
-            grep -qx 'A tree' .compat-raw/netbsd.out
+            grep -qx 'A sensor-captures' .compat-raw/netbsd.out
 
       - name: Keep only the row this job recorded
         run: |
@@ -262,9 +263,6 @@ jobs:
     name: openbsd (native VM)
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # Being brought up: reported, not enforced. See the notes in the steps below for what
-    # each one is currently blocked on - neither is a Maltrail failure.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
       - uses: vmactions/openbsd-vm@v1
@@ -312,7 +310,7 @@ jobs:
               python3 tests/install/record.py record openbsd --native || true
             echo "===== assert.sh transcript ====="
             cat .compat-raw/openbsd.out || echo "(no transcript)"
-            grep -qx 'A tree' .compat-raw/openbsd.out
+            grep -qx 'A sensor-captures' .compat-raw/openbsd.out
 
       - name: Keep only the row this job recorded
         run: |
@@ -356,6 +354,7 @@ jobs:
           echo "===== assert.sh transcript ====="
           cat .compat-raw/${{ matrix.label }}.out || echo "(no transcript)"
           [ "$(grep -c '^A native-services' .compat-raw/${{ matrix.label }}.out)" = 3 ]
+          grep -qx 'A sensor-captures' .compat-raw/${{ matrix.label }}.out
       - uses: actions/upload-artifact@v4
         with:
           name: compat-row-${{ matrix.label }}

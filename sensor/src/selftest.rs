@@ -664,7 +664,7 @@ fn compile_filter(filter: &str, interfaces: &[String]) -> Result<(), String> {
     }
     for linktype in linktypes {
         let cap = pcap::Capture::dead(linktype).map_err(|e| e.to_string())?;
-        cap.compile(filter, true).map_err(|e| e.to_string())?;
+        crate::capture::or_unfiltered(filter, |f| cap.compile(f, true)).map_err(|e| e.to_string())?;
     }
     Ok(())
 }

@@ -328,6 +328,31 @@ class TestHttpd(unittest.TestCase):
         self.assertNotEqual(st2, 200, "the same cookie must not authenticate from another address")
 
     # --- the contract ---
+    def test_it_starts_without_asking_dns_for_its_own_name(self):
+        """With a DNS that does not answer the server was 20 seconds late, and on macOS always."""
+        port = _free_port()
+        cfg = os.path.join(self.tmp, "dns.conf")
+        with open(cfg, "w") as f:
+            f.write("HTTP_ADDRESS 0.0.0.0\nHTTP_PORT %d\nLOG_DIR %s\nTRAILS_FILE %s\nDISABLE_CHECK_SUDO true\n"
+                    % (port, self.logdir, os.path.join(self.tmp, "trails.csv")))
+        code = "import runpy, socket, sys; socket.getfqdn = None; sys.argv = ['server.py', '-c', %r]; runpy.run_path('server.py', run_name='__main__')" % cfg
+        proc = subprocess.Popen([sys.executable, "-c", code], cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            for _ in range(60):
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+                    break
+                except (OSError, socket.error):
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.25)
+            self.assertIsNone(proc.poll(), "the server ended, it called socket.getfqdn()")
+            socket.create_connection(("127.0.0.1", port), timeout=2).close()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate()
+
     def test_index_served(self):
         st, _, body = _http(self.port, "GET", "/")
         self.assertEqual(st, 200)

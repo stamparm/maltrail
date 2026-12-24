@@ -32,6 +32,8 @@
 [!] Installer for Windows: an upgrade kept the old Python part and could not replace a running sensor, and
     '-Uninstall' deleted maltrail.conf.
 [!] Retro-hunt without a hit did not say when there had been no time for all days.
+[!] Sensor on OpenBSD detected nothing: its libpcap refuses the capture filter. The sensor looks at all packets there.
+[!] The server started 20 seconds late where DNS did not answer, it asked for a name it never used.
 [!] Sensor: names are read from QUIC draft-29 too, which phones without updates still use for Google services.
 [!] Watching a torrent was reported as malware: the servers where every torrent client starts, and some public
     trackers, are whitelisted by name and by address.

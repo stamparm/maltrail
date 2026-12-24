@@ -213,7 +213,11 @@ impl Handle {
 
         if !cfg.capture_filter.is_empty() {
             // optimize=true
-            cap.filter(&cfg.capture_filter, true)?;
+            if or_unfiltered(&cfg.capture_filter, |filter| cap.filter(filter, true))?.1 {
+                eprintln!(
+                    "[i] 'CAPTURE_FILTER' is too long for the libpcap of this system, looking at all packets instead"
+                );
+            }
         }
 
         let datalink = cap.get_datalink().0;
@@ -308,6 +312,19 @@ impl Handle {
     }
 }
 
+/// Apply the filter, or none where this system's libpcap cannot hold it (then the flag is true). OpenBSD's has
+/// 16 registers and loses one per arithmetic operation: it refused the shipped filter on every interface, and
+/// the sensor detected nothing there. Without a filter it only has more packets to look at.
+pub fn or_unfiltered<T>(
+    filter: &str,
+    mut apply: impl FnMut(&str) -> Result<T, pcap::Error>,
+) -> Result<(T, bool), pcap::Error> {
+    match apply(filter) {
+        Err(e) if e.to_string().contains("too many registers") => Ok((apply("")?, true)),
+        other => Ok((other?, false)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,6 +346,19 @@ mod tests {
             f.write_all(&(data.len() as u32).to_le_bytes()).unwrap();
             f.write_all(data).unwrap();
         }
+    }
+
+    #[test]
+    fn a_filter_too_long_for_libpcap_is_left_out_and_a_wrong_one_is_refused() {
+        let openbsd = |f: &str| match f {
+            "" => Ok(()),
+            _ => Err(pcap::Error::PcapError("too many registers needed to evaluate expression".into())),
+        };
+        assert_eq!(or_unfiltered("tcp[13] & 1 != 0", openbsd), Ok(((), true)));
+        let dead = || pcap::Capture::dead(pcap::Linktype::ETHERNET).unwrap();
+        assert!(!or_unfiltered("udp", |f| dead().compile(f, true)).unwrap().1);
+        assert!(or_unfiltered("udp and (", |f| dead().compile(f, true)).is_err());
+        assert!(dead().compile("", true).unwrap().filter(&[0u8; 60]), "an empty filter passes everything");
     }
 
     #[test]

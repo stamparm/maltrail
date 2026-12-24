@@ -1828,7 +1828,10 @@ def start_httpd(address=None, port=None, join=False, pem=None):
 
         def server_bind(self):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            _BaseHTTPServer.HTTPServer.server_bind(self)
+            # HTTPServer.server_bind() asks DNS for this machine's full name, which nothing here uses. Where DNS
+            # does not answer, and on macOS, the server started 20 seconds late.
+            _socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
 
         def finish_request(self, *args, **kwargs):
             try:
