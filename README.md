@@ -24,17 +24,6 @@ that one address up in DNS and at the public service RIPEstat, which you can tur
 
 ![Maltrail dashboard](https://i.imgur.com/bqCErCK.png)
 
-## Contents
-
-- [Quick start](#quick-start)
-- [What it sees](#what-it-sees)
-- [How it works](#how-it-works)
-- [Settings](#settings)
-- [Trails](#trails)
-- [Documentation](#documentation)
-- [Contributing](#contributing)
-- [Project](#project)
-
 ## Quick start
 
 **1. Install it.** This installs the server and the sensor, or upgrades them:
