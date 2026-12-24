@@ -3858,15 +3858,17 @@
     var partial = d.partial && d.partial.date ? d.partial : null;
     var partialHtml = partial
       ? '<div class="hunt-trunc">⚠ ' + esc(partial.date) + ' was searched only in part, because the time ran out. At least '
-        + fmtN(partial.hits) + ' hit(s) there, but that is not the day\'s total. Re-run with &from=' + esc(partial.date) + ' for a complete count.</div>'
+        + fmtN(partial.hits) + ' hit(s) there, but that is not the day\'s total.</div>'
       : "";
+    if (d.selected > (d.scanned || 0) + (partial ? 1 : 0)) partialHtml = '<div class="hunt-trunc">⚠ Only the newest ' + fmtN(d.scanned || 0) + ' of ' + fmtN(d.selected)
+      + ' day(s) were searched, because a limit was reached. An admin can allow more time in Settings (Retro-hunt time limit).</div>' + partialHtml;
     if (!days.length) {
       res.innerHTML = partialHtml + '<div class="hunt-empty">No hits for &ldquo;' + esc(q) + '&rdquo; in ' + (d.scanned || 0) + ' fully scanned day(s) of history.</div>';
       _huntFirstSeen(o, q); return;
     }
     var html = '<div class="hunt-sum">' + fmtN(total) + ' hit(s) across ' + days.length + ' day(s) &middot; scanned ' + (d.scanned || 0)
              + (d.selected && d.selected > d.scanned ? ' of ' + fmtN(d.selected) : '') + ' day(s)</div>';
-    if (d.truncated) html += '<div class="hunt-trunc">⚠ These are partial results, because a limit was reached. Search for something narrower.</div>';
+    if (d.truncated && !partialHtml) html += '<div class="hunt-trunc">⚠ These are partial results, because a limit was reached. Search for something narrower.</div>';
     html += partialHtml;
     html += '<div class="hunt-timeline">' + days.map(function (k) {
       return '<button class="hunt-day" data-d="' + esc(k) + '"><span class="hd-date">' + esc(k) + '</span><span class="hd-track"><span class="hd-bar" style="width:' + (6 + Math.round(94 * counts[k] / max)) + '%"></span></span><span class="hd-n">' + fmtN(counts[k]) + '</span></button>';
