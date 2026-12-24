@@ -33,6 +33,7 @@
     'maltrail doctor'. They were skipped without a word. An own trail that is on the whitelist too is named.
 [!] An upgrade from 3.1 or older kept "no address" for the main trails, which came with the program then, and
     detected next to nothing. Lists in 'trails/custom' are read again, also when CUSTOM_TRAILS_DIR was never set.
+[!] Trail update: a main trail list that unpacks to more than 256 MB is given up, it could fill the disk.
 [!] Sensor: an own trail with an internal ending ('backup.corp', a decoy) is detected in DNS too, not only in HTTP.
 [!] Sensor: an event that waited for its connection was held for as long as the clock was set back.
 [-] Feeds cybercrimetracker, fareit, atmos and minerchk: 39,000 trails that had not changed since 2018 to 2023, hacked

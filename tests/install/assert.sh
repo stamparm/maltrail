@@ -419,6 +419,7 @@ if [ ! -e /tmp/hook-ran ] && [ ! -e "$PREFIX/json.py" ] && [ "$(ls -ld "$PREFIX/
     echo "A old-tree-replaced"
 fi
 [ "$(cat "$PREFIX/trails/custom/own.txt")" = own.test ] && echo "A old-tree-kept-custom-trail"
+[ "$(maltrail get CUSTOM_TRAILS_DIR)" = ./trails/custom ] && echo "A old-tree-reads-custom-trail"
 [ "$(cat "$PREFIX/misc/own.pem")" = pem ] && [ ! -e "$PREFIX/trails/custom/shadow.txt" ] && echo "A old-tree-files-taken-over"
 [ -f "$(ls -d "$PREFIX".old-*)/json.py" ] && echo "A old-tree-kept-beside"
 rm -rf "$PREFIX".old-* "$PREFIX/trails/custom" "$PREFIX/misc" "$PREFIX/maltrail.conf.old"

@@ -473,6 +473,8 @@ def fetch_static_trails(offline=False):
                             sha.update(chunk)
                             f.write(chunk)
                             size += len(chunk)
+                            if size > common.MAX_DOWNLOAD:
+                                raise IOError("over %d bytes" % common.MAX_DOWNLOAD)
                     except Exception as ex:
                         print("[x] the static trails could not be decompressed ('%s')" % ex)
                         size = 0

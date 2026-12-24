@@ -573,6 +573,22 @@ class UpdateFailureTest(_Quiet):
         self.assertEqual(self.read(), old)
         self.assertIn("No space left", U.last_refusal or "", "said nothing, and the updater exited with 0")
 
+    def test_a_main_trail_list_without_end_is_given_up(self):
+        """25 MB of gzip can be 25 GB on the disk."""
+
+        import gzip
+        packed = gzip.compress(b"evil.example.com,malware,(static)\n" * 1000)
+        self.put(config, "STATIC_TRAILS_URL", "http://127.0.0.1:9/trails.csv.gz")
+        self.put(U, "retrieve_content", lambda url, **_: packed if url.endswith(".gz") else "")
+        cache = "%s.static" % config.TRAILS_FILE
+        limit = U.common.MAX_DOWNLOAD
+        self.put(U.common, "MAX_DOWNLOAD", 10000)
+        self.assertFalse(U.fetch_static_trails())
+        self.assertEqual([_ for _ in os.listdir(self.tmp) if _.startswith(os.path.basename(cache))], [])
+        self.put(U.common, "MAX_DOWNLOAD", limit)       # the control
+        self.assertTrue(U.fetch_static_trails())
+        self.assertTrue(os.path.isfile(cache))
+
     def test_a_lost_connection_does_not_lose_the_feeds(self):
         self.put(config, "USE_FEED_UPDATES", True)
         self.put(config, "DISABLED_FEEDS", None)
