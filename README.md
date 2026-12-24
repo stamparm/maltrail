@@ -22,7 +22,7 @@ reports suspicious behaviour that is on no list, such as port scans, tunnels and
 Everything runs on your own machine, and traffic and events stay there. To show who owns an address, the server looks
 that one address up in DNS and at the public service RIPEstat, which you can turn off.
 
-![Maltrail dashboard](https://i.imgur.com/bqCErCK.png)
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/dashboard-dark.png"><img src="docs/dashboard-light.png" alt="Maltrail dashboard"></picture>
 
 ## Quick start
 
