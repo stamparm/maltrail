@@ -899,7 +899,7 @@ install_settings() {
         [ "$DRY" = 1 ] && return 0
         # The command below runs as the service's user, and until the end of the installation only root can read these.
         if [ "$IN_PLACE" != 1 ] && [ -d "$PREFIX/trails/custom" ]; then
-            chown -R 0:"$RUN_USER" "$PREFIX/trails" && chmod -R g+rX "$PREFIX/trails" || warn "own trails in $PREFIX/trails/custom may have been missed"
+            { chown -R 0:"$RUN_USER" "$PREFIX/trails" && chmod -R g+rX "$PREFIX/trails"; } || warn "own trails in $PREFIX/trails/custom may have been missed"
         fi
         # Not fatal: the services take the file over themselves, or say what is wrong with it.
         command_line import "$CONF" || warn "$CONF was not taken over. Fix it and run: maltrail import $CONF"
