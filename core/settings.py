@@ -33,7 +33,7 @@ import urllib.response
 import urllib as _urllib
 
 NAME = "Maltrail"
-VERSION = "3.7"
+VERSION = "4.0"
 HOMEPAGE = "https://maltrail.github.io"
 PLATFORM = os.name
 IS_WIN = PLATFORM == "nt"

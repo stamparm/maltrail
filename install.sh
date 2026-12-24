@@ -541,6 +541,7 @@ resolve_ref() {
 sensor_release() {
     case $REF in
         "") version=$(latest_tag) ;;     # in place: a working tree, whatever it is
+        [0-9]*.[0-9]*-rc[0-9]*) version=$REF ;;     # a release candidate has its own binaries
         master|main|*[!0-9.]*)
             version=$(latest_tag)
             [ -n "$version" ] && [ "$SENSOR_RELEASE_WARNED" = 0 ] && {
