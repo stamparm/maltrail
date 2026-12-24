@@ -4686,3 +4686,29 @@ openrouter.ai
 perplexity.ai
 qwen.ai
 x.ai
+
+# where every torrent client starts. Sandbox reports list them as contacted by malware (Mozi has them built in), and a
+# trail on one flags everybody who watches a torrent. The addresses are here too, for trails without a name
+
+dht.transmissionbt.com
+router.bittorrent.com
+router.utorrent.com
+dht.libtorrent.org
+dht.aelitis.com
+router.bitcomet.com
+212.129.33.59
+87.98.162.88
+67.215.246.10
+82.221.103.244
+185.157.221.247
+
+# public torrent trackers under suspicious top level domains
+
+tracker.opentrackr.org
+93.158.213.92
+tracker.renfei.net
+tracker.renfei.eu.org
+tracker.iperson.xyz
+v2.iperson.xyz
+tracker.bittor.pw
+tr.nyacat.pw
