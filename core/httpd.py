@@ -4245,15 +4245,15 @@ def start_httpd(address=None, port=None, join=False, pem=None):
     except Exception as ex:
         if "Address already in use" in str(ex):
             holder = port_holder(_address[1])
-            sys.exit("[!] port %d is already in use%s" % (_address[1], " by %s" % holder if holder else " (another instance running?)"))
+            sys.exit("[!] port %d is already in use%s" % (_address[1], " by %s" % holder if holder else " (is Maltrail running already?)"))
         elif "Name or service not known" in str(ex):
-            sys.exit("[!] invalid configuration value for 'HTTP_ADDRESS' ('%s')" % config.HTTP_ADDRESS)
+            sys.exit("[!] 'HTTP_ADDRESS' ('%s') is not an address" % config.HTTP_ADDRESS)
         elif "Cannot assign requested address" in str(ex):
-            sys.exit("[!] can't use configuration value for 'HTTP_ADDRESS' ('%s')" % config.HTTP_ADDRESS)
+            sys.exit("[!] this machine does not have the address '%s' ('HTTP_ADDRESS')" % config.HTTP_ADDRESS)
         else:
             raise
 
-    print("[i] starting HTTP%s server at http%s://%s:%d/" % ('S' if pem else "", 's' if pem else "", server.server_address[0], server.server_address[1]))
+    print("[i] dashboard: http%s://%s:%d/" % ('s' if pem else "", server.server_address[0], server.server_address[1]))
 
     print("[^] running...")
 

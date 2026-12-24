@@ -114,7 +114,7 @@ class TestBadConfigsExitCleanly(unittest.TestCase):
                ("UPDATE_PERIOD", "0"), ("ALERT_SEVERITY", "critical")]
         for key, val in bad:
             d = dict(_BASE); d[key] = val
-            self.assertIn("invalid configuration value for '%s'" % key, str(_exit_message(_write(d))), "%s=%s" % (key, val))
+            self.assertIn("wrong value for '%s'" % key, str(_exit_message(_write(d))), "%s=%s" % (key, val))
         # the control: the edges of every range, and the documented 'off' values
         good = [("IP_MINIMUM_FEEDS", "1"), ("ALERT_THROTTLE", "0"), ("LOG_SERVER_SKEW", "0"), ("MAX_LIVE_STREAMS", "1"),
                 ("SESSION_EXPIRATION_HOURS", "0.5"), ("HUNT_TIME_BUDGET", "0.02"), ("TRAIL_RELOAD_MIN_RATIO", "0"),
@@ -182,10 +182,10 @@ class TestBadConfigsExitCleanly(unittest.TestCase):
                              "PROCESS_COUNT=%r must exit cleanly, not raise out of the parser" % val)
 
     def test_process_count_error_names_the_option(self):
-        # the sibling messages all read "[!] invalid configuration value for '<OPTION>' ('<value>')"
+        # the sibling messages all read "[!] wrong value for '<OPTION>' ('<value>')"
         d = dict(_BASE); d["PROCESS_COUNT"] = "16x"
         self.assertEqual(_exit_message(_write(d)),
-                         "[!] invalid configuration value for 'PROCESS_COUNT' ('16x')")
+                         "[!] wrong value for 'PROCESS_COUNT' ('16x')")
 
     def test_invalid_remote_severity_regex(self):
         # The sensor refuses this at startup (sensor/src/config.rs bails on the same option); the
@@ -196,17 +196,17 @@ class TestBadConfigsExitCleanly(unittest.TestCase):
     def test_invalid_remote_severity_regex_error_names_the_option(self):
         d = dict(_BASE); d["REMOTE_SEVERITY_REGEX"] = "["
         self.assertEqual(_exit_message(_write(d)),
-                         "[!] invalid configuration value for 'REMOTE_SEVERITY_REGEX' ('[')")
+                         "[!] wrong value for 'REMOTE_SEVERITY_REGEX' ('[')")
 
     def test_invalid_disabled_trails_info_regex(self):
         # it reached re.search() inside update_trails(): every trail update died with re.error, on
         # the server and on the sensor alike, so trails stopped refreshing behind a clean startup
         d = dict(_BASE); d["DISABLED_TRAILS_INFO_REGEX"] = "["
         self.assertEqual(_exit_message(_write(d)),
-                         "[!] invalid configuration value for 'DISABLED_TRAILS_INFO_REGEX' ('[')")
+                         "[!] wrong value for 'DISABLED_TRAILS_INFO_REGEX' ('[')")
         d["DISABLED_TRAILS_INFO_REGEX"] = "(?i)ransom|phish|"
         self.assertEqual(_exit_message(_write(d)),
-                         "[!] invalid configuration value for 'DISABLED_TRAILS_INFO_REGEX' ('(?i)ransom|phish|'): it matches every trail")
+                         "[!] wrong value for 'DISABLED_TRAILS_INFO_REGEX' ('(?i)ransom|phish|'): it matches every trail")
         d["DISABLED_TRAILS_INFO_REGEX"] = "(?i)ransom|phish"
         self.assertEqual(_outcome(_write(d)), "ok", "positive control: a valid pattern loads")
 
@@ -389,7 +389,7 @@ class TestUnknownOptionWarning(unittest.TestCase):
             read_config(path)
         finally:
             sys.stdout = _so; os.unlink(path)
-        return [_ for _ in out.getvalue().splitlines() if "unknown configuration option" in _]
+        return [_ for _ in out.getvalue().splitlines() if "there is no setting" in _]
 
     def test_named_blacklists_are_not_typos(self):
         # BLACKLIST_<NAME> is served at /blacklist/<name>, so any name is legitimate (#19610)

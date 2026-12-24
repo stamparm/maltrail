@@ -452,9 +452,7 @@ fn typed_value(name: &str, value: &str, root: &Path, environment: bool) -> Value
     if BOOL_PREFIXES.iter().any(|p| name.starts_with(p)) {
         let lower = value.to_ascii_lowercase();
         if !value.is_empty() && !matches!(lower.as_str(), "0" | "1" | "false" | "true") {
-            crate::cprintln!(
-                "[!] configuration switch '{name}' expects a boolean (0/1/true/false), got '{value}' (treated as false)"
-            );
+            crate::cprintln!("[!] '{name}' can be true or false and is '{value}', so it counts as false");
         }
         Value::Bool(matches!(lower.as_str(), "1" | "true"))
     } else if !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit()) {
@@ -947,10 +945,10 @@ impl Config {
             bail!("missing configuration file '{}'", config_file.display());
         }
         let content = if first_start {
-            crate::cprintln!("[i] no settings in '{}' yet, using the defaults", config_file.display());
+            crate::cprintln!("[i] no settings yet ('{}'), using the defaults", config_file.display());
             b"{}".to_vec()
         } else {
-            crate::cprintln!("[i] using configuration file '{}'", config_file.display());
+            crate::cprintln!("[i] settings: '{}'", config_file.display());
             std::fs::read(config_file).map_err(|e| {
                 ConfigError(format!("unable to read configuration file '{}' ({e})", config_file.display()))
             })?
@@ -973,9 +971,9 @@ impl Config {
             parse_raw(&content?, &root)?
         };
 
-        for option in ["MONITOR_INTERFACE", "LOG_DIR"] {
+        for option in ["MONITOR_INTERFACE", "LOG_DIR", "UPDATE_PERIOD"] {
             if !raw.contains_key(option) {
-                bail!("missing mandatory option '{option}' in configuration file '{}'", config_file.display());
+                bail!("'{option}' has to be set and is missing in '{}'", config_file.display());
             }
         }
 
@@ -984,7 +982,7 @@ impl Config {
             // configure just stays off while the file looks correct. Warn rather than fail: an
             // older config meeting a newer sensor (or the reverse) must keep working.
             crate::cprintln!(
-                "[!] unknown configuration option '{}' in configuration file '{}' (typo? see 'maltrail.conf' for the accepted names)",
+                "[!] there is no setting '{}', so it is ignored ('{}'). Is it a typo? 'maltrail settings' lists all of them",
                 name,
                 config_file.display()
             );
@@ -996,15 +994,14 @@ impl Config {
         let capture_buffer = if capture_buffer_raw.is_empty() {
             physmem_for_sizing().0 / 10 / BLOCK_LENGTH * BLOCK_LENGTH
         } else {
-            let bytes = parse_byte_size(&capture_buffer_raw).map_err(|e| {
-                ConfigError(format!("invalid configuration value for 'CAPTURE_BUFFER' ('{capture_buffer_raw}'): {e}"))
-            })?;
+            let bytes = parse_byte_size(&capture_buffer_raw)
+                .map_err(|e| ConfigError(format!("wrong value for 'CAPTURE_BUFFER' ('{capture_buffer_raw}'): {e}")))?;
             bytes / BLOCK_LENGTH * BLOCK_LENGTH
         };
 
         let log_server = get_str(&raw, "LOG_SERVER");
         if !log_server.is_empty() && !log_server.contains(':') {
-            bail!("invalid configuration value for 'LOG_SERVER' ('{log_server}')");
+            bail!("wrong value for 'LOG_SERVER' ('{log_server}')");
         }
         // Either option may name SEVERAL endpoints, so a sensor can feed redundant SIEM
         // collectors (issue #15164). Every one of them is validated: a typo in the second target
@@ -1017,23 +1014,23 @@ impl Config {
         let syslog_server = get_str(&raw, "SYSLOG_SERVER");
         for endpoint in split_endpoints(&syslog_server) {
             if parse_host_port(endpoint).1.is_none() {
-                bail!("invalid configuration value for 'SYSLOG_SERVER' ('{endpoint}')");
+                bail!("wrong value for 'SYSLOG_SERVER' ('{endpoint}')");
             }
         }
         let logstash_server = get_str(&raw, "LOGSTASH_SERVER");
         for endpoint in split_endpoints(&logstash_server) {
             if parse_host_port(endpoint).1.is_none() {
-                bail!("invalid configuration value for 'LOGSTASH_SERVER' ('{endpoint}')");
+                bail!("wrong value for 'LOGSTASH_SERVER' ('{endpoint}')");
             }
         }
         let remote_severity_regex = get_str(&raw, "REMOTE_SEVERITY_REGEX");
         if !remote_severity_regex.is_empty() && crate::pyre::build_fancy(&remote_severity_regex).is_err() {
-            bail!("invalid configuration value for 'REMOTE_SEVERITY_REGEX' ('{remote_severity_regex}')");
+            bail!("wrong value for 'REMOTE_SEVERITY_REGEX' ('{remote_severity_regex}')");
         }
 
         let update_period = match get_u64(&raw, "UPDATE_PERIOD") {
             Some(v) => v,
-            None => bail!("invalid configuration value for 'UPDATE_PERIOD' ('{}')", get_str(&raw, "UPDATE_PERIOD")),
+            None => bail!("wrong value for 'UPDATE_PERIOD' ('{}')", get_str(&raw, "UPDATE_PERIOD")),
         };
 
         let user_whitelist = {
@@ -1137,7 +1134,7 @@ impl Config {
                 Some(m) => m,
                 None => {
                     return Err(ConfigError(format!(
-                        "invalid configuration value for 'EVENT_THROTTLE_MODE' ('{v}'): expected \
+                        "wrong value for 'EVENT_THROTTLE_MODE' ('{v}'): expected \
                          'summarize', 'legacy' or 'off'"
                     )))
                 }
@@ -1162,9 +1159,8 @@ impl Config {
         let capture_buffer_size = {
             let v = get_str(&raw, "CAPTURE_BUFFER_SIZE");
             if !v.is_empty() {
-                parse_byte_size(&v).map_err(|e| {
-                    ConfigError(format!("invalid configuration value for 'CAPTURE_BUFFER_SIZE' ('{v}'): {e}"))
-                })?
+                parse_byte_size(&v)
+                    .map_err(|e| ConfigError(format!("wrong value for 'CAPTURE_BUFFER_SIZE' ('{v}'): {e}")))?
             } else {
                 inferred_capture_ring(capture_buffer, Some(physmem_for_sizing().0))
             }
@@ -1179,7 +1175,7 @@ impl Config {
                 "" | "text" | "plain" => false,
                 "json" | "ndjson" => true,
                 other => {
-                    bail!("invalid configuration value for 'LOCAL_LOG_FORMAT' ('{other}'), expected 'text' or 'json'")
+                    bail!("wrong value for 'LOCAL_LOG_FORMAT' ('{other}'), expected 'text' or 'json'")
                 }
             }
         };
@@ -1200,7 +1196,7 @@ impl Config {
             } else {
                 match FanoutMode::parse(&v) {
                     Some(m) => m,
-                    None => bail!("invalid configuration value for 'CAPTURE_FANOUT_MODE' ('{v}')"),
+                    None => bail!("wrong value for 'CAPTURE_FANOUT_MODE' ('{v}')"),
                 }
             }
         };
@@ -1210,7 +1206,7 @@ impl Config {
             match v.trim() {
                 "" | "pcap" => TimestampSource::Pcap,
                 "wallclock" | "wall-clock" | "now" => TimestampSource::Wallclock,
-                other => bail!("invalid configuration value for 'OFFLINE_TIMESTAMPS' ('{other}')"),
+                other => bail!("wrong value for 'OFFLINE_TIMESTAMPS' ('{other}')"),
             }
         };
 
@@ -1895,7 +1891,7 @@ SENSOR_NAME box   # trailing comment
         let path = dir.join("bad.conf");
         std::fs::write(&path, "MONITOR_INTERFACE any\n").unwrap();
         let err = Config::load(&path).unwrap_err();
-        assert!(err.0.contains("missing mandatory option"), "{}", err.0);
+        assert!(err.0.contains("has to be set"), "{}", err.0);
     }
 
     #[test]

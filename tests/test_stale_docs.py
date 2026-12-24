@@ -144,6 +144,12 @@ def resolves(path, target):
         directory = os.path.dirname(directory)
 
 
+def anchors(text):
+    """The #names GitHub gives the headings of a page."""
+    text = re.sub(r"(?ms)^```.*?^```", "", text)
+    return set(re.sub(r"[^\w\- ]", "", _.strip().lower()).replace(" ", "-") for _ in re.findall(r"(?m)^#+ (.+)$", text))
+
+
 def markdown_problems(path, text):
     problems = []
     in_fence = False
@@ -154,7 +160,12 @@ def markdown_problems(path, text):
         if in_fence:
             continue
         for target in LINK.findall(line):
-            target = target.split("#", 1)[0]
+            target, _, anchor = target.partition("#")
+            page = os.path.normpath(os.path.join(os.path.dirname(path), target)) if target else path
+            if anchor and page.endswith(".md") and ":" not in target:
+                there = text if page == path else read_text(page)
+                if there is not None and anchor not in anchors(there):
+                    problems.append("%s:%d: no section #%s in %s" % (path, number, anchor, page))
             if not target or re.match(r"^[a-z][a-z0-9+.-]*:", target) or target.startswith("/"):
                 continue
             if not resolves(path, target):
@@ -180,6 +191,7 @@ class MarkdownPathsTest(unittest.TestCase):
         self.assertEqual(problems, [], "dead paths in the documentation:\n" + "\n".join(problems))
 
     def test_a_dead_path_is_reported(self):
+        self.assertEqual(len(markdown_problems("README.md", "# One two\n[a](#one-two) [b](#three) [c](docs/alerts.md#email) [d](docs/alerts.md#pigeon)")), 2)
         text = "see [the map](docs/NOWHERE.md) and `sensor/src/nowhere.rs`, but `sensor/README.md` is fine"
         found = markdown_problems("README.md", text)
         self.assertEqual(len(found), 2, found)

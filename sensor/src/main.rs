@@ -69,19 +69,22 @@ Usage: maltrail-sensor [options]
 Options:
   --version             show program's version number and exit
   -h, --help            show this help message and exit
-  -c CONFIG_FILE        configuration file (default: 'maltrail.conf')
-  -r PCAP_FILE          pcap file(s) for offline analysis (comma separated, repeatable)
-  -q, --quiet           turn off regular output
-  --console             print events to console
-  --offline             disable (online) trail updates
-  --debug               console output and debug messages
-  -T, --test-config     validate the configuration, trails, whitelist, log directory and
-                        capture filter, then exit (0 = usable, 1 = would not work)
-  --verify-trail-store  check every checksum of the prebuilt trail store
-                        (<TRAILS_FILE>.store), then exit (0 = intact, 1 = damaged or absent)
-  --timestamps SOURCE   offline timestamp source: 'pcap' (default) or 'wallclock'
-                        ('wallclock' stamps each packet with the time it is processed
-                        instead of the time it was captured)
+  -T, --test-config     check everything the sensor needs and say what is wrong, then exit
+                        (0 = it would work, 1 = it would not)
+  -c CONFIG_FILE        use this file instead of the settings shared with the dashboard
+  -r PCAP_FILE          read captured traffic from a file instead of the network
+                        (several: separate with commas or repeat)
+  --console             print events on the screen too
+  --debug               print technical details at start, and events and errors on the screen
+  -q, --quiet           print only problems
+  --offline             do not download trails, use what is already on this machine
+  --timestamps SOURCE   with -r, the time of an event: 'pcap' is when the packet was captured
+                        (default), 'wallclock' is now
+  --verify-trail-store  check the file with the prepared trails (<TRAILS_FILE>.store) for damage,
+                        then exit (0 = fine, 1 = damaged or missing)
+
+Settings are changed in the dashboard or with 'maltrail set'. 'maltrail test' checks that a
+running sensor detects something.
 ";
 
 fn parse_args(argv: &[String]) -> Result<Args, String> {
@@ -419,10 +422,10 @@ fn run() -> i32 {
     let ignore = IgnoreRules::load(&cfg.root, cfg.user_ignorelist.as_deref(), &cfg.ignore_events_regex);
 
     if !args.quiet {
-        let mut msg = format!("[i] using '{}' for trail storage", cfg.trails_file.display());
+        let mut msg = format!("[i] trails file: '{}'", cfg.trails_file.display());
         if let Ok(md) = std::fs::metadata(&cfg.trails_file) {
             if let Ok(mtime) = md.modified() {
-                msg.push_str(&format!(" (last modification: '{}')", local_stamp(mtime)));
+                msg.push_str(&format!(" (from {})", local_stamp(mtime)));
             }
         }
         cprintln!("{msg}");
@@ -445,7 +448,7 @@ fn run() -> i32 {
     let (db, stats) = match trails::load_with(&cfg.trails_file, &whitelist, load_options(&cfg, false)) {
         Ok(v) => v,
         Err(e) => {
-            ceprintln!("[!] something went wrong during trails file read '{}' ('{e}')", cfg.trails_file.display());
+            ceprintln!("[!] cannot read the trails file '{}' ({e})", cfg.trails_file.display());
             return 1;
         }
     };
@@ -454,11 +457,14 @@ fn run() -> i32 {
     // because nobody investigates a sensor that looks fine. Heuristics alone are not a
     // substitute: they find behaviour, not the known-bad indicators that are the whole point.
     if db.is_empty() && !cfg.allow_empty_trails {
-        ceprintln!("[!] the trail set is EMPTY ('{}'), so this sensor would detect nothing", cfg.trails_file.display());
+        ceprintln!(
+            "[!] the list of trails is EMPTY ('{}'), so this sensor would detect nothing",
+            cfg.trails_file.display()
+        );
         if stats.whitelisted > 0 {
-            ceprintln!("[?] {} row(s) were dropped by the whitelist; is it too broad?", stats.whitelisted);
+            ceprintln!("[?] the whitelist removed {} trails, is it too broad?", stats.whitelisted);
         }
-        ceprintln!("[?] check the trail update ran, or set 'ALLOW_EMPTY_TRAILS true' if this is deliberate");
+        ceprintln!("[?] download them with 'sudo maltrail trails update', or set 'ALLOW_EMPTY_TRAILS true' if you want it like this");
         return 1;
     }
     if !args.quiet {
@@ -474,7 +480,7 @@ fn run() -> i32 {
     if let Some(note) = &stats.store_note {
         // A rejected or unwritable store is not fatal - the CSV was parsed as before - but a store
         // that never gets used costs every start a full parse, and that should be visible.
-        ceprintln!("[!] trail store: {note}");
+        ceprintln!("[i] trail store: {note}. This start took a little longer");
     }
 
     let statics = match statics_build {
@@ -529,7 +535,7 @@ fn run() -> i32 {
     } else {
         let interfaces = cfg.monitor_interfaces();
         if interfaces.is_empty() {
-            ceprintln!("[!] no monitoring interface configured ('MONITOR_INTERFACE')");
+            ceprintln!("[!] no network interface to listen on, set 'MONITOR_INTERFACE'");
             return 1;
         }
         let devices: Vec<String> =
@@ -542,13 +548,13 @@ fn run() -> i32 {
             ceprintln!("[!] {}", maltrail_sensor::capture::ANY_IS_ALL);
         }
         if expanded && !args.quiet {
-            cprintln!("[i] 'any' is not a capture device here; monitoring {} interface(s)", interfaces.len());
+            cprintln!("[i] listening on all {} network interfaces of this machine", interfaces.len());
         }
 
         for (index, interface) in interfaces.iter().enumerate() {
             if !expanded && interface.to_lowercase() != "any" && !devices.is_empty() && !devices.contains(interface) {
-                ceprintln!("[!] interface '{interface}' not found");
-                ceprintln!("[?] available interfaces: '{}'", devices.join(","));
+                ceprintln!("[!] there is no network interface '{interface}' on this machine");
+                ceprintln!("[?] set 'MONITOR_INTERFACE' to one of: {}", devices.join(", "));
                 return 1;
             }
             let workers = cfg.capture_workers.max(1);
@@ -564,9 +570,6 @@ fn run() -> i32 {
             } else {
                 None
             };
-            if !args.quiet {
-                cprintln!("[i] opening interface '{interface}'");
-            }
             let mut opened = 0usize;
             for _ in 0..workers {
                 match Handle::open_live(&cfg, interface, group) {
@@ -576,7 +579,9 @@ fn run() -> i32 {
                     }
                     // Reassembly is worth having, not worth refusing to capture over.
                     Err(CaptureError::Fanout(e)) if defrag_only => {
-                        ceprintln!("[!] IP fragment reassembly unavailable on '{interface}' ({e}); fragments are not inspected");
+                        ceprintln!(
+                            "[!] packets that arrive in pieces (IP fragments) are not inspected on '{interface}' ({e})"
+                        );
                         match Handle::open_live(&cfg, interface, None) {
                             Ok((h, _info)) => {
                                 handles.push((h, interface.clone(), None));
@@ -592,7 +597,9 @@ fn run() -> i32 {
                         // The kernel refused PACKET_FANOUT for this device. Run a SINGLE worker
                         // instead: falling back to `workers` independent sockets would deliver
                         // every packet to every one of them and multiply detections.
-                        ceprintln!("[!] PACKET_FANOUT unavailable on '{interface}' ({e}); falling back to 1 worker");
+                        ceprintln!(
+                            "[!] '{interface}' cannot be shared by several workers ({e}), going on with 1 worker"
+                        );
                         ceprintln!(
                             "[?] with EVENT_THROTTLE_MODE legacy a single worker also throttles the event \
                              log {workers}x harder than {workers} would, because that mode keeps its bucket \
@@ -622,9 +629,8 @@ fn run() -> i32 {
                         ceprintln!("[!] unable to open capture on '{interface}': {e}");
                         if group.is_some() && !defrag_only {
                             ceprintln!(
-                                "[?] PACKET_FANOUT was requested ({workers} workers). Refusing to fall back to \
-                                 independent sockets, which would deliver every packet to every worker \
-                                 (duplicate detections). Set 'CAPTURE_WORKERS 1' to run single-socket."
+                                "[?] {workers} workers cannot share this interface (PACKET_FANOUT), and each of them \
+                                 would report everything again. Set 'CAPTURE_WORKERS 1'"
                             );
                         }
                         return 1;
@@ -639,7 +645,7 @@ fn run() -> i32 {
     let worker_count = if cfg.is_offline_replay() { 1 } else { handles.len() };
 
     if handles.is_empty() {
-        ceprintln!("[!] no capture source");
+        ceprintln!("[!] nothing to listen on, no network interface could be opened");
         return 1;
     }
 
@@ -747,7 +753,7 @@ fn run() -> i32 {
                     // SIGHUP forces a reload even when the mtime is unchanged.
                     let forced = RELOAD_REQUESTED.swap(false, Ordering::Relaxed);
                     if forced && !cfg_reload.quiet {
-                        cprintln!("[i] SIGHUP: reloading trails");
+                        cprintln!("[i] asked to load the trails again (SIGHUP)");
                     }
                     let mtime = std::fs::metadata(&cfg_reload.trails_file).and_then(|m| m.modified()).ok();
                     if mtime == last_mtime && !forced {
@@ -813,11 +819,11 @@ fn run() -> i32 {
         match maltrail_sensor::stats::spawn(&cfg.stats_address, registry.clone(), Instant::now()) {
             Ok(bound) => {
                 if !args.quiet {
-                    cprintln!("[i] metrics endpoint: http://{bound}/metrics");
+                    cprintln!("[i] metrics for Prometheus: http://{bound}/metrics");
                 }
             }
             Err(e) => {
-                ceprintln!("[!] metrics endpoint disabled: {e}");
+                ceprintln!("[!] no metrics for Prometheus, 'STATS_ADDRESS' does not work: {e}");
                 output::log_error(&format!("stats endpoint disabled: {e}"), true);
             }
         }
@@ -993,7 +999,7 @@ fn run() -> i32 {
         std::thread::sleep(Duration::from_millis(50));
     }
     if stuck > 0 {
-        ceprintln!("[!] {stuck} capture worker(s) did not stop within 10s of the shutdown request; exiting anyway");
+        ceprintln!("[i] {stuck} worker(s) still waited for a packet after 10 seconds, ending without them");
     }
     shutdown.store(true, Ordering::Relaxed);
 
@@ -1005,7 +1011,7 @@ fn run() -> i32 {
             ceprintln!("[!] {failure}");
         }
         if cfg.is_offline_replay() {
-            ceprintln!("[!] the replay did NOT complete — these results are not a clean analysis of the capture");
+            ceprintln!("[!] the replay did NOT complete, so events may be missing");
         } else {
             ceprintln!(
                 "[!] {} of {} capture worker(s) failed — this host was NOT being monitored",
@@ -1075,18 +1081,14 @@ fn print_diagnostics(
     whitelist: &Whitelist,
     statics: &settings::Statics,
 ) {
-    let backend = if cfg.is_offline_replay() { "pcap (offline replay)" } else { "pcap (libpcap live)" };
-    cprintln!("[i] capture backend: {backend}");
+    // What a person wants to know at a start. How it is done is for --debug.
+    let details = cfg.show_debug;
     if cfg.is_offline_replay() {
         let names: Vec<&str> = handles.iter().map(|(_, s, _)| s.as_str()).collect();
-        cprintln!("[i] replaying: {}", names.join(", "));
-        cprintln!(
-            "[i] offline timestamps: {}",
-            match cfg.offline_timestamps {
-                TimestampSource::Pcap => "pcap record timestamps",
-                TimestampSource::Wallclock => "wall clock (the time each packet is processed)",
-            }
-        );
+        cprintln!("[i] reading: {}", names.join(", "));
+        if cfg.offline_timestamps == TimestampSource::Wallclock {
+            cprintln!("[i] events get the time of now, not of the captured packet");
+        }
     } else {
         // The names actually opened, not the configured string. Those differ wherever `any` had
         // to be substituted, and printing the config value there said "interface(s): any" about a
@@ -1097,9 +1099,12 @@ fn print_diagnostics(
                 names.push(name.as_str());
             }
         }
-        cprintln!("[i] interface(s): {}", names.join(", "));
+        let workers =
+            if handles.len() > names.len() { format!(" with {} workers", handles.len()) } else { String::new() };
+        cprintln!("[i] listening on: {}{workers}", names.join(", "));
         let group = handles.first().and_then(|(_, _, g)| *g);
         match group {
+            _ if !details && cfg.capture_workers <= 1 => {}
             Some(_) if handles.len() == 1 && cfg.capture_workers.max(1) == 1 => {
                 cprintln!("[i] PACKET_FANOUT: single capture socket, joined alone for IP fragment reassembly")
             }
@@ -1112,22 +1117,24 @@ fn print_diagnostics(
             ),
             None => cprintln!("[i] PACKET_FANOUT: disabled (single capture socket)"),
         }
-        cprintln!(
-            "[i] capture: snaplen={} buffer={:.0} MB timeout={}ms immediate={}",
-            cfg.capture_snaplen,
-            cfg.capture_buffer_size as f64 / (1024.0 * 1024.0),
-            cfg.capture_timeout_ms,
-            cfg.capture_immediate
-        );
-        cprintln!(
-            "[i] effective BPF filter: {}",
-            if cfg.capture_filter.is_empty() { "(none)" } else { cfg.capture_filter.as_str() }
-        );
+        if details {
+            cprintln!(
+                "[i] capture: snaplen={} buffer={:.0} MB timeout={}ms immediate={} datalink={}",
+                cfg.capture_snaplen,
+                cfg.capture_buffer_size as f64 / (1024.0 * 1024.0),
+                cfg.capture_timeout_ms,
+                cfg.capture_immediate,
+                handles[0].0.datalink()
+            );
+            cprintln!(
+                "[i] capture filter: {}",
+                if cfg.capture_filter.is_empty() { "(none)" } else { cfg.capture_filter.as_str() }
+            );
+        }
         if maltrail_sensor::selftest::filter_hides_answers(&cfg.capture_filter) {
-            cprintln!("[!] CAPTURE_FILTER {}", maltrail_sensor::selftest::HIDDEN_ANSWERS);
+            cprintln!("[!] the capture filter {}", maltrail_sensor::selftest::HIDDEN_ANSWERS);
         }
     }
-    cprintln!("[i] workers: {} (datalink {})", handles.len(), handles[0].0.datalink());
     // PACKET_FANOUT_HASH splits traffic by FLOW; the scan heuristics count by SOURCE, and a scan
     // is many flows. So each worker sees a fraction of one scanner's probes and a threshold needs
     // roughly N times more of them. Measured on the corpus (tests/multi_worker_parity.rs): 91% of
@@ -1141,16 +1148,17 @@ fn print_diagnostics(
         && scan_heuristics_enabled(cfg)
     {
         cprintln!(
-            "[!] {} workers + scan heuristics: fanout mode '{}' splits a source's packets across \
-             workers but scans are counted per source, so thresholds trip later (~65% of alerts \
-             survive at 8 workers under 'hash'). 'CAPTURE_FANOUT_MODE source' keeps them \
-             together; trail detection is unaffected.",
+            "[!] {} workers with 'CAPTURE_FANOUT_MODE {}' miss some port scans (about a third with 8 \
+             workers), because each sees only a part of one scanner. 'CAPTURE_FANOUT_MODE source' \
+             does not. Matching of trails is not affected.",
             handles.len(),
             cfg.capture_fanout_mode.label()
         );
     }
-    cprintln!("[i] trails: {trail_summary}");
-    if repaired_regexes > 0 {
+    if details {
+        cprintln!("[i] trails: {trail_summary}");
+    }
+    if details && repaired_regexes > 0 {
         // Feeds ship patterns truncated in transit; the intact alternatives are kept and the
         // dangling fragment is dropped (see trails::regexset::repair_truncated). Without the repair
         // these indicators would be dropped entirely, so this is a detection gain, not a problem.
@@ -1171,31 +1179,30 @@ fn print_diagnostics(
             })
             .collect();
         cprintln!(
-            "[!] {} wildcard trail pattern(s) are unusable and NOT matched: {}",
+            "[!] {} trail(s) with a wildcard are broken and NOT used: {}",
             skipped_regexes.len(),
             preview.join(", ")
         );
     }
-    cprintln!(
-        "[i] whitelist: {} entries, {} CIDR range(s)",
-        thousands(whitelist.len() as u64),
-        whitelist.range_count()
-    );
-    cprintln!(
-        "[i] heuristics: {} (disabled: {})",
-        if cfg.use_heuristics { "on" } else { "off" },
-        if cfg.disabled_heuristics.is_empty() { "none".to_string() } else { cfg.disabled_heuristics.join(", ") }
-    );
-    cprintln!(
-        "[i] features: scan_window={}s check_host_domains={} check_missing_host={} \
-         user_agent_patterns={} sni_extraction={}",
-        cfg.scan_window,
-        cfg.check_host_domains,
-        cfg.check_missing_host,
-        if statics.suspicious_ua.is_some() { "loaded" } else { "unavailable" },
-        if cfg.check_tls_sni { "on (TLS/QUIC SNI)" } else { "off" }
-    );
+    if !cfg.use_heuristics {
+        cprintln!("[!] heuristics are off, only trails are detected ('USE_HEURISTICS')");
+    } else if !cfg.disabled_heuristics.is_empty() {
+        cprintln!("[i] heuristics are on, except: {}", cfg.disabled_heuristics.join(", "));
+    }
+    if details {
+        cprintln!("[i] whitelist: {} entries, {} networks", thousands(whitelist.len() as u64), whitelist.range_count());
+        cprintln!(
+            "[i] features: scan_window={}s check_host_domains={} check_missing_host={} \
+             user_agent_patterns={} sni_extraction={}",
+            cfg.scan_window,
+            cfg.check_host_domains,
+            cfg.check_missing_host,
+            if statics.suspicious_ua.is_some() { "loaded" } else { "unavailable" },
+            if cfg.check_tls_sni { "on (TLS/QUIC SNI)" } else { "off" }
+        );
+    }
     match cfg.event_throttle_mode {
+        maltrail_sensor::throttle::ThrottleMode::Summarize if !details => {}
         maltrail_sensor::throttle::ThrottleMode::Summarize => cprintln!(
             "[i] event throttle: summarize ({} event(s) per {}s per (ip, trail), then one \
              aggregated line)",
@@ -1208,31 +1215,32 @@ fn print_diagnostics(
             handles.len().max(1)
         ),
         maltrail_sensor::throttle::ThrottleMode::Off => {
-            cprintln!("[!] event throttle: off - a repeated detection will be logged on EVERY packet")
+            cprintln!("[!] 'EVENT_THROTTLE_MODE off' writes an event for EVERY packet, a busy threat can fill the disk")
         }
     }
     let mut sinks = Vec::new();
     if !cfg.disable_local_log_storage {
-        sinks.push(format!("file:{}", cfg.log_dir.display()));
+        sinks.push(format!("'{}'", cfg.log_dir.display()));
     }
     if !cfg.log_server.is_empty() {
-        sinks.push(format!("log_server:{}", cfg.log_server));
+        sinks.push(format!("the Maltrail server {}", cfg.log_server));
     }
     if !cfg.syslog_server.is_empty() {
-        sinks.push(format!("syslog:{}", cfg.syslog_server));
+        sinks.push(format!("syslog {}", cfg.syslog_server));
     }
     if !cfg.logstash_server.is_empty() {
-        sinks.push(format!("logstash:{}", cfg.logstash_server));
+        sinks.push(format!("Logstash {}", cfg.logstash_server));
     }
     if cfg.console {
-        sinks.push("console".to_string());
+        sinks.push("the screen".to_string());
     }
-    cprintln!("[i] event sinks: {}", if sinks.is_empty() { "none".to_string() } else { sinks.join(", ") });
-    if cfg.use_condensed_storage {
-        cprintln!(
-            "[i] using '{}' for condensed observable storage",
-            maltrail_sensor::meta::meta_db_path(&cfg.log_dir).display()
-        );
+    if sinks.is_empty() {
+        cprintln!("[!] events are written NOWHERE, set 'LOG_SERVER' or 'DISABLE_LOCAL_LOG_STORAGE false'");
+    } else {
+        cprintln!("[i] events go to: {}", sinks.join(", "));
+    }
+    if details && cfg.use_condensed_storage {
+        cprintln!("[i] network memory: '{}'", maltrail_sensor::meta::meta_db_path(&cfg.log_dir).display());
     }
 }
 
@@ -1251,13 +1259,12 @@ fn prune_condensed_store(cfg: &Config) {
         Ok(deleted) => {
             if !cfg.quiet {
                 cprintln!(
-                    "[i] condensed observable store: pruned {deleted} lowest-value rows to the \
-                     {} row budget",
+                    "[i] network memory: forgot the {deleted} least important names and addresses, it keeps {}",
                     maltrail_sensor::settings::META_MAX_ROWS
                 );
             }
         }
-        Err(e) => output::log_error(&format!("condensed observable store: prune failed ({e})"), true),
+        Err(e) => output::log_error(&format!("network memory: old entries could not be removed ({e})"), true),
     }
 }
 
@@ -1269,7 +1276,7 @@ fn prune_condensed_store(cfg: &Config) {
 /// True when the updater ran to its end.
 fn refresh_trails(cfg: &Config, quiet: bool, startup: bool, force: bool) -> bool {
     if !quiet && !startup && !cfg.disable_trail_updates {
-        cprintln!("[i] updating trails in the background (detecting with the current ones meanwhile)");
+        cprintln!("[i] updating trails in the background, detecting with the current ones meanwhile");
     }
     let outcome = trailupdate::run(cfg, !startup, force);
     let updated = matches!(outcome, trailupdate::Outcome::Updated);
@@ -1278,7 +1285,7 @@ fn refresh_trails(cfg: &Config, quiet: bool, startup: bool, force: bool) -> bool
         trailupdate::Outcome::Disabled => {
             if !quiet && startup {
                 cprintln!(
-                    "[i] trail updates disabled ('DISABLE_TRAIL_UPDATES'); using '{}' as-is",
+                    "[i] trail updates disabled ('DISABLE_TRAIL_UPDATES'), using '{}' as it is",
                     cfg.trails_file.display()
                 );
                 warn_if_trails_are_stale(cfg);
@@ -1287,15 +1294,14 @@ fn refresh_trails(cfg: &Config, quiet: bool, startup: bool, force: bool) -> bool
         trailupdate::Outcome::Unavailable(reason) => {
             ceprintln!("[!] cannot update trails: {reason}");
             ceprintln!(
-                "[?] the sensor needs Maltrail's own updater (core/update.py) to refresh '{}'; \
-                 without it, IOCs added since that file was written are NOT detected",
+                "[?] without updates, nothing that was listed after '{}' was made is detected",
                 cfg.trails_file.display()
             );
             output::log_error(&format!("trail update unavailable: {reason}"), true);
             warn_if_trails_are_stale(cfg);
         }
         trailupdate::Outcome::Failed(reason) => {
-            ceprintln!("[!] trail update failed ({reason}); continuing with the existing trails");
+            ceprintln!("[!] trail update failed ({reason}), going on with the trails from before");
             // Not deduplicated: this runs once per UPDATE_PERIOD, and an update that keeps failing
             // must keep saying so - once per process lifetime read as a single blip.
             output::log_error(&format!("trail update failed: {reason}"), false);
@@ -1309,14 +1315,13 @@ fn refresh_trails(cfg: &Config, quiet: bool, startup: bool, force: bool) -> bool
 /// detection: an old file looks perfectly healthy while the sensor quietly misses new IOCs.
 fn warn_if_trails_are_stale(cfg: &Config) {
     let Some(age) = trailupdate::trails_age_secs(&cfg.trails_file, cfg.trails_built_here) else {
-        ceprintln!("[!] no trails file at '{}' - the sensor will detect NOTHING", cfg.trails_file.display());
+        ceprintln!("[!] there is no trails file '{}', so the sensor detects NOTHING", cfg.trails_file.display());
         return;
     };
     if age > cfg.update_period.max(1) {
         let days = age as f64 / 86400.0;
         let message = format!(
-            "'{}' is {:.1} day(s) old (older than UPDATE_PERIOD): every trail added since then is NOT \
-             being detected",
+            "the trails in '{}' are {:.1} day(s) old, what was listed since then is NOT being detected",
             cfg.trails_file.display(),
             days
         );

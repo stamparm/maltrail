@@ -392,18 +392,12 @@ def fetch_static_trails(offline=False):
         # the way to arrive here: the option simply is not in an older maltrail.conf.
         print("")
         print("!" * 79)
-        print("!!  NO STATIC TRAIL SOURCE CONFIGURED - MALTRAIL WILL DETECT ALMOST NOTHING")
+        print("!!  MOST TRAILS ARE MISSING - MALTRAIL WILL DETECT ALMOST NOTHING")
         print("!!")
-        print("!!  'STATIC_TRAILS_URL' is not set, so the static trail set (the large majority of")
-        print("!!  everything Maltrail matches on) will not be loaded. Heuristics and any enabled")
-        print("!!  feeds still work; matching known malicious infrastructure largely will not.")
+        print("!!  'STATIC_TRAILS_URL' is empty, so Maltrail's own list of trails is not downloaded.")
+        print("!!  This brings it back:")
         print("!!")
-        print("!!  Add this to maltrail.conf:")
-        print("!!")
-        print("!!      STATIC_TRAILS_URL https://github.com/stamparm/trails/releases/latest/download/trails.csv.gz")
-        print("!!")
-        print("!!  Upgrading from before the trails split? That option is new - the static trails")
-        print("!!  moved to their own repository and are fetched instead of shipped.")
+        print("!!      sudo maltrail reset STATIC_TRAILS_URL")
         print("!" * 79)
         print("")
 
@@ -530,7 +524,7 @@ def fetch_static_trails(offline=False):
         # Loudly. An empty static set is 1.6M missing indicators, and every symptom of it - a
         # server that starts, a dashboard that renders, a sensor that reports healthy - looks
         # exactly like a quiet network.
-        print("[!] no static trails available: '%s' could not be retrieved and there is no cache at '%s'" % (config.STATIC_TRAILS_URL or "<STATIC_TRAILS_URL unset>", cache))
+        print("[!] the list of trails could not be downloaded from '%s', and there is no earlier copy ('%s')" % (config.STATIC_TRAILS_URL or "<STATIC_TRAILS_URL unset>", cache))
         if config.STATIC_TRAILS_URL:
             last_refusal = "no static trails: '%s' could not be retrieved and there is no cache" % config.STATIC_TRAILS_URL
         return {}
@@ -598,7 +592,7 @@ def fetch_provenance(offline=False):
             return
 
     if not raw:
-        print("[x] unable to retrieve the provenance sidecar from '%s' (source citations will be unavailable)" % url)
+        print("[x] the sources of the trails could not be downloaded from '%s', so the dashboard cannot name them" % url)
         return
 
     digest = hashlib.sha256(raw).hexdigest()
@@ -614,7 +608,7 @@ def fetch_provenance(offline=False):
         with open("%s.new" % stamp, "w") as f:
             f.write(digest)
         _atomic_replace("%s.new" % stamp, stamp)
-        print("[i] provenance sidecar updated (%d bytes)" % len(raw))
+        print("[i] sources of the trails updated")
     except (OSError, IOError) as ex:
         print("[x] unable to store the provenance sidecar ('%s')" % ex)
 
@@ -1282,7 +1276,7 @@ def _update_trails(force, offline):
 
         if not trails and (force or not os.path.isfile(config.TRAILS_FILE) or _age(config.TRAILS_FILE) >= config.UPDATE_PERIOD or os.stat(config.TRAILS_FILE).st_size == 0 or any(os.stat(_).st_mtime > os.stat(config.TRAILS_FILE).st_mtime for _ in trail_files)):
             if not config.offline:
-                print("[i] updating trails (this might take a while)...")
+                print("[i] updating trails (this can take a while)...")
             else:
                 print("[i] checking trails...")
 
@@ -1337,7 +1331,7 @@ def _update_trails(force, offline):
                         # say once how to enable it, and keep it out of the "no indicators" list
                         required = getattr(module, "__requires__", None)
                         if required and not (config.get(required) or "").strip():
-                            print("[i] feed skipped: '%s' is not set (%s)" % (required, getattr(module, "__requires_hint__", "see 'maltrail.conf'")))
+                            print("[i] feed '%s' skipped, it needs '%s' (%s)" % (os.path.splitext(os.path.basename(filename))[0], required, getattr(module, "__requires_hint__", "see docs/settings.md")))
                             continue
 
                         # Without a network the feeds are what they were: a build of only the static and
@@ -1362,7 +1356,7 @@ def _update_trails(force, offline):
                             # being told about one that is permanently dead.
                             if not fetched:
                                 empty_feeds.append(url)
-                                print("[!] no indicators from '%s' (%s)" % (url, common.last_retrieve_error or "empty response, or the feed's format changed"))
+                                print("[!] nothing from the feed '%s' (%s)" % (url, common.last_retrieve_error or "empty answer, or its format changed"))
 
                 try:
                     sys.modules.pop(module.__name__)
@@ -1373,7 +1367,7 @@ def _update_trails(force, offline):
             # One list at the end, because a per-feed line scrolls past in a run this long. A feed
             # that is empty on every update is dead and should be removed, not tolerated.
             if empty_feeds:
-                print("[!] %d feed(s) produced no indicators this run:" % len(empty_feeds))
+                print("[!] these feeds brought nothing this time:")
                 for url in empty_feeds:
                     print("[!]     %s" % url)
 
@@ -1412,7 +1406,7 @@ def _update_trails(force, offline):
                     content = retrieve_content(url, own=True)
 
                     if not content:
-                        print("[x] unable to retrieve data (or empty response) from '%s'" % url)
+                        print("[x] nothing could be downloaded from '%s'" % url)
                     else:
                         __info__ = "blacklisted"
                         __reference__ = "(remote custom)"  # urlparse.urlsplit(url).netloc
@@ -1446,7 +1440,7 @@ def _update_trails(force, offline):
                             else:
                                 print("[!] '%s/%d' from '%s' matches nothing: a network can have at most 1024 addresses (/22) there" % (prefix, mask, url))
 
-            print("[i] post-processing trails (this might take a while)...")
+            print("[i] putting the trails together (this can take a while)...")
 
             disabled_info_regex = re.compile(config.DISABLED_TRAILS_INFO_REGEX) if config.DISABLED_TRAILS_INFO_REGEX else None
             ip_minimum_feeds = config.get("IP_MINIMUM_FEEDS", 3)

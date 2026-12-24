@@ -13,7 +13,7 @@ cd sensor && cargo build --release
 # validate the configuration, trails, log directory and capture filter
 ./target/release/maltrail-sensor -T
 
-# run (live capture; grant the capabilities once instead of running as root - docs/INSTALL.md §6)
+# run (live capture; grant the capabilities once instead of running as root - see docs/INSTALL.md)
 ./target/release/maltrail-sensor
 
 # run (offline replay)
@@ -24,7 +24,7 @@ cd sensor && cargo build --release
 
 | document | contents |
 | --- | --- |
-| [`docs/INSTALL.md`](docs/INSTALL.md) | prerequisites, build, run, configuration, privileges, metrics, trail updates, small hosts, systemd, troubleshooting |
+| [`docs/INSTALL.md`](docs/INSTALL.md) | build, run, what it prints, busy networks, privileges, trail updates, small machines, as a service, when something does not work |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | data flow, threading model, modules, hot-path guarantees, the trail store, reload, metrics |
 | [`docs/BEHAVIOUR.md`](docs/BEHAVIOUR.md) | what it reads and writes, every detection, design decisions, limitations and edge cases |
 

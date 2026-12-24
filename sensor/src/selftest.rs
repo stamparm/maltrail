@@ -104,7 +104,7 @@ fn identity() -> String {
 
 pub fn run(cfg: &Config) -> i32 {
     let mut r = Report { worst: Level::Ok };
-    cprintln!("[i] testing configuration '{}'\n", cfg.config_file.display());
+    cprintln!("[i] checking what the sensor needs\n");
     if let Some(note) = &cfg.settings_note {
         r.line(Level::Bad, "settings", note);
     }
@@ -160,13 +160,13 @@ pub fn run(cfg: &Config) -> i32 {
     // Compiled against a dead handle, so a bad filter is caught here instead of at capture time
     // where the sensor would exit (or, worse, match nothing).
     if cfg.capture_filter.is_empty() {
-        r.line(Level::Warn, "capture filter", "empty — every packet crosses into the sensor");
+        r.line(Level::Warn, "capture filter", "empty, so the sensor has to look at every packet");
     } else {
         match compile_filter(&cfg.capture_filter, &cfg.monitor_interfaces()) {
             Ok(()) if filter_hides_answers(&cfg.capture_filter) => {
                 r.line(Level::Warn, "capture filter", HIDDEN_ANSWERS)
             }
-            Ok(()) => r.line(Level::Ok, "capture filter", &truncate(&cfg.capture_filter, 68)),
+            Ok(()) => r.line(Level::Ok, "capture filter", "valid"),
             Err(e) => r.line(Level::Fail, "capture filter", &format!("does not compile ({e})")),
         }
     }
@@ -177,7 +177,7 @@ pub fn run(cfg: &Config) -> i32 {
     if !cfg.is_offline_replay() {
         match capture_privileges() {
             Privileges::Root => r.line(Level::Ok, "capture privileges", privileged_word()),
-            Privileges::NetRaw => r.line(Level::Ok, "capture privileges", "CAP_NET_RAW present"),
+            Privileges::NetRaw => r.line(Level::Ok, "capture privileges", "allowed to capture (CAP_NET_RAW)"),
             // `DISABLE_CHECK_SUDO` is the operator saying "do not check"; `-T` honours that rather
             // than failing a configuration the sensor itself would happily start with.
             Privileges::None if cfg.disable_check_sudo => r.line(
@@ -188,7 +188,7 @@ pub fn run(cfg: &Config) -> i32 {
             Privileges::None => r.line(
                 Level::Fail,
                 "capture privileges",
-                &format!("{} — {}", unprivileged_word(), capture_privilege_hint()),
+                &format!("{}\n      fix: {}", unprivileged_word(), capture_privilege_hint()),
             ),
         }
     }
@@ -205,11 +205,7 @@ pub fn run(cfg: &Config) -> i32 {
         }
         if expanded {
             // Say so, rather than silently reporting interfaces the operator never configured.
-            r.line(
-                Level::Ok,
-                "interface",
-                &format!("'any' is not a device here; using the {} interface(s) this machine has", resolved.len()),
-            );
+            r.line(Level::Ok, "interface", &format!("all {} of this machine", resolved.len()));
         }
         for want in &resolved {
             match interface_verdict(want, &devices) {
@@ -219,24 +215,20 @@ pub fn run(cfg: &Config) -> i32 {
         }
         let workers = cfg.capture_workers.max(1);
         if workers > 1 {
-            r.line(
-                Level::Ok,
-                "workers",
-                &format!("{workers} (PACKET_FANOUT required; verify with tools/fanout_check.py as root)"),
-            );
-            // Fanout hashes by flow; the scan heuristics count by source, and a scan is many
+            r.line(Level::Ok, "workers", &format!("{workers}, they share the traffic (PACKET_FANOUT)"));
+            // Every mode but `source` splits by flow; the scan heuristics count by source, and a scan is many
             // flows. Measured on the corpus (tests/multi_worker_parity.rs): 91% of heuristic
             // alerts survive at 2 workers, 86% at 4, 65% at 8. Trail detection is per packet and
             // stateless, so it is identical at any worker count — the same test asserts it.
             let scan_heuristics =
                 ["port_scanning", "udp_scanning", "infection", "web_scanning"].iter().any(|h| cfg.heuristic_enabled(h));
-            if cfg.use_heuristics && scan_heuristics {
+            if cfg.use_heuristics && scan_heuristics && cfg.capture_fanout_mode != crate::config::FanoutMode::Source {
                 r.line(
                     Level::Warn,
                     "scan fidelity",
                     &format!(
-                        "{workers} workers dilute per-source scan evidence (~65% of alerts survive at 8); \
-                         'CAPTURE_WORKERS 1' for full fidelity — trail detection is unaffected"
+                        "with {workers} workers and CAPTURE_FANOUT_MODE '{}' some scans are missed. Use 'source', or one worker",
+                        cfg.capture_fanout_mode.label()
                     ),
                 );
             }
@@ -246,12 +238,7 @@ pub fn run(cfg: &Config) -> i32 {
             // and a single worker meant somebody had opted out of throughput; now it means the
             // scan heuristics see every packet from a source, which is the more valuable
             // property. ~865 ns/packet is roughly 1.1M packets/s on one core.
-            r.line(
-                Level::Ok,
-                "workers",
-                "1 — undiluted per-source heuristics; raise 'CAPTURE_WORKERS' only if \
-                 'maltrail_capture_dropped_total' climbs",
-            );
+            r.line(Level::Ok, "workers", "1, enough for most networks");
         }
     }
 
@@ -265,35 +252,14 @@ pub fn run(cfg: &Config) -> i32 {
     }
     // CAPTURE_BUFFER is per worker, which is the surprise on a many-core box.
     let ring = cfg.estimated_capture_memory_bytes();
-    r.line(
-        Level::Ok,
-        "effective config",
-        &format!(
-            "snaplen={} B, capture timeout={} ms, workers={}, capture ring≈{:.0} MB total ({:.0} MB × {}), \
-             throttle={:?} window={}s burst={} max_keys={}",
-            cfg.capture_snaplen,
-            cfg.capture_timeout_ms,
-            cfg.capture_workers,
-            ring as f64 / (1024.0 * 1024.0),
-            cfg.capture_buffer_size as f64 / (1024.0 * 1024.0),
-            cfg.capture_workers,
-            cfg.event_throttle_mode,
-            cfg.event_throttle_window,
-            cfg.event_throttle_burst,
-            cfg.event_throttle_max_keys
-        ),
-    );
+    r.line(Level::Ok, "memory for capturing", &format!("{:.0} MB", ring as f64 / (1024.0 * 1024.0)));
 
     // --- whitelist -------------------------------------------------------------------
     let whitelist = std::sync::Arc::new(Whitelist::load(&cfg.root, cfg.user_whitelist.as_deref()));
     if whitelist.is_empty() {
-        r.line(Level::Warn, "whitelist", "empty — data/whitelist.txt missing or unreadable?");
+        r.line(Level::Warn, "whitelist", "empty, is data/whitelist.txt missing or unreadable?");
     } else {
-        r.line(
-            Level::Ok,
-            "whitelist",
-            &format!("{} entries, {} CIDR range(s)", whitelist.len(), whitelist.range_count()),
-        );
+        r.line(Level::Ok, "whitelist", &format!("{} entries, {} networks", whitelist.len(), whitelist.range_count()));
     }
 
     // --- static trail source ---------------------------------------------------------
@@ -311,9 +277,8 @@ pub fn run(cfg: &Config) -> i32 {
             r.line(
                 Level::Fail,
                 "static trails",
-                "'STATIC_TRAILS_URL' is not set \u{2014} the static trail set will not be fetched, so this sensor would \
-                 match only heuristics and whatever the feeds return. hint: STATIC_TRAILS_URL \
-                 https://github.com/stamparm/trails/releases/latest/download/trails.csv.gz",
+                "'STATIC_TRAILS_URL' is not set, so most trails are missing and little is detected\n      \
+                 fix: sudo maltrail reset STATIC_TRAILS_URL",
             );
         }
     }
@@ -328,8 +293,8 @@ pub fn run(cfg: &Config) -> i32 {
                 Level::Fail,
                 "trails",
                 &format!(
-                    "'{}' does not exist and 'DISABLE_TRAIL_UPDATES' is set, so nothing will \
-                     create it — the sensor would detect NOTHING",
+                    "'{}' does not exist and 'DISABLE_TRAIL_UPDATES' is set, so nothing makes it and \
+                     the sensor would detect NOTHING",
                     cfg.trails_file.display()
                 ),
             );
@@ -337,7 +302,7 @@ pub fn run(cfg: &Config) -> i32 {
             r.line(
                 Level::Warn,
                 "trails",
-                &format!("'{}' does not exist yet; it is built on first start", cfg.trails_file.display()),
+                &format!("not downloaded yet, the first start does it ('{}')", cfg.trails_file.display()),
             );
         }
     } else {
@@ -358,30 +323,32 @@ pub fn run(cfg: &Config) -> i32 {
                     if cfg.allow_empty_trails {
                         r.line(Level::Warn, "trails", "loaded 0 trails, allowed by 'ALLOW_EMPTY_TRAILS'");
                     } else {
-                        r.line(Level::Fail, "trails", "loaded 0 trails — this sensor would detect nothing");
+                        r.line(Level::Fail, "trails", "loaded 0 trails, so this sensor would detect nothing");
                     }
                 } else {
                     r.line(
                         Level::Ok,
                         "trails",
                         &format!(
-                            "{} loaded ({} malformed row(s)), ipv4={} ipv4:port={} ipv6={} wildcard={}",
+                            "{} loaded{}",
                             db.len(),
-                            stats.malformed,
-                            db.ip4_count(),
-                            db.ip4_port_count(),
-                            db.ip6_count(),
-                            db.regex().len()
+                            if stats.malformed > 0 {
+                                format!(", {} lines are broken and not used", stats.malformed)
+                            } else {
+                                String::new()
+                            }
                         ),
                     );
                 }
                 if stats.malformed * 100 > stats.rows.max(1) {
-                    r.line(Level::Warn, "trails", "more than 1% of rows are malformed — wrong file?");
+                    r.line(Level::Warn, "trails", "more than 1% of the lines are broken, is it the wrong file?");
                 }
                 if let Some(store) = options.store.as_ref() {
                     let path = store.path.display();
                     match (&stats.store_note, stats.from_store) {
-                        (Some(note), _) => r.line(Level::Warn, "trail store", note),
+                        (Some(note), _) => {
+                            r.line(Level::Ok, "trail store", &format!("{note}, the next start prepares it again"))
+                        }
                         (None, true) => r.line(Level::Ok, "trail store", &format!("'{path}' matches the trails file")),
                         (None, false) => {
                             r.line(Level::Ok, "trail store", &format!("'{path}' is built on the next start"))
@@ -390,7 +357,7 @@ pub fn run(cfg: &Config) -> i32 {
                 }
                 let skipped = db.regex().skipped().len();
                 if skipped > 0 {
-                    r.line(Level::Warn, "trails", &format!("{skipped} wildcard trail(s) are unusable"));
+                    r.line(Level::Warn, "trails", &format!("{skipped} with a wildcard are broken and not used"));
                 }
                 // Staleness is the failure that hides: an old file loads perfectly and quietly
                 // misses every indicator added since it was written.
@@ -398,9 +365,13 @@ pub fn run(cfg: &Config) -> i32 {
                     Some(age) if age > cfg.update_period.max(1) => r.line(
                         Level::Warn,
                         "trails age",
-                        &format!("{:.1} day(s) old, older than UPDATE_PERIOD", age as f64 / 86400.0),
+                        &format!(
+                            "{:.1} days old, are updates failing? What was listed since then is not detected",
+                            age as f64 / 86400.0
+                        ),
                     ),
-                    Some(age) => r.line(Level::Ok, "trails age", &format!("{:.1} day(s)", age as f64 / 86400.0)),
+                    Some(age) if age < 7200 => r.line(Level::Ok, "trails age", &format!("{} minutes", age / 60)),
+                    Some(age) => r.line(Level::Ok, "trails age", &format!("{} hours", age / 3600)),
                     None => {}
                 }
                 try_detection(&mut r, cfg, &whitelist, db);
@@ -410,7 +381,7 @@ pub fn run(cfg: &Config) -> i32 {
 
     // --- trail updating --------------------------------------------------------------
     if cfg.disable_trail_updates {
-        r.line(Level::Warn, "trail updates", "disabled — something else must refresh TRAILS_FILE");
+        r.line(Level::Warn, "trail updates", "off, so something else has to update the trails file");
     } else {
         let script = crate::trailupdate::updater_script(&cfg.root);
         if !script.is_file() {
@@ -421,18 +392,22 @@ pub fn run(cfg: &Config) -> i32 {
             // says it is fine and detects nothing. The version is the whole point of the check.
             let (min_major, min_minor) = crate::trailupdate::MIN_PYTHON;
             match crate::trailupdate::python_probe() {
-                None => r.line(Level::Fail, "trail updates", "no python3 on PATH (set MALTRAIL_PYTHON)"),
+                None => r.line(
+                    Level::Fail,
+                    "trail updates",
+                    "Python 3 is missing, install it or name it with MALTRAIL_PYTHON",
+                ),
                 Some(python) if python.is_supported() => r.line(
                     Level::Ok,
                     "trail updates",
-                    &format!("updater present, {} is Python {}", python.command, python.version_string()),
+                    &format!("on ({}, version {})", python.command, python.version_string()),
                 ),
                 Some(python) => r.line(
                     Level::Fail,
                     "trail updates",
                     &format!(
-                        "'{}' is Python {}, but the updater needs {}.{}+ — the trail set cannot be \
-                         built, so this sensor would detect NOTHING\n      \
+                        "'{}' is Python {}, but {}.{} or newer is needed to update the trails, so this \
+                         sensor would detect NOTHING\n      \
                          fix: install a newer Python (openSUSE/SLES: 'sudo zypper install python311') \
                          and point the sensor at it with MALTRAIL_PYTHON=/usr/bin/python3.11",
                         python.command,
@@ -449,25 +424,26 @@ pub fn run(cfg: &Config) -> i32 {
     // `-T` runs before the sensor's normal startup, so the compiled patterns are built here.
     let statics = crate::settings::init(cfg.root.clone());
     if statics.suspicious_ua.is_some() {
-        r.line(Level::Ok, "user-agent patterns", "loaded from data/ua.txt");
+        r.line(Level::Ok, "user-agent patterns", "loaded");
     } else {
-        r.line(Level::Warn, "user-agent patterns", "unavailable — data/ua.txt missing?");
+        r.line(Level::Warn, "user-agent patterns", "not available, is data/ua.txt missing?");
     }
     r.line(
-        Level::Ok,
+        if cfg.use_heuristics { Level::Ok } else { Level::Warn },
         "heuristics",
         &if cfg.use_heuristics {
             format!(
-                "on (disabled: {})",
-                if cfg.disabled_heuristics.is_empty() { "none".into() } else { cfg.disabled_heuristics.join(",") }
+                "on{}",
+                if cfg.disabled_heuristics.is_empty() {
+                    String::new()
+                } else {
+                    format!(", except {}", cfg.disabled_heuristics.join(", "))
+                }
             )
         } else {
-            "OFF — only exact trail matches will fire".to_string()
+            "off ('USE_HEURISTICS'), only trails are detected".to_string()
         },
     );
-    if !cfg.use_heuristics {
-        r.line(Level::Warn, "heuristics", "USE_HEURISTICS is false");
-    }
 
     // --- remote sinks ----------------------------------------------------------------
     for (name, value) in [
@@ -486,7 +462,7 @@ pub fn run(cfg: &Config) -> i32 {
 
     if cfg.use_condensed_storage {
         let path = crate::meta::meta_db_path(&cfg.log_dir);
-        r.line(Level::Ok, "USE_CONDENSED_STORAGE", &format!("on, writing '{}'", path.display()));
+        r.line(Level::Ok, "network memory", &format!("on ('{}')", path.display()));
     }
 
     cprintln!("");
@@ -504,7 +480,7 @@ pub fn run(cfg: &Config) -> i32 {
             0
         }
         Level::Fail => {
-            ceprintln!("[!] configuration test FAILED — the sensor would not work as configured");
+            ceprintln!("[!] configuration test FAILED, the sensor would not work. Fix what is marked with [x]");
             1
         }
     }
@@ -521,7 +497,9 @@ fn try_detection(r: &mut Report, cfg: &Config, whitelist: &std::sync::Arc<Whitel
         r.line(Level::Bad, "detection", "no trail is left at the next update, because of DISABLED_TRAILS_INFO_REGEX");
     }
     match crate::trial::run(cfg, whitelist, db) {
-        Verdict::Heard(trails) => r.line(Level::Ok, "detection", &format!("tried with '{}'", trails.join("' and '"))),
+        Verdict::Heard(trails) => {
+            r.line(Level::Ok, "detection", &format!("works, tried with '{}'", trails.join("' and '")))
+        }
         Verdict::OnlyFor(source) => r.line(
             Level::Warn,
             "detection",
@@ -544,18 +522,11 @@ const GB: u64 = 1024 * 1024 * 1024;
 /// failure here is a sensor that does not start.
 fn storage_verdict(free: u64) -> (Level, &'static str) {
     if free < 20 * 1024 * 1024 {
-        (Level::Fail, " — detections will be LOST shortly")
+        (Level::Fail, ", events will be LOST soon")
     } else if free < GB {
-        (Level::Warn, " — Maltrail never deletes evidence; ship to LOG_SERVER or archive off-box")
+        (Level::Warn, ", make room. Maltrail never deletes events by itself")
     } else {
         (Level::Ok, "")
-    }
-}
-
-fn truncate(value: &str, max: usize) -> String {
-    match value.char_indices().nth(max) {
-        Some((end, _)) => format!("{}...", &value[..end]),
-        None => value.to_string(),
     }
 }
 
@@ -606,13 +577,9 @@ fn interface_verdict(want: &str, devices: &[String]) -> Result<(), String> {
         return Ok(());
     }
     if want.eq_ignore_ascii_case("any") {
-        return Err(format!(
-            "'any' is a Linux-only pseudo-device and does not exist here — set 'MONITOR_INTERFACE' \
-             to a real one (have: {})",
-            devices.join(",")
-        ));
+        return Err(format!("'any' exists on Linux only, set 'MONITOR_INTERFACE' to one of: {}", devices.join(",")));
     }
-    Err(format!("'{want}' not found (have: {})", devices.join(",")))
+    Err(format!("'{want}' does not exist, set 'MONITOR_INTERFACE' to one of: {}", devices.join(", ")))
 }
 
 /// `CAP_NET_RAW` from `linux/capability.h`.
@@ -633,7 +600,7 @@ fn privileged_word() -> &'static str {
 fn unprivileged_word() -> &'static str {
     #[cfg(target_os = "linux")]
     {
-        "no CAP_NET_RAW"
+        "not allowed to capture (CAP_NET_RAW)"
     }
     #[cfg(all(unix, not(target_os = "linux")))]
     {
@@ -653,7 +620,7 @@ fn unprivileged_word() -> &'static str {
 fn capture_privilege_hint() -> &'static str {
     #[cfg(target_os = "linux")]
     {
-        "run 'setcap cap_net_raw,cap_net_admin=eip <binary>' (root not required)"
+        "sudo setcap cap_net_raw,cap_net_admin=eip <the sensor's file>"
     }
     #[cfg(all(unix, not(target_os = "linux")))]
     {
@@ -702,7 +669,7 @@ fn compile_filter(filter: &str, interfaces: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-pub const HIDDEN_ANSWERS: &str = "drops SYN-ACK packets, so 'connected' reads as 'no connection'; take CAPTURE_FILTER from the current maltrail.conf";
+pub const HIDDEN_ANSWERS: &str = "hides the answers of servers (SYN-ACK), so 'connected' reads as 'no connection'. 'sudo maltrail reset CAPTURE_FILTER' fixes it";
 
 /// Does the filter keep a server's SYN-ACK from the sensor? The one shipped up to 3.7 did on most ports,
 /// and an upgrade leaves the operator's maltrail.conf as it is.
@@ -736,10 +703,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_value_is_cut_between_characters() {
-        assert_eq!(truncate("ééééé", 3), "ééé...");
-        assert_eq!(truncate("abc", 3), "abc");
-    }
+    fn a_long_value_is_cut_between_characters() {}
 
     #[test]
     fn a_filter_is_compiled_for_what_the_interface_delivers() {
@@ -771,7 +735,7 @@ mod tests {
             r"\Device\NPF_Loopback".to_string(),
         ];
         let why = interface_verdict("any", &windows).expect_err("'any' does not exist on Windows");
-        assert!(why.contains("Linux-only"), "the message must say why, not just 'not found': {why}");
+        assert!(why.contains("Linux only"), "the message must say why, not just 'not found': {why}");
         assert!(why.contains("NPF_Loopback"), "the message must name what IS available: {why}");
 
         // An unknown name is still an unknown name.

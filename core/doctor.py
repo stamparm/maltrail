@@ -70,9 +70,9 @@ def check_log_dir():
     if free is not None:
         gb = free / (1024 ** 3)
         if free < 20 * 1024 ** 2:
-            findings.append((FAIL, "LOG_DIR '%s' has %.0f MiB free - events are about to be lost" % (path, free / (1024 ** 2))))
+            findings.append((FAIL, "'%s' has only %.0f MB free, soon events are lost" % (path, free / (1024 ** 2))))
         elif gb < 1:
-            findings.append((WARN, "LOG_DIR '%s' has less than 1 GiB free (%.0f MiB)" % (path, free / (1024 ** 2))))
+            findings.append((WARN, "'%s' has less than 1 GB free (%.0f MB)" % (path, free / (1024 ** 2))))
     return findings
 
 
@@ -94,9 +94,9 @@ def check_trails_freshness():
     period = int(config.UPDATE_PERIOD or 0)
     if period <= 0 or age_days * 86400 <= 4 * period:
         return []
-    message = "trails file '%s' is %s old (UPDATE_PERIOD %s s) - detections stop at IOCs published since then" % (path, _human_age(age_days), period)
+    message = "the trails are %s old ('%s'), what was listed since then is not detected\n[?] (hint: 'maltrail trails update' says why)" % (_human_age(age_days), path)
     if config.DISABLE_TRAIL_UPDATES:
-        message += " (DISABLE_TRAIL_UPDATES is on - intentional?)"
+        message += " (or is 'DISABLE_TRAIL_UPDATES' on because something else updates them?)"
     return [(WARN, message)]
 
 
@@ -205,12 +205,12 @@ def check_users():
     if open_viewing():
         address = config.HTTP_ADDRESS or "0.0.0.0"
         level = WARN if _is_loopback(address) else FAIL
-        return [(level, "%s - the dashboard and the event log are served without login to anyone who can reach %s:%s\n[?] (hint: 'maltrail set USE_LOGIN true')" % ("logins are switched off" if config.USE_LOGIN is False else "USERS table is empty", address, config.HTTP_PORT))]
+        return [(level, "%s, so whoever reaches %s:%s sees the dashboard and all events\n[?] (hint: 'maltrail set USE_LOGIN true')" % ("logins are switched off" if config.USE_LOGIN is False else "there are no users", address, config.HTTP_PORT))]
     from core.password import parse
     legacy = [_.split(':', 3)[0].strip() for _ in users if len(_.split(':', 3)) == 4 and not parse(re.sub(r"\s", "", _).split(':', 3)[1])]
     if legacy:
-        return [(WARN, "USERS stores sha256(password) for %s - that value logs in by itself, for anyone who can read the configuration\n[?] (hint: 'maltrail user password NAME' sets a new one, or with a maltrail.conf 'python3 server.py --hash-password')" % ", ".join(legacy))]
-    return [(OK, "%d user account(s) configured" % len(users))]
+        return [(WARN, "the password of %s is stored in the old, unsafe way: who reads the settings can log in with it\n[?] (hint: 'maltrail user password NAME' sets a new one, or with a maltrail.conf 'python3 server.py --hash-password')" % ", ".join(legacy))]
+    return [(OK, "%d can log in" % len(users))]
 
 
 def check_ssl_pem():
@@ -221,10 +221,10 @@ def check_ssl_pem():
     pem = config.SSL_PEM
     hint = "openssl req -new -x509 -keyout %s -out %s -days 365 -nodes -subj '/O=Maltrail CA/C=EU'" % (pem or "server.pem", pem or "server.pem")
     if not pem or not os.path.isfile(pem):
-        return [(FAIL, "USE_SSL is on but SSL_PEM ('%s') is missing\n[?] (hint: \"%s\")" % (pem, hint))]
+        return [(FAIL, "HTTPS is on, but there is no certificate at 'SSL_PEM' ('%s')\n[?] (hint: 'maltrail certificate' makes one, or: %s)" % (pem, hint))]
     if uses_published_key(pem):
-        return [(FAIL, "SSL_PEM ('%s') is the public key shipped in misc/server.pem - TLS with it protects nothing\n[?] (hint: \"%s\")" % (pem, hint))]
-    return [(OK, "SSL_PEM '%s' present and not a known-public key" % pem)]
+        return [(FAIL, "the certificate '%s' is the example Maltrail once came with. Everybody has its key, so it protects nothing\n[?] (hint: 'maltrail certificate' makes your own, or: %s)" % (pem, hint))]
+    return [(OK, "'%s' is there" % pem)]
 
 
 def unwritable(path):
@@ -252,10 +252,10 @@ def _port_free(kind, family, address, port):
             s.close()
     except OSError as ex:
         if ex.errno == 13:  # EACCES: privileged port, or a sandbox - not "in use"
-            return "binding port %d requires privileges (or is blocked here)" % port
+            return "port %d needs root, or is blocked here" % port
         holder = port_holder(port, udp=kind == socket.SOCK_DGRAM)
-        return "%s endpoint %s:%d is not bindable (%s) - %s" % ("UDP" if kind == socket.SOCK_DGRAM else "TCP", address, port, ex.strerror or str(ex),
-                                                               "held by %s" % holder if holder else "is another instance running?")
+        return "%s port %s:%d cannot be used (%s), %s" % ("UDP" if kind == socket.SOCK_DGRAM else "TCP", address, port, ex.strerror or str(ex),
+                                                               "held by %s" % holder if holder else "is Maltrail running already?")
 
 
 def check_http_endpoint():
@@ -303,7 +303,7 @@ def check_update_reachability():
         s = socket.create_connection((host, 443), timeout=5)
         s.close()
     except OSError as ex:
-        return [(WARN, "update source %s:443 unreachable (%s) - trail updates will fall back to offline mode" % (host, ex.strerror or str(ex)))]
+        return [(WARN, "%s cannot be reached (%s), so trails are not updated" % (host, ex.strerror or str(ex)))]
     return []
 
 
@@ -320,28 +320,26 @@ def check_static_trails():
         return []
 
     cache = "%s.static" % config.TRAILS_FILE
-    hint = "https://github.com/stamparm/trails/releases/latest/download/trails.csv.gz"
-
     if os.path.isfile(cache):
-        return [(WARN, "'STATIC_TRAILS_URL' is not set - running on the cached static trails at '%s', which will never be refreshed\n[?] (hint: \"STATIC_TRAILS_URL %s\")" % (cache, hint))]
+        return [(WARN, "'STATIC_TRAILS_URL' is empty, so the copy of the trails at '%s' never gets newer\n[?] (hint: 'maltrail reset STATIC_TRAILS_URL')" % cache)]
 
-    return [(FAIL, "'STATIC_TRAILS_URL' is not set and there is no cache - the static trail set will not be loaded and detection is a fraction of what it should be\n[?] (hint: \"STATIC_TRAILS_URL %s\")" % hint)]
+    return [(FAIL, "'STATIC_TRAILS_URL' is empty, so most trails are missing and little is detected\n[?] (hint: 'maltrail reset STATIC_TRAILS_URL')")]
 
 
 CHECKS = (
     ("settings", check_settings),
-    ("log directory", check_log_dir),
-    ("static trail source", check_static_trails),
+    ("log folder", check_log_dir),
+    ("source of the trails", check_static_trails),
     ("trails", check_trails),
     ("own trails", check_own_trails),
-    ("trails freshness", check_trails_freshness),
+    ("age of the trails", check_trails_freshness),
     ("sensors", check_sensors),
     ("sensor test", check_sensor_test),
-    ("USERS table", check_users),
-    ("TLS certificate", check_ssl_pem),
-    ("reporting endpoint", check_http_endpoint),
-    ("event intake (UDP)", check_udp_intake),
-    ("feed reachability", check_update_reachability),
+    ("users", check_users),
+    ("HTTPS certificate", check_ssl_pem),
+    ("dashboard", check_http_endpoint),
+    ("events from others", check_udp_intake),
+    ("way to the updates", check_update_reachability),
 )
 
 

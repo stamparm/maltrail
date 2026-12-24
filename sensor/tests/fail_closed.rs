@@ -285,7 +285,7 @@ fn the_binary_builds_and_serves_the_prebuilt_trail_store() {
     assert!(!store.exists(), "-T must not write the store - a test must not change the deployment:\n{output}");
     assert!(output.contains("is built on the next start"), "{output}");
 
-    let (code, output) = fixture.invoke(&["-r", corpus().to_str().unwrap()]);
+    let (code, output) = fixture.invoke(&["--debug", "-r", corpus().to_str().unwrap()]);
     assert_eq!(code, 0, "{output}");
     assert!(store.is_file(), "a start must write the store:\n{output}");
     assert!(output.contains("(prebuilt store)"), "the start must serve from the store it wrote:\n{output}");
@@ -299,7 +299,7 @@ fn the_binary_builds_and_serves_the_prebuilt_trail_store() {
     assert!(output.contains("every section checksum matches"), "{output}");
 
     let off = Fixture::new("store-off", trails, "TRAIL_STORE_CACHE false");
-    let (code, output) = off.invoke(&["-r", corpus().to_str().unwrap()]);
+    let (code, output) = off.invoke(&["--debug", "-r", corpus().to_str().unwrap()]);
     assert_eq!(code, 0, "{output}");
     assert!(!off.dir.join("trails.csv.store").exists(), "TRAIL_STORE_CACHE false must write nothing");
     assert!(!output.contains("(prebuilt store)"), "{output}");

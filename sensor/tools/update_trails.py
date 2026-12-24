@@ -89,7 +89,6 @@ def main():
     if not os.path.isfile(trails_file):
         print("[!] trail update produced no '%s'" % trails_file)
         return 1
-    print("[i] trails stored to '%s'" % trails_file)
     return 0
 
 

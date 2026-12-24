@@ -381,7 +381,7 @@ def coerce_option(name, value, environment=False):
         if value and value.lower() not in ("0", "1", "false", "true"):
             # NOTE: surface non-boolean switch values (e.g. 'USE_SSL yes') instead of silently treating them as
             # false - a silent USE_SSL=off is exactly the kind of misconfig that goes unnoticed
-            print("[!] configuration switch '%s' expects a boolean (0/1/true/false), got '%s' (treated as false)" % (name, value))
+            print("[!] '%s' can be true or false and is '%s', so it counts as false" % (name, value))
         return value.lower() in ("1", "true")
 
     # a name, path, address or secret stays text: 'LOG_SERVER_SECRET 123456' as an int broke every signed
@@ -415,7 +415,7 @@ def read_config(config_file):
     if not os.path.isfile(config_file) and os.path.abspath(config_file) != store.settings_path():
         sys.exit("[!] missing configuration file '%s'" % config_file)
     else:
-        print("[i] using configuration file '%s'" % config_file)
+        print("[i] settings: '%s'" % config_file)
 
     config.clear()
 
@@ -424,7 +424,7 @@ def read_config(config_file):
     except (IOError, OSError) as ex:
         # NOTE: the only I/O here is the file read above; surface it clearly instead of silently proceeding with a
         # half/empty config (which would otherwise fail later with a misleading "missing mandatory option")
-        sys.exit("[!] unable to read configuration file '%s' (%s)" % (config_file, ex))
+        sys.exit("[!] cannot read the settings '%s' (%s)" % (config_file, ex))
     except ValueError as ex:
         sys.exit("[!] %s" % ex)
 
@@ -433,14 +433,14 @@ def read_config(config_file):
 
     for option in ("MONITOR_INTERFACE", "LOG_DIR"):
         if option not in config:
-            sys.exit("[!] missing mandatory option '%s' in configuration file '%s'" % (option, config_file))
+            sys.exit("[!] '%s' has to be set and is missing in '%s'" % (option, config_file))
 
     # BLACKLIST and BLACKLIST_<NAME> are open-ended by design: each name is served at /blacklist/<name>
     for name in sorted(_ for _ in config.keys() if _ not in KNOWN_CONFIG_OPTIONS and not re.match(r"BLACKLIST(_|\Z)", _)):
         # A typo'd name parses fine, coerces fine and is then ignored - the feature it was meant
         # to configure just stays off while the file looks correct. Warn rather than exit: an
         # older config meeting a newer Maltrail (or the reverse) must keep working.
-        print("[!] unknown configuration option '%s' in configuration file '%s' (typo? see 'maltrail.conf' for the accepted names)" % (name, config_file))
+        print("[!] there is no setting '%s', so it is ignored ('%s'). Is it a typo? 'maltrail settings' lists all of them" % (name, config_file))
 
     for entry in (config.USERS or []):
         # maxsplit=3: the netfilter (4th field) may legitimately contain ':' (e.g. an IPv6 "::" = "all"); a plain
@@ -457,21 +457,21 @@ def read_config(config_file):
 
     if config.USER_WHITELIST:
         if ',' in config.USER_WHITELIST:
-            print("[x] configuration value 'USER_WHITELIST' has been changed. Please use it to set location of whitelist file")
+            print("[x] 'USER_WHITELIST' is the name of a file with your whitelist, not the list itself")
         elif not os.path.isfile(config.USER_WHITELIST):
-            sys.exit("[!] missing 'USER_WHITELIST' file '%s'" % config.USER_WHITELIST)
+            sys.exit("[!] there is no file '%s', named in 'USER_WHITELIST'" % config.USER_WHITELIST)
         else:
             read_whitelist()
 
     if config.USER_IGNORELIST:
         if not os.path.isfile(config.USER_IGNORELIST):
-            sys.exit("[!] missing 'USER_IGNORELIST' file '%s'" % config.USER_IGNORELIST)
+            sys.exit("[!] there is no file '%s', named in 'USER_IGNORELIST'" % config.USER_IGNORELIST)
         else:
             read_ignorelist()
 
     if config.PROCESS_COUNT and not is_decimal(config.PROCESS_COUNT):
         # truthy guard: absent/empty still means the CPU count
-        sys.exit("[!] invalid configuration value for 'PROCESS_COUNT' ('%s')" % config.PROCESS_COUNT)
+        sys.exit("[!] wrong value for 'PROCESS_COUNT' ('%s')" % config.PROCESS_COUNT)
 
     config.PROCESS_COUNT = int(config.PROCESS_COUNT or CPU_CORES)
 
@@ -480,27 +480,27 @@ def read_config(config_file):
 
 
     if config.USE_MULTIPROCESSING:
-        print("[x] configuration switch 'USE_MULTIPROCESSING' is deprecated. Please use 'PROCESS_COUNT' instead")
+        print("[x] 'USE_MULTIPROCESSING' is not used any more, 'PROCESS_COUNT' took its place")
 
     if config.DISABLE_LOCAL_LOG_STORAGE and not any((config.LOG_SERVER, config.SYSLOG_SERVER)):
-        print("[x] configuration switch 'DISABLE_LOCAL_LOG_STORAGE' turned on and neither option 'LOG_SERVER' nor 'SYSLOG_SERVER' are set. Falling back to console output of event data")
+        print("[x] events are saved nowhere: 'DISABLE_LOCAL_LOG_STORAGE' is on, and neither 'LOG_SERVER' nor 'SYSLOG_SERVER' is set. They are only printed")
 
     if config.UDP_ADDRESS is not None and config.UDP_PORT is None:
-        sys.exit("[!] usage of configuration value 'UDP_ADDRESS' requires also usage of 'UDP_PORT'")
+        sys.exit("[!] 'UDP_ADDRESS' needs 'UDP_PORT' too")
 
     if config.UDP_ADDRESS is None and config.UDP_PORT is not None:
-        sys.exit("[!] usage of configuration value 'UDP_PORT' requires also usage of 'UDP_ADDRESS'")
+        sys.exit("[!] 'UDP_PORT' needs 'UDP_ADDRESS' too")
 
     if config.UDP_PORT is not None and not is_decimal(config.UDP_PORT):
         # validate like HTTP_PORT below; otherwise a non-numeric typo (e.g. 'UDP_PORT 514a') stays a str and later
         # crashes with a cryptic "'<=' not supported between 'str' and 'int'" at server.py's `config.UDP_PORT <= 1024`
-        sys.exit("[!] invalid configuration value for 'UDP_PORT' ('%s')" % config.UDP_PORT)
+        sys.exit("[!] wrong value for 'UDP_PORT' ('%s')" % config.UDP_PORT)
 
     if not is_decimal(config.HTTP_PORT or "") and not IS_SENSOR:
-        sys.exit("[!] invalid configuration value for 'HTTP_PORT' ('%s')" % ("" if config.HTTP_PORT is None else config.HTTP_PORT))
+        sys.exit("[!] wrong value for 'HTTP_PORT' ('%s')" % ("" if config.HTTP_PORT is None else config.HTTP_PORT))
 
     if not is_decimal(config.UPDATE_PERIOD or ""):
-        sys.exit("[!] invalid configuration value for 'UPDATE_PERIOD' ('%s')" % ("" if config.UPDATE_PERIOD is None else config.UPDATE_PERIOD))
+        sys.exit("[!] 'UPDATE_PERIOD' has to be set and is missing in '%s'" % config_file if config.UPDATE_PERIOD is None else "[!] wrong value for 'UPDATE_PERIOD' ('%s')" % config.UPDATE_PERIOD)
 
     # Regexes used where a bad one cannot be reported per use: REMOTE_SEVERITY_REGEX raised re.error out of
     # severity_of() for every event, DISABLED_TRAILS_INFO_REGEX out of every trail update (the server's and the
@@ -511,11 +511,11 @@ def read_config(config_file):
             try:
                 re.compile(config.get(_option))
             except (TypeError, re.error):
-                sys.exit("[!] invalid configuration value for '%s' ('%s')" % (_option, config.get(_option)))
+                sys.exit("[!] wrong value for '%s' ('%s')" % (_option, config.get(_option)))
     # one that matches the empty string ('ransom|phish|', a stray '|') matches every info, so it disabled every
     # feed and deleted every trail, static and custom: an install that starts cleanly and detects nothing
     if config.get("DISABLED_TRAILS_INFO_REGEX") and re.search(config.get("DISABLED_TRAILS_INFO_REGEX"), ""):
-        sys.exit("[!] invalid configuration value for 'DISABLED_TRAILS_INFO_REGEX' ('%s'): it matches every trail" % config.get("DISABLED_TRAILS_INFO_REGEX"))
+        sys.exit("[!] wrong value for 'DISABLED_TRAILS_INFO_REGEX' ('%s'): it matches every trail" % config.get("DISABLED_TRAILS_INFO_REGEX"))
 
     # Numbers read where a bad one cannot be reported: each consumer quietly fell back ('ALERT_THROTTLE 1d'
     # turned throttling off, 'LOG_SERVER_SKEW -1' the clock check, 'SESSION_EXPIRATION_HOURS 8h' was 24) or
@@ -533,13 +533,13 @@ def read_config(config_file):
         except (TypeError, ValueError):
             _number = None
         if _number is None or _number != _number or _number < _low or (_high is not None and _number > _high):
-            sys.exit("[!] invalid configuration value for '%s' ('%s'): expects %s %s" % (_option, _value, "a whole number" if _type is int else "a number",
+            sys.exit("[!] wrong value for '%s' ('%s'): expects %s %s" % (_option, _value, "a whole number" if _type is int else "a number",
                      "from %s to %s" % (_low, _high) if _high is not None else "of at least %s" % _low))
     if config.ALERT_SEVERITY and str(config.ALERT_SEVERITY).strip().lower() not in ALERT_SEVERITY_ORDER:
-        sys.exit("[!] invalid configuration value for 'ALERT_SEVERITY' ('%s'): expects one of %s" % (config.ALERT_SEVERITY, ", ".join(ALERT_SEVERITY_ORDER)))
+        sys.exit("[!] wrong value for 'ALERT_SEVERITY' ('%s'): expects one of %s" % (config.ALERT_SEVERITY, ", ".join(ALERT_SEVERITY_ORDER)))
 
     if config.PROCESS_COUNT and IS_WIN:
-        print("[x] multiprocessing is currently not supported on Windows OS")
+        print("[i] Windows: 'PROCESS_COUNT' is always 1 here")
         config.PROCESS_COUNT = 1
 
     if config.CAPTURE_BUFFER:
@@ -559,10 +559,10 @@ def read_config(config_file):
                 time.sleep(0.05)
             if not physmem:
                 physmem = FALLBACK_PHYSMEM
-                print("[!] unable to determine total physical memory; 'CAPTURE_BUFFER' percentages are taken of %d MB" % (FALLBACK_PHYSMEM // (1024 * 1024)))
+                print("[!] cannot tell how much memory this machine has, 'CAPTURE_BUFFER' is counted from %d MB" % (FALLBACK_PHYSMEM // (1024 * 1024)))
             config.CAPTURE_BUFFER = physmem * int(re.search(r"(\d+)%", config.CAPTURE_BUFFER).group(1)) // 100
         else:
-            sys.exit("[!] invalid configuration value for 'CAPTURE_BUFFER' ('%s')" % config.CAPTURE_BUFFER)
+            sys.exit("[!] wrong value for 'CAPTURE_BUFFER' ('%s')" % config.CAPTURE_BUFFER)
 
         config.CAPTURE_BUFFER = config.CAPTURE_BUFFER // BLOCK_LENGTH * BLOCK_LENGTH
 

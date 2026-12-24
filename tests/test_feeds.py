@@ -110,7 +110,7 @@ class SkippedNotDeadTest(unittest.TestCase):
         finally:
             sys.stdout = saved
         text = out.getvalue()
-        self.assertIn("[i] feed skipped: 'ABUSE_CH_AUTH_KEY' is not set (a free Auth-Key from https://auth.abuse.ch/)", text)
+        self.assertIn("[i] feed 'urlhaus' skipped, it needs 'ABUSE_CH_AUTH_KEY' (a free Auth-Key from https://auth.abuse.ch/)", text)
         self.assertNotIn("no indicators from", text)
         self.assertNotIn("produced no indicators", text)
         self.assertIn("urlhaus-api.abuse.ch", text)          # it was considered at all - not vacuous

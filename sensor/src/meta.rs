@@ -254,7 +254,7 @@ fn writer() -> &'static Mutex<mpsc::SyncSender<Job>> {
                                 Err(e) => {
                                     results.errors.fetch_add(1, Ordering::Relaxed);
                                     crate::output::log_error(
-                                        &format!("condensed observable store: flush of {rows} rows failed ({e})"),
+                                        &format!("network memory: {rows} names and addresses could not be saved ({e})"),
                                         true,
                                     );
                                 }

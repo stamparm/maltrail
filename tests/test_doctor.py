@@ -106,7 +106,7 @@ class DoctorChecks(unittest.TestCase):
         settings.config.HTTP_ADDRESS = "0.0.0.0"
         findings = doctor.check_users()
         self.assertEqual(doctor.FAIL, findings[0][0])
-        self.assertIn("without login", findings[0][1])
+        self.assertIn("sees the dashboard", findings[0][1])
         self.assertNotIn("reject", findings[0][1])
 
     def test_empty_users_on_loopback_only_warns(self):
@@ -115,7 +115,7 @@ class DoctorChecks(unittest.TestCase):
             settings.config.HTTP_ADDRESS = address
             findings = doctor.check_users()
             self.assertEqual(doctor.WARN, findings[0][0], address)
-            self.assertIn("without login", findings[0][1])
+            self.assertIn("sees the dashboard", findings[0][1])
 
     def test_populated_users_ok(self):
         from core import password
@@ -140,7 +140,7 @@ class DoctorChecks(unittest.TestCase):
         settings.config.HTTP_PORT = blocker.getsockname()[1]
         findings = doctor.check_http_endpoint()
         self.assertEqual(doctor.WARN, findings[0][0])
-        self.assertIn("not bindable", findings[0][1])
+        self.assertIn("cannot be used", findings[0][1])
 
     def test_the_running_server_is_not_a_taken_port(self):
         class Pong(http.server.BaseHTTPRequestHandler):

@@ -1469,7 +1469,7 @@ pub fn create_log_directory(log_dir: &Path) -> std::io::Result<()> {
         #[cfg(unix)]
         let _ = std::fs::set_permissions(log_dir, std::fs::Permissions::from_mode(0o755));
     }
-    crate::cprintln!("[i] using '{}' for log storage", log_dir.display());
+    crate::cprintln!("[i] log folder: '{}'", log_dir.display());
     Ok(())
 }
 

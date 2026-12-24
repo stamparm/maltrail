@@ -160,14 +160,14 @@ def main():
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", action="version", version=VERSION)
-    parser.add_argument("-c", dest="config_file", help="run with this configuration file instead of the settings of the dashboard")
+    parser.add_argument("-c", dest="config_file", help="use this file instead of the settings of the dashboard")
     parser.add_argument("--debug", dest="debug", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--smoke-test", dest="smoke_test", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--detect-test", dest="detect_test", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--keep", dest="keep", default=None, metavar="DIR", help="with --detect-test: keep the generated events in DIR (and replay the sensor's replay corpus into it) instead of deleting them")
-    parser.add_argument("--serve", dest="serve", action="store_true", help="with --detect-test --keep: start the web server on the generated events")
-    parser.add_argument("--hash-password", dest="hash_password", action="store_true", help="read a password and print the USERS field for it")
-    parser.add_argument("--doctor", dest="doctor", action="store_true", help="validate the deployment (log dir, trails age, USERS, TLS, ports) and exit")
+    parser.add_argument("--detect-test", dest="detect_test", action="store_true", help="play made-up attacks to the sensor, check that it reports every one, and exit")
+    parser.add_argument("--keep", dest="keep", default=None, metavar="DIR", help="with --detect-test: keep the events in DIR, with those of the sensor's own test captures")
+    parser.add_argument("--serve", dest="serve", action="store_true", help="with --detect-test --keep: show those events in a dashboard")
+    parser.add_argument("--hash-password", dest="hash_password", action="store_true", help="ask for a password and print what a maltrail.conf holds for it")
+    parser.add_argument("--doctor", dest="doctor", action="store_true", help="check the server, the trails and the sensors, and exit (the same as 'maltrail doctor')")
 
     patch_parser(parser)
 
@@ -195,7 +195,7 @@ def main():
         try:
             webconfig.go_back_if_unconfirmed()      # the new address may be why it starts again
         except (IOError, OSError, ValueError) as ex:
-            print("[!] cannot go back to the old address (%s)" % ex)
+            print("[!] cannot go back to the old address of the dashboard (%s)" % ex)
     config_file = store.choose(given, CONFIG_FILE, password.is_published, DEFAULT_TRAILS_FILE, readonly=options.doctor)
     read_config(config_file)
 
@@ -224,7 +224,7 @@ def main():
         except OSError:
             pass
         if removed:
-            print("[i] removed %d file(s) of the retired event index in '%s'" % (removed, stale_index))
+            print("[i] removed %d files that an older version left in '%s' and nothing uses" % (removed, stale_index))
 
     # NOTE: this validation used to live inside an `if six.PY2 and config.USE_SSL:` block, so on
     # Python 3 it never ran and a missing/invalid SSL_PEM only failed later, inside the server
@@ -232,23 +232,23 @@ def main():
     if config.USE_SSL:
         hint = "openssl req -new -x509 -keyout %s -out %s -days 365 -nodes -subj '/O=%s CA/C=EU'" % (config.SSL_PEM or "server.pem", config.SSL_PEM or "server.pem", NAME)
         if not config.SSL_PEM or not os.path.isfile(config.SSL_PEM):
-            sys.exit("[!] invalid configuration value for 'SSL_PEM' ('%s')\n[?] (hint: \"%s\")" % (config.SSL_PEM, hint))
+            sys.exit("[!] HTTPS needs a certificate, and there is none at 'SSL_PEM' ('%s')\n[?] make one with 'sudo maltrail certificate', or: %s" % (config.SSL_PEM, hint))
 
         # The key Maltrail used to ship in misc/server.pem is public - it sat in a public
         # repository from 2020 and is still in its git history - so TLS with it protects nothing.
         # Anyone who copied it once keeps serving HTTPS that anybody can impersonate or decrypt,
         # and nothing tells them: the padlock looks identical. Refuse instead of pretending.
         if uses_published_key(config.SSL_PEM):
-            sys.exit("[!] 'SSL_PEM' ('%s') is the key %s published in misc/server.pem, which is public and provides no protection\n[?] (hint: \"%s\")" % (config.SSL_PEM, NAME, hint))
+            sys.exit("[!] the certificate 'SSL_PEM' ('%s') is the example that %s once came with. Everybody has its key, so it protects nothing\n[?] make your own with 'sudo maltrail certificate', or: %s" % (config.SSL_PEM, NAME, hint))
 
     users = [_.split(':', 3) for _ in (re.sub(r"\s", "", _) for _ in (config.USERS or []))]
     legacy = [_[0] for _ in users if len(_) == 4 and not password.parse(_[1])]
     if legacy:
-        print("[!] 'USERS' stores sha256(password) for %s: that value logs in as well as the password does, for anyone who can read the configuration. Give them a new password with 'maltrail user password NAME'" % ", ".join("'%s'" % _ for _ in legacy))
+        print("[!] the password of %s is stored in the old, unsafe way: who reads the settings can log in with it. Set a new one with 'sudo maltrail user password NAME'" % ", ".join("'%s'" % _ for _ in legacy))
     if any(len(_) == 4 and password.is_published(_[1]) for _ in users):
-        print("[!] 'USERS' still holds the published default password ('changeme!'): it is accepted only from this machine, set your own to sign in over the network")
+        print("[!] a user still has the password 'changeme!', which everybody knows. It works only on this machine until you change it")
     if httpd.open_viewing() and not _is_loopback(config.HTTP_ADDRESS or "0.0.0.0"):
-        print("[!] the dashboard and the event log are served without login to anyone who can reach %s:%s" % (config.HTTP_ADDRESS or "0.0.0.0", config.HTTP_PORT))
+        print("[!] logins are off: whoever reaches %s:%s sees the dashboard and all events. 'sudo maltrail set USE_LOGIN true' changes that" % (config.HTTP_ADDRESS or "0.0.0.0", config.HTTP_PORT))
 
     if store.is_settings(config_file):
         httpd.take_back_sessions()
@@ -264,7 +264,7 @@ def main():
             try:
                 refresh()
             except (Exception, SystemExit) as ex:   # one unwritable directory must not end the thread
-                print("[x] %s failed ('%s')" % (refresh.__name__, ex))
+                print("[x] could not update what the dashboard shows about threats (%s: %s)" % (refresh.__name__, ex))
 
     # What only the dashboard uses - where a trail comes from, countries, Spamhaus DROP - is the server's
     # to keep fresh whoever updates the trails. It used to hang off USE_SERVER_UPDATE_TRAILS, which is off
@@ -284,7 +284,7 @@ def main():
     def update_timer():
         retries = 0
         while retries < CHECK_CONNECTION_MAX_RETRIES and not check_connection():
-            sys.stdout.write("[!] can't update because of lack of Internet connection (waiting..." if not retries else '.')
+            sys.stdout.write("[!] no Internet connection, trails cannot be updated (waiting..." if not retries else '.')
             sys.stdout.flush()
             time.sleep(10)
             retries += 1
@@ -294,7 +294,7 @@ def main():
 
         try:
             if retries == CHECK_CONNECTION_MAX_RETRIES:
-                print("[x] going to continue without online update")
+                print("[x] still no Internet connection, going on with the trails from before")
                 _ = update_trails(offline=True)
             else:
                 _ = update_trails()
@@ -309,7 +309,7 @@ def main():
 
     if config.UDP_ADDRESS and config.UDP_PORT:
         if config.UDP_PORT <= 1024 and not config.DISABLE_CHECK_SUDO and check_sudo() is False:
-            sys.exit("[!] please run '%s' with root privileges when using 'UDP_ADDRESS' configuration value" % __file__)
+            sys.exit("[!] a port below 1024 needs root. Start '%s' with sudo, or set 'UDP_PORT' to a higher one" % __file__)
 
         create_log_directory()
         start_logd(address=config.UDP_ADDRESS, port=config.UDP_PORT, join=False)

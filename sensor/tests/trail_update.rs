@@ -541,7 +541,7 @@ fn a_damaged_trails_file_is_built_anew_whatever_its_age() {
 fn config_test_tries_the_detection() {
     let trails = "evilcontrol.org,malware (test),(static)\n5.6.7.8,malware (test),(static)\n";
     for (setting, passes, said) in [
-        ("", true, "[o] detection: tried with 'evilcontrol.org' and '5.6.7.8'"),
+        ("", true, "[o] detection: works, tried with 'evilcontrol.org' and '5.6.7.8'"),
         (
             "IGNORE_EVENTS_REGEX .",
             false,

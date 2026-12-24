@@ -84,8 +84,8 @@ def create_log_directory():
         try:
             os.makedirs(config.LOG_DIR, 0o755)
         except OSError as ex:
-            sys.exit("[!] cannot create the log folder '%s' (%s), please rerun with sudo/Administrator privileges" % (config.LOG_DIR, ex.strerror))
-    print("[i] using '%s' for log storage" % config.LOG_DIR)
+            sys.exit("[!] cannot create the log folder '%s' (%s), run this with sudo or as Administrator" % (config.LOG_DIR, ex.strerror))
+    print("[i] log folder: '%s'" % config.LOG_DIR)
 
 def _open_event_log(path, flags):
     """One open that never truncates (the sensor may create the same file) and never follows a link: whoever owns LOG_DIR could point root at any file."""
@@ -971,7 +971,7 @@ def start_logd(address=None, port=None, join=False):
 
     server = _LogUDPServer(_address, _UDPHandler)
 
-    print("[i] running UDP server at '%s:%d'" % (server.server_address[0], server.server_address[1]))
+    print("[i] receiving events of other sensors at %s:%d (UDP)" % (server.server_address[0], server.server_address[1]))
 
     if join:
         server.serve_forever()

@@ -187,7 +187,7 @@ def main():
             results[workers] = {"sent": sent, "total": total, "per_worker": per_worker,
                                 "fanout": fanout, "received": received}
             print("    sent=%d received=%s processed=%d fanout=%s"
-                  % (sent, received, total, fanout))
+                  % (sent, received, total, fanout or "not needed (one worker)"))
             print("    per worker: %s" % ", ".join("w%d=%d" % kv for kv in sorted(per_worker.items())))
 
         one, many = results[1], results[options.workers]
