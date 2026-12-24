@@ -100,6 +100,11 @@ flowchart LR
     Sensor -->|SYSLOG_SERVER| Syslog
     Sensor -->|LOGSTASH_SERVER| Logstash
     Server <-->|HTTP / SSE| Browser
+
+    %% room on the right for GitHub's zoom buttons, they covered the last boxes
+    Room["#8195;#8195;#8195;#8195;#8195;#8195;#8195;#8195;"]
+    Logstash ~~~ Room
+    style Room fill:none,stroke:none
 ```
 
 An event says when, which sensor, who contacted whom, what matched, why it is listed and by whom:
