@@ -1,0 +1,93 @@
+# The dashboard
+
+**TL;DR:** Each row is a threat, which means one device and one trail. Click it to see everything about it. Type in the
+search field to filter, press `h` to search all earlier days, and press `?` for all keys.
+
+## Reading a threat
+
+A device that asks for the same bad name a thousand times is one threat with a thousand events. The colour says how bad
+it is:
+
+| Severity | What it means |
+| --- | --- |
+| high | a device contacted known malware, or something on your own lists |
+| medium | places that spread malware, exploit kits, devices that look infected |
+| low | scanners and other known bad addresses knocking at yours, and suspicious behaviour that is on no list |
+
+Open a threat to see:
+
+- **what came of it**, when the sensor saw it: `connected`, `refused`, `no answer`, `NXDOMAIN`, or the answer of
+  a web server such as `HTTP 404`. This says what was answered, not whether an attack worked.
+- **which devices** contacted the same name or address, with the first and the last time, also from before it was listed,
+- its last 30 days, the events themselves, and other threats of the same device,
+- who owns the address, and links for looking it up elsewhere.
+
+You can set a status (new, investigating, resolved, false positive), write a note, add tags, or hide the threat. These
+belong to your account and are there in another browser too. Other users do not see them.
+
+Right-click a row for more. **Whitelist** in that menu hides something only in your own view. It is still logged and you
+still get alerts. To stop reports for everybody see [Never report something](trails.md#never-report-something).
+
+## Searching
+
+Write words to find them anywhere. Words with a space between them must all match. These narrow it down:
+
+| Example | Finds |
+| --- | --- |
+| `src:10.0.0.0/8` | devices of a network. `dst:` is the other side |
+| `port:443`, `port:>1024`, `port:20-25` | ports |
+| `type:dns` | how it was found: `dns`, `ip`, `iport`, `url`, `http`, `ua`, `cert`, `ja3`, `ja4` and others |
+| `trail:*.ru` | trails, with `*` for anything |
+| `info:tor`, `family:asyncrat` | the description, or the malware family |
+| `sev:high`, `sev:high,medium` | severity. A comma means "or" |
+| `outcome:connected`, `http:200` | what came of it |
+| `dir:in`, `dir:out` | a question to a server, or an answer from one. It does not say which side is your network, `src:` and `dst:` do |
+| `status:new`, `tag:mail`, `note:vpn` | what you have marked |
+| `country:de`, `sensor:office`, `proto:udp`, `count:>=100` | country, sensor, protocol, number of events |
+| `-type:ua` | leaves these out |
+| `type:dns OR type:url`, `info:"command and control"` | either of two, and an exact phrase |
+
+Every filter in use is shown above the table and can be removed there. Save a combination you need often under **views**.
+
+## Retro-hunt
+
+Press `h` and enter a name, an address or a network. Maltrail searches all days that are still on the disk, up to one
+year, and everything the sensor remembers of names and addresses. So you can ask today whether anybody contacted
+something you read about this morning. It also lists every device that did.
+
+A search takes up to 10 seconds and starts with the newest day. If the logs are on a slow disk it may not get through
+all days, and the result then says how many it has searched. Raise `HUNT_TIME_BUDGET` in that case.
+
+A threat marked **retro** was found the other way round: the trail was added today, and the device had contacted it
+before.
+
+## Other views
+
+- **live** adds events as they arrive and can alert you with a sound and a notification of the browser.
+- **raw** shows the lines of the event log, with a search that works like `grep`. The key is the backquote.
+- **The map** shows the countries of the other side. Set your location in Settings to see lines to your network.
+- **Sensors** says which sensors report, their version, and how many of their events were lost on the way.
+  **Test detection** is in this window.
+- **export** saves what you see as CSV, as JSON, or as a list of indicators.
+
+## Keys
+
+| Key | What it does |
+| --- | --- |
+| `/` | go to the search field |
+| `h` | Retro-hunt |
+| `↑` `↓` `Enter` | select and open a threat |
+| `←` `→` | previous or next page |
+| `PgUp` `PgDn` | previous or next day |
+| `` ` `` | raw view |
+| `Esc` | close, or clear the search |
+| `?` | all keys |
+
+## Who sees what
+
+An admin sees everything and changes settings. A viewer looks, and can be limited to certain networks. Then the events,
+the map, the numbers and every search contain only those networks.
+
+Your browser talks only to Maltrail. To show the owner of an address, the Maltrail server asks the public service
+RIPEstat. `sudo maltrail set DISABLE_RIPE_LOOKUPS true` turns that off, and countries then come from a table that is
+part of Maltrail. When you point at an address, the server also asks your DNS server for its name.

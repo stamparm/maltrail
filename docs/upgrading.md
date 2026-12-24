@@ -37,12 +37,14 @@ link the installer prints, or `sudo maltrail setup`.
 ## Sensors on other machines
 
 Upgrade them the same way, in any order. Events between 3.7 and 4.0 are understood in both directions. Each sensor
-keeps its own settings, and `sudo maltrail set` changes them there. On Windows the sensor still reads `maltrail.conf`.
+keeps its own settings, and `sudo maltrail set` changes them there.
+
+On Windows, run the `install.ps1` of 4.0. The sensor still reads `maltrail.conf` there, and yours is kept.
 
 ## Docker
 
 Keep your `maltrail.conf` mounted for the first start, then remove the mount.
-[Docker](../docker/README.md#configuration-and-data) has the details.
+[Docker](../docker/README.md#data) has the details.
 
 ## A configuration file you want to keep
 

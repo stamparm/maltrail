@@ -1,13 +1,29 @@
 # Docker
 
+**TL;DR:** From a copy of the repository, this builds the image and starts the server and the sensor:
+
 ```bash
 docker compose -f docker/docker-compose.yml up -d
+docker logs maltrail-server
 ```
 
-That builds one image containing both the server and the sensor, and starts both.
-The reporting interface is on <http://localhost:8338>.
+The second command shows a link for creating the admin. Open it and choose a password. The dashboard is on port 8338.
+The first list of trails takes a few minutes. Then check that something is detected:
 
-To build the image by hand, **from the repository root** — the Dockerfile needs the whole tree:
+```bash
+docker exec maltrail-server maltrail test
+```
+
+## The finished image
+
+Every release is also published as `ghcr.io/stamparm/maltrail`, for x86-64 and 64-bit ARM. To use it, put it in the
+place of `maltrail:latest` below. To check that it was built from this repository:
+
+```bash
+gh attestation verify oci://ghcr.io/stamparm/maltrail:VERSION --repo stamparm/maltrail
+```
+
+To build the image yourself, do it from the root of the repository:
 
 ```bash
 docker build -f docker/Dockerfile -t maltrail .
@@ -15,88 +31,63 @@ docker build -f docker/Dockerfile -t maltrail .
 
 ## What runs
 
-| service | command | notes |
+| Container | What it does | What it needs |
 | --- | --- | --- |
-| `server` | `python3 server.py` | reporting UI on 8338/tcp, event intake on 8337/udp |
-| `sensor` | `maltrail-sensor` | `network_mode: host`, `NET_RAW` + `NET_ADMIN` — **not** privileged |
+| `maltrail-server` | the dashboard on 8338/tcp, events from other sensors on 8337/udp | nothing special |
+| `maltrail-sensor` | watches the traffic | the network of the host, `NET_RAW` and `NET_ADMIN` |
 
-The sensor uses the host network namespace deliberately: inside the default bridge it would only
-ever see container traffic. It does not run as `privileged`; packet capture needs exactly two
-capabilities and it gets exactly those two.
+The sensor uses the host's network, because in a network of its own it would see only containers. It is **not**
+`privileged`. Neither runs as root.
 
-## Configuration and data
+## Settings
 
-The first start prints a link for creating the admin:
-
-```bash
-docker logs maltrail-server
-```
-
-Open it, choose a password, and set everything else in the dashboard. In a script, set
-`MALTRAIL_ADMIN_PASSWORD` instead (or `MALTRAIL_ADMIN_PASSWORD_FILE` for a Docker secret), and the user
-`admin` has that password.
-
-The command line does all of it too:
+Set everything in the dashboard, or with the command line in the container:
 
 ```bash
-docker exec -it maltrail-server maltrail setup          # another link
 docker exec -it maltrail-server maltrail settings
+docker exec -it maltrail-server maltrail setup          # another link for creating the admin
 ```
 
-An environment variable `MALTRAIL_<NAME>` decides a setting for good, for example `MALTRAIL_SCAN_WINDOW`.
-The dashboard then shows it and does not change it. Leave `HTTP_PORT` as it is and publish another port instead
-(`-p 443:8338`). Set `MALTRAIL_DASHBOARD_URL` to the address people use, so links in alerts work.
+For scripts there are environment variables:
 
-Two named volumes hold what must survive a rebuild:
-
-* `maltrail-logs` → `/var/log/maltrail` (events)
-* `maltrail-state` → `/var/lib/maltrail` (settings, users and the trail set)
-
-**From an older version:** keep your `maltrail.conf` mounted for the first start. It is taken over into the
-state volume, users and passwords included, and you can remove the mount after that.
-
-### Bind mounts and the unprivileged user
-
-Both processes run as **uid/gid 10001** by default, not root — but a bind mount keeps the *host*
-directory's ownership, which replaces whatever the image prepared. So `-v ./logs:/var/log/maltrail`
-with `./logs` owned by your login user used to leave the container unable to create the day's log
-file, and because the log file is only opened when the first event arrives, the container started,
-served its UI, and persisted nothing.
-
-Nothing needs doing about that now. `docker/entrypoint.sh` runs as root for a few milliseconds,
-works out which uid can write the log and state directories, and drops to it before the sensor or
-the server starts:
-
-| what it finds | what it does |
+| Variable | What it does |
 | --- | --- |
-| a named volume, or nothing mounted | runs as 10001, the image's own user |
-| a bind mount owned by uid 1000 | **runs as 1000** — your files stay yours |
-| a bind mount owned by `root:1000`, group-writable | keeps uid 10001, takes gid 1000 |
-| a root-owned bind mount | takes ownership of that one directory, runs as 10001 |
-| `PUID` / `PGID` set | uses exactly those, whatever the directory says |
-| `--user` given, directory not writable | refuses to start and says which directory and why |
+| `MALTRAIL_ADMIN_PASSWORD` | the user `admin` has this password, no link is needed. `MALTRAIL_ADMIN_PASSWORD_FILE` is for a Docker secret |
+| `MALTRAIL_<NAME>` | decides [this setting](../docs/settings.md) for good. The dashboard shows it and cannot change it |
+| `MALTRAIL_DASHBOARD_URL` | the address people use, so that links in alerts work |
+| `PUID`, `PGID` | the user and group the files belong to, see below |
 
-So `docker run -v $PWD/logs:/var/log/maltrail ...` works with no `chown` on the host, and the
-events it writes belong to you rather than to a system uid you have to `sudo` past to read.
+Leave `HTTP_PORT` as it is. To have the dashboard on another port, publish it there, for example `-p 443:8338`.
 
-Two consequences worth knowing:
+## Data
 
-* the image has no `USER`, so **`docker exec` lands you as root**. Use `docker exec -u maltrail`
-  (or `-u 1000`) if you want a shell as the user the processes actually run as.
-* `--user` disables the adaptation entirely — with no root there is nothing to adapt with. The
-  container then checks the directories and fails loudly rather than starting half-working.
+Two volumes hold everything that has to survive a new container:
 
-`docker/tests/entrypoint_test.sh` asserts every row of that table against a real daemon, and runs
-in CI.
+| Volume | Folder | What is in it |
+| --- | --- | --- |
+| `maltrail-logs` | `/var/log/maltrail` | events |
+| `maltrail-state` | `/var/lib/maltrail` | settings, users and trails |
 
-## Trails are not baked into the image
+**A folder of the host works too**, for example `-v $PWD/logs:/var/log/maltrail`. There is no need for `chown`. At the
+start the container looks who owns the folder:
 
-Earlier versions ran the updater at build time and a cron job inside the container. Neither is done
-now: baking ~2 million indicators into an image makes it large and stale the moment it is published,
-and cron inside a container is a second process to supervise for no benefit. Both the server and the
-sensor refresh trails themselves at startup and every `UPDATE_PERIOD`.
+| The folder | The container |
+| --- | --- |
+| is a volume | runs as its own user, 10001 |
+| belongs to you, for example 1000 | runs as you, and the files are yours |
+| belongs to `root` and a group that may write | runs as 10001 in that group |
+| belongs to `root` | takes over this one folder and runs as 10001 |
 
-## Server only, receiving from remote sensors
+`PUID` and `PGID` decide it for good. With `--user` nothing is adapted. If the folder is then not writable, the container
+stops and says why.
+
+`docker exec` works as root. Commands of `maltrail` are fine that way. For a shell with the user of the services add
+`-u maltrail`.
+
+**From 3.7 or older:** keep your `maltrail.conf` mounted for the first start. Settings, users and passwords are taken over
+into the volume. Then remove the mount.
+
+## Only the server
 
 ```bash
 docker run -d --name maltrail-server \
@@ -106,11 +97,15 @@ docker run -d --name maltrail-server \
   maltrail:latest
 ```
 
-That is the image's default command, so nothing needs overriding — and no capabilities: a server
-captures nothing, so it needs neither `NET_RAW` nor `NET_ADMIN`. The built-in healthcheck is `maltrail ping`,
-which asks the dashboard and needs none of them.
+So that sensors can send events to it:
 
-## Sensor only, against an existing server
+```bash
+docker exec maltrail-server maltrail set UDP_ADDRESS 0.0.0.0
+```
+
+## Only a sensor
+
+`192.0.2.10` stands for the address of your server:
 
 ```bash
 docker run -d --name maltrail-sensor \
@@ -121,55 +116,20 @@ docker run -d --name maltrail-sensor \
   maltrail:latest maltrail-sensor
 ```
 
-`MALTRAIL_LOG_SERVER` is the address of the server's 8337/udp port. Open that port on the server with
-`maltrail set UDP_ADDRESS 0.0.0.0`. The health check of the image asks the dashboard, which a sensor does
-not have, so this one runs the sensor's own test.
+The health check has to be named, because the one of the image asks the dashboard, which a sensor does not have.
 
-## Checking a deployment
+## When something does not work
 
 ```bash
+docker exec maltrail-server maltrail doctor
 docker compose -f docker/docker-compose.yml run --rm sensor maltrail-sensor -T
 ```
 
-`-T` validates the configuration, trails, whitelist, log directory, capture filter and privileges,
-then exits non-zero if the sensor would not work.
+The first checks the server, the trails and the sensors. The second says whether the sensor could work, and how to fix
+what is wrong.
 
-To see it detect something, with both containers running:
+A container that Docker calls unhealthy does not do its job. For the server this means that the dashboard does not
+answer, for the sensor that it could not detect anything.
 
-```bash
-docker exec maltrail-server maltrail test
-```
-
-It asks for a harmless name that is on the list of trails and waits for the event. **Test detection** in the Sensors
-window of the dashboard does the same.
-
-## Security posture
-
-Both processes run as the unprivileged user `maltrail` (uid 10001 by default), matching the
-systemd units. Neither needs root: the sensor gets `CAP_NET_RAW` and `CAP_NET_ADMIN`, and the
-server binds only unprivileged ports. The compose file is **not** `privileged`.
-
-Only `docker/entrypoint.sh` runs as uid 0, and only until it has decided which uid to use; it
-`exec`s the real command through `setpriv`, so there is no root process left in the container.
-That is also what makes `cap_add` work at all: Docker puts a requested capability in the
-*bounding* set and leaves the *ambient* set empty, and an ambient capability can only be raised by
-a process that starts as root. With `USER maltrail` baked into the image, `--cap-add NET_RAW` gave
-the sensor `CapEff: 0000000000000000` and its capture socket failed with `EPERM`. It now gets
-`CapEff: 0000000000003000` as uid 10001 — and only the sensor does; the server keeps none.
-
-The image's own `HEALTHCHECK` asks the **server** whether it is serving, because the image's
-default command is `server.py`: it fetches `/ping` and expects `pong`. The compose file's sensor
-service overrides it with `maltrail-sensor -T`, so an unhealthy sensor is one that has genuinely
-lost the ability to detect — bad configuration, unreadable trails, an unwritable log directory —
-rather than one whose PID 1 merely still exists. `start-period` covers the first trail build.
-
-A `HEALTHCHECK` does not go through `ENTRYPOINT`, so that override invokes the entrypoint
-explicitly; otherwise `-T` would run as root, and root can write any log directory, which is one
-of the things the check exists to catch.
-
-Published images are multi-arch (`linux/amd64`, `linux/arm64`) and carry a build-provenance
-attestation, so you can confirm one was built by the release workflow from this repository:
-
-```bash
-gh attestation verify oci://ghcr.io/stamparm/maltrail:3.0 --repo stamparm/maltrail
-```
+The trails are not in the image, because they would be old after a day. The containers download them at the start and
+then every day.

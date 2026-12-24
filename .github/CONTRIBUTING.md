@@ -16,7 +16,7 @@ If you have a security related report, take a time to read [Reporting Maltrail S
 
 ## Submitting code changes
 
-All code contributions are greatly appreciated. First off, clone the [Git repository](https://github.com/stamparm/maltrail), read the [User's manual](https://github.com/stamparm/maltrail/blob/master/README.md) and the [Wiki pages](https://github.com/stamparm/maltrail/wiki) carefully, go through the code yourself and [drop us an email](mailto:maltrail.dev@gmail.com) if you are having a hard time grasping its structure and meaning.
+All code contributions are greatly appreciated. First off, clone the [Git repository](https://github.com/stamparm/maltrail), read the [documentation](https://github.com/stamparm/maltrail#documentation) and the [Wiki pages](https://github.com/stamparm/maltrail/wiki) carefully, go through the code yourself and [drop us an email](mailto:maltrail.dev@gmail.com) if you are having a hard time grasping its structure and meaning.
 
 Our preferred method of patch submission is via a Git [pull request](https://help.github.com/articles/using-pull-requests).
 

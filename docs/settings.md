@@ -97,7 +97,7 @@ This page is written by `python3 core/options.py > docs/settings.md`, do not edi
 | Setting | What it does | Default |
 | --- | --- | --- |
 | `CAPTURE_FILTER` | **Capture filter.** Which packets are inspected, in tcpdump (BPF) syntax. The default keeps everything that detection needs and skips bulk traffic. | `maltrail get CAPTURE_FILTER` |
-| `CAPTURE_WORKERS` | **Capture threads.** One thread handles about 1.1 million packets per second. Enter 'auto' for one per CPU core. Example: `auto` | 1 |
+| `CAPTURE_WORKERS` | **Capture threads.** One is enough for most networks. Add more when the sensor reports dropped packets. Enter 'auto' for one per CPU core. Example: `auto` | 1 |
 | `CAPTURE_BUFFER_SIZE` | **Capture buffer.** Memory per thread for short peaks in traffic. Raise it if the sensor reports dropped packets. Example: `128MB` | 10% of memory, 64MB to 256MB |
 | `CAPTURE_SNAPLEN` | **Captured bytes per packet.** How much of each packet is read. | 2000 bytes |
 | `CAPTURE_TIMEOUT` | **Capture delay.** How long packets are collected before they are processed together. | 100 ms |
