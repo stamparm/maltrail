@@ -115,6 +115,11 @@
     makes 'maltrail undo' take the wrong version. A trails file dated in the future was called missing.
 [!] error.log can be rotated, later messages went to the old file. Leftovers of a killed sensor, 85 MB each, are removed.
     An alert about a lasting problem of a sensor is not repeated at every restart of the server.
+[!] /fail2ban: a web page could get your DNS server or a device of yours on the list, with a name such as
+    'potentialinjection.example'. What the name says no longer counts as an attack.
+[!] Control characters of a request no longer reach the log, syslog and the console, a terminal obeyed them.
+[!] Large requests are decoded one after another, 32 of them took 7 GB of memory. Files are for admins only.
+[!] Installer: files in the service user's folder are written as that user. Root followed a link left there.
 [!] 'yes' and 'on' in a MALTRAIL_ variable count as true. MALTRAIL_USE_LOGIN=yes gave a dashboard without a login.
 [!] A new LOG_DIR is made by the sensor too. It refused a folder that was not there, while the server had moved to it.
 [!] FAIL2BAN_ALLOWLIST and BLACKLIST_ALLOWLIST let IPv6 addresses in, a BLACKLIST rule may have more than one space,

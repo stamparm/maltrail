@@ -71,6 +71,11 @@ def present_users():
         return users.everyone(config.USERS)
 
 
+def is_admin(session):
+    user = _user(session) if session and session.users else None
+    return bool(user and user.admin)
+
+
 def has_admin():
     return any(_.admin for _ in present_users())
 

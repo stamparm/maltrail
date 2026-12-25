@@ -940,6 +940,13 @@ class AttackTest(Base):
         users.modify("eve", "eve", field=FIELD)
         self.assertIsNone(users.check_code(code))
 
+    def test_only_an_admin_sends_big_files(self):
+        # 32 requests of a viewer with 10 MB of '[],' were 1.2 GB
+        body = json.dumps({"password": "x" * (200 * 1024)})
+        ask = lambda who: who.ask("POST", "/config/user/password", body, {"Content-Type": "application/json"})[0]
+        self.assertEqual(ask(self.client("eve")), 413)
+        self.assertNotEqual(ask(self.ana), 413, "the control")
+
     def test_who_gives_up_his_rights_logs_in_again(self):
         self.ana.post("user/change", name="eve", admin=True)
         self.assertEqual(self.ana.post("user/change", name="ana", networks="10.0.0.0/8")[0], 200)

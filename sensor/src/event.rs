@@ -262,6 +262,11 @@ fn push_safe_field(out: &mut String, field: &Field) {
     }
 }
 
+/// What a terminal may obey when it shows the log: all but the tab.
+pub fn is_control(c: char) -> bool {
+    c.is_control() && c != '\t'
+}
+
 fn push_safe_value(out: &mut String, value: &str) {
     if value.is_empty() {
         out.push('-');
@@ -269,9 +274,11 @@ fn push_safe_value(out: &mut String, value: &str) {
     }
     // NOTE: CR/LF are flattened to a space FIRST (core/log.py), so a newline-only value
     // becomes a quoted space rather than splitting the record.
-    let needs_flatten = value.bytes().any(|b| b == b'\n' || b == b'\r');
+    // Every control character, so that a scanner's request path is not obeyed by the terminal that shows the log.
+    // 0xc2 starts those above 0x7f.
+    let needs_flatten = value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f || b == 0xc2);
     let flattened: std::borrow::Cow<'_, str> = if needs_flatten {
-        std::borrow::Cow::Owned(value.replace(['\n', '\r'], " "))
+        std::borrow::Cow::Owned(value.replace(is_control, " "))
     } else {
         std::borrow::Cow::Borrowed(value)
     };

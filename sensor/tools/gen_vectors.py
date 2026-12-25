@@ -57,7 +57,7 @@ def safe_value_vectors():
         "hello", "", "-", "a b", 'a"b', "line\nbreak", "\n", "\r\n", "a\tb",
         "quoted \"twice\" here", "trailing ", " leading", "malware (test)", "(static)",
         "50000", "0", "*", "10.0.0.5,203.0.113.9", u"naïve", "with,comma",
-        "a\r\nb", '""', 'x"', '"x', "multi  space",
+        "a\r\nb", '""', 'x"', '"x', "multi  space", u"/\x1b[31m\x1b]0;x\x07", u"\x7f\x9b31m\u00a9",
     ]
     return [(v, safe_value(v)) for v in values]
 
@@ -88,7 +88,7 @@ def event_line_vectors():
 
 
 def cef_vectors():
-    values = ["plain", "a|b", "a=b", "a\\b", "a\nb", "host/?a=b", "malware (test)", "x|y=z\\w"]
+    values = ["plain", "a|b", "a=b", "a\\b", "a\nb", "host/?a=b", "malware (test)", "x|y=z\\w", u"\x1b[31m\x9b"]
     rows = []
     for v in values:
         rows.append([v, "header", _cef_escape(v)])

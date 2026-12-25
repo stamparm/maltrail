@@ -1047,6 +1047,7 @@ TLS_HANDSHAKE_TIMEOUT = 10  # NOTE: a client gets this long to complete the TLS 
 REQUEST_TIMEOUT = 60  # NOTE: per-socket-operation timeout; frees worker threads stuck on stalled/slowloris connections (active, progressing clients are unaffected)
 
 SESSIONS_NAME = "sessions.json"      # only between the two halves of a restart in place
+_big_body_lock = threading.Lock()     # one at a time: 32 of 10 MB of %41 took 7.4 GB while they were decoded
 _sessions_lock = threading.Lock()  # NOTE: SESSIONS is mutated from worker threads (ThreadingMixIn)
 _sessions_reaped = [0]             # last-reap timestamp (list holder to avoid a global statement)
 SESSION_REAP_PERIOD = 60
@@ -1598,6 +1599,22 @@ def _is_attacker(fields):
     return not is_local(src[0]) or all(is_local(_) for _ in dst.split(','))
 
 
+def _only_named_so(pattern, fields):
+    """Is it only the trail that reads like an attack? The outside party chooses names: a web page that made a
+    visitor look up 'potentialinjectionqx.com' had the DNS server's address on /fail2ban.
+
+    >>> regex = re.compile(options.get("FAIL2BAN_REGEX").default, re.I)
+    >>> _only_named_so(regex, ["t", "box", "8.8.8.8", "53", "10.0.0.5", "4000", "UDP", "DNS", "potentialinjectionqx.com", "no such domain (suspicious)", "x"])
+    True
+    >>> _only_named_so(regex, ["t", "box", "203.0.113.5", "53", "10.0.0.5", "80", "TCP", "URL", "a.example/?q=potential injection", "potential sql injection (suspicious)", "x"])
+    False
+    >>> _only_named_so(re.compile("evil.example"), ["t", "box", "10.0.0.5", "53", "8.8.8.8", "53", "UDP", "DNS", "evil.example", "malware", "x"])
+    False
+    """
+
+    return _INBOUND_INFO_REGEX.search(fields[8]) is not None and pattern.search('"'.join(fields[:8] + fields[9:])) is None
+
+
 def _not_cleared(sources, cleared):
     """The sources of `_matching_sources()`, as the addresses to block (`_ban_target`), with a matching
     event no older than their clear mark."""
@@ -1907,8 +1924,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             skip = False
             gzip_key = None
 
-            if hasattr(self, "data"):
-                params.update(_urllib.parse.parse_qs(self.data))
+            params.update(getattr(self, "form", {}))
 
             if query:
                 params.update(_urllib.parse.parse_qs(query))
@@ -2091,6 +2107,8 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 length = 0
             endpoint = self.path.split("?")[0].strip("/").split("/")[0]
             known = endpoint in ("config", "triage", "countries", "meta") and self.get_session() is not None
+            if known and endpoint == "config" and not webconfig.is_admin(self.get_session()):
+                known = False       # only an admin sends files there
             if length > (MAX_POST_SIZE if known else MAX_POST_SIZE_ANYONE):     # before buffering them
                 self.send_response(_http_client.REQUEST_ENTITY_TOO_LARGE)
                 self.send_header(HTTP_HEADER.CONNECTION, "close")
@@ -2099,11 +2117,18 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             if not known:
                 self.incoming.deadline = time.monotonic() + HEADER_TIMEOUT
             data = self.rfile.read(length).decode(UNICODE_ENCODING, "replace") if length > 0 else ""   # tolerate invalid UTF-8 in a (pre-auth, client-controlled) POST body instead of raising an uncaught UnicodeDecodeError out of do_POST; matches the defensive decoding used elsewhere
-            self.raw_data = data
-            self.data = "" if endpoint == "config" else _urllib.parse.unquote_plus(data)      # JSON there, not a form
-            if self.data.count("&") > 1000:     # 10 MB of 'a=1&' were 300 MB and 1.5 s
-                self.send_error(_http_client.BAD_REQUEST)
-                return
+            self.raw_data = data if endpoint == "config" else ""
+            self.form = {}
+            if endpoint != "config":      # JSON there, not a form
+                with _big_body_lock if length > MAX_POST_SIZE_ANYONE else threading.Lock():
+                    form, data = _urllib.parse.unquote_plus(data), None
+                    if form.count("&") > 1000:     # 10 MB of 'a=1&' were 300 MB and 1.5 s
+                        form = None
+                    else:
+                        self.form, form = _urllib.parse.parse_qs(form), ""
+                if form is None:
+                    self.send_error(_http_client.BAD_REQUEST)
+                    return
             self.do_GET()
 
         def get_session(self):
@@ -3077,7 +3102,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 _ = os.path.join(config.LOG_DIR, "%s.log" % datetime.datetime.now().strftime("%Y-%m-%d"))
                 def attacker(raw):
                     fields = logfmt.fields(raw) if pattern.search(raw) else None
-                    return fields if fields and _is_attacker(fields) else None
+                    return fields if fields and _is_attacker(fields) and not _only_named_so(pattern, fields) else None
                 sources = _matching_sources(("fail2ban", config.FAIL2BAN_REGEX), _, attacker)
                 content = "\n".join(_not_cleared(sources, cleared))
 

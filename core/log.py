@@ -183,6 +183,9 @@ def get_error_log_handle(flags=os.O_APPEND | os.O_CREAT | os.O_WRONLY):
         _thread_data.error_log_handle = handle
     return _thread_data.error_log_handle
 
+# every control character (C0, DEL, C1) but the tab, as is_control() in sensor/src/event.rs
+CONTROL_REGEX = re.compile(u"[\x00-\x08\x0a-\x1f\x7f-\x9f]")
+
 def safe_value(value):
     r"""
     Renders a single event-log field safely (CSV-style quoting/escaping; newlines flattened to spaces)
@@ -199,10 +202,12 @@ def safe_value(value):
     '"a""b"'
     >>> safe_value("line\nbreak")
     '"line break"'
+    >>> safe_value("/\x1b[31m\x9b")
+    '"/ [31m "'
     """
 
     retval = str(value or '-')
-    retval = re.sub(r"[\x0a\x0d]", " ", retval)   # flatten CR/LF FIRST: doing it after the quote check let a newline-only value emit an unquoted space -> the field split into two on re-parse (column corruption / log injection)
+    retval = CONTROL_REGEX.sub(" ", retval)   # flatten CR/LF, and what a terminal obeys when the log is shown there, FIRST: doing it after the quote check let a newline-only value emit an unquoted space -> the field split into two on re-parse (column corruption / log injection)
     if any(_ in retval for _ in (' ', '"')):
         retval = "\"%s\"" % retval.replace('"', '""')
     return retval
@@ -291,7 +296,7 @@ def _cef_escape(value, extension=False):
     # (e.g. a URL trail "host/?a=b") would otherwise emit a malformed CEF line the SIEM mis-parses.
     retval = str(value).replace("\\", "\\\\")
     retval = retval.replace("=", "\\=") if extension else retval.replace("|", "\\|")
-    return retval.replace("\r", " ").replace("\n", " ")
+    return CONTROL_REGEX.sub(" ", retval)
 
 def event_json(event_tuple, severity, sensor, localtime=None):
     """One event as a JSON object, the form LOGSTASH_SERVER has always sent.
@@ -855,7 +860,9 @@ class _UDPHandler(_socketserver.BaseRequestHandler):
             #
             # Collapse the interior newlines rather than dropping the datagram, so a
             # malformed-but-honest sender still gets its event recorded, on one line.
-            event = event.rstrip(b'\r\n').replace(b'\r', b' ').replace(b'\n', b' ') + b'\n'
+            event = event.rstrip(b'\r\n').replace(b'\r', b' ').replace(b'\n', b' ')
+            # what a terminal obeys; no space, an older sensor did not put the field in quotes
+            event = re.sub(br"[\x00-\x08\x0a-\x1f\x7f]|\xc2[\x80-\x9f]", b"?", event) + b'\n'
 
             # reuse=True: one receive loop means one thread, so the thread-local handle is a real cache
             # instead of a miss on every datagram. It is reopened when the day's path changes.

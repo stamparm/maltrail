@@ -817,7 +817,7 @@ impl Severity {
 pub fn cef_escape(value: &str, extension: bool) -> String {
     let mut out = value.replace('\\', "\\\\");
     out = if extension { out.replace('=', "\\=") } else { out.replace('|', "\\|") };
-    out.replace(['\r', '\n'], " ")
+    out.replace(crate::event::is_control, " ")
 }
 
 /// `json.dumps(OrderedDict(...))` with CPython's default separators and `ensure_ascii`.

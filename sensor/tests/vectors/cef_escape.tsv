@@ -16,3 +16,5 @@ malware (test)	header	malware (test)
 malware (test)	extension	malware (test)
 x|y=z\\w	header	x\\|y=z\\\\w
 x|y=z\\w	extension	x|y\\=z\\\\w
+[31m	header	 [31m 
+[31m	extension	 [31m 

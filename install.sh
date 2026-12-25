@@ -837,6 +837,9 @@ ensure_dirs() {
     done
 }
 
+# The folder is that user's, who can have a link there: root followed it and wrote wherever it led.
+put_as_user() { as_user "$RUN_USER" "umask 027; cat > '$2.new' && mv -f '$2.new' '$2'" < "$1"; }
+
 seed_trail_cache() {
     # Static trails are fetched from their own repository at runtime, so a first start with no
     # network has nothing to match on - and the release that introduces that split is exactly the
@@ -887,13 +890,13 @@ seed_trail_cache() {
             return 0
         fi
         info "sha256 verified"
-        run install -o "$RUN_USER" -g "$RUN_USER" -m 0640 "$tmp/t.sha256" "$cache.sha256"
+        put_as_user "$tmp/t.sha256" "$cache.sha256" || warn "could not write $cache.sha256"
     else
         warn "no published checksum for the trail bootstrap; not verified"
     fi
 
-    run install -o "$RUN_USER" -g "$RUN_USER" -m 0640 "$tmp/t.csv" "$cache"
-    info "seeded $(wc -l < "$cache") trails into $cache"
+    if put_as_user "$tmp/t.csv" "$cache"; then info "seeded $(wc -l < "$cache") trails into $cache"
+    else warn "could not write $cache; the first update will fetch the set instead"; fi
     rm -rf "$tmp"
 }
 
