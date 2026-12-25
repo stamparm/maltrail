@@ -23,7 +23,6 @@ import traceback
 
 from core import alert
 from core.common import check_connection
-from core.common import check_sudo
 from core.common import get_ex_message
 from core.common import patch_parser
 from core.common import uses_published_key
@@ -61,6 +60,8 @@ from core.update import fetch_provenance
 from core.update import until_next_update
 from core.update import update_trails
 
+RECEIVER_RETRY_PERIOD = 10      # seconds
+
 def watch_settings(path):
     """
     Take over a change of the settings, whoever made it (the dashboard, `maltrail`, an editor). What the
@@ -87,6 +88,14 @@ def watch_settings(path):
             taken = _port_free(socket.SOCK_STREAM, socket.AF_INET6 if ":" in address else socket.AF_INET, address, port if port != int(config.HTTP_PORT) else 0)
             if taken:
                 return "%s:%s cannot be used: %s" % (address, port, taken)
+        if option_table.truth(raw.get("USE_SSL") or "") and {"USE_SSL", "SSL_PEM"} & set(names):
+            wrong = webconfig.certificate_problem(raw["SSL_PEM"])
+            if wrong:
+                return "SSL_PEM %s" % wrong
+        if raw.get("UDP_ADDRESS") and {"UDP_ADDRESS", "UDP_PORT"} & set(names):
+            wrong = webconfig.receiver_problem(raw)
+            if wrong:
+                return wrong
         if "LOG_DIR" in names:
             return unwritable(raw["LOG_DIR"])
 
@@ -253,11 +262,15 @@ def main():
     if store.is_settings(config_file):
         httpd.take_back_sessions()
         webconfig.take_back_update()
-        if user_table.from_environment():
-            config.USERS = coerce_option("USERS", store.read(config_file).get("USERS"))
-        elif not webconfig.has_admin():
-            # the only way to the first admin besides `maltrail user add`: whoever reads this output
-            print("[i] there is no admin yet. %s:\n\n    %s\n" % ("To change settings in the browser, create one here" if httpd.open_viewing() else "Create one here", user_table.link(user_table.setup_code())), flush=True)     # into a journal or a container's log: now
+        try:
+            if user_table.from_environment():
+                config.USERS = coerce_option("USERS", store.read(config_file).get("USERS"))
+            elif not webconfig.has_admin():
+                # the only way to the first admin besides `maltrail user add`: whoever reads this output
+                print("[i] there is no admin yet. %s:\n\n    %s\n" % ("To change settings in the browser, create one here" if httpd.open_viewing() else "Create one here", user_table.link(user_table.setup_code())), flush=True)     # into a journal or a container's log: now
+        except (OSError, ValueError) as ex:     # a full disk, a broken file: viewing must go on
+            print("[!] the first admin cannot be created: %s" % ex, flush=True)
+            log_error("the first admin cannot be created (%s)" % ex)
 
     def refresh_reference_data():
         for refresh in (fetch_provenance, update_ipcat, update_geo, update_drop):
@@ -308,11 +321,26 @@ def main():
         thread.start()
 
     if config.UDP_ADDRESS and config.UDP_PORT:
-        if config.UDP_PORT <= 1024 and not config.DISABLE_CHECK_SUDO and check_sudo() is False:
-            sys.exit("[!] a port below 1024 needs root. Start '%s' with sudo, or set 'UDP_PORT' to a higher one" % __file__)
-
         create_log_directory()
-        start_logd(address=config.UDP_ADDRESS, port=config.UDP_PORT, join=False)
+
+        def receive():
+            """False when the place cannot be used now. The dashboard, where one puts that right, goes on."""
+
+            try:
+                start_logd(address=config.UDP_ADDRESS, port=config.UDP_PORT, join=False)
+                return True
+            except (OSError, OverflowError) as ex:
+                problem = "events of other sensors are NOT received: %s:%s cannot be used (%s). Trying again every %d seconds" % (config.UDP_ADDRESS, config.UDP_PORT, getattr(ex, "strerror", None) or ex, RECEIVER_RETRY_PERIOD)
+                log_error(problem, single=True)
+                return False
+
+        def keep_trying():      # an address may come up after this server does, a port may get free
+            while not receive():
+                time.sleep(RECEIVER_RETRY_PERIOD)
+
+        if not receive():
+            print("[!] events of other sensors are NOT received: %s:%s cannot be used. Trying again every %d seconds ('maltrail doctor' says more)" % (config.UDP_ADDRESS, config.UDP_PORT, RECEIVER_RETRY_PERIOD), flush=True)
+            threading.Thread(target=keep_trying, daemon=True).start()
 
     # configure the condensed observable store for read-side /meta lookups + prune (the sensor writes it)
     meta.configure(os.path.join(config.LOG_DIR, META_DB_FILENAME), enabled=False)

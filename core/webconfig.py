@@ -237,9 +237,24 @@ def refusals():
     return retval
 
 
+def receiver_problem(raw):
+    """Why events of other sensors could not be received at this UDP address and port, or None."""
+
+    import socket
+    from core.doctor import _port_free
+    address, port = raw["UDP_ADDRESS"], int(raw.get("UDP_PORT") or 8337)
+    return _port_free(socket.SOCK_DGRAM, socket.AF_INET6 if ":" in address else socket.AF_INET, address, port if port != config.UDP_PORT else 0)
+
+
 def check_place(changes):
     """[(option, problem)] of a new address, port or certificate, tried before it is saved."""
 
+    if set(changes) & {"UDP_ADDRESS", "UDP_PORT"}:
+        raw = store.effective(dict(store.load_or_empty(), **changes))
+        if raw.get("UDP_ADDRESS") and not any(options.check(_, raw.get(_)) for _ in ("UDP_ADDRESS", "UDP_PORT")):
+            wrong = receiver_problem(raw)
+            if wrong:
+                return [("UDP_ADDRESS", "cannot be used: %s" % wrong)]
     if not set(changes) & set(PLACE):
         return []
     raw = store.effective(dict(store.load_or_empty(), **changes))
@@ -273,6 +288,7 @@ def file_problem(name, value, before):
 def certificate_problem(path):
     import ssl
     from core.common import uses_published_key
+    path = coerce_option("SSL_PEM", path)       # the way the server reads it: $HOME, ~
     try:
         with open(path, "rb") as f:
             if re.search(br"(?m)^(-----BEGIN ENCRYPTED|Proc-Type:.*ENCRYPTED)", f.read()):

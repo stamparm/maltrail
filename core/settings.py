@@ -396,6 +396,8 @@ def coerce_option(name, value, environment=False):
         else:
             known = environment or match.group(1) in options.VARIABLES
             value = value.replace(match.group(0), os.environ.get(match.group(1), match.group(0)) if known else match.group(0))
+    if name in ("USER_WHITELIST", "USER_IGNORELIST", "SSL_PEM"):
+        value = os.path.expanduser(value)
     if name.endswith("_DIR"):
         value = os.path.realpath(os.path.join(ROOT_DIR, os.path.expanduser(value)))
 

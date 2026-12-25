@@ -292,6 +292,18 @@ class TailTest(unittest.TestCase):
         alert._tail_once(state)
         self.assertEqual([_["trail"] for _ in self.sent], ["half.biz"])
 
+    def test_a_hole_in_the_log_does_not_end_the_alerts(self):
+        # after a crash a file can hold megabytes of zero bytes, more than one read
+        original = alert.MAX_TAIL_READ
+        self.addCleanup(setattr, alert, "MAX_TAIL_READ", original)
+        alert.MAX_TAIL_READ = 4096
+        state = {"path": None, "offset": 0}
+        alert._tail_once(state)
+        self._append("\0" * 9000, event_line("after.biz", "apt z (malware)"))
+        for _ in range(5):
+            alert._tail_once(state)
+        self.assertEqual([_["trail"] for _ in self.sent], ["after.biz"])
+
     def test_truncation_in_place_is_not_an_error(self):
         state = {"path": None, "offset": 0}
         self._append(event_line("a-longer-name.biz", "apt a (malware)"))

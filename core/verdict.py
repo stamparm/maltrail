@@ -70,7 +70,9 @@ def _norm_trail(trail):
     # engine.js:normTrail
     if _PATH_LIST_RE.match(trail):
         return "*"
-    return re.sub(r"\([^)]+\)", "", re.sub(r"\\([\\()])", lambda m: m.group(0) if m.group(1) == "\\" else "", trail)).strip(" ").strip(".")
+    trail = re.sub(r"\\([\\()])", lambda m: m.group(0) if m.group(1) == "\\" else "", trail)
+    end = trail.rfind(")") + 1      # nothing to find after it, and 60 KB of "(" took seconds
+    return (re.sub(r"\([^)]+\)", "", trail[:end]) + trail[end:]).strip(" ").strip(".")
 
 
 def threat_key(event):

@@ -253,7 +253,7 @@
   }
   // The other names a trail file gives its family ("# Aliases:", /aliases): "hidden cobra" must find "apt lazarus".
   var _aka = {};
-  function akaOf(info) { return _aka[E.infoKey(("" + info).replace(RETRO_RX, ""))] || []; }
+  function akaOf(info) { var k = E.infoKey(("" + info).replace(RETRO_RX, "")); return _aka.hasOwnProperty(k) ? _aka[k] : []; }
   function loadAka() {
     fetch("/aliases", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) { if (!d) return; _aka = d; (state.all || []).forEach(function (t) { t._hay = null; }); if (state.agg && (state.input || state.filters.length)) searchAgain(); }).catch(function () { });
@@ -760,7 +760,7 @@
           : Math.round(Math.max(250, Math.min(340, cv._w * 0.22)));
     var hits = [];
     if (type === "Severity") hits = drawInteractiveSplit(cv, [{ k: "high", v: d.sevCount[3], c: "#F43F5E", token: "sev:high" }, { k: "medium", v: d.sevCount[2], c: "#F59E0B", token: "sev:medium" }, { k: "low", v: d.sevCount[1], c: "#64748B", token: "sev:low" }]);
-    else if (type === "Trails") { var tn = topN(d.trailCounts, 9, d.events), sl = tn.items.map(function (x) { return { k: x[0], v: x[1], token: "trail:" + x[0] }; }); if (tn.other) sl.push({ k: "other", v: tn.other, c: otherColor() }); hits = drawInteractiveDonut(cv, sl, d.trailsN, "trails"); }
+    else if (type === "Trails") { var tn = topN(d.trailCounts, 9, d.events), sl = tn.items.map(function (x) { return { k: x[0], v: x[1], token: x[0] === "*" ? null : "trail:" + x[0] }; }); if (tn.other) sl.push({ k: "other", v: tn.other, c: otherColor() }); hits = drawInteractiveDonut(cv, sl, d.trailsN, "trails"); }
     else if (type === "Threats") { var ts = (d.threats || state.all).slice().sort(function (a, b) { return b.count - a.count; }), sl = ts.slice(0, 9).map(function (t) { return { k: t.uidc, v: t.count, c: uidColor(t.uidc), token: "uid:" + t.uidc }; }); var oth = ts.slice(9).reduce(function (s, t) { return s + t.count; }, 0); if (oth) sl.push({ k: "other", v: oth, c: otherColor() }); hits = drawInteractiveDonut(cv, sl, d.threats.length, "threats"); }   // include "other" so the big donut matches the mini (like Trails)
     else if (type === "Sources") hits = drawInteractiveBars(cv, topN(d.srcCounts, 14, d.events).items);
     else { var types = Object.keys(d.typeHours).sort(function (a, b) { return d.typeCounts[b] - d.typeCounts[a]; }).slice(0, 5); hits = drawLines(cv, types.map(function (t, i) { return { name: t, data: d.typeHours[t], c: TYPE_COLORS[t] || PALETTE[i], token: "type:" + t }; })); }
@@ -2259,7 +2259,7 @@
         // severity leads: the threat id (a hash nobody reads) lives in the drawer; status, note and
         // hide ride along here instead of holding a column of their own
         '<td class="sev" data-l="severity"><div class="threatline"><span class="sev-bar"></span><span class="sev-tag">' + sevName(t.sev) + '</span>' +
-          (trg ? '<span class="trbadge tr-' + trg + '">' + TRIAGE_LABEL[trg] + '</span>' : '') +
+          (TRIAGE_LABEL[trg] ? '<span class="trbadge tr-' + trg + '">' + TRIAGE_LABEL[trg] + '</span>' : '') +
           (getNote(t.uidc) ? '<span class="noteind" title="Has a note">' + icon("note", 12) + '</span>' : '') +
           '<button class="rowhide" data-hide="' + t.uidc + '" title="' + (isH ? "Show this threat again" : "Hide this threat") +
           '" aria-label="' + (isH ? "Show this threat again" : "Hide this threat") + '">' + icon(isH ? "restore" : "close", 12) + '</button>' +
@@ -4241,7 +4241,7 @@
       if (!u || !p) { err.textContent = "Enter your username and password."; return; }
       go.disabled = true; err.textContent = "";
       MTAuth.login(u, p).then(function (problem) {
-        if (!problem) { if (location.hash.length > 1 && location.hash.indexOf("login") < 0) location.reload(); else location.href = "/"; } else { err.textContent = problem; go.disabled = false; }   // an alert's link opens what it points at
+        if (!problem) { if (location.hash.length > 1 && location.hash !== "#login") location.reload(); else location.href = "/"; } else { err.textContent = problem; go.disabled = false; }   // an alert's link opens what it points at
       }).catch(function () { err.textContent = "Cannot reach the server."; go.disabled = false; });
     }
     go.onclick = submit; pass.onkeydown = function (e) { if (e.key === "Enter") submit(); };
@@ -4598,7 +4598,7 @@
       if (document.prerendering) document.addEventListener("prerenderingchange", start, { once: true }); else start();
     }
     window.addEventListener("hashchange", function () { if (location.hash.length > 1 || state._hashDay !== todayStr()) location.reload(); });   // a link pasted into the open tab; syncHash() itself never fires this
-    if (!DEMO && location.hash.indexOf("login") >= 0) showLogin();   // test/deep-link hook (no server to sign in to in a demo)
+    if (!DEMO && location.hash === "#login") showLogin();   // test/deep-link hook (no server to sign in to in a demo)
   }
   // What js/console.js needs from the page; everything else stays private to this file.
   window.MT_UI = {

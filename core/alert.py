@@ -557,6 +557,8 @@ def _read_new(state, path):
         data = f.read(min(size - state["offset"], MAX_TAIL_READ))   # a long backlog is read over several passes
     cut = data.rfind(b'\n')
     if cut < 0:
+        if len(data) == MAX_TAIL_READ:      # no line is that long: a hole a crash left in the file
+            state["offset"] += len(data)
         return 0                    # a partial line; wait for the rest
 
     budget = state.get("resume")

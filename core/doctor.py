@@ -17,7 +17,6 @@ Usage: server.py --doctor [-c maltrail.conf]. Exits 0 when healthy, 1 when any [
 found; [!] warnings do not change the exit code.
 """
 
-import getpass
 import os
 import re
 import shutil
@@ -31,6 +30,7 @@ from core import custom_trails
 from core import log
 from core import store
 from core.common import port_holder
+from core.common import user_name
 from core.settings import config
 from core.settings import MIN_TRAILS
 from core.settings import SENSOR_FORGET_AFTER
@@ -236,7 +236,7 @@ def unwritable(path):
         return None
     if not os.path.isdir(there):
         return "'%s' is not a folder" % there
-    who = getpass.getuser()
+    who = user_name()
     return "'%s' cannot be written by the user '%s', who runs this. As root: mkdir -p '%s' && chown %s '%s'" % (path, who, path, who, path)
 
 

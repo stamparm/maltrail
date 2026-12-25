@@ -9,6 +9,7 @@ The redaction tests are the important ones. `_filter_events` rewrites a text lin
 tuned to its layout, and neither survives JSON: the custom-trail mask matches inside the JSON
 string and leaves the line unparseable, and the address-list collapse silently does nothing.
 """
+import io
 import json
 import os
 import sys
@@ -89,6 +90,11 @@ class TestJsonRedaction(unittest.TestCase):
         # without it a restricted or masked user got two events on one line, and could read neither
         for end in ("\n", "\r\n", ""):
             self.assertEqual(logfmt.redact_json(self.line() + end, True, None), logfmt.redact_json(self.line(), True, None) + end)
+
+    def test_a_sensor_name_with_spaces_does_not_change_the_count(self):
+        for sensor in ("box", '"DMZ firewall"', '"DMZ main firewall"', '"DMZ ""main"" firewall, 2"'):
+            day = ('"2020-01-02 10:00:00.000000" %s 203.0.113.7 4 10.9.9.9 80,81,82 TCP IP 203.0.113.7 "x (dummy)" (static)\n' % sensor) * 2
+            self.assertEqual(logfmt.count_events(io.BytesIO(day.encode("utf8"))), 6, sensor)
 
     def test_an_address_list_is_collapsed_to_the_analysts_own_address(self):
         out = logfmt.redact_json(self.line(src="10.0.0.8,10.0.0.9,10.0.0.10"), False, "10.0.0.8")

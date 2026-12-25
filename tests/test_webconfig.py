@@ -695,8 +695,12 @@ class ListsTest(Base):
         self.assertEqual(self.ana.post("list/save", kind="users", entries=["a.example"])[0], 400)
 
     def test_a_list_out_of_a_report_is_taken(self):
+        started, original = [], webconfig.update_trails     # the real one downloads every feed, and outlives this test
+        self.addCleanup(setattr, webconfig, "update_trails", original)
+        webconfig.update_trails = lambda: started.append(True)
         self.ana.post("list/save", kind="trails", name="own", entries=["evil[.]example", "hxxps://bad[.]example/x.php", "203.0.113[.]9"])
         self.assertEqual(lists.read("trails")["lists"]["own"], ["evil.example", "https://bad.example/x.php", "203.0.113.9"])
+        self.assertEqual(started, [True])
 
     def test_two_admins_with_the_same_list_open(self):
         save = lambda entries, was: self.ana.post("list/save", kind="whitelist", entries=entries, was=was)[1]
@@ -1154,9 +1158,62 @@ class ServerTest(unittest.TestCase):
                 run("user", "remove", "eve")
                 self.assertTrue(until(lambda: eve.ask("GET", "/counts")[0] == 401, 6), "a removed user still sees the events")
                 run("set", "HTTP_PORT", "%d" % port)
+                # each of these was "saved" and then ended the server for good
+                note = os.path.join(state, "refused.server")
+                bad = os.path.join(state, "bad.pem")
+                with open(bad, "w") as f:
+                    f.write("no key")
+                for name, value, back in (("UDP_ADDRESS", "192.0.2.77", "127.0.0.1"), ("SSL_PEM", bad, None)):
+                    self.assertTrue(until(lambda: not os.path.isfile(note)), name)
+                    run("set", name, value)
+                    if name == "SSL_PEM":
+                        run("set", "USE_SSL", "true")
+                    self.assertTrue(until(lambda: os.path.isfile(note)), name)
+                    self.assertEqual(Client(port).ask("GET", "/ping")[0], 200, name)
+                    if back:
+                        run("set", name, back)
+                    else:
+                        run("reset", "USE_SSL")
+                        run("reset", name)
                 new = os.path.join(state, "events")
                 run("set", "LOG_DIR", new)
                 self.assertTrue(until(lambda: os.path.isdir(new) and Client(port).ask("GET", "/ping")[0] == 200), "no server any more")
+            finally:
+                process.terminate()
+                process.wait()
+
+
+    def test_an_event_port_that_is_taken_leaves_the_dashboard_and_is_tried_again(self):
+        import socket
+        state = tempfile.mkdtemp(prefix="mt-server-")
+        self.addCleanup(shutil.rmtree, state, ignore_errors=True)
+        with socket.socket() as s, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            s.bind(("127.0.0.1", 0))
+            udp.bind(("127.0.0.1", 0))
+            port, events = s.getsockname()[1], udp.getsockname()
+            s.close()
+            with open(os.path.join(state, "settings.json"), "w") as f:
+                json.dump({"HTTP_ADDRESS": "127.0.0.1", "HTTP_PORT": "%d" % port, "LOG_DIR": state, "DISABLE_TRAIL_UPDATES": "true",
+                           "UDP_ADDRESS": events[0], "UDP_PORT": "%d" % events[1], "USERS": ["ana:%s:0:" % FIELD]}, f)
+            with open(os.path.join(state, "out"), "wb") as out:
+                process = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "server.py")], env=dict(os.environ, MALTRAIL_STATE_DIR=state, PYTHONUNBUFFERED="1"), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+
+            def said(text, seconds=25):
+                end = time.time() + seconds
+                while time.time() < end:
+                    with open(os.path.join(state, "out")) as f:
+                        if text in f.read():
+                            return True
+                    time.sleep(0.2)
+                return False
+
+            try:
+                self.assertTrue(said("running..."))
+                self.assertEqual(Client(port).ask("GET", "/ping")[0], 200)
+                self.assertTrue(said("are NOT received"))
+                self.assertFalse(said("[i] receiving events", 0.5))
+                udp.close()
+                self.assertTrue(said("[i] receiving events"), "never tried again")
             finally:
                 process.terminate()
                 process.wait()

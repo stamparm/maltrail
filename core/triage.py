@@ -78,7 +78,8 @@ def sync(account, delta=None, refused=None):
                         if kind not in KINDS or not isinstance(items, dict):
                             continue
                         for key, value in items.items():
-                            if len(key) > MAX_KEY:
+                            # without a login everybody shares one account: a number as a tag left the page empty for all
+                            if len(key) > MAX_KEY or not (value is None or (value == 1 if kind in ("hidden", "wl.src", "wl.trail") else isinstance(value, str))):
                                 continue
                             old = con.execute("SELECT LENGTH(value) FROM state WHERE account = ? AND kind = ? AND key = ?", (account, kind, key)).fetchone()
                             if value is None:
@@ -107,6 +108,7 @@ if __name__ == "__main__":
     assert sync("a", {"triage": {"u1": "fp"}, "notes": {"u1": "x&y=1 +%"}})["notes"] == {"u1": "x&y=1 +%"}
     assert sync("a", {"triage": {"u2": "resolved"}})["triage"] == {"u1": "fp", "u2": "resolved"}   # merged, not replaced
     assert sync("a", {"triage": {"u1": None}, "bogus": {"k": 1}, "hidden": []})["triage"] == {"u2": "resolved"}
+    assert sync("a", {"tags": {"u": 5}, "hidden": {"u": 1, "v": "<b>"}, "notes": {"w": ["x"]}})["tags"] == {} and sync("a")["hidden"] == {"u": 1} and "w" not in sync("a")["notes"]
     assert sync("b")["triage"] == {}                                                                 # per account
     refused = {}
     assert "u3" not in sync("a", {"notes": {"u3": "x" * (MAX_VALUE + 1), "u4": u"ж" * 2000}}, refused)["notes"] and refused == {"notes": ["u3"]}

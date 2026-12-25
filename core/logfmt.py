@@ -166,7 +166,7 @@ def events_in(line):
 # 12x slower, and one regex scanning each line to its end for "more)" was no better.
 # Anchored on a literal "\n" rather than ^ with re.M: the engine then skips from line to line instead
 # of trying every byte, which halved its time (0.52 s for a million lines).
-_LISTED = re.compile(br'\n"[^"\n]*" [^ \n]+ [^ \n]+ (?:[^ \n]+ ){0,3}[^ \n]*,')
+_LISTED = re.compile(br'\n"[^"\n]*" (?:"(?:[^"\n]|"")*"|[^ "\n]+) [^ \n]+ (?:[^ \n]+ ){0,3}[^ \n]*,')
 
 
 def count_events(handle):

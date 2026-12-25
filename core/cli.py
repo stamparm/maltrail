@@ -93,7 +93,8 @@ class Problem(Exception):
 
 
 def _who():
-    return "%s(command line)" % (os.environ.get("SUDO_USER") or getpass.getuser())
+    from core.common import user_name
+    return "%s(command line)" % (os.environ.get("SUDO_USER") or user_name())
 
 
 def _name(text):

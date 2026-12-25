@@ -311,10 +311,11 @@ tbody tr:hover .tagadd{opacity:.85}
 /* TRAIL and INFO take what the other columns leave (max-width:0 + a share), so the table never runs
    off the screen: at 1440px it was 1639px wide and INFO, FIRST SEEN and TAGS were out of sight. Their
    text shrinks; the chips after it (+N, HTTP 302, nxdomain) do not. */
-td[data-l="trail"]{width:100%;max-width:0;overflow:hidden}
+td[data-l="trail"]{width:100%;max-width:0;min-width:24ch;overflow:hidden}   /* min: beside a long IPv6 address it had 0 px, and only its chips were seen */
 td[data-l="info"] .clip{max-width:33ch}   /* as wide as what it says ("potential remote code execution" is 31), the rest is the trail's: at a share of 40% it was cut on a laptop and half empty on a wide screen */
 .cellflex{display:flex;align-items:center;min-width:0}
 .cellflex>.trail,.cellflex>.clip{flex:0 1 auto;min-width:0;max-width:none}
+.cellflex>.trail{min-width:9ch}
 .cellflex>:not(.trail):not(.clip){flex:none}
 .cellflex>.httpcode.outcome:not(.trail):not(.clip){flex:none;overflow:hidden;text-overflow:ellipsis}   /* read first, so the trail gives way: "con..." said nothing */
 .trail{display:inline-flex}

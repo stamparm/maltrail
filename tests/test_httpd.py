@@ -188,6 +188,7 @@ class TestHttpd(unittest.TestCase):
             f.write("evil.com,dummy,(static)\n")
             f.write("1.2.3.4,badip (dummy),(static)\n")
             f.write("badhost.example/gate.php,badurl (dummy),(static)\n")
+            f.write("2a00:23c5:00a1:3c00:0211:22ff:fe33:4455,badipv6 (dummy),(static)\n")
             f.write("internal-secret.corp,supersecretname (custom),(custom)\n")
             f.write('"odd.example/a,b.php","quoted, dummy",(static)\r\nlast.example,dummy,(static)')      # as csv.writer does, and no end
         # seed a condensed observable store so /meta has something to look up (the server reads LOG_DIR/meta.sqlite)
@@ -576,9 +577,27 @@ class TestHttpd(unittest.TestCase):
             st, head, body = _http(self.port, "GET", "/events?date=%s" % self.date, cookie=ck, headers={"Range": "bytes=%d-%d" % (start, start + 49)})
             if not body:
                 break
+            self.assertEqual(st, 206)       # 200 means the whole day, and the page emptied its table
             pages.append(body)
-            start += len(body.decode())
+            start += len(body)
         self.assertEqual(b"".join(pages), full)
+
+    def test_a_filtered_session_counts_bytes_as_the_page_does(self):
+        # counted in characters, a new event was lost as soon as the day had one that is not ASCII
+        day = (datetime.datetime.strptime(self.date, "%Y-%m-%d") - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+        path = os.path.join(self.tmp, "logs", day + ".log")
+        event = u'"%s 10:00:00.000000" s 10.0.0.5 1 192.0.2.1 80 TCP URL %s "x (malware)" (static)\n'
+        try:
+            with io.open(path, "w", encoding="utf-8") as f:
+                f.write(event % (day, u"a.example/\u0436\u0436\u0436\u0436"))
+            ck = self._login("analyst")
+            seen = len(_http(self.port, "GET", "/events?date=%s" % day, cookie=ck)[2])
+            with io.open(path, "a", encoding="utf-8") as f:
+                f.write(event % (day, u"new.example"))
+            st, _, body = _http(self.port, "GET", "/events?date=%s" % day, cookie=ck, headers={"Range": "bytes=%d-" % seen})
+            self.assertEqual((st, body.count(b"\n"), b"new.example" in body), (206, 1, True))
+        finally:
+            os.remove(path)
 
     def test_netfilter_restricts_analyst(self):
         # admin sees ALL events incl. the external-only one; a 10.0.0.0/8-restricted analyst must NOT
@@ -624,6 +643,16 @@ class TestHttpd(unittest.TestCase):
         self.assertEqual(d["lines"], today[-2:], "the last two lines, newest last, like tail")
         self.assertEqual(d["matched"], len(today))
         self.assertEqual(d["offset"], os.path.getsize(os.path.join(self.logdir, self.date + ".log")))
+
+    def test_a_template_token_in_an_event_stays_what_it_is(self):
+        # anybody can send a request with one in it. It was replaced in the answers too, by a regex that is no JSON
+        day = "2020-03-04"
+        with open(os.path.join(self.logdir, day + ".log"), "w") as f:
+            f.write('"2020-03-04 01:00:00.000000" s 10.0.0.1 1 198.51.100.8 80 TCP URL one.example/?<!severity!><!version!> "x (dummy)" (static)\n')
+        st, d = self._tail("date=%s" % day)
+        self.assertEqual(st, 200)
+        self.assertIn("/?<!severity!><!version!> ", d["lines"][0])
+        self.assertNotIn(b"<!severity!>", _http(self.port, "GET", "/")[2], "the page itself gets its values")
 
     def test_tail_from_an_offset_reads_only_complete_new_lines(self):
         day = "2020-03-03"
@@ -1060,6 +1089,49 @@ class TestHttpd(unittest.TestCase):
         self.assertEqual(ask("vil.com", admin)[0], [], "a part of a name is another name")
         self.assertIn("error", json.loads(_http(self.port, "GET", "/contacts?observable=(", cookie=admin)[2].decode("utf8")))
 
+    def test_an_ipv6_address_is_found_however_it_is_spelled(self):
+        # the sensor pads the groups of an address without a run of zeros, people and other tools do not
+        day, listed, other = "2020-03-05", "2a00:23c5:00a1:3c00:0211:22ff:fe33:4455", "2a00:23c5:00a1:3c00:0211:22ff:fe33:0077"
+        with open(os.path.join(self.logdir, day + ".log"), "w") as f:
+            f.write('"2020-03-05 01:00:00.000000" s fd00::15 1 %s 443 TCP IP %s "x (dummy)" (static)\n' % (listed, listed))
+            f.write('"2020-03-05 01:00:01.000000" s %s 1 198.51.100.7 53 UDP DNS six.example "x (dummy)" (static)\n' % other)
+            f.write('"2020-03-05 01:00:02.000000" s fd00::15 1 2001:db8::1f 443 TCP IP 2001:db8::1f "x (dummy)" (static)\n')
+            f.write('"2020-03-05 01:00:03.000000" s fd00::16 1 2001:db8::1 443 TCP IP 2001:db8::1 "x (dummy)" (static)\n')
+        cookie = self._login()
+        get = lambda path: json.loads(_http(self.port, "GET", path, cookie=cookie)[2].decode("utf8"))
+        for spelled in (listed, "2a00:23c5:a1:3c00:211:22ff:fe33:4455", "2A00:23C5:A1:3C00:211:22FF:FE33:4455"):
+            self.assertTrue(get("/check?q=" + _urllib_quote(spelled))["found"], spelled)
+            self.assertEqual([_["host"] for _ in get("/contacts?observable=" + _urllib_quote(spelled))["hosts"]], ["fd00::15"], spelled)
+            self.assertEqual(sum(get("/hunt?q=%s&from=%s&to=%s" % (_urllib_quote(spelled), day, day))["counts"].values()), 1, spelled)
+        self.assertEqual(sum(get("/hunt?q=%s&from=%s&to=%s" % (_urllib_quote("2001:db8::1"), day, day))["counts"].values()), 1, "::1 is not in ::1f")
+        self.assertEqual(len(get("/contacts?observable=six.example")["hosts"]), 1, "a device with a public IPv6 address")
+
+    def test_one_long_custom_line_does_not_hold_the_server(self):
+        day = "2020-03-06"
+        with open(os.path.join(self.logdir, day + ".log"), "w") as f:
+            f.write('"2020-03-06 01:00:00.000000" s 10.0.0.5 1 5.5.5.5 80 TCP IP %s "my ""secret"" (custom)" (custom)\n' % ('"' * 40001))
+            f.write('"2020-03-06 01:00:01.000000" s 10.0.0.5 1 5.5.5.5 80 TCP IP 5.5.5.5 "my ""secret"" (custom)" (custom)\n')
+        cookie, started = self._login("analyst"), time.time()
+        body = _http(self.port, "GET", "/events?date=" + day, cookie=cookie)[2]
+        self.assertLess(time.time() - started, 3)
+        self.assertNotIn(b"secret", body)
+        self.assertTrue(body.endswith(b" IP 5.5.5.5 - (custom)\n"), body[-80:])
+
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "root reads everything")
+    def test_a_day_that_cannot_be_read_says_so(self):
+        path = os.path.join(self.logdir, "2020-03-07.log")
+        with open(path, "w") as f:
+            f.write("x\n")
+        os.chmod(path, 0)
+        self.addCleanup(os.chmod, path, 0o600)
+        cookie = self._login()
+        for what in ("/events?date=2020-03-07", "/tail?date=2020-03-07"):
+            self.assertEqual(_http(self.port, "GET", what, cookie=cookie)[0], 500, what)
+
+    def test_only_addresses_go_to_a_firewall(self):
+        from core import httpd
+        self.assertEqual([httpd._ban_target(_) for _ in ("198.51.100.7", "2001:db8::7", "0.0.0.0/0", "", "-", "x;reboot")], ["198.51.100.7", "2001:db8::7"] + [None] * 4)
+
     def test_triage_state_merges_per_item(self):
         st, _, _ = _http(self.port, "GET", "/triage")
         self.assertEqual(st, 401)
@@ -1074,6 +1146,9 @@ class TestHttpd(unittest.TestCase):
         self.assertNotIn("nonsense", got["state"])
         got = post({"triage": {"u1": None}})
         self.assertEqual(got["state"]["triage"], {"u2": "resolved"})
+        # what the page cannot draw is not kept: a number as a tag left it empty for everybody on the account
+        got = post({"tags": {"u5": 5, "u6": "mine"}, "hidden": {"u5": "<b>", "u6": 1}, "notes": {"u5": ["x"]}})["state"]
+        self.assertEqual((got["tags"], got["hidden"], got["notes"].get("u5")), ({"u6": "mine"}, {"u6": 1}, None))
         other = self._login("analyst")
         self.assertEqual(post({}, other)["state"]["triage"], {})              # per account
         self.assertEqual(json.loads(_http(self.port, "GET", "/triage", cookie=ck)[2].decode("utf-8"))["state"]["triage"], {"u2": "resolved"})

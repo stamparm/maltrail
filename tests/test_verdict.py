@@ -212,6 +212,14 @@ def fuzzed(seed, count):
     return lines
 
 
+class TestLongTrail(unittest.TestCase):
+    def test_brackets_that_never_close_take_no_time(self):
+        import time
+        started = time.time()
+        self.assertEqual(verdict._norm_trail("(a)b" + "(" * 60000), "b" + "(" * 60000)
+        self.assertLess(time.time() - started, 1)
+
+
 @unittest.skipUnless(NODE, "node not available")
 class VerdictParity(unittest.TestCase):
     @classmethod

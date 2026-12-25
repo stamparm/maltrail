@@ -32,7 +32,6 @@ from core.settings import BOGON_RANGES
 from core.settings import CHECK_CONNECTION_URL
 from core.settings import CDN_RANGES
 from core.settings import IPCAT_SQLITE_FILE
-from core.settings import IS_WIN
 from core.settings import MAX_CACHE_ENTRIES
 from core.settings import MAX_HELP_OPTION_LENGTH
 from core.settings import STATIC_IPCAT_LOOKUPS
@@ -454,21 +453,14 @@ def bogon_ip(address):
 
     return False
 
-def check_sudo():
-    """
-    Checks for root privileges
-    """
+def user_name():
+    """Who runs this. A number where the account has no name, as with `docker run --user 12345`."""
 
-    check = None
-
-    if not IS_WIN:
-        if getattr(os, "geteuid"):
-            check = os.geteuid() == 0
-    else:
-        import ctypes
-        check = ctypes.windll.shell32.IsUserAnAdmin()
-
-    return check
+    import getpass
+    try:
+        return getpass.getuser()
+    except (ImportError, KeyError, OSError):
+        return str(os.getuid()) if hasattr(os, "getuid") else "?"
 
 PUBLISHED_PEM_FINGERPRINTS = {
     "9395629637a4fc48290286313b60ae26fb6bdcd8018db45894ab54c273d1a2c3": "private key",

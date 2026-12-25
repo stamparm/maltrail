@@ -37,6 +37,7 @@ from html import escape
 
 from core import logfmt
 from core.addr import addr_to_int
+from core.addr import canonical_ip_trail
 from core.addr import int_to_addr
 from core.addr import make_mask
 from core.addr import resolve_address
@@ -228,7 +229,8 @@ def seen_key(trail, info):
         trail = "*"
     else:
         trail = re.sub(r"\\([\\()])", lambda _: _.group(0) if _.group(1) == "\\" else "", trail)
-        trail = re.sub(r"\([^)]+\)", "", trail).strip(" ").strip(".")
+        end = trail.rfind(")") + 1      # see core/verdict.py
+        trail = (re.sub(r"\([^)]+\)", "", trail[:end]) + trail[end:]).strip(" ").strip(".")
     return trail + "\x01" + _SEEN_MORE.sub("", info)
 
 def _seen_answer(until, scope_key, mask, within=None):
@@ -495,11 +497,11 @@ class _Contacts(object):
 
     def __init__(self, observable):
         self.observable, self.address = observable, ":" in observable or bool(re.match(r"\A[\d.]+\Z", observable))
-        self.needle = observable if self.address else _hunt_needle(observable)
+        self.needle = canonical_ip_trail(observable) if self.address else _hunt_needle(observable)      # as the log spells it
         self.hosts, self._alike = {}, {}
 
     def note(self, host, first, last, inbound=False):
-        if not host or host in ("-", self.observable) or not self.address and verdict.outside(host):
+        if not host or host in ("-", self.observable) or not self.address and ':' not in host and verdict.outside(host):     # a device's IPv6 address is a public one
             return
         known = self.hosts.setdefault(host, [None, None, inbound])
         known[0] = min(_ for _ in (known[0], first) if _) if known[0] or first else None
@@ -529,7 +531,7 @@ class _Contacts(object):
         event = _alert.parse_event_line(line)
         if event is None:
             return
-        sources, targets = event["src_ip"].split(","), event["dst_ip"].split(",")
+        sources, targets = ([meta.normalize(_) or _ for _ in event[side].split(",")] for side in ("src_ip", "dst_ip"))
         name = verdict.full_name(event["trail"]).split("/")[0]
         if self.address:
             inbound = self.observable in sources
@@ -1554,17 +1556,16 @@ def _ban_target(src):
     """
 
     peer, _, forwarded = src.partition(",")
-    if cdn_ip(peer):
-        forwarded = forwarded.strip()
-        # an address or nothing: sensors before the IPv6 fix logged a v6 client cut short as "2"
-        for family in (socket.AF_INET, socket.AF_INET6):
-            try:
-                socket.inet_pton(family, forwarded)
-                return forwarded
-            except (socket.error, ValueError):
-                pass
-        return None
-    return peer
+    target = forwarded.strip() if cdn_ip(peer) else peer
+    # an address or nothing: sensors before the IPv6 fix logged a v6 client cut short as "2", and a
+    # forged event can say 0.0.0.0/0
+    for family in (socket.AF_INET, socket.AF_INET6):
+        try:
+            socket.inet_pton(family, target)
+            return target
+        except (socket.error, ValueError):
+            pass
+    return None
 
 
 # What an outside party does to us. Anything else FAIL2BAN_REGEX selects is the operator's own rule (an
@@ -2028,7 +2029,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 if isinstance(content, str):
                     content = content.encode(UNICODE_ENCODING)
 
-                for match in re.finditer(b"<\\!(\\w+)\\!>", content):
+                for match in re.finditer(b"<\\!(\\w+)\\!>", content) if splitpath[0] not in ENDPOINTS else ():     # an event may hold one
                     name = match.group(1).decode(UNICODE_ENCODING)
                     # only substitute the known no-arg DISPLAY tokens. Without this allowlist the loop would
                     # getattr(self, "_<name>") for ANY token, so a "<!login!>"/"<!events!>"-style token reaching
@@ -2682,7 +2683,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 return payload
             except meta.Busy:
                 # Not {} and not all-misses: that would read as "never seen on this network".
-                return json.dumps({"error": "network memory is busy right now (the sensor is writing it), try again shortly"})
+                return json.dumps({"error": "network memory is busy (the sensor is writing it) or damaged, try again shortly"})
             except Exception:
                 if config.SHOW_DEBUG:
                     traceback.print_exc()
@@ -2936,7 +2937,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             reveal_custom = session is not None and not getattr(session, "mask_custom", False)
 
             seen = set()
-            for candidate in candidates:
+            for candidate in candidates + [canonical_ip_trail(_) for _ in candidates]:      # 2a00:a1::5 is listed as the sensor writes it
                 if candidate in seen:
                     continue
                 seen.add(candidate)
@@ -3408,7 +3409,9 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 if session.mask_custom and line.rstrip("\r\n").endswith(("(custom)", '"(remote custom)"')):
                     # a quoted field doubles its quotes ('"a ""b"" c"'): '"[^"]+"' stopped at the first
                     # pair and left the rest of the name in the line
-                    line = re.sub(r'("(?:[^"]|"")*"|[^ ]+) (\(custom\)|"\(remote custom\)")(\s*)\Z', r"- \2\3", line)
+                    # read backwards: searched for from every character of the line, 40 KB of quotes held the whole server for 22 s
+                    at = re.search(r' (?:\(custom\)|"\(remote custom\)")\s*\Z', line)
+                    line = re.sub(r'\A(?:"(?:[^"]|"")*"|[^ ]+)', "-", line[:at.start()][::-1])[::-1] + line[at.start():] if at else line
 
                 if display:
                     if ip is not None and (",%s" % ip in line or "%s," % ip in line):
@@ -3444,6 +3447,10 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             else:
                 event_log_path = os.path.join(config.LOG_DIR, "%s.log" % days[0])
                 if os.path.isfile(event_log_path):      # a FIFO would hold the thread for good
+                    if not _readable(event_log_path):
+                        self.send_response(_http_client.INTERNAL_SERVER_ERROR)
+                        self.send_header(HTTP_HEADER.CONNECTION, "close")
+                        return None
                     range_handle = open(event_log_path, "rb")
                     log_exists = True
 
@@ -3499,7 +3506,8 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                                 self.send_header(HTTP_HEADER.CONTENT_RANGE, "bytes %d-%d/%d" % (start, end, total))
                                 content = range_handle.read(size)
                             else:
-                                self.send_response(_http_client.OK)
+                                # not 200: the page took the few new lines for the whole day, and showed an empty table
+                                self.send_response(_http_client.PARTIAL_CONTENT)
                                 self.send_header(HTTP_HEADER.CONNECTION, "close")
                                 self.send_header(HTTP_HEADER.CONTENT_TYPE, "text/plain")
 
@@ -3508,12 +3516,13 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                                     return content
                                 addresses, netmasks, regex = _
 
-                                # Offsets here count the FILTERED stream, so the lines before `start`
+                                # Offsets here count the bytes of the FILTERED stream, so the lines before `start`
                                 # are filtered again and skipped; a page ends on a line boundary and
                                 # the next page's `start` is the previous `end + 1`.
-                                buffer = io.StringIO()
+                                buffer = io.BytesIO()
                                 skipped = 0
                                 for line in self._filter_events(range_handle, session, addresses, netmasks, regex):
+                                    line = line.encode(UNICODE_ENCODING)
                                     if skipped < start:
                                         skipped += len(line)
                                         continue
@@ -3669,6 +3678,10 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             lines, matched, reset, end = collections.deque(maxlen=n), 0, False, 0
 
             if os.path.isfile(path):
+                if not _readable(path):
+                    self.send_response(_http_client.INTERNAL_SERVER_ERROR)
+                    self.send_header(HTTP_HEADER.CONNECTION, "close")
+                    return None
                 with open(path, "rb") as f:
                     f.seek(0, 2)
                     size = f.tell()
@@ -3984,8 +3997,11 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                     with _geo_lock:
                         size = os.path.getsize(filepath)
                         mtime = os.path.getmtime(filepath)
+                        inode = os.stat(filepath).st_ino
                         cache_key = (filepath, scope_key)   # NOTE: shared global cache - see the note in _counts
                         c = _geo_cache.get(cache_key)
+                        if c and c["inode"] != inode:      # another file took its place
+                            c = None
                         if c and c["size"] == size and c["mtime"] == mtime:
                             counts, mapped, unmapped = c["counts"], c["mapped"], c["unmapped"]  # unchanged -> reuse
                         else:
@@ -4052,7 +4068,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                             except Exception:
                                 if config.SHOW_DEBUG:
                                     traceback.print_exc()
-                            _geo_cache[cache_key] = {"mtime": mtime, "size": size, "offset": offset, "counts": counts, "mapped": mapped, "unmapped": unmapped}
+                            _geo_cache[cache_key] = {"inode": inode, "mtime": mtime, "size": size, "offset": offset, "counts": counts, "mapped": mapped, "unmapped": unmapped}
                         # merge this day into the running total
                         for _cc, _n in counts.items():
                             result["counts"][_cc] = result["counts"].get(_cc, 0) + _n
@@ -4109,7 +4125,10 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             if len(query) < HUNT_MIN_QUERY:
                 return json.dumps({"error": "query too short (min %d chars)" % HUNT_MIN_QUERY, "counts": {}, "samples": [], "truncated": False, "scanned": 0})
 
-            q_lower = query.lower()
+            q_v6 = meta.normalize(query) if ":" in query and "/" not in query else None
+            q_v6 = canonical_ip_trail(q_v6) if q_v6 and ":" in q_v6 else None       # as the log spells it
+            q_exact = re.compile(r"(?<![\w:.])%s(?![\w:])" % re.escape(q_v6)) if q_v6 else None     # 2001:db8::1 is not in 2001:db8::1f
+            q_lower = q_v6 or query.lower()
             q_plain = _unbracket(q_lower)
             q_prefix, q_mask, q_needle = _hunt_ip_query(query)   # None,None,None for a non-IP query
 
@@ -4178,7 +4197,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                                     truncated = True
                                     cut_short = True
                                     break
-                                hit = (_hunt_line_has_ip(line, q_prefix, q_mask, q_needle) if q_prefix is not None else q_plain in _unbracket(line.lower()))
+                                hit = (_hunt_line_has_ip(line, q_prefix, q_mask, q_needle) if q_prefix is not None else q_exact.search(line) is not None if q_exact else q_plain in _unbracket(line.lower()))
                                 if hit:
                                     hits += 1
                                     if len(samples) < max_samples:

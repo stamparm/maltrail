@@ -60,6 +60,10 @@
 [!] Installer: the program's folder belongs to root. It belonged to the service's user, whose code root then
     ran at the next upgrade. Such a folder is replaced by a fresh one and kept beside it. Own trails, a
     maltrail.conf in there and the files it names are brought along.
+[!] Installer: an upgrade keeps the folder and the role of the installation. It made a server of a machine with only a
+    sensor, and a second copy beside one in another folder. A maltrail.conf edited in the program's folder is taken
+    over, '--force' threw it away. A folder without .git, files that belong to root, a checkout in somebody's
+    home and an earlier run that was killed no longer stop it. 'sudo maltrail' is found on RHEL and SUSE.
 [!] Server and sensor: logs are not opened through a link, a nested JSON line does not end the server. A
     sensor that runs as root updates the trails as the service's user.
 [!] Installer: on a system without gzip (a minimal openSUSE) it said 'Maltrail installed' with no sensor and no
@@ -89,6 +93,15 @@
     the sensor, and a damaged trails file is not used but built anew.
 [+] Sensor: 'maltrail-sensor -T' tries the detection, and names the setting that keeps a listed name or address
     from being found. A setting that should be a number and is not is reported.
+[!] Sensor: with LOG_SERVER as a name and DNS down, nearly all events were lost, also from the local log.
+[!] Sensor: a flood of random names under one domain took so much time that 40% of the packets were lost.
+[!] Sensor: packets that the network card puts together (length 0) are read, the first bytes of padding are not data.
+[!] Trail update: when the main list cannot be downloaded, it is tried again in an hour and not in a day. Dead feeds no
+    longer hold an update up for minutes, and one unreadable own list no longer stops it.
+[!] Server: an event address or port that is taken is tried again, and one that cannot be used is refused in Settings.
+    Both ended the server at every start. With a full disk it starts too.
+[!] Server: a day that cannot be read is an error and not an empty day. /check, Retro-hunt and 'Who else' know an IPv6
+    address in every spelling. /fail2ban lists only addresses.
 [!] Sensor: a broken settings.json no longer keeps it from starting. It takes the last good copy, like the server.
 [!] Sensor: a dot after the Host, bare LF line ends, extra spaces, a request sent a byte at a time and a TLS hello in
     small pieces no longer hide a listed name. Several requests in one segment are all looked at.
@@ -134,6 +147,9 @@
 [!] Dashboard: IOC export leaves out your own addresses, DNS servers, CDN addresses and visitors' User-Agents.
 [!] Dashboard: a flood lists all its sources, not the first 100. The search, the export and the link of an
     alert find each of them. High threats are never left out of a crowded day.
+[!] Dashboard: a user who is not an admin saw an empty table every few seconds, or only the newest event.
+[!] Dashboard: a crafted tag or status in the shared notes left the page empty for everybody, or sent them elsewhere.
+[!] Dashboard: a search for 'login' opened the login. The trail is seen beside long IPv6 addresses in a small window.
 [!] Dashboard: a range of days shows the date of 'first seen', and Tor exits are counted per day there.
 [!] Dashboard: on a busy live day one click in six on a row was lost, since the row was replaced between press
     and release. A saved view keeps denoise, novel and landed. Back goes to the day before. Escape closes the

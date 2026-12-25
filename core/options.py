@@ -371,7 +371,7 @@ SINCE_3_2 = ("ALERT_FORMAT", "ALERT_SEVERITY", "ALERT_THROTTLE", "STATIC_TRAILS_
 NAMED_BLACKLIST = re.compile(r"\ABLACKLIST_[A-Z0-9_]+\Z")
 
 # Of the sensor's options, those the server reads as well
-SHARED = ("DISABLE_CHECK_SUDO", "DISABLE_LOCAL_LOG_STORAGE", "DISABLE_TRAIL_UPDATES", "IGNORE_EVENTS_REGEX", "LOCAL_LOG_FORMAT", "LOGSTASH_SERVER",
+SHARED = ("DISABLE_LOCAL_LOG_STORAGE", "DISABLE_TRAIL_UPDATES", "IGNORE_EVENTS_REGEX", "LOCAL_LOG_FORMAT", "LOGSTASH_SERVER",
           "LOG_DIR", "LOG_SERVER", "LOG_SERVER_SECRET", "PROCESS_COUNT", "REMOTE_SEVERITY_REGEX", "SENSOR_NAME", "SHOW_DEBUG", "SYSLOG_SERVER",
           "TRAILS_FILE", "UPDATE_PERIOD", "UPDATE_SERVER", "USER_IGNORELIST", "USER_WHITELIST", "USE_CONDENSED_STORAGE", "TRAIL_RELOAD_MIN_RATIO")
 
@@ -665,7 +665,7 @@ def check(name, value):
                 return problem
         return None
     if option.kind == "address":
-        return _check_network(value.split("%")[0]) and "'%s' is not a valid IP address. Use for example 0.0.0.0" % value
+        return ("/" in value or _check_network(value.split("%")[0])) and "'%s' is not a valid IP address. Use for example 0.0.0.0" % value
     if option.kind == "size":
         return None if re.match(r"\A\d+\s*([kmg]b?|%)?\Z", value, re.I) else "must be a size such as 128MB or 10%"
     if option.kind == "file":
