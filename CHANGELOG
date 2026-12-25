@@ -24,6 +24,7 @@
 [+] The Maltrail community, off until an admin says yes: a daily report of the public trails that were hit, without
     anything about your network. An opened threat then says how many other networks saw the same, and what turned out
     to be a false alarm is not alerted on any more within half an hour, long before the list of trails is fixed.
+    https://community.sekuripy.hr/maltrail/ shows what Maltrail runs on, and which hardware copes with how much traffic.
     'maltrail community' shows exactly what is sent, docs/community.md says the rest.
 [+] An opened threat and Retro-hunt list every device that contacted the name or the address, with the first and
     the last time, also from before it was listed. 'maltrail who NAME' does the same. A retro detection is an

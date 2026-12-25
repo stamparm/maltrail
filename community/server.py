@@ -74,7 +74,7 @@ MAX_SIZE = int(os.environ.get("COMMUNITY_MAX_MB") or 2048) * 1024 * 1024
 MAX_FALSE_ALARMS = 500      # core/community.py takes no longer list
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS networks (id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT UNIQUE, place BLOB, first TEXT, last TEXT, date TEXT, days INTEGER, version TEXT, trails INTEGER, unknown INTEGER, ignored INTEGER DEFAULT 0, note TEXT);
+CREATE TABLE IF NOT EXISTS networks (id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT UNIQUE, place BLOB, first TEXT, last TEXT, date TEXT, days INTEGER, version TEXT, trails INTEGER, unknown INTEGER, ignored INTEGER DEFAULT 0, note TEXT, setup TEXT);
 CREATE TABLE IF NOT EXISTS trails (id INTEGER PRIMARY KEY AUTOINCREMENT, trail TEXT UNIQUE, type TEXT, list TEXT, first TEXT);
 CREATE TABLE IF NOT EXISTS hits (day TEXT, network INTEGER, trail INTEGER, events INTEGER, devices INTEGER, inbound INTEGER, connected INTEGER, marked INTEGER, PRIMARY KEY (day, network, trail)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS hits_trail ON hits (trail, day);
@@ -122,7 +122,7 @@ def place_of(address):
 
 
 def checked(content):
-    """The report in the only form that is let in: (id, version, date, {trail: (type, list, events, devices, inbound, connected, marked)})"""
+    """The report in the only form that is let in: (id, version, date, {trail: (type, list, events, devices, inbound, connected, marked)}, setup)"""
 
     try:
         report = json.loads(content.decode("utf8"))
@@ -141,7 +141,7 @@ def checked(content):
                 raise Refused(400, "a trail is wrong")
             trail.encode("utf8")
             found[trail] = (kind, source, _number(entry["events"]), _number(entry["devices"]), _flag(entry["inbound"]), _flag(entry["connected"], None), _flag(entry.get("false_alarm", False)))
-        return ident, version, date, found
+        return ident, version, date, found, checked_setup(report.get("setup"))
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise Refused(400, "this is not a report")
 
@@ -154,6 +154,103 @@ def plausible(trail, kind):
         return ipaddress.ip_address(host).is_global
     except ValueError:
         return kind != "IP" and bool(re.match(r"(?=.{4,253}\Z)([a-z0-9_-]{1,63}\.)+[a-z][a-z0-9-]{1,62}\Z", host))
+
+
+# What the survey may say. Everything else is "Other": the answers are strangers' words, and the page is public.
+SYSTEMS = {"debian": "Debian", "raspbian": "Raspberry Pi OS", "ubuntu": "Ubuntu", "linuxmint": "Linux Mint", "kali": "Kali", "fedora": "Fedora", "rhel": "RHEL", "centos": "CentOS", "rocky": "Rocky", "almalinux": "AlmaLinux",
+           "ol": "Oracle Linux", "amzn": "Amazon Linux", "opensuse-leap": "openSUSE Leap", "opensuse-tumbleweed": "openSUSE Tumbleweed", "sles": "SLES", "alpine": "Alpine", "arch": "Arch", "manjaro": "Manjaro",
+           "gentoo": "Gentoo", "nixos": "NixOS", "void": "Void", "freebsd": "FreeBSD", "openbsd": "OpenBSD", "netbsd": "NetBSD", "darwin": "macOS", "windows": "Windows"}
+ALERTS = ("email", "slack", "teams", "telegram", "discord", "webhook")
+MIN_SURVEY = 5              # networks, before there are percentages at all
+
+
+def checked_setup(setup):
+    """The setup of a report, as far as it is one."""
+
+    if not isinstance(setup, dict):
+        return {}
+    retval = {}
+    for name, value in setup.items():
+        if name in ("os", "arch", "python", "machine"):
+            good = isinstance(value, str) and re.match(r"[\w .+-]{1,40}\Z", value, re.A)
+        elif name in ("cores", "memory", "sensors", "remote_sensors", "packets"):
+            good = isinstance(value, int) and 0 <= value <= 10 ** 9
+        elif name == "lost":
+            good = isinstance(value, (int, float)) and 0 <= value <= 100
+        elif name == "container":
+            good = isinstance(value, bool)
+        else:
+            good = name == "alerts" and isinstance(value, list) and all(_ in ALERTS for _ in value) and len(value) <= len(ALERTS)
+        if good:
+            retval[name] = value
+    return retval
+
+
+def _up_to(value, *steps):
+    """
+    >>> _up_to(1, 1, 5), _up_to(3, 1, 5), _up_to(9, 1, 5)
+    ('1', '2 to 5', 'more than 5')
+    """
+
+    before = 0
+    for step in steps:
+        if value <= step:
+            return str(step) if step - before == 1 else "%s to %s" % (format(before + 1, ","), format(step, ","))
+        before = step
+    return "more than %s" % format(before, ",")
+
+
+def _system(setup):
+    name, _, version = setup.get("os", "").partition(" ")
+    if setup.get("container"):
+        return "Container"
+    version = re.match(r"\d{1,4}(\.\d{1,2})?(?![\w])", version)
+    return "%s %s" % (SYSTEMS[name], version.group(0)) if name in SYSTEMS and version else SYSTEMS.get(name, "Other")
+
+
+def _hardware(setup):
+    machine, cores = setup.get("machine", ""), setup.get("cores")
+    board = re.match(r"(Raspberry Pi( (Zero|Compute Module|W|2|\d|\d00)){1,3}|BeagleBone( Black| Green)?)(?!\w)", machine)
+    if board:
+        return board.group(0)
+    if machine in ("physical", "virtual"):
+        return "%s, %s cores" % ("Computer" if machine == "physical" else "Virtual machine", _up_to(cores or 1, 1, 2, 4, 8, 16, 32))
+    return "Other"
+
+
+SURVEY = (
+    ("System", _system),
+    ("Hardware", _hardware),
+    ("Memory", lambda _: "%s GB" % _up_to(_["memory"], 1, 2, 4, 8, 16, 32, 64) if _.get("memory") else None),
+    ("Processor", lambda _: {"x86_64": "x86-64", "amd64": "x86-64", "aarch64": "ARM, 64-bit", "arm64": "ARM, 64-bit", "armv7l": "ARM, 32-bit", "armv6l": "ARM, 32-bit"}.get(_.get("arch"), "Other")),
+    ("Sensors", lambda _: _up_to(_["sensors"], 1, 2, 5, 10, 50) if _.get("sensors") else None),
+    ("Where the sensors run", lambda _: None if not _.get("sensors") else "On the server" if not _.get("remote_sensors") else "Elsewhere" if _["remote_sensors"] == _["sensors"] else "On the server and elsewhere"),
+    ("Traffic", lambda _: None if _.get("packets") is None else "%s packets/s" % _up_to(_["packets"], 100, 1000, 10000, 100000)),
+    ("Alerts go to", lambda _: [kind.capitalize() for kind in _.get("alerts", ())] or "Nowhere"),
+    ("Python", lambda _: _["python"] if re.match(r"3\.\d{1,2}\Z", _.get("python", "")) else None),
+)
+
+
+def survey(setups):
+    """[(question, [(answer, percent)])] and [(hardware, networks, packets per second, most with nearly none lost, percent that lose nearly none)]"""
+
+    questions, groups = [], collections.defaultdict(list)
+    for title, answer in SURVEY:
+        given = [_ for _ in (answer(each) for each in setups) if _]
+        count = collections.Counter(one for each in given for one in (each if isinstance(each, list) else [each]))
+        rare = sum(number for name, number in count.items() if number < 2 or name == "Other")       # a single one is nobody's business
+        rows = sorted(((name, number) for name, number in count.items() if number >= 2 and name != "Other"), key=lambda _: (-_[1], _[0]))
+        rare += sum(number for _, number in rows[12:])
+        questions.append((title, [(name, 100.0 * number / len(given)) for name, number in rows[:12] + ([("Other", rare)] if rare else [])]))
+    for each in setups:
+        if each.get("packets") is not None and each.get("lost") is not None:
+            groups[_hardware(each)].append((each["packets"], each["lost"]))
+    speed = []
+    for name, found in groups.items():
+        if len(found) >= 3:
+            fine = [packets for packets, lost in found if lost < 0.1]
+            speed.append((name, len(found), sorted(_[0] for _ in found)[len(found) // 2], max(fine) if fine else None, 100.0 * len(fine) / len(found)))
+    return questions, sorted(speed, key=lambda _: (-_[1], _[0]))
 
 
 class Published(object):
@@ -240,6 +337,7 @@ class Store(object):
         self.trimmed = None
         self.active = 0                     # places that count, see refresh()
         self.false_alarms = (b"{}", '"none"')
+        self.front = front(0, 0, [])
         self.full = False
         self._publish()
 
@@ -296,7 +394,7 @@ class Store(object):
     def take(self, place, content):
         if self.published.hashes is None:
             raise Refused(503, "the list of trails is not here yet, try again later")
-        ident, version, date, found = checked(content)
+        ident, version, date, found, setup = checked(content)
         digest, today = hashlib.sha256(ident.encode("ascii")).hexdigest()[:32], _day()
         listed = {}
         for trail, entry in found.items():
@@ -318,7 +416,7 @@ class Store(object):
                 network, days, last, ignored = row
             days += today > (last or "")        # the day it came, not the day it is about: those could all be sent at once
             trusted = days >= TRUST_DAYS and not ignored
-            self.db.execute("UPDATE networks SET place = ?, last = ?, date = MAX(IFNULL(date, ''), ?), days = ?, version = ?, trails = ?, unknown = ? WHERE id = ?", (place, today, date, days, version, len(found), unknown, network))
+            self.db.execute("UPDATE networks SET place = ?, last = ?, date = MAX(IFNULL(date, ''), ?), days = ?, version = ?, trails = ?, unknown = ?, setup = ? WHERE id = ?", (place, today, date, days, version, len(found), unknown, json.dumps(setup), network))
             seen = {}
             if not ignored:         # it is not told that it is ignored
                 # sent again: it replaces the first one, and only what it adds is counted
@@ -434,6 +532,8 @@ class Store(object):
             trusted = "SELECT id, place FROM networks WHERE ignored = 0 AND days >= %d AND last >= :month" % TRUST_DAYS  # nosec B608
             days = {"week": _day(7), "before": _day(14), "month": _day(WINDOW)}
             active = db.execute("SELECT COUNT(DISTINCT place) FROM (%s)" % trusted, {"month": days["month"]}).fetchone()[0]  # nosec B608
+            # the latest network of each place: one place, one vote
+            setups = [json.loads(_[1]) for _ in db.execute("SELECT MAX(last || printf('%%012d', id)), setup FROM networks WHERE id IN (SELECT id FROM (%s)) AND setup IS NOT NULL GROUP BY place" % trusted, {"month": days["month"]})]  # nosec B608
             rows = db.execute("""SELECT h.trail, COUNT(DISTINCT CASE WHEN h.inbound = 0 THEN n.place END), COUNT(DISTINCT CASE WHEN h.inbound = 1 THEN n.place END),
                 COUNT(DISTINCT CASE WHEN h.day >= :week THEN n.place END), COUNT(DISTINCT CASE WHEN h.day < :week AND h.day >= :before THEN n.place END), SUM(h.events), MAX(h.devices),
                 COUNT(DISTINCT CASE WHEN h.connected = 1 THEN n.place END), COUNT(DISTINCT CASE WHEN h.marked = 1 THEN n.place END)
@@ -454,6 +554,7 @@ class Store(object):
             self.db.execute("DROP TABLE summary")
             self.db.execute("ALTER TABLE summary_next RENAME TO summary")
         self.active = active
+        self.front = front(active, len(self.published.hashes or ()), setups)
         self._publish()
 
     def _publish(self):
@@ -500,7 +601,7 @@ class Store(object):
         def function(db):
             if view == "networks":
                 order = {"first": "n.first", "last": "n.last", "days": "n.days", "trails": "n.trails", "unknown": "n.unknown"}.get(sort.lstrip("-"))
-                return self._paged(db, "n.id, substr(n.hash, 1, 10) AS name, n.first, n.last, n.days, n.version, n.trails, n.unknown, n.ignored, n.note, (SELECT COUNT(*) FROM networks x WHERE x.place = n.place) AS neighbours FROM networks n",
+                return self._paged(db, "n.id, substr(n.hash, 1, 10) AS name, n.first, n.last, n.days, n.version, n.trails, n.unknown, n.ignored, n.note, n.setup, (SELECT COUNT(*) FROM networks x WHERE x.place = n.place) AS neighbours FROM networks n",
                                    "n.hash LIKE ? ESCAPE '\\'", ("%s %s, " % (order, "DESC" if down else "ASC") if order else "") + "n.ignored DESC, n.unknown * 1.0 / MAX(n.trails, 1) DESC, n.last DESC, n.id", (like,), page)
             if view == "false":
                 return self._paged(db, "d.trail, d.reason, d.at, d.gone, s.inside, t.list, t.type, t.id FROM decisions d LEFT JOIN trails t ON t.trail = d.trail LEFT JOIN summary s ON s.trail = t.id", "d.kind = 'false' AND d.trail LIKE ? ESCAPE '\\'", "d.at DESC", (like,), page)
@@ -515,6 +616,9 @@ class Store(object):
         retval = self._read(function)
         for row in retval["rows"]:
             row.pop("place", None)
+            if view == "networks":
+                setup = json.loads(row.pop("setup") or "{}")
+                row.update(system=_system(setup) if setup else "", hardware=_hardware(setup) if setup else "", sensors=setup.get("sensors"), packets=setup.get("packets"), lost=setup.get("lost"))
         return dict(retval, active=self.active)
 
     def overview(self):
@@ -576,21 +680,39 @@ class Store(object):
         return {}
 
 
-STYLE = "body{font:16px/1.6 system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;color:#1d2733;background:#fff}h1{font-size:26px}h2{font-size:19px;margin-top:34px}a{color:#0b72c4}code{background:#8882;padding:1px 5px;border-radius:4px}@media(prefers-color-scheme:dark){body{background:#10161f;color:#d6dee8}a{color:#5db4ff}}"
+STYLE = "body{font:16px/1.6 system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#1d2733;background:#fff}h1{font-size:26px}h2{font-size:19px;margin-top:34px}a{color:#0b72c4}h3{font-size:15px;margin:0 0 8px}.q{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:26px 34px;margin-top:22px}.a{display:grid;grid-template-columns:1fr auto;font-size:14px;margin-bottom:7px}.a i{grid-column:1/3;height:5px;border-radius:3px;background:#8883;overflow:hidden}.a u{display:block;height:100%;background:#0b72c4}.a b{font-weight:500}.wide{overflow-x:auto}table{border-collapse:collapse;font-size:14px;width:100%}td,th{text-align:right;padding:6px 10px;border-bottom:1px solid #8883}td:first-child,th:first-child{text-align:left;padding-left:0}code{background:#8882;padding:1px 5px;border-radius:4px}@media(prefers-color-scheme:dark){body{background:#10161f;color:#d6dee8}a{color:#5db4ff}.a u{background:#38bdf8}}"
 
 FRONT = """<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>The Maltrail community</title><style>%s</style>
 <h1>The Maltrail community</h1>
 <p><a href="https://github.com/stamparm/maltrail">Maltrail</a> finds malicious traffic in your network. Servers whose admins said yes report here once a day which of Maltrail's public trails were hit.</p>
+%s
 <h2>What for</h2>
 <ul><li>A trail that is hit on a large share of all networks is most likely a false alarm. Once we have looked at it, nobody who takes part is alerted on it any more, and it is fixed in the list for everybody.</li>
 <li>One that shows up on more networks every day is something that spreads.</li>
 <li>Everybody who takes part sees in the dashboard how many other networks saw the same threat.</li></ul>
 <h2>What is in a report</h2>
-<p>For each trail of the public lists that was hit on the day before: how many events, on how many devices, from outside or from inside, whether a connection was made, and whether somebody marked it as a false positive. The version of Maltrail and a random id that tells one network from another go with it.</p>
+<p>For each trail of the public lists that was hit on the day before: how many events, on how many devices, from outside or from inside, whether a connection was made, and whether somebody marked it as a false positive. Also what Maltrail runs on: system, hardware, number of sensors, traffic, lost packets and where alerts go. The version of Maltrail and a random id that tells one network from another go with it.</p>
 <p>Never in it: your own trails, local addresses, names of devices, sensors or users, times of day, and any other traffic.</p>
 <p>The address a report comes from is not stored. A keyed hash of its range is, so that nobody can pose as many networks. Single reports are deleted after %d days, then only totals stay. Who leaves is deleted at once.</p>
 <h2>Join or leave</h2>
-<p>In the dashboard under Settings, or with <code>sudo maltrail community on</code> and <code>off</code>. <code>maltrail community</code> prints the whole report. The code of both sides is open: <a href="https://github.com/stamparm/maltrail/blob/master/core/community.py">client</a>, <a href="https://github.com/stamparm/maltrail/tree/master/community">server</a>.</p></html>""" % (STYLE, KEEP)
+<p>In the dashboard under Settings, or with <code>sudo maltrail community on</code> and <code>off</code>. <code>maltrail community</code> prints the whole report. The code of both sides is open: <a href="https://github.com/stamparm/maltrail/blob/master/core/community.py">client</a>, <a href="https://github.com/stamparm/maltrail/tree/master/community">server</a>.</p></html>"""
+
+
+def front(active, published, setups):
+    """The page for everybody. All text in it is from here, see SURVEY."""
+
+    questions, speed = survey(setups) if len(setups) >= MIN_SURVEY else ([], [])
+    text = "<h2>What Maltrail runs on</h2>"
+    if not questions:
+        text += "<p>The survey starts when %d networks have reported for %d days. %s</p>" % (MIN_SURVEY, TRUST_DAYS, "So far %d %s." % (active, "has" if active == 1 else "have") if active else "Yours can be one of the first.")
+    else:
+        text += "<p>%s networks, the last 30 days. One place, one vote.</p>" % format(len(setups), ",")
+        if speed:
+            text += "<div class=wide><table><tr><th>Hardware<th>Networks<th>Packets/s, typical<th>Most with less than 0.1%% lost<th>Lose less than 0.1%%</tr>%s</table></div>" % "".join(
+                "<tr><td>%s<td>%s<td>%s<td>%s<td>%d%%</tr>" % (name, format(count, ","), format(typical, ","), "-" if most is None else format(most, ","), round(fine)) for name, count, typical, most, fine in speed)
+        text += "<div class=q>%s</div>" % "".join("<section><h3>%s</h3>%s</section>" % (title, "".join(
+            "<div class=a><span>%s</span><b>%s%%</b><i><u style='width:%.1f%%'></u></i></div>" % (name, format(percent, ".1f"), percent) for name, percent in answers)) for title, answers in questions if answers)
+    return (FRONT % (STYLE, text, KEEP)).encode("utf8")
 
 _at_work = threading.BoundedSemaphore(MAX_AT_WORK)
 
@@ -667,7 +789,7 @@ class Public(Handler):
     def do_GET(self):
         def function():
             if self.path == "/":
-                self.answer(200, FRONT, "text/html")
+                self.answer(200, self.store.front, "text/html")
             elif self.path == "/v1/status":
                 self.answer(200, {"networks": self.store.networks()})
             elif self.path == "/v1/false-alarms":

@@ -20,7 +20,7 @@
     document.body.appendChild(o); document.addEventListener("keydown", key); close.focus();
     call("community").then(function (r) {
       var n = r.report.trails.length;
-      text.textContent = "This is the whole report for " + r.report.date + ", " + (n ? n + (n === 1 ? " trail" : " trails") + " from Maltrail's public lists." : "a day without a hit.") +
+      text.textContent = "This is the whole report for " + r.report.date + ", " + (n ? n + (n === 1 ? " trail" : " trails") + " from Maltrail's public lists, and what Maltrail runs on." : "a day without a hit.") +
         " It goes out once a day together with a random number that tells one network from another. Your own trails, local addresses, device names and other traffic are never in it.";
       out.textContent = JSON.stringify(r.report, null, 1); out.hidden = false;
     }).catch(function (e) { text.textContent = "The report could not be shown: " + e.message; });
@@ -32,7 +32,7 @@
     var c = el("section", "comm-ask"), row = el("div", "comm-actions"), yes = el("button", "btn-primary", "Yes, count me in"), no = el("button", "btn-ghost", "No thanks"), what = el("button", "linkbtn", "See exactly what is shared"), err = el("div", "modal-err");
     c.id = "community_ask"; c.setAttribute("aria-label", "Maltrail community");
     c.appendChild(el("div", "modal-h", "Help make Maltrail better for everybody?"));
-    c.appendChild(el("p", null, "Once a day your server would tell us which of Maltrail's public trails were hit. That shows us false alarms and what is spreading. In return you see how many other networks saw the same threat."));
+    c.appendChild(el("p", null, "Once a day your server would tell us which of Maltrail's public trails were hit, and what it runs on. That shows us false alarms, what is spreading and which hardware copes with how much traffic. In return you see how many other networks saw the same threat."));
     c.appendChild(el("p", null, "Never your own trails, your local addresses or what people visit."));
     function answer(value) {
       yes.disabled = no.disabled = true; err.textContent = "";

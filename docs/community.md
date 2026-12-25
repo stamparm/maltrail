@@ -22,6 +22,9 @@ it is wrong, every server that takes part knows within half an hour. It sends no
 `/blacklist` leave it out, and an opened threat says that it is a known false alarm, and why. Nothing is hidden: the events stay
 in the log and on the page (*denoise* sorts them out). Your own trails are never affected.
 
+**You see which hardware copes.** <https://community.sekuripy.hr/maltrail/> shows what Maltrail runs on everywhere, in percent, and
+how much traffic each kind of machine handles without losing packets.
+
 Everybody gets better trails too, with or without taking part, because the same trail is then fixed in the list.
 
 ## What is sent
@@ -36,6 +39,17 @@ One report a day about the day before, usually a few kilobytes. For each trail o
 | `inbound` | did it come from outside |
 | `connected` | was a connection made, `null` when that was not seen |
 | `false_alarm` | did somebody mark the threat as a false positive in the dashboard |
+
+It also says what your Maltrail runs on:
+
+| Field | Meaning |
+| --- | --- |
+| `os`, `container` | for example `debian 13`, and whether it runs in a container |
+| `machine`, `arch`, `cores`, `memory` | for example `Raspberry Pi 4`, `physical` or `virtual`, and its size |
+| `sensors`, `remote_sensors` | how many report to this server, and how many of them from other machines |
+| `packets`, `lost` | packets per second on average, and the percentage that was lost, both of the sensor on this machine |
+| `alerts` | where alerts go, for example `email`. Never an address |
+| `python` | the version of Python |
 
 The version of Maltrail, the date and a random id go with it. The id only tells one network from another. When you leave, the server is told to delete everything you reported, and the id
 is deleted too.

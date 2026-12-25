@@ -616,6 +616,9 @@ def community(arguments):
         print("last report: %s, sent %s. %d %s part" % (state["date"], time.strftime("%Y-%m-%d %H:%M", time.localtime(state["at"])), state["networks"], "network takes" if state["networks"] == 1 else "networks take"))
     if state["on"] and state["false_alarms"]:
         print("known false alarms, not alerted on: %d" % state["false_alarms"])
+    from core import log
+    log.load_sensor_status()        # this is not the process they report to
+    log.read_local_heartbeats()
     report = shared.report(shared.yesterday())
     print("\nWhat it %s for %s, %d trails%s:" % ("sends" if state["on"] else "would send", report["date"], len(report["trails"]), ", with a random id that only tells networks apart" if state["on"] else ""))
     print(json.dumps(report, indent=1, ensure_ascii=False))

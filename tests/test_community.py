@@ -27,6 +27,8 @@ sys.path.insert(0, ROOT)
 from core import alert
 from core import community
 from core import detection
+from core import log
+from core import notify
 from core import triage
 from core import verdict
 from core.settings import config
@@ -46,7 +48,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="maltrail-test-")
         self.addCleanup(shutil.rmtree, self.dir, True)
-        names = ("LOG_DIR", "TRAILS_FILE", "ENABLE_COMMUNITY", "COMMUNITY_URL", "UPDATE_SERVER", "STATIC_TRAILS_URL")
+        names = ("LOG_DIR", "TRAILS_FILE", "ENABLE_COMMUNITY", "COMMUNITY_URL", "UPDATE_SERVER", "STATIC_TRAILS_URL", "ALERT_CHANNELS")
         before = dict((_, config.get(_)) for _ in names)
         self.addCleanup(lambda: config.update(before))
         config.LOG_DIR, config.TRAILS_FILE = self.dir, os.path.join(self.dir, "trails.csv")
@@ -73,7 +75,7 @@ class ReportTest(Base):
         self.assertEqual(set(found), {"evil.example", "9.8.7.6"})
         self.assertEqual((found["evil.example"]["events"], found["evil.example"]["devices"], found["evil.example"]["inbound"]), (3, 2, False))
         self.assertEqual((found["9.8.7.6"]["events"], found["9.8.7.6"]["devices"], found["9.8.7.6"]["inbound"]), (1, 1, True))
-        self.assertEqual(set(report), {"version", "date", "trails"})
+        self.assertEqual(set(report), {"version", "date", "setup", "trails"})
         self.assertEqual(set(found["9.8.7.6"]), {"trail", "type", "list", "events", "devices", "inbound", "connected", "false_alarm"})
         self.assertEqual((found["9.8.7.6"]["list"], found["evil.example"]["list"]), ("blocklist.de", "static"))
 
@@ -82,6 +84,24 @@ class ReportTest(Base):
         self.assertIn("evil.example", text)
         for secret in ("192.168.", "10.0.0.", "secret-sensor", "host-of-user", "intranet", "own.example", "mine", "10:11"):
             self.assertNotIn(secret, text)
+
+    def test_setup(self):
+        now = time.time()
+        rows = [{"sensor": "secret-one", "address": "local", "uptime": 1000, "captured": 5000000, "dropped": 5000, "last_seen": now}, {"sensor": "secret-two", "address": "10.0.0.9", "uptime": 1000, "captured": 9, "dropped": 9, "last_seen": now},
+                {"sensor": "secret-dead", "address": "10.0.0.8", "uptime": 1000, "captured": 9, "dropped": 9, "last_seen": now - 90000}]
+        config.ALERT_CHANNELS = [json.dumps({"id": "one", "kind": "telegram", "name": "secret", "settings": {"token": "secret"}})]  # nosec B105
+        with mock.patch.object(log, "sensor_status", lambda: rows):
+            setup = community.setup()
+        self.assertEqual([setup[_] for _ in ("sensors", "remote_sensors", "packets", "lost", "alerts", "cores")], [2, 1, 5000, 0.1, ["telegram"], community.CPU_CORES])
+        self.assertNotIn("secret", json.dumps(setup))
+        self.assertNotIn("10.0.0.", json.dumps(setup))
+        self.assertNotIn(socket.gethostname().lower(), json.dumps(setup))
+        self.assertEqual(server.checked_setup(setup), dict((name, value) for name, value in setup.items() if value is not None))     # the other end takes all of it
+        self.assertEqual(set(server.ALERTS), set(_["key"] for _ in notify.KINDS))
+        with mock.patch.object(community, "_read", lambda path: {"/proc/device-tree/model": "Raspberry Pi 3 Model B Rev 1.2\0", "/etc/os-release": 'NAME="Debian GNU/Linux"\nVERSION_ID="13"\nID=debian\n'}.get(path, "")):
+            setup = community.setup()
+        self.assertEqual((setup["machine"], setup["os"], setup["packets"], setup["lost"]), ("Raspberry Pi 3", "debian 13", None, None))
+        self.assertEqual((server._hardware(setup), server._system(dict(setup, container=False)), server._system(dict(setup, container=True))), ("Raspberry Pi 3", "Debian 13", "Container"))
 
     def test_a_list_from_elsewhere(self):
         # its owner's trails carry the label of ours
@@ -346,6 +366,29 @@ class ServerTest(Base):
 
     def count(self, table):
         return self.store.db.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0]  # nosec B608
+
+    def test_survey(self):
+        pi = {"os": "debian 13", "arch": "aarch64", "python": "3.13", "container": False, "machine": "Raspberry Pi 4", "cores": 4, "memory": 4, "sensors": 1, "remote_sensors": 0, "packets": 1000, "lost": 0.01, "alerts": ["email", "slack"]}
+        def send(number, setup, place=None):
+            self.assertEqual(self.post(self.network(number, setup=setup), address="5.5.%d.1" % (place or number))[0], 200)
+        for number in range(1, 5):
+            send(number, dict(pi, packets=number * 1000, lost=5 if number == 4 else 0))
+        self.grow_old()
+        self.assertIn("starts when 5 networks", self.ask(self.public + "/")[1])
+        for number, bad in enumerate((None, [], "x", {"os": "<script>", "machine": "Raspberry Pi buy-pills", "cores": "x", "memory": -1, "sensors": True, "packets": 1e400, "lost": 101, "alerts": ["<b>"], "python": "3.<b>"},
+                                      {"os": "debian buy-pills", "machine": "buy pills", "python": "buy pills", "arch": "buy pills", "x": "y"}, {"os": 5, "alerts": [[]], "container": "x"}), 10):
+            send(number, bad)
+        for number in range(20, 36):        # one place, one vote
+            send(number, dict(pi, os="alpine 3.20"), place=1)
+        self.grow_old()
+        text = self.ask(self.public + "/")[1]
+        self.assertIn("10 networks, the last 30 days", text)
+        self.assertRegex(text, r"<tr><td>Raspberry Pi 4<td>4<td>\d,000<td>3,000<td>75%</tr>")
+        self.assertIn("<span>Debian 13</span>", text)
+        self.assertNotIn("Alpine", text)
+        for word in ("script>", "pills", "<b><", "5.5."):
+            self.assertNotIn(word, text)
+        self.assertIn("Raspberry Pi 4", [_["hardware"] for _ in self.rows("networks")])
 
     def test_floods_of_names(self):
         self.limits(MAX_UNLISTED=40, MAX_UNLISTED_PLACE=30, MAX_UNLISTED_PLACE_NEWCOMER=12)

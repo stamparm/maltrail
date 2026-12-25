@@ -21,11 +21,11 @@
     all: ["All trails", "Everything that networks we trust have reported in the last 30 days.", ["trail", "type", "inside", "outside", "marked", "events", "list", "act"]],
     newcomers: ["Not counted yet", "Only reported by networks that are new or ignored.", ["trail", "type", "list"]],
     "false": ["False alarms", "Members get no alerts about these, and their dashboards say so. When a trail is gone from the list for 14 days, its line goes by itself.", ["trail", "reason", "at", "state", "undo"]],
-    networks: ["Networks", "Who reports. The oddest are first: a real server only reports trails that are on our list.", ["name", "first", "last", "days", "trails", "unknown", "version", "ignore"]],
+    networks: ["Networks", "Who reports. The oddest are first: a real server only reports trails that are on our list.", ["name", "system", "hardware", "sensors", "packets", "lost", "first", "days", "trails", "unknown", "version", "ignore"]],
     journal: ["Journal", "What was decided here.", ["at", "what"]]
   };
-  var TITLES = { trail: "Trail", type: "Type", inside: "Networks", outside: "Networks", marked: "Marked false", connected: "Connected", events: "Events", list: "From", week: "This week", before: "Week before", reason: "Why", at: "When", state: "Status", name: "Network", first: "First", last: "Last", days: "Days", trails: "Trails", unknown: "Not on our list", version: "Version", what: "What", act: "", undo: "", ignore: "" };
-  var SORTABLE = ["trail", "type", "inside", "outside", "marked", "connected", "events", "list", "week", "before", "first", "last", "days", "trails", "unknown"], NUMBERS = ["marked", "connected", "events", "week", "before", "days", "trails", "unknown"];
+  var TITLES = { trail: "Trail", type: "Type", inside: "Networks", outside: "Networks", marked: "Marked false", connected: "Connected", events: "Events", list: "From", week: "This week", before: "Week before", reason: "Why", at: "When", state: "Status", name: "Network", first: "First", last: "Last", days: "Days", trails: "Trails", unknown: "Not on our list", version: "Version", system: "System", hardware: "Hardware", sensors: "Sensors", packets: "Packets/s", lost: "Lost", what: "What", act: "", undo: "", ignore: "" };
+  var SORTABLE = ["trail", "type", "inside", "outside", "marked", "connected", "events", "list", "week", "before", "first", "last", "days", "trails", "unknown"], NUMBERS = ["sensors", "packets", "marked", "connected", "events", "week", "before", "days", "trails", "unknown"];
   var view = "look", page = 0, sort = "", asked = 0, facts = {}, shown = [];
 
   function ask(title, text, yes, act, placeholder, other, act2) {
@@ -59,6 +59,7 @@
     if (key === "at") return el("td", "sub", when(r.at));
     if (key === "state") return add(el("td"), el("span", "tag " + (r.gone ? "good" : "warn"), r.gone ? "fixed in the list" : "still in the list"));
     if (key === "name") { c = el("td", "name", r.name); return add(c, r.ignored ? el("span", "tag bad", r.ignored > 1 ? "place ignored" : "ignored") : r.days < facts.trust_days && el("span", "tag", "new"), r.neighbours > 1 && el("span", "tag warn", r.neighbours + " from one place"), r.note && el("span", "tag", r.note)); }
+    if (key === "lost") return el("td", "sub", r.lost === null || r.lost === undefined ? "-" : r.lost + "%");
     if (key === "unknown") { c = el("td", "n", n(r.unknown)); if (r.unknown > 5 && r.unknown * 5 > r.trails) c.className = "n bad"; return c; }
     if (key === "act") {
       c = el("td", "act");

@@ -5,7 +5,7 @@ Copyright (c) 2014-present Maltrail developers (https://github.com/stamparm/malt
 See the file 'LICENSE' for copying permission
 
 The Maltrail community: once a day, a server whose admin said yes (ENABLE_COMMUNITY) reports which PUBLIC trails
-were hit the day before, and is told how many other networks saw the same ones. It also learns which trails
+were hit the day before and what it runs on, and is told how many other networks saw the same ones. It also learns which trails
 are known false alarms: those are not alerted on any more, and the dashboard says so.
 
 What may leave is decided in one place, report(): a trail goes in only when the list of trails has it from
@@ -18,13 +18,17 @@ import csv
 import gzip
 import json
 import os
+import platform
 import re
+import sys
 import threading
 import time
 import traceback
 
+from core import channels
 from core import common
 from core import detection
+from core import log
 from core import triage
 from core import verdict
 from core.alert import parse_event_line
@@ -32,11 +36,12 @@ from core.alert import threat_uid
 from core.log import log_error
 from core.logfmt import events_in
 from core.settings import config
+from core.settings import CPU_CORES
 from core.settings import UNICODE_ENCODING
 from core.settings import NAME
 from core.settings import VERSION
 
-DEFAULT_URL = "https://community.sekuripy.hr"
+DEFAULT_URL = "https://community.sekuripy.hr/maltrail"
 STATE_FILE = "community.json"
 CHECK_PERIOD = 60           # seconds
 RETRY_PERIOD = 3600         # after a failed report
@@ -121,6 +126,34 @@ def _public_among(wanted):
     return retval
 
 
+def _read(path):
+    try:
+        with open(path, encoding="utf8", errors="replace") as f:
+            return f.read(65536)
+    except (IOError, OSError):
+        return ""
+
+
+def setup():
+    """What this Maltrail runs on and how well it keeps up. For the survey that everybody can read on the community's page."""
+
+    known = dict(re.findall(r'(?m)^(ID|VERSION_ID)="?([^"\n]*)', _read("/etc/os-release")))
+    system = "%s %s" % (known["ID"], known.get("VERSION_ID", "")) if known.get("ID") else "%s %s" % (platform.system(), platform.release().split("-")[0])
+    model = _read("/proc/device-tree/model").strip("\0 \n")
+    pages = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") if "SC_PHYS_PAGES" in getattr(os, "sysconf_names", {}) else 0
+    now = time.time()
+    sensors = [_ for _ in log.sensor_status() if not log.sensor_stale(_, now)]
+    here = [_ for _ in sensors if _.get("address") == "local" and (_.get("uptime") or 0) >= 600]       # the hardware is that of this machine only
+    captured, dropped = sum(_.get("captured") or 0 for _ in here), sum(_.get("dropped") or 0 for _ in here)
+    return {"os": system.strip().lower()[:40], "arch": platform.machine().lower()[:20], "python": "%d.%d" % sys.version_info[:2],
+            "container": os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv"),
+            "machine": re.sub(r" (Model|Rev) .*|[^\w .+-]", "", model)[:40] if model else "virtual" if " hypervisor" in _read("/proc/cpuinfo") else "physical",
+            "cores": CPU_CORES, "memory": int(round(pages / float(1 << 30))) or 1 if pages > 0 else None,
+            "sensors": len(sensors), "remote_sensors": sum(_.get("address") != "local" for _ in sensors),
+            "packets": int(sum((_.get("captured") or 0) / float(_["uptime"]) for _ in here)) if here else None, "lost": round(100.0 * dropped / (captured + dropped), 3) if captured else None,
+            "alerts": sorted(set(_["kind"] for _ in channels.active()))}
+
+
 def report(date):
     """What is sent about one day, without the id that goes with it."""
 
@@ -155,7 +188,7 @@ def report(date):
         trails.append({"trail": trail, "type": entry["type"], "list": public[trail], "events": entry["events"], "devices": len(entry["devices"]),
                        "inbound": all(verdict.from_outside(_) for _ in threats),
                        "connected": True if True in landed else None if None in landed else False, "false_alarm": entry["false_alarm"]})
-    return {"version": VERSION, "date": date, "trails": trails}
+    return {"version": VERSION, "date": date, "setup": setup(), "trails": trails}
 
 
 def yesterday(now=None):
