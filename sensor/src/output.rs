@@ -428,7 +428,13 @@ impl EventSink {
             }
         }
         if self.log_path.as_deref() != Some(path.as_path()) {
-            let opened = open_log(&path);
+            let mut opened = open_log(&path);
+            // LOG_DIR itself was deleted: every event was lost until somebody restarted the sensor
+            if matches!(&opened, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+                && std::fs::create_dir_all(&self.cfg.log_dir).is_ok()
+            {
+                opened = open_log(&path);
+            }
             match opened {
                 Ok(f) => {
                     self.log_cut = false;
@@ -1567,6 +1573,10 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1100));
         sink.write_line(&sample());
         assert_eq!(whole(&std::fs::read_to_string(&path).expect("written into the deleted file")), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::thread::sleep(Duration::from_millis(1100));
+        sink.write_line(&sample());
+        assert_eq!(whole(&std::fs::read_to_string(&path).expect("LOG_DIR was not made again")), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

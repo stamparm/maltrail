@@ -399,5 +399,13 @@ class TestUnknownOptionWarning(unittest.TestCase):
     def test_a_typo_still_warns(self):
         self.assertEqual(len(self._warnings("BLACKLSIT_OUT\n    filter ~ malware\nUSE_HEURISTCS true\n")), 2)
 
+
+class TestAMissingList(unittest.TestCase):
+    def test_a_list_that_is_gone_does_not_stop_the_start(self):
+        # its disk not mounted yet, or a wrong name: the server and the sensor ended at every start
+        for name in ("USER_WHITELIST", "USER_IGNORELIST"):
+            self.assertEqual(_outcome(_write(_BASE, "%s /nonexistent/list.txt" % name)), "ok", name)
+
+
 if __name__ == "__main__":
     unittest.main()

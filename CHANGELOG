@@ -102,6 +102,9 @@
     Both ended the server at every start. With a full disk it starts too.
 [!] Server: a day that cannot be read is an error and not an empty day. /check, Retro-hunt and 'Who else' know an IPv6
     address in every spelling. /fail2ban lists only addresses.
+[!] A whitelist or an ignore list that is gone no longer stops the start, it is named and left out. A deleted LOG_DIR
+    is made again, every event was lost until a restart. A damaged network memory is put aside and a new one
+    started, nothing was remembered any more.
 [!] Sensor: a broken settings.json no longer keeps it from starting. It takes the last good copy, like the server.
 [!] Sensor: a dot after the Host, bare LF line ends, extra spaces, a request sent a byte at a time and a TLS hello in
     small pieces no longer hide a listed name. Several requests in one segment are all looked at.

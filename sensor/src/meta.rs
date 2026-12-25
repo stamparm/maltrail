@@ -268,7 +268,11 @@ fn writer() -> &'static Mutex<mpsc::SyncSender<Job>> {
                             let _ = done.send(());
                         }
                         Job::Prune { db_path, max_rows, reply } => {
-                            let _ = reply.send(prune_now(&db_path, max_rows, &STOP));
+                            let done = prune_now(&db_path, max_rows, &STOP);
+                            if done.as_ref().is_err_and(is_damaged) {
+                                set_aside(&db_path);
+                            }
+                            let _ = reply.send(done);
                         }
                     }
                 }
@@ -650,8 +654,44 @@ fn is_locked(e: &rusqlite::Error) -> bool {
     matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
 }
 
-/// One window into SQLite, tried again while the store is locked, and the fold when one is due.
+/// Is the file itself broken (half a disk write, a bad stick)? It never heals by itself.
+fn is_damaged(e: &rusqlite::Error) -> bool {
+    matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt))
+}
+
+/// Puts a damaged store aside, so that the next window starts a new one. Without it nothing was
+/// remembered any more, for good. The journal goes first: SQLite would play it into the new file.
+fn set_aside(db_path: &Path) {
+    let name = |suffix: &str| PathBuf::from(format!("{}{suffix}", db_path.display()));
+    let _ = std::fs::remove_file(name("-journal"));
+    let done = match std::fs::rename(db_path, name(".damaged")) {
+        Ok(()) => "a new one is started, the old file is kept beside it".to_string(),
+        Err(e) => format!("and could not be replaced ({e})"),
+    };
+    crate::output::log_error(&format!("network memory '{}' is damaged, {done}", db_path.display()), false);
+}
+
+/// `append_and_fold()`, on a new file when the old one is damaged.
 fn write(
+    db_path: &Path,
+    ips: &[(Ip, Row)],
+    ip_peers: &[Option<Ip>],
+    names: &StrMap<String, PeerRow>,
+    pairs: &StrMap<String, Vec<(Ip, Row)>>,
+    contacts: &Contacts,
+    fold: bool,
+) -> rusqlite::Result<()> {
+    match append_and_fold(db_path, ips, ip_peers, names, pairs, contacts, fold) {
+        Err(e) if is_damaged(&e) => {
+            set_aside(db_path);
+            append_and_fold(db_path, ips, ip_peers, names, pairs, contacts, fold)
+        }
+        done => done,
+    }
+}
+
+/// One window into SQLite, tried again while the store is locked, and the fold when one is due.
+fn append_and_fold(
     db_path: &Path,
     ips: &[(Ip, Row)],
     ip_peers: &[Option<Ip>],
@@ -1249,6 +1289,24 @@ mod tests {
         // an older window with a peer does not displace the newer peer
         write(&db, &[], &[], &w("a.com", 5, peer(9)), &none, &Contacts::default(), true).unwrap();
         assert_eq!(lookup(&db, "a.com").unwrap().peer.as_deref(), Some("192.168.0.2"));
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn a_damaged_store_is_put_aside_and_a_new_one_started() {
+        let db = scratch_db("damaged");
+        let one =
+            |name| write(&db, &[], &[], &window(&[(name, 1, 1, 1)]), &StrMap::default(), &Contacts::default(), false);
+        std::fs::write(&db, b"this is no database at all, but long enough to be looked at as one".repeat(100)).unwrap();
+        one("a.com").unwrap();
+        assert!(lookup(&db, "a.com").is_some());
+        // a good header with garbage behind it, as after a bad sector
+        let mut bytes = std::fs::read(&db).unwrap();
+        bytes[4096..].fill(0x5a);
+        std::fs::write(&db, bytes).unwrap();
+        one("b.com").unwrap();
+        assert!(lookup(&db, "b.com").is_some());
+        assert!(db.with_file_name("meta.sqlite.damaged").exists());
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
     }
 

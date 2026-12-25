@@ -129,7 +129,13 @@ def get_event_log_handle(sec, flags=os.O_APPEND | os.O_CREAT | os.O_WRONLY, reus
         if _ != getattr(_thread_data, "event_log_path", None):
             # The cache changes only once the new file is open: a failed open must leave the next
             # call retrying it, not a matching path with a closed descriptor behind it.
-            handle = _open_event_log(_, flags)
+            try:
+                handle = _open_event_log(_, flags)
+            except OSError as ex:
+                if ex.errno != errno.ENOENT:
+                    raise
+                os.makedirs(config.LOG_DIR)     # it was deleted: every event was lost until a restart
+                handle = _open_event_log(_, flags)
             if getattr(_thread_data, "event_log_handle", None) is not None:
                 try:
                     os.close(_thread_data.event_log_handle)

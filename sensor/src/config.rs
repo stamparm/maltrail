@@ -411,6 +411,15 @@ macro_rules! bail {
     ($($arg:tt)*) => { return Err(ConfigError(format!($($arg)*))) };
 }
 
+/// A list that is gone (a disk not mounted yet, a wrong name) is no reason not to detect. It ended every start.
+fn readable_list(name: &str, path: PathBuf) -> Option<PathBuf> {
+    if path.is_file() && std::fs::File::open(&path).is_ok() {
+        return Some(path);
+    }
+    crate::cprintln!("[!] '{}' cannot be read, going on without it ('{name}')", path.display());
+    None
+}
+
 /// Parse the raw key/value/array structure. Mirrors `read_config()` line handling
 /// exactly, including its quirks (comment stripping before quoting, a value-less option
 /// becoming an empty array, `strip("'\"")` on values).
@@ -1042,10 +1051,7 @@ impl Config {
                 None
             } else {
                 let p = normalize_path(&root, &v);
-                if !p.is_file() {
-                    bail!("missing 'USER_WHITELIST' file '{}'", p.display());
-                }
-                Some(p)
+                readable_list("USER_WHITELIST", p)
             }
         };
         let user_ignorelist = {
@@ -1054,10 +1060,7 @@ impl Config {
                 None
             } else {
                 let p = normalize_path(&root, &v);
-                if !p.is_file() {
-                    bail!("missing 'USER_IGNORELIST' file '{}'", p.display());
-                }
-                Some(p)
+                readable_list("USER_IGNORELIST", p)
             }
         };
 
@@ -1473,6 +1476,13 @@ mod tests {
             assert!(!file_backed_for(true, physmem), "with a store, never: {physmem}");
         }
         assert!(file_backed_for(false, FALLBACK_PHYSMEM), "an unknown size counts as small");
+    }
+
+    #[test]
+    fn a_list_that_is_gone_is_left_out_and_does_not_stop_the_start() {
+        assert_eq!(readable_list("USER_WHITELIST", PathBuf::from("/nonexistent/list.txt")), None);
+        let there = root().join("data").join("whitelist.txt");
+        assert_eq!(readable_list("USER_WHITELIST", there.clone()), Some(there));
     }
 
     /// The defaults in settings.json's place mean what the shipped maltrail.conf means.

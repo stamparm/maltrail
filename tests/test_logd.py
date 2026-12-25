@@ -646,6 +646,10 @@ class TestEventLogWriteFailure(unittest.TestCase):
         time.sleep(1.1)
         self._send(sec, b"after")
         self.assertTrue(self._logged(sec, b"after"), "an event went to the renamed file, not the day's log")
+        shutil.rmtree(self.tmp)     # the whole folder: nothing was logged until a restart
+        time.sleep(1.1)
+        self._send(sec, b"folder")
+        self.assertTrue(self._logged(sec, b"folder"), "LOG_DIR was not made again")
 
 
 class TestSensorStatusFile(unittest.TestCase):

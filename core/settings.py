@@ -460,16 +460,13 @@ def read_config(config_file):
     if config.USER_WHITELIST:
         if ',' in config.USER_WHITELIST:
             print("[x] 'USER_WHITELIST' is the name of a file with your whitelist, not the list itself")
-        elif not os.path.isfile(config.USER_WHITELIST):
-            sys.exit("[!] there is no file '%s', named in 'USER_WHITELIST'" % config.USER_WHITELIST)
         else:
+            _say_unreadable("USER_WHITELIST")
             read_whitelist()
 
     if config.USER_IGNORELIST:
-        if not os.path.isfile(config.USER_IGNORELIST):
-            sys.exit("[!] there is no file '%s', named in 'USER_IGNORELIST'" % config.USER_IGNORELIST)
-        else:
-            read_ignorelist()
+        _say_unreadable("USER_IGNORELIST")
+        read_ignorelist()
 
     if config.PROCESS_COUNT and not is_decimal(config.PROCESS_COUNT):
         # truthy guard: absent/empty still means the CPU count
@@ -580,13 +577,19 @@ def read_config(config_file):
     if int(os.environ.get("MALTRAIL_DREI", 0)) > 0:
         config.SHOW_DEBUG = True
 
+def _say_unreadable(name):
+    """A list that is gone (a disk not mounted yet, a wrong name) is no reason not to detect. It ended every start."""
+
+    if not (os.path.isfile(config[name]) and os.access(config[name], os.R_OK)):
+        print("[!] '%s' cannot be read, going on without it ('%s')" % (config[name], name))
+
 def _iter_file_lines(filepath):
     """
     Yields stripped, non-blank, non-comment lines from a file (a no-op if the file is missing).
     Factors out the open/strip/skip-blank-or-comment boilerplate shared by the data/*.txt loaders below.
     """
 
-    if filepath and os.path.isfile(filepath):
+    if filepath and os.path.isfile(filepath) and os.access(filepath, os.R_OK):
         with open(filepath, "r", encoding="utf-8-sig", errors="replace") as f:    # Windows editors put a BOM before the first entry
             for line in f:
                 line = line.strip()
@@ -629,7 +632,7 @@ def read_whitelist():
 
 # add rules to ignore event list from passed file
 def add_ignorelist(filepath):
-    if filepath and os.path.isfile(filepath):
+    if filepath and os.path.isfile(filepath) and os.access(filepath, os.R_OK):
         with open(filepath, "r", encoding="utf-8-sig", errors="replace") as f:
             for line in f:
                 line = re.sub(r"\s+|#.*", "", line)
