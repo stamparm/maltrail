@@ -456,5 +456,48 @@ class TestTheCommand(_Case):
         self.assertEqual([_.name for _ in users.stored()], ["ana"])
 
 
+class TestWhat37Understood(unittest.TestCase):
+    def test_a_private_dashboard_stays_private(self):
+        # 'localhost' was refused, "the default is used", and the upgrade opened the dashboard to the network
+        for value, wanted in (("localhost", "127.0.0.1"), ("no.such.invalid", "127.0.0.1"), ("192.0.2.7", "192.0.2.7")):
+            self.assertEqual(store.from_conf(store.parse_conf("HTTP_ADDRESS %s\nUDP_ADDRESS %s\n" % (value, value)))[0]["HTTP_ADDRESS"], wanted)
+
+    def test_lists_and_urls_in_every_old_form(self):
+        got = store.from_conf(store.parse_conf("FAIL2BAN_ALLOWLIST 192.0.2.1;192.0.2.2\nBLACKLIST_ALLOWLIST\n    192.0.2.1\n    192.0.2.2\nCUSTOM_TRAILS_URL 192.0.2.3/c.txt\nPROXY_ADDRESS 192.0.2.4:3128\n"))[0]
+        self.assertEqual([got.get(_) for _ in ("FAIL2BAN_ALLOWLIST", "BLACKLIST_ALLOWLIST", "CUSTOM_TRAILS_URL", "PROXY_ADDRESS")],
+                         ["192.0.2.1, 192.0.2.2"] * 2 + ["http://192.0.2.3/c.txt", "http://192.0.2.4:3128"])
+
+
+class TestTheProxyIsUsed(unittest.TestCase):
+    def test_downloads_go_through_it_but_not_those_from_the_lan(self):
+        # an opener of our own replaced the one with the proxy: behind one, no trails since 3.1
+        import http.server
+        import threading
+        from core import common
+        asked = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        here = "http://127.0.0.1:%d" % server.server_port
+        self.addCleanup(settings.PROXIES.clear)
+        settings.PROXIES.update({"http": here, "https": here})
+        self.assertEqual(common.retrieve_content("http://feed.invalid/x"), "ok")
+        self.assertEqual(common.retrieve_content(here + "/lan", own=True), "ok")
+        self.assertEqual(asked, ["http://feed.invalid/x", "/lan"])
+
+
 if __name__ == "__main__":
     unittest.main()

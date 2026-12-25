@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import tempfile
 import time
 
@@ -450,6 +451,21 @@ def old_custom_trails():
     return sorted(glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), OLD_CUSTOM_TRAILS, "*.txt")))
 
 
+def _as_3_7_took_it(name, value, notes):
+    """What 3.7 understood in its own way. "The default is used" opened a dashboard to the network that only the machine itself could reach."""
+
+    if name in ("HTTP_ADDRESS", "UDP_ADDRESS") and value and "$" not in value and options.check(name, value):
+        try:
+            address = socket.getaddrinfo(value, None, socket.AF_INET)[0][4][0]
+        except (OSError, UnicodeError):
+            address = "127.0.0.1"
+        notes.append("'%s %s' has to be an address now, it is %s" % (name, value, address))
+        return address
+    if name in ("PROXY_ADDRESS", "CUSTOM_TRAILS_URL"):
+        return ",".join(_ if "://" in _ else "http://%s" % _ for _ in re.split(r"[;,\s]+", value) if _)
+    return value
+
+
 def from_conf(raw, published=lambda field: False, default_trails_file=None):
     """
     (settings, notes) for a parsed maltrail.conf: what has to be stored so that it means the same.
@@ -462,6 +478,8 @@ def from_conf(raw, published=lambda field: False, default_trails_file=None):
         if not options.known(name):
             notes.append("'%s' is not a setting and was left out" % name)
             continue
+        if name.endswith("_ALLOWLIST"):       # lines and ';' were fine too
+            value = ", ".join(_ for _ in (value if isinstance(value, list) else re.split(r"[;,\s]+", value)) if _)
         if options.is_array(name) != isinstance(value, list):
             if value in ("", []):       # a name without a value reads as an empty list
                 value = [] if options.is_array(name) else ""
@@ -469,6 +487,8 @@ def from_conf(raw, published=lambda field: False, default_trails_file=None):
                 notes.append("'%s' has the wrong form and was left out" % name)
                 continue
         written, value = value, options.clean(name, value)
+        if isinstance(value, str):
+            value = _as_3_7_took_it(name, value, notes)
         if name == "USERS":
             kept = [_ for _ in value if not published((re.sub(r"\s", "", _).split(":", 3) + [""])[1])]
             if len(kept) != len(value):

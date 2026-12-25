@@ -27,6 +27,7 @@ from core.addr import int_to_addr
 from core.compat import xrange
 from core.datatype import LRUDict
 from core.settings import config
+from core.settings import PROXIES
 from core.settings import BOGON_IPS
 from core.settings import BOGON_RANGES
 from core.settings import CHECK_CONNECTION_URL
@@ -84,7 +85,19 @@ def _body(resp):
     if expected is not None and size < expected:
         raise IOError("the reply was cut short (%d of %d bytes)" % (size, expected))
 
-def _opener(own):
+def _in_lan(url):
+    """
+    >>> [_in_lan(_) for _ in ("http://10.0.0.5:8338/trails", "http://updates/x", "http://[fd00::1]/x", "https://raw.githubusercontent.com/x", "http://8.8.8.8/")]
+    [True, True, True, False, False]
+    """
+
+    host = _urllib.parse.urlsplit(url).hostname or ""
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return '.' not in host
+
+def _opener(url, own):
     """
     The certificate is checked, else whoever sits in between empties the trails or lists google.com, and the
     checksum beside them comes the same way. Not for a server of one's own (`own`): it usually has a certificate
@@ -92,6 +105,8 @@ def _opener(own):
     """
 
     handlers = [_urllib.request.HTTPCookieProcessor(_cookiejar.CookieJar())]
+    if PROXIES and not _in_lan(url):        # an opener of one's own knows nothing of install_opener(): PROXY_ADDRESS did nothing
+        handlers.append(_urllib.request.ProxyHandler(PROXIES))
     if own:
         import ssl
         handlers.append(_urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))      # nosec B323
@@ -139,7 +154,7 @@ def retrieve_content(url, data=None, headers=None, binary=False, response=None, 
         _ = url.find('?')
         url = url.replace(' ', "%20") if _ == -1 else url[:_ + 1] + url[_ + 1:].replace(' ', "%20")
         req = _urllib.request.Request(url, data, headers or {"User-agent": USER_AGENT, "Accept-encoding": "gzip, deflate"})
-        opener = _opener(own)
+        opener = _opener(url, own)
         resp = opener.open(req, timeout=TIMEOUT)
         retval = b"".join(_body(resp))
         encoding = resp.headers.get("Content-Encoding")
@@ -201,7 +216,7 @@ def retrieve_to_file(url, path, headers=None, response=None, own=False):
     written = 0
     try:
         req = _urllib.request.Request(url, None, headers or {"User-agent": USER_AGENT, "Accept-encoding": "gzip, deflate"})
-        opener = _opener(own)
+        opener = _opener(url, own)
         resp = opener.open(req, timeout=TIMEOUT)
         _record(resp.getcode(), resp.headers)
         encoding = (resp.headers.get("Content-Encoding") or "").lower()

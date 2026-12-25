@@ -102,6 +102,9 @@
     Both ended the server at every start. With a full disk it starts too.
 [!] Server: a day that cannot be read is an error and not an empty day. /check, Retro-hunt and 'Who else' know an IPv6
     address in every spelling. /fail2ban lists only addresses.
+[!] PROXY_ADDRESS is used for the trails again. Since 3.1 no download went through it. Addresses of your own network
+    are asked directly.
+[!] A LOG_SERVER_SECRET of digits with a zero in front lost every event of the sensor.
 [!] A whitelist or an ignore list that is gone no longer stops the start, it is named and left out. A deleted LOG_DIR
     is made again, every event was lost until a restart. A damaged network memory is put aside and a new one
     started, nothing was remembered any more.

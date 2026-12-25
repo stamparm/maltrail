@@ -465,7 +465,10 @@ fn typed_value(name: &str, value: &str, root: &Path, environment: bool) -> Value
         }
         Value::Bool(matches!(lower.as_str(), "1" | "true"))
     } else if !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit()) {
-        Value::Int(value.parse::<i64>().unwrap_or(0))
+        match value.parse::<i64>() {
+            Ok(i) if i.to_string() == value => Value::Int(i),
+            _ => Value::Str(value.to_string()), // '000123' is a secret, and as 123 every event was refused
+        }
     } else {
         let mut expanded = value.to_string();
         // re.finditer(r"\$([A-Z0-9_]+)", value)
@@ -1579,6 +1582,8 @@ USERS
     admin:hash:0:
     local:hash:1000:192.168.0.0/16
 SENSOR_NAME box   # trailing comment
+LOG_SERVER_SECRET 000123
+HEADER_LOGO 12345678901234567890
 ";
         let raw = parse_raw(content, &root()).unwrap();
         assert_eq!(raw["MONITOR_INTERFACE"], Value::Str("any".into()));
@@ -1586,6 +1591,9 @@ SENSOR_NAME box   # trailing comment
         assert_eq!(raw["USE_HEURISTICS"], Value::Bool(true));
         assert_eq!(raw["USE_SSL"], Value::Bool(false));
         assert_eq!(raw["SENSOR_NAME"], Value::Str("box".into()));
+        // as the server reads them: taken for 123, a secret lost every event
+        assert_eq!(raw["LOG_SERVER_SECRET"], Value::Str("000123".into()));
+        assert_eq!(raw["HEADER_LOGO"], Value::Str("12345678901234567890".into()));
         match &raw["USERS"] {
             Value::Array(items) => assert_eq!(items.len(), 2),
             other => panic!("{other:?}"),
