@@ -44,6 +44,7 @@ from urllib.parse import parse_qsl
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIST_URL = "https://github.com/stamparm/trails/releases/latest/download/trails.csv"      # + .gz, .sha256
+SCANNERS_URL = "https://raw.githubusercontent.com/stamparm/maltrail/master/data/mass_scanner.txt"     # part of the list of every server, but not of that file
 
 MAX_BODY = 256 * 1024
 MAX_UNPACKED = 2 * 1024 * 1024
@@ -64,8 +65,11 @@ MAX_NEW = 20                # networks a place may bring per day
 MAX_NEW_ALL = 3000          # and all places together
 MAX_NETWORKS = 100000
 MAX_ROWS = 3000000          # trails in the reports of a day. Newcomers may use half of it, so they cannot lock the others out
-MAX_UNLISTED = 50000        # names and addresses of feeds that are new to us, per day
-MAX_UNLISTED_NEWCOMER = 300     # of them in one report of a network that is not trusted yet
+MAX_ROWS_PLACE = 50000      # of them from one place
+MAX_ROWS_PLACE_NEWCOMER = 10000
+MAX_UNLISTED = 50000        # names and addresses of feeds that are new to us, per day. Newcomers may use half of it
+MAX_UNLISTED_PLACE = 2000
+MAX_UNLISTED_PLACE_NEWCOMER = 300
 MAX_SIZE = int(os.environ.get("COMMUNITY_MAX_MB") or 2048) * 1024 * 1024
 MAX_FALSE_ALARMS = 500      # core/community.py takes no longer list
 
@@ -125,7 +129,7 @@ def checked(content):
         ident, date, version, trails = report["id"], report["date"], report["version"], report["trails"]
         if not (isinstance(ident, str) and re.match(r"[0-9a-f]{32}\Z", ident) and isinstance(version, str) and re.match(r"[\w.-]{1,20}\Z", version, re.A)):
             raise Refused(400, "the id or the version is wrong")
-        if not (isinstance(date, str) and re.match(r"\d{4}-\d\d-\d\d\Z", date, re.A) and _day(4) <= date <= _day(-1)):
+        if not (date in [_day(_) for _ in range(-1, 5)]):
             raise Refused(400, "only the last days are taken")
         if not isinstance(trails, list) or len(trails) > MAX_TRAILS:
             raise Refused(400, "too many trails")
@@ -193,7 +197,9 @@ class Published(object):
                 raise ValueError("'%s' is too large" % address)
             return content
 
-        digest = fetch(url + ".sha256", 1000).decode("ascii", "replace").split()[0]
+        expected = fetch(url + ".sha256", 1000).decode("ascii", "replace").split()[0]
+        scanners = fetch(SCANNERS_URL, 20 * 1024 * 1024)
+        digest = hashlib.sha256(expected.encode("ascii") + scanners).hexdigest()
         if digest == self.digest:
             self.at = time.time()
             return False
@@ -203,10 +209,14 @@ class Published(object):
             for line in gzip.GzipFile(fileobj=io.BytesIO(packed)):
                 seen.update(line)
                 yield line.decode("utf8", "replace")
+            for line in scanners.decode("utf8", "replace").splitlines():
+                line = line.split("#")[0].strip()
+                if line:
+                    yield line
 
         other = Published(os.devnull)
         count = other.load(lines(), digest)
-        if seen.hexdigest() != digest or count < 1000000:
+        if seen.hexdigest() != expected or count < 1000000:
             raise ValueError("the list from '%s' is damaged (%d trails)" % (url, count))
         with open(self.path + ".new", "wb") as f:
             f.write(digest.encode("ascii") + b"\n" + other.hashes.tobytes())
@@ -221,7 +231,7 @@ class Published(object):
 class Store(object):
     def __init__(self, folder):
         self.path = os.path.join(folder, "community.sqlite")
-        self.lock = threading.Lock()        # one writer at a time, some 50 reports a second. Reading has connections of its own
+        self.lock = threading.RLock()       # one writer at a time, some 50 reports a second. Reading has connections of its own
         self.db = self._connect()
         self.db.executescript(SCHEMA % SUMMARY)
         self.published = Published(os.path.join(folder, "published.bin"))
@@ -259,8 +269,12 @@ class Store(object):
         """The sender's place, when it has not sent too much already. Asked before its report is even unpacked."""
 
         place = hmac.new(self.key, place_of(address).encode("ascii"), hashlib.sha256).digest()[:8]
-        with self.lock:
+        if not self.lock.acquire(timeout=5):
+            raise Refused(503, "try again later")
+        try:
             self._new_day(place)
+        finally:
+            self.lock.release()
         return place
 
     def _new_day(self, place):
@@ -307,18 +321,19 @@ class Store(object):
             self.db.execute("UPDATE networks SET place = ?, last = ?, date = MAX(IFNULL(date, ''), ?), days = ?, version = ?, trails = ?, unknown = ? WHERE id = ?", (place, today, date, days, version, len(found), unknown, network))
             seen = {}
             if not ignored:         # it is not told that it is ignored
-                self._count("rows", MAX_ROWS if trusted else MAX_ROWS // 2, len(listed))
-                self.db.execute("DELETE FROM hits WHERE day = ? AND network = ?", (date, network))      # sent again: it replaces the first one
-            unlisted = 0
+                # sent again: it replaces the first one, and only what it adds is counted
+                more = len(listed) - self.db.execute("DELETE FROM hits WHERE day = ? AND network = ?", (date, network)).rowcount
+                self._count(("rows", place), MAX_ROWS_PLACE if trusted else MAX_ROWS_PLACE_NEWCOMER, more)
+                self._count("rows", MAX_ROWS if trusted else MAX_ROWS // 2, more)
             for trail, source in listed.items():
                 kind, _, events, devices, inbound, connected, marked = found[trail]
                 row = self.db.execute("SELECT id FROM trails WHERE trail = ?", (trail,)).fetchone()
                 if row is None and not ignored:
                     if source != "static":
-                        unlisted += 1
-                        if self.counted["unlisted"] >= MAX_UNLISTED or not trusted and unlisted > MAX_UNLISTED_NEWCOMER:
+                        if self.counted["unlisted"] >= (MAX_UNLISTED if trusted else MAX_UNLISTED // 2) or self.counted[("unlisted", place)] >= (MAX_UNLISTED_PLACE if trusted else MAX_UNLISTED_PLACE_NEWCOMER):
                             continue
                         self.counted["unlisted"] += 1
+                        self.counted[("unlisted", place)] += 1
                     row = self.db.execute("INSERT INTO trails (trail, type, list, first) VALUES (?, ?, ?, ?)", (trail, kind, source, today)).lastrowid,
                 if row is None:
                     continue
@@ -351,7 +366,9 @@ class Store(object):
 
     def _forget_all(self, networks):
         # day by day, the way the table is sorted: a scan of all takes the better part of a minute
-        self.db.executemany("DELETE FROM hits WHERE day = ? AND network IN (%s)" % networks, [(_day(_),) for _ in range(-2, KEEP + 3)])  # nosec B608
+        for back in range(-2, KEEP + 3):
+            with self.lock, self.db:
+                self.db.execute("DELETE FROM hits WHERE day = ? AND network IN (%s)" % networks, (_day(back),))  # nosec B608
 
     # ---- from time to time ----
 
@@ -359,31 +376,42 @@ class Store(object):
         pages, free, page = [self.db.execute("PRAGMA %s" % _).fetchone()[0] for _ in ("page_count", "freelist_count", "page_size")]
         return (pages - free) * page
 
+    def _used(self):
+        with self.lock:
+            return self.size() / float(MAX_SIZE)
+
+    def _oldest(self):
+        with self.lock:
+            return self.db.execute("SELECT MIN(day) FROM hits").fetchone()[0]
+
     def trim(self):
         """Old days become totals. When there is no room the oldest go first, and nobody new is let in until there is."""
 
-        with self.lock, self.db:
-            oldest = _day(KEEP)
-            if self.size() >= MAX_SIZE * 0.9:       # what does not count goes before what does
-                self._forget_all("SELECT id FROM networks WHERE days < %d" % TRUST_DAYS)  # nosec B608
+        oldest = _day(KEEP)
+        if self._used() >= 0.9:     # what does not count goes before what does
+            self._forget_all("SELECT id FROM networks WHERE days < %d" % TRUST_DAYS)  # nosec B608
+        while True:
             while True:
-                while True:
-                    day = self.db.execute("SELECT MIN(day) FROM hits").fetchone()[0]
-                    if day is None or day >= oldest:
-                        break
+                day = self._oldest()
+                if day is None or day >= oldest:
+                    break
+                with self.lock, self.db:
                     # +trail: sorting one day beats walking all days in the order of trails, which is what sqlite would do
                     self.db.execute("INSERT OR REPLACE INTO totals SELECT day, trail, COUNT(*), SUM(events) FROM hits WHERE day = ? GROUP BY +trail", (day,))
                     self.db.execute("DELETE FROM hits WHERE day = ?", (day,))
-                if self.size() < MAX_SIZE * 0.9:
-                    break
+                time.sleep(0.02)        # reports first
+            if self._used() < 0.9:
+                break
+            with self.lock, self.db:
                 self.db.execute("DELETE FROM totals WHERE day <= (SELECT MIN(day) FROM totals)")
-                row = self.db.execute("SELECT MIN(day) FROM hits").fetchone()
-                if row[0] is None or row[0] >= _day(1):
-                    break
-                oldest = time.strftime("%Y-%m-%d", time.gmtime(calendar.timegm(time.strptime(row[0], "%Y-%m-%d")) + 86400))
-            self.full = self.size() >= MAX_SIZE * 0.9
-            gone = "SELECT id FROM networks WHERE last < '%s' AND (ignored = 0 OR note IS NULL) OR last < '%s' AND days < %d AND ignored = 0" % (_day(KEEP), _day(14), TRUST_DAYS)  # nosec B608
-            self._forget_all(gone)
+            day = self._oldest()
+            if day is None or day >= _day(1):
+                break
+            oldest = time.strftime("%Y-%m-%d", time.gmtime(calendar.timegm(time.strptime(day, "%Y-%m-%d")) + 86400))
+        self.full = self._used() >= 0.9
+        gone = "SELECT id FROM networks WHERE last < '%s' AND (ignored = 0 OR note IS NULL) OR last < '%s' AND days < %d AND ignored = 0" % (_day(KEEP), _day(14), TRUST_DAYS)  # nosec B608
+        self._forget_all(gone)
+        with self.lock, self.db:
             self.db.execute("DELETE FROM networks WHERE id IN (%s)" % gone)  # nosec B608
             self.db.execute("DELETE FROM trails WHERE NOT EXISTS (SELECT 1 FROM hits WHERE trail = trails.id) AND id NOT IN (SELECT trail FROM totals)")
             self.db.execute("DELETE FROM journal WHERE rowid <= (SELECT MAX(rowid) FROM journal) - 1000")
@@ -574,6 +602,8 @@ def unpack(content):
         raise Refused(400, "this is not gzip")
     if len(content) > MAX_UNPACKED:
         raise Refused(413, "the report is too large")
+    if content.count(b"[") + content.count(b"{") > 2 * MAX_TRAILS:      # nested, 2 MB of them become 100 MB in memory
+        raise Refused(400, "this is not a report")
     return content
 
 
@@ -775,8 +805,11 @@ def keep(store):
             with store.lock:
                 size = store.size()
             if started - trimmed > 3600 or size >= MAX_SIZE * 0.9:
-                store.trim()
                 trimmed = started
+                store.trim()
+        except Exception as ex:
+            print("%s: %s" % (type(ex).__name__, ex), file=sys.stderr, flush=True)
+        try:
             if started - listed > 6 * 3600:
                 listed = started
                 if store.published.update():

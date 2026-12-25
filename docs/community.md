@@ -76,7 +76,8 @@ docker run -d -p 8080:8080 -p 127.0.0.1:8081:8081 -v community:/data -v $PWD/pas
   -e COMMUNITY_PASSWORD_FILE=/password maltrail-community
 ```
 
-Put a reverse proxy with HTTPS in front of port 8080, one that sets `X-Forwarded-For`. Port 8081 is the page for you: what needs
+Put a reverse proxy with HTTPS in front of port 8080, one that sets `X-Forwarded-For` itself
+and takes in a whole request before it passes it on (nginx does, Traefik needs the `buffering` middleware). Port 8081 is the page for you: what needs
 a look, what is spreading, which networks look odd. One click there calls a trail a false alarm for all your sites. It asks for
 the password (any user name), and without a password file it stays closed. The server needs internet access to fetch the list of
 trails. `COMMUNITY_MAX_MB` limits the database, 2048 without it.

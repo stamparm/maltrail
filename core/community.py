@@ -24,6 +24,7 @@ import time
 import traceback
 
 from core import common
+from core import detection
 from core import triage
 from core import verdict
 from core.alert import parse_event_line
@@ -32,7 +33,7 @@ from core.log import log_error
 from core.logfmt import events_in
 from core.settings import config
 from core.settings import UNICODE_ENCODING
-from core.settings import USER_AGENT
+from core.settings import NAME
 from core.settings import VERSION
 
 DEFAULT_URL = "https://community.sekuripy.hr"
@@ -46,6 +47,7 @@ MAX_REPORT = 1500000
 LEAVE_PERIOD = 7 * 86400    # for so long it is tried to tell the server that this one has left
 FALSE_ALARMS_PERIOD = 1800  # how often they are asked for
 MAX_FALSE_ALARMS = 500      # more than that is nobody's considered opinion, and not taken
+MAX_REPLY = 3 * 1024 * 1024 # bytes. A server gone bad must not take this one along
 MAX_FOLLOWED = 50000        # trails of a day kept in memory while its log is read
 MAX_DEVICES = 1000
 
@@ -54,6 +56,8 @@ MAX_DEVICES = 1000
 PUBLIC = frozenset(("static", "abuse.ch", "abuseipdb.com", "binarydefense.com", "blocklist.de", "botscout.com", "cinsscore.com", "dataplane.org", "dshield.org",
                     "emergingthreats.net", "gpf-comics.com", "greensnow.co", "ip.blackhole.monster", "ipnoise.sekuripy.hr", "malwaredomains.com", "myip.ms", "openphish.com",
                     "rulez.sk", "rutgers.edu", "socks-proxy.net", "sslproxies.org", "torproject.org", "turris.cz", "viriback.com"))
+
+BAD_REPLY = (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError)
 
 _lock = threading.Lock()        # the state file
 _failed = {"at": 0, "why": None}
@@ -125,7 +129,7 @@ def report(date):
         with open(os.path.join(config.LOG_DIR, "%s.log" % date), "rb") as f:
             for line in f:
                 event = parse_event_line(line.decode(UNICODE_ENCODING, "replace"))
-                threat = day.add(event) if event and "heuristic" not in event["reference"] and "custom" not in event["reference"] else None
+                threat = day.add(event) if event and detection.NAME not in event["trail"] and "heuristic" not in event["reference"] and "custom" not in event["reference"] else None
                 if threat is None or threat.norm not in found and len(found) >= MAX_FOLLOWED:
                     continue
                 entry = found.setdefault(threat.norm, {"type": threat.type, "events": 0, "devices": set(), "threats": {}, "false_alarm": False})
@@ -162,11 +166,14 @@ def yesterday(now=None):
 
 def _ask(path, content=None, headers=()):
     response = {}
-    headers = dict({"User-agent": USER_AGENT, "Accept-encoding": "gzip"}, **dict(headers))
+    headers = dict({"User-agent": "%s/%s" % (NAME, VERSION), "Accept-encoding": "gzip"}, **dict(headers))
     if content is not None:
         content = gzip.compress(json.dumps(content).encode("utf8"))
         headers.update({"Content-Type": "application/json", "Content-Encoding": "gzip"})
-    return common.retrieve_content((config.COMMUNITY_URL or DEFAULT_URL).rstrip("/") + path, data=content, headers=headers, response=response), response
+    text = common.retrieve_content((config.COMMUNITY_URL or DEFAULT_URL).rstrip("/") + path, data=content, headers=headers, response=response, limit=MAX_REPLY, follow=False)
+    if text.count("[") + text.count("{") > 2 * MAX_TRAILS:      # each becomes many times its size in memory
+        text = ""
+    return text, response
 
 
 def fetch_false_alarms():
@@ -180,7 +187,7 @@ def fetch_false_alarms():
         found = json.loads(text)["false_alarms"]
         if len(found) > MAX_FALSE_ALARMS or not all(0 < len(trail) <= MAX_TRAIL and isinstance(why, str) and len(why) <= 200 for trail, why in found.items()):
             raise ValueError
-    except (ValueError, TypeError, KeyError, AttributeError):
+    except BAD_REPLY:
         log_error("the list of false alarms could not be fetched (%s)" % (common.last_retrieve_error or "it is not one"), single=True)
         return False
     with _lock:
@@ -221,11 +228,13 @@ def send(date):
         ident = present.get("id") or os.urandom(16).hex()
         if not present.get("id"):
             _save(dict(present, id=ident))        # first: a second one after a lost answer would count as another network
-    text, response = _ask("/v1/report", dict(report(date), id=ident))
+    content = report(date)
+    sent = set(_["trail"] for _ in content["trails"])
+    text, response = _ask("/v1/report", dict(content, id=ident))
     try:
         answer = json.loads(text)
-        networks, seen = int(answer["networks"]), dict((str(trail), int(count)) for trail, count in answer["seen"].items())
-    except (ValueError, TypeError, KeyError, AttributeError):
+        networks, seen = int(answer["networks"]), dict((str(trail), int(count)) for trail, count in answer["seen"].items() if trail in sent)
+    except BAD_REPLY:
         raise ValueError(common.last_retrieve_error or "HTTP %s, not the answer of a community server" % response.get("code"))
     with _lock:
         present = dict(state(), id=ident, date=date, at=int(time.time()), networks=networks, seen=seen)

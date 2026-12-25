@@ -64,9 +64,10 @@ MAX_DOWNLOAD_TIME = 15 * 60             # seconds. TIMEOUT is for one read, so a
 
 last_retrieve_error = None              # why the last retrieve_content()/retrieve_to_file() failed, or None
 
-def _body(resp):
+def _body(resp, limit=None):
     """The reply piece by piece. Raises when it is cut short, too big or takes too long."""
 
+    limit = limit or MAX_DOWNLOAD
     expected = resp.headers.get("Content-Length")
     expected = int(expected) if (expected or "").isdigit() else None
     read = getattr(resp, "read1", resp.read)
@@ -77,8 +78,8 @@ def _body(resp):
         if not chunk:
             break
         size += len(chunk)
-        if size > MAX_DOWNLOAD:
-            raise IOError("the reply is over %d bytes" % MAX_DOWNLOAD)
+        if size > limit:
+            raise IOError("the reply is over %d bytes" % limit)
         if time.monotonic() > deadline:
             raise IOError("the reply was not complete after %d seconds" % MAX_DOWNLOAD_TIME)
         yield chunk
@@ -97,7 +98,11 @@ def _in_lan(url):
     except ValueError:
         return '.' not in host
 
-def _opener(url, own):
+class _NoRedirect(_urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # prevents following; urllib raises HTTPError for 3xx
+
+def _opener(url, own, follow=True):
     """
     The certificate is checked, else whoever sits in between empties the trails or lists google.com, and the
     checksum beside them comes the same way. Not for a server of one's own (`own`): it usually has a certificate
@@ -110,6 +115,8 @@ def _opener(url, own):
     if own:
         import ssl
         handlers.append(_urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))      # nosec B323
+    if not follow:
+        handlers.append(_NoRedirect())
     return _urllib.request.build_opener(*handlers)
 
 def _why(ex):
@@ -118,7 +125,7 @@ def _why(ex):
         retval += ". Is the package 'ca-certificates' installed and the clock right? A proxy that opens HTTPS needs its certificate among those of the system"
     return retval
 
-def retrieve_content(url, data=None, headers=None, binary=False, response=None, own=False):
+def retrieve_content(url, data=None, headers=None, binary=False, response=None, own=False, limit=None, follow=True):
     """
     Retrieves page content from given URL
 
@@ -130,6 +137,8 @@ def retrieve_content(url, data=None, headers=None, binary=False, response=None, 
     and its body is empty, which is indistinguishable from the failure this function deliberately
     reports as empty content. Callers that do not pass it are unaffected, which is what keeps the
     43 feed modules out of this.
+
+    `limit` is for the bytes, packed and unpacked. `follow=False` takes a redirect for an error.
     """
 
     def _record(code, hdrs):
@@ -140,6 +149,7 @@ def retrieve_content(url, data=None, headers=None, binary=False, response=None, 
 
     global last_retrieve_error
     last_retrieve_error = None
+    limit = limit or MAX_DOWNLOAD
 
     # Cookies, kept for the duration of this one call. urlopen() has no cookie support, so a site
     # that answers the first request with "307 + Set-Cookie -> same URL with a token" is
@@ -154,21 +164,21 @@ def retrieve_content(url, data=None, headers=None, binary=False, response=None, 
         _ = url.find('?')
         url = url.replace(' ', "%20") if _ == -1 else url[:_ + 1] + url[_ + 1:].replace(' ', "%20")
         req = _urllib.request.Request(url, data, headers or {"User-agent": USER_AGENT, "Accept-encoding": "gzip, deflate"})
-        opener = _opener(url, own)
+        opener = _opener(url, own, follow)
         resp = opener.open(req, timeout=TIMEOUT)
-        retval = b"".join(_body(resp))
+        retval = b"".join(_body(resp, limit))
         encoding = resp.headers.get("Content-Encoding")
         _record(resp.getcode(), resp.headers)
         resp.close()
 
         if encoding:
             if encoding.lower() == "deflate":
-                retval = zlib.decompressobj(-15).decompress(retval, MAX_DOWNLOAD + 1)
+                retval = zlib.decompressobj(-15).decompress(retval, limit + 1)
             elif encoding.lower() == "gzip":
                 data = gzip.GzipFile("", "rb", 9, io.BytesIO(retval))
-                retval = data.read(MAX_DOWNLOAD + 1)
-            if len(retval) > MAX_DOWNLOAD:
-                raise IOError("the reply unpacks to over %d bytes" % MAX_DOWNLOAD)
+                retval = data.read(limit + 1)
+            if len(retval) > limit:
+                raise IOError("the reply unpacks to over %d bytes" % limit)
             # NOTE: any other Content-Encoding (e.g. "identity") leaves retval as the raw response body
     except Exception as ex:
         last_retrieve_error = _why(ex)
@@ -247,10 +257,6 @@ def retrieve_to_file(url, path, headers=None, response=None, own=False):
     return written
 
 def fetch_headers(url, timeout=10):
-    class _NoRedirect(_urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, req, fp, code, msg, headers, newurl):
-            return None  # prevents following; urllib raises HTTPError for 3xx
-
     _NO_REDIRECT_OPENER = _urllib.request.build_opener(_NoRedirect())
 
     req = _urllib.request.Request(url, headers={"User-Agent": USER_AGENT})

@@ -5,6 +5,7 @@ import base64
 import glob
 import gzip
 import importlib.util
+import io
 import json
 import os
 import re
@@ -12,17 +13,20 @@ import shutil
 import socket
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from core import alert
 from core import community
+from core import detection
 from core import triage
 from core import verdict
 from core.settings import config
@@ -52,13 +56,13 @@ class Base(unittest.TestCase):
         community._cache.update(sig=None, state={})
         with open(config.TRAILS_FILE, "w") as f:
             f.write('evil.example,"some malware","(static)"\n9.8.7.6,known attacker,"blocklist.de (+dshield.org)"\nown.example,mine,(custom)\n'
-                    'remote.example,mine,(remote custom)\nfeed.example,mine,my-feed.example\n')
+                    'maltrail-test.example.org,x,(static)\nremote.example,mine,(remote custom)\nfeed.example,mine,my-feed.example\n')
         with open(os.path.join(self.dir, "%s.log" % DATE), "w") as f:
             f.write(_line("192.168.77.1", "4001", "10.0.0.53", "53", "UDP", "DNS", "evil.example", "some malware", "(static)"))
             f.write(_line("192.168.77.2", "4002,4003", "10.0.0.53", "53", "UDP", "DNS", "(host-of-user.).evil.example", "some malware", "(static)"))
             f.write(_line("9.8.7.6", "4004", "192.168.77.3", "22", "TCP", "IP", "9.8.7.6", "known attacker", "blocklist.de (+dshield.org)"))
             for trail, reference in (("own.example", "(custom)"), ("own.example", "(static)"), ("remote.example", "(remote custom)"), ("feed.example", "my-feed.example"),
-                                     ("intranet.corp", "(static)"), ("intranet.corp", "(heuristic)")):
+                                     ("intranet.corp", "(static)"), ("intranet.corp", "(heuristic)"), (detection.NAME, "(static)")):
                 f.write(_line("192.168.77.9", "4005", "10.0.0.53", "53", "UDP", "DNS", trail, "mine", reference))
 
 
@@ -332,21 +336,98 @@ class ServerTest(Base):
         self.assertEqual({_["trail"] for _ in self.rows("all")}, {"evil.example", "9.9.9.7"})
         self.assertEqual([(_["unknown"], _["trails"]) for _ in self.rows("networks")], [(3, 5)])
 
-    def test_floods(self):
-        names = ("MAX_UNLISTED", "MAX_UNLISTED_NEWCOMER", "MAX_ROWS", "MAX_NETWORKS")
-        for name in names:
+    def limits(self, **values):
+        for name, value in values.items():
             self.addCleanup(setattr, server, name, getattr(server, name))
-        server.MAX_UNLISTED, server.MAX_UNLISTED_NEWCOMER, server.MAX_ROWS = 15, 10, 60
-        def flood(number, count):
-            return self.post(self.network(number, *[self.entry("n%d-%d.example" % (number, _), list="openphish.com") for _ in range(count)]), address="5.5.%d.1" % number)[0]
-        count = lambda table: self.store.db.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0]  # nosec B608
-        self.assertEqual((flood(1, 20), count("trails")), (200, 10))
-        self.assertEqual((flood(2, 9), count("trails")), (200, 15))
-        self.assertEqual(flood(3, 20), 429)                                         # newcomers may use half of the day
+            setattr(server, name, value)
+
+    def flood(self, number, count, place=None):
+        return self.post(self.network(number, *[self.entry("n%d-%d.example" % (number, _), list="openphish.com") for _ in range(count)]), address="5.5.%d.1" % (place or number))[0]
+
+    def count(self, table):
+        return self.store.db.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0]  # nosec B608
+
+    def test_floods_of_names(self):
+        self.limits(MAX_UNLISTED=40, MAX_UNLISTED_PLACE=30, MAX_UNLISTED_PLACE_NEWCOMER=12)
+        self.assertEqual((self.flood(1, 20), self.count("trails")), (200, 12))
+        self.assertEqual((self.flood(2, 20, place=1), self.count("trails")), (200, 12))         # another id, the same place
+        self.assertEqual((self.flood(3, 20), self.count("trails")), (200, 20))                  # newcomers may use half of the day
         self.grow_old()
-        self.assertEqual(flood(1, 20), 200)
-        server.MAX_NETWORKS = 2
-        self.assertEqual((self.post(self.network(7), address="5.5.7.1")[0], self.post(self.network(2), address="5.5.2.1")[0]), (503, 200))
+        self.assertEqual((self.flood(3, 30), self.count("trails")), (200, 40))
+        self.assertEqual((self.flood(4, 1), self.post(self.network(4))[0]), (200, 200))
+
+    def test_floods_of_rows(self):
+        self.limits(MAX_ROWS=100, MAX_ROWS_PLACE=90, MAX_ROWS_PLACE_NEWCOMER=30)
+        for _ in range(20):
+            self.assertEqual(self.flood(1, 20), 200)            # sent again it takes no more room
+        self.assertEqual((self.store.counted["rows"], self.count("hits")), (20, 20))
+        self.assertEqual(self.flood(2, 20, place=1), 429)
+        self.assertEqual((self.flood(3, 25), self.flood(4, 10)), (200, 429))                    # newcomers may use half of the day
+        self.grow_old()
+        self.assertEqual((self.flood(1, 60), self.count("hits")), (200, 85))
+        self.limits(MAX_NETWORKS=2)
+        self.assertEqual((self.post(self.network(7), address="5.5.7.1")[0], self.post(self.network(3), address="5.5.3.1")[0]), (503, 200))
+
+    def test_nested_reports_are_not_read(self):
+        started = time.time()
+        for path in ("/v1/report", "/v1/leave"):
+            self.assertEqual(self.post(b'{"trails": [' + b"[" * 400 * 1024 + b"]" * 400 * 1024 + b"]}", path=path)[0], 400)
+            self.assertEqual(self.post(b"[" + b"[]," * 300000 + b"0]", path=path)[0], 400)
+        self.assertLess(time.time() - started, 3)
+        with mock.patch.object(server.json, "loads", side_effect=AssertionError):
+            self.assertRaises(server.Refused, server.unpack, gzip.compress(b"[]," * 300000))
+
+    def test_only_days_that_exist(self):
+        with mock.patch.object(server, "_day", lambda back=0: "2026-%s" % {-1: "01-01", 0: "12-31"}.get(back, "12-%02d" % (31 - back))):
+            for date, good in (("2026-12-31", True), ("2026-12-28", True), ("2026-12-32", False), ("2026-12-99", False), (5, False), ([], False)):
+                content = json.dumps(self.network(1, date=date)).encode("utf8")
+                if good:
+                    self.assertEqual(server.checked(content)[2], date)
+                else:
+                    self.assertRaises(server.Refused, server.checked, content)
+
+    def test_a_server_gone_bad(self):
+        """What can the other end do to this one?"""
+
+        asked, answers = [], {}
+
+        class Bad(server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append((self.path, self.headers.get("User-Agent")))
+                size = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(size)
+                code, headers, content = answers.get(self.path, (404, {}, b""))
+                self.send_response(code)
+                for name, value in dict(headers, **{"Content-Length": str(len(content))}).items():
+                    self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(content)
+            do_POST = do_GET
+
+            def log_message(self, *_):
+                pass
+
+        bad = server.HTTPServer(("127.0.0.1", 0), Bad)
+        threading.Thread(target=bad.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+        self.addCleanup(bad.server_close)
+        self.addCleanup(bad.shutdown)
+        config.COMMUNITY_URL = "http://127.0.0.1:%d" % bad.server_address[1]
+        packed = {"Content-Encoding": "gzip"}
+        for code, headers, content in ((302, {"Location": "/reboot"}, b""), (200, {}, b'{"networks": Infinity, "seen": {}}'), (200, {}, b"[" * 5000), (200, {}, b'{"networks": 1, "seen": [' + b"[]," * 200000 + b"0]}"),
+                                       (200, packed, gzip.compress(b" " * 20 * 1024 * 1024))):
+            answers["/v1/report"] = answers["/v1/false-alarms"] = (code, headers, content)
+            community._failed.update(at=0, why=None)
+            community._asked["at"] = 0
+            before, now = len(asked), time.time()
+            self.assertFalse(community.step(now))
+            self.assertFalse(community.step(now + 60))
+            self.assertEqual(len(asked) - before, 2, content[:50])          # one of each, not every minute
+            self.assertTrue(community.status()["problem"])
+        self.assertNotIn("/reboot", [_[0] for _ in asked])
+        self.assertEqual({_[1] for _ in asked}, {"Maltrail/%s" % community.VERSION})       # nothing about the machine
+        answers["/v1/report"] = (200, {}, b'{"networks": 9, "seen": {"evil.example": 5, "never-sent.example": 5}}')
+        community.send(DATE)
+        self.assertEqual(community.state()["seen"], {"evil.example": 5})
 
     def test_no_room(self):
         self.addCleanup(setattr, server, "MAX_SIZE", server.MAX_SIZE)
@@ -467,6 +548,25 @@ class ServerTest(Base):
         self.store.trim()
         self.assertEqual(self.store.db.execute("SELECT day, networks, events FROM totals").fetchall(), [("2020-01-01", 1, 5)])
         self.assertEqual([self.store.db.execute("SELECT COUNT(*) FROM %s" % _).fetchone()[0] for _ in ("hits", "networks", "trails")], [0, 1, 1])  # nosec B608
+
+    def test_the_list_of_trails_is_fetched(self):
+        with open(os.path.join(ROOT, "data", "mass_scanner.txt"), "rb") as f:
+            scanners = f.read()
+        content = "".join("t%d.example,x,(static)\n" % _ for _ in range(1000001)).encode("ascii")
+        replies = {"x/l.sha256": server.hashlib.sha256(content).hexdigest().encode("ascii") + b"  l\n", "x/l.gz": gzip.compress(content, 1), server.SCANNERS_URL: scanners}
+        self.addCleanup(setattr, server.urllib.request, "urlopen", server.urllib.request.urlopen)
+        server.urllib.request.urlopen = lambda address, timeout: io.BytesIO(replies[address])
+        published = server.Published(os.path.join(self.dir, "p.bin"))
+        self.assertTrue(published.update("x/l"))
+        self.assertFalse(published.update("x/l"))                   # nothing new
+        scanner = [_ for _ in scanners.decode("utf8").splitlines() if re.match(r"\d", _)][0].split()[0]
+        for one in (published, server.Published(published.path)):   # and after a restart
+            self.assertTrue("t5.example" in one and scanner in one)
+            self.assertFalse("google.example" in one)
+        for name, bad in (("x/l.gz", gzip.compress(content[:-30], 1)), ("x/l.sha256", b"0" * 64)):
+            good, replies[name] = replies[name], bad
+            self.assertRaises((ValueError, EOFError), server.Published(os.devnull).update, "x/l")
+            replies[name] = good
 
     def test_the_list_of_trails(self):
         with open(os.path.join(self.dir, "l.csv"), "w") as f:
