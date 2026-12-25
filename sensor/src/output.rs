@@ -1317,6 +1317,7 @@ fn ipv4_first(all: &[SocketAddr]) -> Option<SocketAddr> {
 // --- error log -------------------------------------------------------------------
 
 struct ErrorLog {
+    path: PathBuf,
     file: Option<File>,
     seen: std::collections::HashSet<String>,
     show_debug: bool,
@@ -1395,21 +1396,35 @@ pub fn free_bytes(path: &Path) -> Option<u64> {
     (st.f_frsize as u64).checked_mul(st.f_bavail as u64)
 }
 
-pub fn init_error_log(log_dir: &Path, show_debug: bool) {
-    let path = log_dir.join("error.log");
+fn open_error_log(path: &Path) -> Option<File> {
     #[cfg(unix)]
     let file = {
         // Never through a link: the folder belongs to the service's user, and this may run as root.
         let file =
-            OpenOptions::new().append(true).create(true).mode(0o644).custom_flags(libc::O_NOFOLLOW).open(&path).ok();
-        if let Some(file) = &file {
+            OpenOptions::new().append(true).create(true).mode(0o644).custom_flags(libc::O_NOFOLLOW).open(path).ok();
+        if let (Some(file), Some(log_dir)) = (&file, path.parent()) {
             share_error_log(file, log_dir);
         }
         file
     };
     #[cfg(not(unix))]
-    let file = OpenOptions::new().append(true).create(true).open(&path).ok();
-    let _ = ERROR_LOG.set(Mutex::new(ErrorLog { file, seen: Default::default(), show_debug }));
+    let file = OpenOptions::new().append(true).create(true).open(path).ok();
+    file
+}
+
+pub fn init_error_log(log_dir: &Path, show_debug: bool) {
+    let path = log_dir.join("error.log");
+    let file = open_error_log(&path);
+    let _ = ERROR_LOG.set(Mutex::new(ErrorLog { path, file, seen: Default::default(), show_debug }));
+}
+
+/// Rotated or deleted: every later message went to the old file.
+#[cfg(unix)]
+fn is_moved(file: &File, path: &Path) -> bool {
+    match (file.metadata(), path.symlink_metadata()) {
+        (Ok(ours), Ok(there)) => (ours.dev(), ours.ino()) != (there.dev(), there.ino()),
+        _ => true,
+    }
 }
 
 /// error.log is shared with the server, which writes the same file and may run as another user.
@@ -1449,6 +1464,10 @@ pub fn log_error(msg: &str, single: bool) {
     let stamp = local_time_string(now, 0);
     let stamp = &stamp.as_str()[..19]; // TIME_FORMAT has no microseconds
     let show_debug = state.show_debug;
+    #[cfg(unix)]
+    if state.file.as_ref().is_some_and(|f| is_moved(f, &state.path)) {
+        state.file = open_error_log(&state.path);
+    }
     match state.file.as_mut() {
         // A full disk refuses this file too, and that is the one thing it had to say.
         Some(file) => {
@@ -1493,6 +1512,21 @@ mod tests {
             "malware (test)",
             "(static)",
         )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_rotated_error_log_is_noticed() {
+        let path = std::env::temp_dir().join(format!("mt-error-log-{}", std::process::id()));
+        let file = open_error_log(&path).unwrap();
+        assert!(!is_moved(&file, &path));
+        let rotated = path.with_extension("1");
+        std::fs::rename(&path, &rotated).unwrap();
+        assert!(is_moved(&file, &path), "gone");
+        let again = open_error_log(&path).unwrap();
+        assert!(is_moved(&file, &path) && !is_moved(&again, &path), "another one in its place");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&rotated).unwrap();
     }
 
     #[test]

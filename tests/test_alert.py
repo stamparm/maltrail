@@ -437,7 +437,9 @@ class SensorSilenceTest(unittest.TestCase):
         alert._silent.clear()
         alert._drops.clear(); alert._dropping.clear(); alert._problems.clear()
         alert._liveness.update(saved=0, known=set())
+        self.L.saved_problems.clear()
         alert._silent.update(self.L.load_sensor_status())
+        alert._problems.update(self.L.saved_problems)
 
     def _seen(self, name, sec):
         self.L._sensor_status[name] = {"sensor": name, "version": "1.0", "uptime": 5, "address": "10.0.0.9", "last_seen": sec}
@@ -483,7 +485,7 @@ class SensorSilenceTest(unittest.TestCase):
 
     def test_a_sensor_that_reports_but_cannot_do_its_job(self):
         self.assertEqual(self._beat(1000, self.HEALTHY), 0, "the control")
-        for tail, said in (("unwritten=38 workers=2/2 trails=2100000 trails_age=3600", "38 events could not be saved"),
+        for tail, said in (("unwritten=38 workers=2/2 trails=2100000 trails_age=3600", "38 events could not be saved or sent"),
                            ("unwritten=0 workers=1/2 trails=2100000 trails_age=3600", "1 of 2 capture workers stopped"),
                            ("unwritten=0 workers=2/2 trails=9933 trails_age=3600", "only 9933 trails"),
                            ("unwritten=0 workers=2/2 trails=0", "no trails are loaded"),
@@ -494,6 +496,8 @@ class SensorSilenceTest(unittest.TestCase):
             self.assertIn(said, self.sent[-1]["info"])
             self.assertEqual(self.sent[-1]["severity"], "high")
             self.assertEqual(self._beat(2600, tail), 0, "said once")
+            self._restart()
+            self.assertEqual(self._beat(2700, tail), 0, "said again after a restart of the server")
             self.assertEqual(self._beat(2900, self.HEALTHY), 1)
             self.assertEqual(self.sent[-1]["info"], "sensor works normally again")
 

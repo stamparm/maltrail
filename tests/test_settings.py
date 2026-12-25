@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -56,6 +57,9 @@ ALERT_THROTTLE 3600
 CHECK_TLS_CERTIFICATES 0
 HEADER_LOGO
 """
+
+
+_time = time.time
 
 
 class _Case(unittest.TestCase):
@@ -367,6 +371,17 @@ class TestTheFile(_Case):
         for port in range(8100, 8100 + store.HISTORY_KEEP + 5):
             store.change({"HTTP_PORT": str(port)}, "test")
         self.assertLessEqual(len(store.history()), store.HISTORY_KEEP)
+
+    def test_undo_after_the_clock_went_back(self):
+        # also the hour that comes twice in October: the last name was not the last version
+        now = time.time()
+        try:
+            for port, clock in ((8100, now), (8110, now + 60), (8120, now - 3600), (8130, now - 3500)):
+                store.time.time = lambda clock=clock: clock
+                store.change({"HTTP_PORT": str(port)}, "test")
+        finally:
+            store.time.time = _time
+        self.assertEqual([store.load(_).get("HTTP_PORT") for _ in store.history()][-3:], ["8100", "8110", "8120"])
 
     def test_a_secret_is_not_written_to_the_log_of_changes(self):
         store.change({"LOG_SERVER_SECRET": "topsecret", "HTTP_PORT": "8111"}, "test")  # nosec B105

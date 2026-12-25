@@ -39,7 +39,8 @@ pub enum Outcome {
 impl DnsExhaustion {
     /// `if (sec - (_subdomains_sec or 0)) > HOURLY_SECS: clear`
     pub fn maybe_hourly_reset(&mut self, sec: u64) {
-        if sec.saturating_sub(self.hour_marker.unwrap_or(0)) > settings::HOURLY_SECS {
+        // also when the clock went back: until it was there again, no window would ever have ended
+        if sec.abs_diff(self.hour_marker.unwrap_or(0)) > settings::HOURLY_SECS {
             self.domains.clear();
             self.exhausted.clear();
             self.hour_marker = Some(sec);
@@ -90,7 +91,7 @@ impl DnsExhaustion {
             }
         };
 
-        if sec.saturating_sub(window.start) > 60 {
+        if sec.abs_diff(window.start) > 60 {
             window.start = sec;
             window.subdomains.clear();
             return Outcome::Continue;
@@ -142,6 +143,16 @@ mod tests {
         }
         assert_eq!(alerts, 1, "exactly one alert past the threshold, not one per query");
         assert!(d.is_exhausted("evil.com"));
+    }
+
+    #[test]
+    fn slow_names_are_no_alert_after_the_clock_went_back() {
+        let mut d = DnsExhaustion::default();
+        d.observe("cdn.example", "first", 100_000, 3);
+        for i in 0..20u64 {
+            let sec = 80_000 + i * 90;
+            assert!(!matches!(d.observe("cdn.example", &format!("n{i}"), sec, 3), Outcome::Alert), "{i}");
+        }
     }
 
     #[test]

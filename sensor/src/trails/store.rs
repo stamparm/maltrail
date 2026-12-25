@@ -775,6 +775,16 @@ fn align(n: usize) -> usize {
 /// Write `db` as the store for the CSV described by `csv_meta`/`source`, atomically: a
 /// temporary file in the same directory, synced, then renamed over the old store. A reader never
 /// sees a half-written store, and a power cut leaves either the old one or the new one.
+/// What killed runs left, 85 MB each. A young one may be in the making by another sensor.
+fn remove_left_behind(dir: &Path, prefix: &str, older_than: std::time::Duration) {
+    for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let age = file.metadata().and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok());
+        if file.file_name().to_string_lossy().starts_with(prefix) && age.is_some_and(|a| a >= older_than) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
 pub fn write(
     cfg: &StoreConfig,
     db: &TrailDb,
@@ -790,6 +800,7 @@ pub fn write(
     let name = cfg.path.file_name().and_then(|n| n.to_str()).unwrap_or("trails.store");
     let tmp = dir.join(format!(".{name}.tmp-{}", std::process::id()));
     let _ = std::fs::remove_file(&tmp); // left by a crashed run with this pid
+    remove_left_behind(&dir, &format!(".{name}.tmp-"), std::time::Duration::from_secs(3600));
     let result = write_to(&tmp, db, stats, cfg, csv_meta, source, repair)
         .and_then(|()| read_only_like(&tmp, csv_meta))
         .and_then(|()| std::fs::rename(&tmp, &cfg.path));
@@ -956,6 +967,21 @@ mod tests {
     use crate::trails::loader::{load_trails, LoadOptions};
     #[cfg(unix)]
     use crate::whitelist::Whitelist;
+
+    #[test]
+    fn what_killed_runs_left_is_removed() {
+        let dir = std::env::temp_dir().join(format!("mt-store-left-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [".t.store.tmp-1", ".t.store.tmp-2", "t.store"] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        let count = || std::fs::read_dir(&dir).unwrap().count();
+        remove_left_behind(&dir, ".t.store.tmp-", std::time::Duration::from_secs(3600));
+        assert_eq!(count(), 3, "a young one may be in the making");
+        remove_left_behind(&dir, ".t.store.tmp-", std::time::Duration::ZERO);
+        assert_eq!(count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[cfg(unix)]
     struct Fixture {

@@ -290,8 +290,12 @@ def _replace(stored, who, text):
         if not os.path.isdir(directory):
             os.mkdir(directory, 0o700)
         now = time.time()
+        name = "%s%03d" % (time.strftime("%Y%m%d%H%M%S", time.localtime(now)), now % 1 * 1000)
+        newest = re.sub(r"\D", "", os.path.basename((history() or [""])[-1]))
+        if newest >= name:      # the clock went back, as every October: 'maltrail undo' takes the last name
+            name = "%d" % (int(newest) + 1)
         with open(path, "rb") as f:
-            write_private(os.path.join(directory, "%s-%03d.json" % (time.strftime("%Y%m%d-%H%M%S", time.localtime(now)), now % 1 * 1000)), f.read())
+            write_private(os.path.join(directory, "%s-%s-%s.json" % (name[:8], name[8:14], name[14:])), f.read())
         for old in history()[:-HISTORY_KEEP]:
             os.unlink(old)
     write_private(path, (json.dumps(stored, indent=2, ensure_ascii=False) + "\n").encode("utf8"))

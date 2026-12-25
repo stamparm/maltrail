@@ -331,6 +331,8 @@ class StaticRefreshTest(unittest.TestCase):
 
     def test_a_failed_refresh_still_writes_the_build_but_reports_it(self):
         # Fresh feeds are still worth having; the exit status is what must not say "success".
+        self.addCleanup(setattr, config, "UPDATE_PERIOD", config.get("UPDATE_PERIOD"))
+        config.UPDATE_PERIOD = 86400
         self._serve(b"", digest=None)
         _so = sys.stdout
         sys.stdout = open(os.devnull, "w")
@@ -342,6 +344,12 @@ class StaticRefreshTest(unittest.TestCase):
         with open(config.TRAILS_FILE, "rb") as f:
             self.assertIn(b"old5.example", f.read())
         self.assertTrue(U.last_refusal)
+        # an outage of a minute cost a whole day; one that lasts for days is asked once a day
+        for days, wait in ((1, 3600), (4, 86400)):
+            os.utime(self.cache, (time.time() - days * 86400,) * 2)
+            with contextlib.redirect_stdout(io.StringIO()):
+                U.update_trails(force=True)
+            self.assertAlmostEqual(U.until_next_update(), wait, delta=60)
 
     def test_an_unreachable_update_server_is_reported_and_leaves_the_file(self):
         config.UPDATE_SERVER = "http://127.0.0.1:9/trails"

@@ -361,7 +361,8 @@ pub fn trails_age_secs(path: &Path, built_here: bool) -> Option<u64> {
             modified = modified.min(cached);
         }
     }
-    std::time::SystemTime::now().duration_since(modified).ok().map(|d| d.as_secs())
+    // dated in the future: the clock was wrong then or is now. That is not "no file"
+    Some(std::time::SystemTime::now().duration_since(modified).map_or(0, |d| d.as_secs()))
 }
 
 /// How long to wait before the next update: until `TRAILS_FILE` is one `period` old. The updater
@@ -569,6 +570,16 @@ mod tests {
         let age = trails_age_secs(&path, true).expect("age");
         assert!(age < 60, "a just-written file should be young, got {age}s");
         assert!(trails_age_secs(Path::new("/nonexistent/trails.csv"), true).is_none());
+        #[cfg(unix)]
+        {
+            // the clock went back: it is there, and "no trails file" was not true
+            let c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+            let ahead = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 86400;
+            let times = [libc::timespec { tv_sec: ahead as libc::time_t, tv_nsec: 0 }; 2];
+            // SAFETY: a valid path and an array of two timespecs, as utimensat requires.
+            assert_eq!(unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), times.as_ptr(), 0) }, 0);
+            assert_eq!(trails_age_secs(&path, true), Some(0));
+        }
     }
 
     #[cfg(unix)]

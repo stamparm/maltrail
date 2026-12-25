@@ -167,6 +167,13 @@ def _share_error_log(path, handle):
         pass
 
 def get_error_log_handle(flags=os.O_APPEND | os.O_CREAT | os.O_WRONLY):
+    if hasattr(_thread_data, "error_log_handle"):
+        try:
+            moved = not os.path.samestat(os.fstat(_thread_data.error_log_handle), os.lstat(_thread_data.error_log_path))
+        except OSError:
+            moved = True
+        if moved:       # rotated or deleted: every later message went to the old file
+            os.close(_thread_data.__dict__.pop("error_log_handle"))
     if not hasattr(_thread_data, "error_log_handle"):
         _ = os.path.join(config.get("LOG_DIR") or os.curdir, "error.log")
         # never through a link: the folder belongs to the service, and this may run as root
@@ -628,7 +635,7 @@ def sensor_problem(row):
     if workers[0] < workers[1]:
         return "workers", "%d of %d capture workers stopped, a part of the traffic is not monitored" % (workers[1] - workers[0], workers[1])
     if row.get("unwritten") and seen - row.get("unwritten_at", 0) < SENSOR_UNWRITTEN_FOR:
-        return "unwritten", "%d event%s could not be saved, the sensor's error.log says why" % (row["unwritten"], "" if row["unwritten"] == 1 else "s")
+        return "unwritten", "%d event%s could not be saved or sent, the sensor's error.log says why" % (row["unwritten"], "" if row["unwritten"] == 1 else "s")
     if "trails" in row and row["trails"] < (MIN_TRAILS if config.STATIC_TRAILS_URL else 1):
         return "trails", "only %d trails are loaded, almost nothing can be detected" % row["trails"] if row["trails"] else "no trails are loaded, almost nothing can be detected"
     if "captured_at" in row and seen - row["captured_at"] >= SENSOR_IDLE_AFTER:
@@ -674,6 +681,9 @@ def sensor_status():
 SENSOR_STATUS_FILE = "sensors.json"
 
 
+saved_problems = {}      # {sensor: problem} as alerted on before the restart
+
+
 def load_sensor_status():
     """Seed the table from LOG_DIR/sensors.json, so a restart still knows who should be reporting.
 
@@ -686,6 +696,7 @@ def load_sensor_status():
             data = json.load(f)
         rows = [_ for _ in data["sensors"] if isinstance(_.get("sensor"), str) and isinstance(_.get("last_seen"), int)]
         silent = set(_ for _ in data.get("silent", []) if isinstance(_, str))
+        saved_problems.update((_, what) for _, what in data.get("problems", {}).items() if isinstance(what, str))
     except Exception:
         return set()
 
@@ -696,13 +707,13 @@ def load_sensor_status():
     return silent
 
 
-def save_sensor_status(rows, silent):
+def save_sensor_status(rows, silent, problems=None):
     """Atomically replace LOG_DIR/sensors.json with `rows` and the names reported silent."""
 
     path = os.path.join(config.LOG_DIR, SENSOR_STATUS_FILE)
     try:
         with open(path + ".tmp", "w") as f:
-            json.dump({"sensors": rows, "silent": sorted(silent)}, f)
+            json.dump({"sensors": rows, "silent": sorted(silent), "problems": problems or {}}, f)
         os.replace(path + ".tmp", path)
     except (IOError, OSError) as ex:
         log_error("unable to write '%s' (%s)" % (path, ex), single=True)
@@ -942,12 +953,13 @@ def _start_receiver_process(server):
                     _receiver_status[slot] = status
             code = process.wait()
             log_error("event receiver process exited (code %s), restarting it" % code)
-            time.sleep(1)
-            try:
-                process = spawn()
-            except Exception as ex:
-                log_error("unable to restart the event receiver process (%s)" % ex)
-                return
+            while True:
+                time.sleep(1)
+                try:
+                    process = spawn()
+                    break
+                except Exception as ex:
+                    log_error("unable to restart the event receiver process (%s), trying again" % ex, single=True)
 
     process = spawn()
     thread = threading.Thread(target=supervise, args=(process,))

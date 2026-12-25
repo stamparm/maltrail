@@ -109,6 +109,12 @@
     a server does not listen by default.
 [!] Installer: --prefix takes a folder with a slash at its end, an empty mount point and a link to an empty folder. Root
     never asks git about a tree that belongs to somebody else, git runs what such a tree says.
+[!] No network at the moment of the trail update cost a whole day, it is tried again after an hour. The receiver of
+    remote events is started again until it runs, one failed try ended it until a restart of the server.
+[!] A clock that is set back no longer stops the saving of the network memory, reports DNS exhaustion that was none, or
+    makes 'maltrail undo' take the wrong version. A trails file dated in the future was called missing.
+[!] error.log can be rotated, later messages went to the old file. Leftovers of a killed sensor, 85 MB each, are removed.
+    An alert about a lasting problem of a sensor is not repeated at every restart of the server.
 [!] 'yes' and 'on' in a MALTRAIL_ variable count as true. MALTRAIL_USE_LOGIN=yes gave a dashboard without a login.
 [!] A new LOG_DIR is made by the sensor too. It refused a folder that was not there, while the server had moved to it.
 [!] FAIL2BAN_ALLOWLIST and BLACKLIST_ALLOWLIST let IPv6 addresses in, a BLACKLIST rule may have more than one space,

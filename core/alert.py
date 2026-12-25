@@ -22,6 +22,7 @@ from core.log import load_sensor_status
 from core.log import read_local_heartbeats
 from core.log import log_error
 from core.log import save_sensor_status
+from core.log import saved_problems
 from core.log import sensor_problem
 from core.log import sensor_stale
 from core.log import sensor_status
@@ -762,7 +763,7 @@ def check_sensors(now=None):
         del _problems[name]
 
     if alerts or names != _liveness["known"] or (rows and now - _liveness["saved"] >= 60):
-        save_sensor_status(rows, _silent)
+        save_sensor_status(rows, _silent, _problems)
         _liveness.update(saved=now, known=names)
     return alerts
 
@@ -832,6 +833,7 @@ def start(join=False):
     """Start following the event log for the alert channels, and the check for silent sensors."""
 
     _silent.update(load_sensor_status())
+    _problems.update(saved_problems)
     names = ["%s (%s)" % (_["name"], _["kind"]) for _ in channels.active()]
     if names:
         print("[i] sending alerts to %s" % ", ".join(names))
@@ -840,6 +842,7 @@ def start(join=False):
         state = None
         while True:
             try:
+                check_sensors()     # first, also when the log cannot be read. One pass over at most MAX_SENSOR_STATUS rows; it writes only on change or once a minute
                 with _tail_lock:
                     if channels.active():
                         if state is None:
@@ -852,7 +855,6 @@ def start(join=False):
                         _save_tail(state)
                     else:
                         state = _tail["state"] = None
-                check_sensors()     # one pass over at most MAX_SENSOR_STATUS rows; it writes only on change or once a minute
             except Exception as ex:
                 log_error("alerts: %s: %s" % (type(ex).__name__, ex), single=True)
                 if config.SHOW_DEBUG:

@@ -1510,7 +1510,9 @@ def _update_trails(force, offline):
 
                     # an empty build never replaces the trails a deployment has
                     if written:
-                        if static_missing:
+                        # Built with an old copy: a short outage cost a whole day. One that lasts is asked once a day,
+                        # a build takes a small machine many minutes.
+                        if static_missing or last_refusal and _age("%s.static" % config.TRAILS_FILE) < 3 * config.UPDATE_PERIOD:
                             _due_soon(tmp_trails_file)
                         _atomic_replace(tmp_trails_file, config.TRAILS_FILE)
                         _write_scores(scores)

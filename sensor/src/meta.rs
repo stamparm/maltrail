@@ -504,7 +504,8 @@ impl MetaStore {
             self.last_flush = now;
             return;
         }
-        if now.saturating_sub(self.last_flush) < self.flush_period {
+        if now >= self.last_flush && now - self.last_flush < self.flush_period {
+            // the clock may go back
             return;
         }
         self.last_flush = now;
@@ -1176,6 +1177,19 @@ mod tests {
         let established = score(500.0, 1000.0, 1000.0 + 20.0 * 86400.0);
         let one_hit = score(1.0, 100_000.0, 100_000.0);
         assert!(established > one_hit, "{established} !> {one_hit}");
+    }
+
+    #[test]
+    fn it_is_saved_after_the_clock_went_back() {
+        let mut store = MetaStore::new(scratch_db("clock"), 100, 60);
+        let mut last = 0;
+        // the first call only takes the time, the second is an hour back
+        for now in [100_000, 96_400] {
+            store.observe_dns("a.example", now, Ip::V4(0));
+            store.maybe_flush(now);
+            last = store.last_flush;
+        }
+        assert_eq!(last, 96_400);
     }
 
     #[test]

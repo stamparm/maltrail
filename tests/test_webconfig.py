@@ -959,6 +959,10 @@ class AttackTest(Base):
             os.unlink(link)
             log.log_error("y")
             self.assertTrue(os.path.getsize(link), "the control")
+            os.rename(link, link + ".1")
+            log.log_error("after logrotate")
+            with open(link) as f:
+                self.assertIn("after logrotate", f.read())
         finally:
             os.close(log._thread_data.__dict__.pop("error_log_handle"))
             if kept is not None:
