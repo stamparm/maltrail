@@ -835,11 +835,13 @@ fn quic_client_hello(
 /// snaplen-cut segment cannot be continued by the next one).
 fn tcp_wire_payload<'a>(ip_data: &'a [u8], header: &packet::IpHeader, tcph: &packet::TcpHeader) -> (&'a [u8], bool) {
     let payload = tcph.payload(ip_data, header.header_len);
-    let total = match header.version {
-        4 => ip_data.get(2..4).map(|b| u16::from_be_bytes([b[0], b[1]]) as usize),
-        _ => ip_data.get(4..6).map(|b| 40 + u16::from_be_bytes([b[0], b[1]]) as usize),
-    };
-    let Some(total) = total else { return (payload, false) };
+    let length = if header.version == 4 { ip_data.get(2..4) } else { ip_data.get(4..6) };
+    let Some(length) = length.map(|b| u16::from_be_bytes([b[0], b[1]]) as usize) else { return (payload, false) };
+    if length == 0 {
+        // Segmentation offload: the card cuts it up and writes the lengths, the capture is before that.
+        return (payload, true);
+    }
+    let total = if header.version == 4 { length } else { 40 + length };
     let wire = total.saturating_sub(header.header_len + ((tcph.data_offset as usize) << 2));
     if payload.len() >= wire {
         (&payload[..wire], true)
@@ -1162,7 +1164,8 @@ fn tcp(st: &mut WorkerState, packet_bytes: &[u8], ip_data: &[u8], header: &packe
         return;
     }
 
-    let payload = tcph.payload(ip_data, header.header_len);
+    // without the padding of a short Ethernet frame: a stream would take it for data
+    let (payload, _) = tcp_wire_payload(ip_data, header, &tcph);
     // From port 53 it is an answer, unless it is an HTTP request: sent from source port 53 (which
     // firewalls let through for DNS), a request was never examined at all.
     let dns = ep.dst_port == 53 || (ep.src_port == 53 && answer_from_53(payload));

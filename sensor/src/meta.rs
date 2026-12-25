@@ -66,6 +66,10 @@ use crate::addr::Ip;
 use crate::fasthash::{FastMap, StrMap};
 use crate::settings;
 
+/// Addresses kept of one name in a window. They are searched one by one, and whoever answers decides how
+/// many there are: 1,000 forged answers a second for one name kept a CPU busy and the events late.
+const MAX_PAIRS_PER_NAME: usize = 256;
+
 /// `flags` bit 0 — the observable is a DNS name rather than an address.
 pub const FLAG_DNS: u8 = 0x1;
 /// `flags` bits 1-2 — scope of an address observable.
@@ -465,7 +469,7 @@ impl MetaStore {
         if let Some(addrs) = self.pairs.get_mut(name) {
             if let Some((_, row)) = addrs.iter_mut().find(|(a, _)| *a == addr) {
                 row.bump(sec);
-            } else if full {
+            } else if full || addrs.len() >= MAX_PAIRS_PER_NAME {
                 self.saturations += 1;
             } else {
                 addrs.push((addr, Row::new(0, sec)));
@@ -1284,6 +1288,18 @@ mod tests {
         assert_eq!((rows_in(&db, "observables"), rows_in(&db, "observables_delta")), (3, 0));
         assert_eq!(lookup(&db, "a.com").unwrap().count, 2);
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    /// The answers come from outside: one name with a new address in each made every packet a longer search.
+    #[test]
+    fn one_name_keeps_a_limited_number_of_addresses() {
+        let mut store = MetaStore::new(PathBuf::from("/nonexistent/meta.sqlite"), 200_000, 60);
+        for n in 0..1000 {
+            store.observe_dns_pair("a.com", Ip::V4(n), 1);
+        }
+        store.observe_dns_pair("b.com", Ip::V4(1), 1);
+        assert_eq!((store.pairs["a.com"].len(), store.pairs["b.com"].len()), (MAX_PAIRS_PER_NAME, 1));
+        assert_eq!(store.saturations, 1000 - MAX_PAIRS_PER_NAME as u64);
     }
 
     #[test]

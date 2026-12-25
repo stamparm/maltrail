@@ -153,9 +153,6 @@ pub struct EventSink {
     condensed: HashMap<(String, String, String), Vec<Event>>,
     throttle: crate::throttle::Throttle,
     last_condense_flush: Instant,
-    /// A failed resolution of an endpoint not yet in `resolved()` records a retry deadline here,
-    /// so a transient DNS outage cannot silence the sink for the lifetime of the process.
-    endpoint_retry: HashMap<String, Instant>,
     /// One CONNECTED socket per remote endpoint. Connected, because only then does the kernel hand
     /// back the ICMP port-unreachable a closed server port answers with: an unconnected `send_to`
     /// "succeeded" into a stopped server forever, and the loss was invisible on both ends.
@@ -219,7 +216,6 @@ impl EventSink {
             condensed: HashMap::new(),
             throttle,
             last_condense_flush: Instant::now(),
-            endpoint_retry: HashMap::new(),
             remotes: HashMap::new(),
             signature_id: None,
             events: 0,
@@ -561,20 +557,10 @@ impl EventSink {
         )
     }
 
-    /// How long a failed endpoint resolution is remembered before it is tried again.
+    /// Address for `endpoint`, or None while its name is not known yet.
     ///
-    /// Not zero: `resolve_endpoint` calls getaddrinfo, which blocks, and retrying it per event
-    /// would put a DNS round-trip on the detection path. Not infinite either, which is what
-    /// caching the failure used to mean.
-    const ENDPOINT_RETRY_INTERVAL: Duration = Duration::from_secs(30);
-
-    /// Address for `endpoint`, resolving it if it is not already known good.
-    ///
-    /// `core/log.py` does not have this problem: `_endpoint_address` keeps a hostname as `(host, port)` and
-    /// lets `sendto` resolve it on every send, so a DNS blip costs one event. An earlier version
-    /// resolved up front and cached the `None`, so the FIRST event during a DNS outage disabled
-    /// the endpoint until the process restarted - and with DISABLE_LOCAL_LOG_STORAGE that is
-    /// every subsequent detection, silently.
+    /// Never looked up here: getaddrinfo blocks for the whole resolver timeout, and this is the
+    /// capture thread. Started with DNS down, the sensor wrote 3 of 900 events, locally too.
     ///
     /// Known-good addresses live in `resolved()`, which `spawn_resolver` refreshes off the capture
     /// thread. Each sink used to keep its own copy for the life of the process: when the server's
@@ -584,24 +570,12 @@ impl EventSink {
         if let Some(addr) = resolved_endpoint(endpoint) {
             return Some(addr);
         }
-        let now = Instant::now();
-        if let Some(deadline) = self.endpoint_retry.get(endpoint) {
-            if now < *deadline {
-                return None;
-            }
+        if let Some(addr) = parse_endpoint_ip(endpoint) {
+            publish_endpoint(endpoint, addr);
+            return Some(addr);
         }
-        match resolve_endpoint(endpoint) {
-            Some(addr) => {
-                publish_endpoint(endpoint, addr);
-                self.endpoint_retry.remove(endpoint);
-                Some(addr)
-            }
-            None => {
-                log_error(&format!("unable to resolve remote logging endpoint '{endpoint}'"), true);
-                self.endpoint_retry.insert(endpoint.to_string(), now + Self::ENDPOINT_RETRY_INTERVAL);
-                None
-            }
-        }
+        log_error(&format!("the address of '{endpoint}' is not known (yet), so events do not reach it"), true);
+        None
     }
 
     /// False when an event was lost: this one, or the one before it that this one was told about.
@@ -1269,16 +1243,24 @@ fn publish_endpoint(endpoint: &str, addr: SocketAddr) {
 
 /// How often `spawn_resolver` looks the remote endpoints up again.
 const RESOLVE_PERIOD: Duration = Duration::from_secs(60);
+const RESOLVE_RETRY: Duration = Duration::from_secs(5);
 
 /// Re-resolve every remote endpoint (`LOG_SERVER`, `SYSLOG_SERVER`, `LOGSTASH_SERVER`) every
 /// `RESOLVE_PERIOD`, on this thread rather than a capture thread: getaddrinfo blocks, for the
-/// whole resolver timeout during a DNS outage. A failed lookup keeps the last good address - a
-/// DNS blip should not stop delivery to a server that has not moved.
-pub fn spawn_resolver(cfg: Arc<OutputConfig>, shutdown: Arc<AtomicBool>) {
+/// whole resolver timeout during a DNS outage. Every few seconds until all are
+/// known. A failed lookup keeps the last good address - a DNS blip should not stop delivery to a
+/// server that has not moved.
+pub fn spawn_resolver(cfg: Arc<OutputConfig>, shutdown: Arc<AtomicBool>, wait: bool) {
     let endpoints: Vec<String> =
         cfg.log_server.iter().chain(cfg.syslog_server.iter()).chain(cfg.logstash_server.iter()).cloned().collect();
     if endpoints.is_empty() {
         return;
+    }
+    // A replay is over before a lookup on the side would be.
+    for endpoint in endpoints.iter().filter(|_| wait) {
+        if let Some(addr) = resolve_endpoint(endpoint) {
+            publish_endpoint(endpoint, addr);
+        }
     }
     std::thread::Builder::new()
         .name("resolver".into())
@@ -1289,17 +1271,24 @@ pub fn spawn_resolver(cfg: Arc<OutputConfig>, shutdown: Arc<AtomicBool>) {
                     break;
                 }
                 if Instant::now() >= next {
-                    next = Instant::now() + RESOLVE_PERIOD;
                     for endpoint in &endpoints {
                         if let Some(addr) = resolve_endpoint(endpoint) {
                             publish_endpoint(endpoint, addr);
                         }
                     }
+                    let known = endpoints.iter().all(|e| resolved_endpoint(e).is_some());
+                    next = Instant::now() + if known { RESOLVE_PERIOD } else { RESOLVE_RETRY };
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
         })
         .ok();
+}
+
+/// The address of an endpoint given as one.
+fn parse_endpoint_ip(endpoint: &str) -> Option<SocketAddr> {
+    let (host, port) = parse_host_port(endpoint);
+    Some(SocketAddr::new(host.split('%').next()?.parse().ok()?, port?))
 }
 
 fn resolve_endpoint(endpoint: &str) -> Option<SocketAddr> {
@@ -1735,5 +1724,11 @@ mod tests {
         assert_eq!(resolve_endpoint("127.0.0.1:8337"), Some("127.0.0.1:8337".parse().unwrap()));
         assert_eq!(resolve_endpoint("[::1]:514"), Some("[::1]:514".parse().unwrap()));
         assert_eq!(resolve_endpoint("127.0.0.1"), None);
+        // the capture thread asks this one only: a name must not be looked up there
+        for endpoint in ["127.0.0.1:8337", "[::1]:514"] {
+            assert_eq!(parse_endpoint_ip(endpoint), resolve_endpoint(endpoint));
+        }
+        assert_eq!(parse_endpoint_ip("localhost:8337"), None);
+        assert_eq!(parse_endpoint_ip("127.0.0.1"), None);
     }
 }

@@ -2907,3 +2907,41 @@ fn a_whitelisted_server_does_not_hide_a_listed_url() {
     assert!(hits("17.1.2.3", "93.184.216.34", "good.com").is_empty(), "so is this client");
     let _ = std::fs::remove_file(&path);
 }
+
+/// A request in small segments, each padded to 60 bytes by the network card: the padding is not data.
+#[test]
+fn ethernet_padding_is_not_a_part_of_a_split_request() {
+    for padded in [false, true] {
+        let mut h = Harness::new(&[("evil.com", "x (malware)", "(static)")]);
+        let mut seq = 1000;
+        for part in ["GET / HTTP/1.1", "\r\n", "Host: ", "ev", "il.com", "\r\n", "\r\n"] {
+            let mut frame = eth(
+                &ipv4(6, "10.0.0.5", "198.51.100.7", &tcp_seq(40000, 80, 0x18, seq, part.as_bytes())),
+                0x0800,
+                None,
+            );
+            seq += part.len() as u32;
+            if padded && frame.len() < 60 {
+                frame.resize(60, 0);
+            }
+            h.feed(&frame, 1_700_000_000, 0, 14);
+        }
+        assert_eq!(h.trails(), ["evil.com"], "padded: {padded}");
+    }
+}
+
+/// With segmentation offload (Windows) the capture sees a packet of the machine itself before the card
+/// wrote its lengths: 0 is "not known", not "no data".
+#[test]
+fn a_length_of_zero_is_not_an_empty_packet() {
+    let hello = maltrail_sensor::protocols::tls::build_client_hello("evil.com", true);
+    let segment = tcp(40000, 443, 0x18, &hello);
+    for (mut packet, at) in
+        [(ipv4(6, "10.0.0.5", "198.51.100.7", &segment), 2), (ipv6(6, "fd00::5", "2001:db8::7", &segment), 4)]
+    {
+        packet[at..at + 2].fill(0);
+        let mut h = Harness::new(&[("evil.com", "x (malware)", "(static)")]);
+        h.feed_ip(&packet, 1_700_000_000);
+        assert_eq!(h.trails(), ["evil.com"]);
+    }
+}

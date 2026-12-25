@@ -445,7 +445,11 @@ fn run() -> i32 {
         refresh_trails(&cfg, args.quiet, true, false);
     }
 
-    let (db, stats) = match trails::load_with(&cfg.trails_file, &whitelist, load_options(&cfg, false)) {
+    // before the load: a file replaced during it is for the reload thread
+    let loaded_mtime = std::fs::metadata(&cfg.trails_file).and_then(|m| m.modified()).ok();
+    let options = load_options(&cfg, false);
+    let whitelist_hash = options.store.as_ref().map(|s| s.whitelist_hash);
+    let (db, stats) = match trails::load_with(&cfg.trails_file, &whitelist, options) {
         Ok(v) => v,
         Err(e) => {
             ceprintln!("[!] cannot read the trails file '{}' ({e})", cfg.trails_file.display());
@@ -723,7 +727,7 @@ fn run() -> i32 {
         std::thread::Builder::new()
             .name("trail-reload".into())
             .spawn(move || {
-                let mut last_mtime = std::fs::metadata(&cfg_reload.trails_file).and_then(|m| m.modified()).ok();
+                let mut last_mtime = loaded_mtime;
                 // Two jobs: run the trail UPDATE every UPDATE_PERIOD, and notice a trails file
                 // refreshed by anyone else (the Maltrail server, a cron job) in between. The mtime
                 // poll is cheap, so it runs every minute while the update keeps the configured
@@ -733,8 +737,11 @@ fn run() -> i32 {
                 // At `UPDATE_PERIOD` that was up to a minute.
                 let tick = Duration::from_secs(1);
                 let update_period = Duration::from_secs(cfg_reload.update_period.max(1));
-                let mut next_update =
-                    if update_in_background { Instant::now() } else { Instant::now() + update_period };
+                let mut next_update = if update_in_background {
+                    Instant::now()
+                } else {
+                    Instant::now() + trailupdate::until_next_update(&cfg_reload.trails_file, update_period)
+                };
                 // A damaged file is young, so the updater would leave it for a day.
                 let mut force = damaged;
                 loop {
@@ -760,7 +767,11 @@ fn run() -> i32 {
                         continue;
                     }
                     last_mtime = mtime;
-                    match trails::load_with(&cfg_reload.trails_file, &wl_reload, load_options(&cfg_reload, true)) {
+                    let mut options = load_options(&cfg_reload, true);
+                    if let (Some(store), Some(hash)) = (options.store.as_mut(), whitelist_hash) {
+                        store.whitelist_hash = hash; // of the whitelist in use, not of the file as it is now
+                    }
+                    match trails::load_with(&cfg_reload.trails_file, &wl_reload, options) {
                         Ok((db, stats)) => {
                             // A reload that loses most of the trail set is far more likely to be a
                             // half-written or truncated file than a real change, and publishing it
@@ -850,7 +861,7 @@ fn run() -> i32 {
         });
     }
     // Keeps remote endpoint addresses current (an offline replay still forwards its events).
-    output::spawn_resolver(output_cfg.clone(), shutdown.clone());
+    output::spawn_resolver(output_cfg.clone(), shutdown.clone(), cfg.is_offline_replay());
 
     // --- metrics thread --------------------------------------------------------
     if cfg.metrics_interval > 0 && !cfg.is_offline_replay() {
