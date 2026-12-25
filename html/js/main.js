@@ -4508,7 +4508,9 @@
     if (DEMO) { render(aggregate(demoCSV())); return; }   // demo has no server; just repaint
     // need a byte baseline + a mergeable aggregate for THIS date; otherwise fall back to a normal full load
     if (state._liveBytes == null || state._liveBytes < 0 || state._liveDate !== date || !mergeable()) { loadEvents(date); return; }
-    var start = state._liveBytes, seq = ++state._loadSeq;
+    // The last question is not answered yet: asked again its answer was thrown away, every time, and the page stood still.
+    if (state._tick === state._loadSeq && Date.now() - state._tickAt < 60000) return;
+    var start = state._liveBytes, seq = state._tick = ++state._loadSeq; state._tickAt = Date.now();
     fetch("/events?date=" + encodeURIComponent(date), { credentials: "same-origin", headers: { "Range": "bytes=" + start + "-" + LIVE_MAX_END } })
       .then(function (r) {
         setConnected(r.status < 500);
@@ -4537,7 +4539,8 @@
           // empty delta => nothing changed; leave the table untouched (never overwrite it with a status line)
         });
       })
-      .catch(function () { setConnected(false); /* transient live poll failure: keep showing current data, try again next tick */ });
+      .catch(function () { setConnected(false); /* transient live poll failure: keep showing current data, try again next tick */ })
+      .then(function () { if (state._tick === seq) state._tick = null; });
   }
   // persist view preferences (page size) across reloads
   function savePrefs() { lsSet('mt_prefs', { limit: state.limit }); }

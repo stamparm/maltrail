@@ -2429,7 +2429,10 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             """Without a login there is no cookie that another web site cannot send. An older browser sends only Origin."""
 
             site, origin = self.headers.get("Sec-Fetch-Site"), self.headers.get("Origin")
-            return site not in (None, "same-origin", "none") or site is None and origin and origin.split("//")[-1] != self.headers.get("Host")
+            if site is not None:
+                return site not in ("same-origin", "none")
+            # With a login the cookie is SameSite=strict. A proxy that does not pass Host on had every mark refused.
+            return open_viewing() and origin and origin.split("//")[-1] != self.headers.get("Host")
 
         def _test(self, params):
             """"Test detection" (core/detection.py): a POST starts one, both answer how it goes."""
@@ -3383,6 +3386,11 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             # Lines that cannot be in scope are skipped a megabyte at a time (see _scope_needles).
             if session.netfilters is not None and hasattr(handle, "read") and getattr(self, "_needles", None):
                 handle = _candidates(handle, self._needles)
+
+            def own(value, source=False):
+                """What of an address list this user may see. A source list is a proxy and its client: a client from outside stays."""
+                return ",".join(_ for _ in value.split(",") if self._line_names_scope(" %s " % _, addresses, netmasks, regex)[0] or source and ":" not in _ and not is_local(_))
+
             for line in handle:
                 line = line.decode(UNICODE_ENCODING, "ignore")
 
@@ -3397,7 +3405,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 # collapse expects spaces the JSON does not have and silently does nothing.
                 if logfmt.is_json_line(line):
                     if display:
-                        yield logfmt.redact_json(line, session.mask_custom, ip)
+                        yield logfmt.redact_json(line, session.mask_custom, ip, own)
                     continue
 
                 # `reference` is the LAST field, so a custom trail is "(custom)" at END of line.
@@ -3415,7 +3423,12 @@ def start_httpd(address=None, port=None, join=False, pem=None):
 
                 if display:
                     if ip is not None and (",%s" % ip in line or "%s," % ip in line):
-                        line = re.sub(r" ([\d.,]+,)?%s(,[\d.,]+)? " % re.escape(ip), " %s " % ip, line)
+                        # a line can stand for many targets: theirs stay (it was only the first), the others' go
+                        fields = re.match(r'("[^"]*" (?:"(?:[^"]|"")*"|[^ ]+) )([^ ]+)( [^ ]+ )([^ ]+)', line)
+                        if fields:
+                            lead, src, port, dst = fields.groups()
+                            src, dst = own(src, True) if ip in src.split(",") else src, own(dst) if ip in dst.split(",") else dst
+                            line = lead + src + port + dst + line[fields.end():]
                     yield line
 
         def _events(self, params):

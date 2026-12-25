@@ -212,7 +212,7 @@ def severity_of_line(line):
         return None
     return obj.get("severity") if isinstance(obj, dict) else None
 
-def redact_json(line, mask_custom, ip):
+def redact_json(line, mask_custom, ip, own=None):
     """The JSON equivalent of the two rewrites `_filter_events` performs on a text line.
 
     Both of those are regexes over the raw text, and neither survives contact with JSON:
@@ -221,7 +221,7 @@ def redact_json(line, mask_custom, ip):
       `"supersecretname (custom)` INSIDE the JSON string and leaves `"info": - (custom)"`. The
       secret does go, so this is not a disclosure - but the line stops being valid JSON and the
       reader that has to parse it gets nothing at all.
-    * the address-list collapse expects spaces around the list, which JSON does not have, so it
+    * the address lists, of which `own` leaves what the user may see: a regex expects spaces around the list, which JSON does not have, so it
       silently does nothing and a restricted analyst sees the other addresses in the list.
 
     Doing it on the parsed object is both correct and shorter. Key order is preserved so the line
@@ -247,7 +247,7 @@ def redact_json(line, mask_custom, ip):
         for key in ("src_ip", "dst_ip"):
             value = obj.get(key)
             if isinstance(value, str) and ',' in value and ip in value.split(','):
-                obj[key] = ip
+                obj[key] = own(value, key == "src_ip") if own else ip
                 changed = True
 
     # with the line's own end: without it the next event was glued on, and neither could be read

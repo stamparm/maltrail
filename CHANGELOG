@@ -154,6 +154,10 @@
 [!] Dashboard: a flood lists all its sources, not the first 100. The search, the export and the link of an
     alert find each of them. High threats are never left out of a crowded day.
 [!] Dashboard: a user who is not an admin saw an empty table every few seconds, or only the newest event.
+[!] Dashboard: of an event with many addresses a user limited to networks saw only the first of their own, and Retro-hunt
+    had no hits for the others. On a very busy day their page stopped updating. A network in USERS that is not
+    understood is named at the start, it gave an empty dashboard.
+[!] Dashboard: marks and "Test detection" work behind a proxy that does not pass the Host header on.
 [!] Dashboard: a crafted tag or status in the shared notes left the page empty for everybody, or sent them elsewhere.
 [!] Dashboard: a search for 'login' opened the login. The trail is seen beside long IPv6 addresses in a small window.
 [!] Dashboard: a range of days shows the date of 'first seen', and Tor exits are counted per day there.

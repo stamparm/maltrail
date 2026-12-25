@@ -4,6 +4,8 @@ read_config() must either accept it or fail with a CLEAN message (SystemExit) --
 traceback -- and new-code accessors must tolerate keys an ancient config lacks (graceful defaults).
 
 Runs read_config() in-process (it clear()s config each call) and asserts the outcome class."""
+import contextlib
+import io
 import os
 import re
 import sys
@@ -398,6 +400,21 @@ class TestUnknownOptionWarning(unittest.TestCase):
 
     def test_a_typo_still_warns(self):
         self.assertEqual(len(self._warnings("BLACKLSIT_OUT\n    filter ~ malware\nUSE_HEURISTCS true\n")), 2)
+
+
+class TestNetworksOfAUser(unittest.TestCase):
+    def test_what_is_not_understood_is_said(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            read_config(_write(_BASE))
+        self.assertNotIn("That part is ignored", out.getvalue())
+        path = _write(_BASE)
+        with open(path) as f:
+            content = f.read().replace(":0:\n", ":1000:192.0.2.0/24,2001:db8::/48\n")
+        with open(path, "w") as f:
+            f.write(content)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            read_config(path)
+        self.assertIn("'2001:db8::/48' is not an IPv4 address", out.getvalue())
 
 
 class TestAMissingList(unittest.TestCase):

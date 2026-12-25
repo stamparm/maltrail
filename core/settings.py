@@ -21,6 +21,7 @@ from core.addr import canonical_ip_trail
 from core.compat import is_decimal
 from core import options
 from core import store
+from core import users
 from core.addr import expand_range
 from core.addr import make_mask
 from core.attribdict import AttribDict
@@ -449,6 +450,11 @@ def read_config(config_file):
         # split(':') would count >4 parts for such a valid entry and abort startup (must match the login parser).
         if len(entry.split(':', 3)) != 4:
             sys.exit("[!] invalid USERS entry '%s'" % entry)
+        # it gave an empty dashboard every day, without a word
+        networks = entry.split(':', 3)[3].strip()
+        problem = networks not in users.EVERYTHING and users.networks_problem(networks)
+        if problem:
+            print("[!] user '%s': %s. That part is ignored" % (entry.split(':')[0].strip(), problem))
         # The passlib form of years ago ('$pbkdf2-sha256$29000$...'), not core/password.py's, which
         # has no leading '$'.
         if entry.split(':', 3)[1].strip().startswith('$'):

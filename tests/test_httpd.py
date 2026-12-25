@@ -582,6 +582,34 @@ class TestHttpd(unittest.TestCase):
             start += len(body)
         self.assertEqual(b"".join(pages), full)
 
+    def test_a_line_for_many_addresses_keeps_those_of_the_user(self):
+        # it kept only the first: Retro-hunt said "no hits" for the user's other devices that were scanned too
+        day = "2020-02-03"
+        text = '"%s 10:00:00.000000" s %%s 1 %%s 80 TCP IP 203.0.113.9 "x (malware)" (static)\n' % day
+        obj = '{"timestamp": "%s 10:00:00.000000", "sensor": "s", "src_ip": "%%s", "src_port": "1", "dst_ip": "%%s", "dst_port": "80", "proto": "TCP", "type": "IP", "trail": "203.0.113.9", "info": "x", "reference": "(static)"}\n' % day
+        path = os.path.join(self.tmp, "logs", day + ".log")
+        cases = (("203.0.113.9", "10.0.0.6,10.0.0.7,10.1.0.1", "203.0.113.9", "10.0.0.6,10.0.0.7"),
+                 ("10.0.0.6,203.0.113.7", "198.51.100.1", "10.0.0.6,203.0.113.7", "198.51.100.1"),       # a proxy and its client
+                 ("10.0.0.6,10.1.0.2", "198.51.100.1,198.51.100.2", "10.0.0.6", "198.51.100.1,198.51.100.2"))
+        try:
+            for user in ("analyst3", "analyst4"):       # an address, a range
+                cookie = self._login(user)
+                for src, dst, src_seen, dst_seen in cases:
+                    if user == "analyst3":
+                        src, dst, src_seen, dst_seen = [_.replace("10.0.0.6", "10.0.0.5") for _ in (src, dst, src_seen, dst_seen.replace(",10.0.0.7", ""))]
+                    for line in (text, obj):
+                        with open(path, "w") as f:
+                            f.write(line % (src, dst))
+                        self.assertEqual(_http(self.port, "GET", "/events?date=" + day, cookie=cookie)[2].decode("utf8"), line % (src_seen, dst_seen))
+        finally:
+            os.remove(path)
+
+    def test_a_proxy_without_the_host_header(self):
+        # the page's own request was taken for another web site's, and marks and "Test detection" were refused
+        cookie = self._login()
+        for headers, status in (({"Origin": "http://maltrail.example"}, 200), ({"Origin": "http://maltrail.example", "Sec-Fetch-Site": "same-site"}, 403), ({"Sec-Fetch-Site": "cross-site"}, 403)):
+            self.assertEqual(_http(self.port, "POST", "/triage", body="delta=%7B%7D", cookie=cookie, headers=headers)[0], status, headers)
+
     def test_a_filtered_session_counts_bytes_as_the_page_does(self):
         # counted in characters, a new event was lost as soon as the day had one that is not ASCII
         day = (datetime.datetime.strptime(self.date, "%Y-%m-%d") - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
