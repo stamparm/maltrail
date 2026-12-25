@@ -949,6 +949,17 @@ class LandedTest(_QueueIsolation):
         alert.check_landed()
         self.assertEqual((self._got("one"), self._got("two")), (["evil.example"], ["evil.example"]))
 
+    def test_a_known_false_alarm_is_not_told(self):
+        from core import community
+        self.addCleanup(setattr, community, "false_alarms", community.false_alarms)
+        community.false_alarms = lambda: {"evil.example": "used by many programs", "10.0.0.9": ""}
+        alert.process(self._line("(www).evil.example", "apt x (malware)"))
+        self.assertEqual(self._got("two"), [])
+        self.assertIn("nothing found", alert.summary(self.today, alert._day["day"])["title"])
+        alert.process(self._line("evil.example", "apt x (malware)").replace("(static)", "(custom)"))
+        alert.process(self._line("other.example", "apt x (malware)"))
+        self.assertEqual(self._got("two"), ["evil.example", "other.example"], "the control: one's own trail, and another one")
+
     def test_a_muted_one_is_not_told(self):
         config.ALERT_MUTED = ["10.0.0.5;evil.example"]
         alert.process(self._line("evil.example", "apt x (malware)"))

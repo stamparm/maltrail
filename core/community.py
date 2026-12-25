@@ -5,7 +5,8 @@ Copyright (c) 2014-present Maltrail developers (https://github.com/stamparm/malt
 See the file 'LICENSE' for copying permission
 
 The Maltrail community: once a day, a server whose admin said yes (ENABLE_COMMUNITY) reports which PUBLIC trails
-were hit the day before, and is told how many other networks saw the same ones.
+were hit the day before, and is told how many other networks saw the same ones. It also learns which trails
+are known false alarms: those are not alerted on any more, and the dashboard says so.
 
 What may leave is decided in one place, report(): a trail goes in only when the list of trails has it from
 Maltrail's own public trails or from a public feed (PUBLIC). Own trails, names found by heuristics, local
@@ -23,9 +24,10 @@ import time
 import traceback
 
 from core import common
-from core import store
+from core import triage
 from core import verdict
 from core.alert import parse_event_line
+from core.alert import threat_uid
 from core.log import log_error
 from core.logfmt import events_in
 from core.settings import config
@@ -38,7 +40,12 @@ STATE_FILE = "community.json"
 CHECK_PERIOD = 60           # seconds
 RETRY_PERIOD = 3600         # after a failed report
 SPREAD = 6 * 3600           # the reports of a day arrive over this many hours after midnight, not all at once
-MAX_TRAILS = 5000           # per report, the busiest first
+MAX_TRAILS = 5000           # per report, the busiest first. These three are what community/server.py takes
+MAX_TRAIL = 512
+MAX_REPORT = 1500000
+LEAVE_PERIOD = 7 * 86400    # for so long it is tried to tell the server that this one has left
+FALSE_ALARMS_PERIOD = 1800  # how often they are asked for
+MAX_FALSE_ALARMS = 500      # more than that is nobody's considered opinion, and not taken
 MAX_FOLLOWED = 50000        # trails of a day kept in memory while its log is read
 MAX_DEVICES = 1000
 
@@ -50,6 +57,7 @@ PUBLIC = frozenset(("static", "abuse.ch", "abuseipdb.com", "binarydefense.com", 
 
 _lock = threading.Lock()        # the state file
 _failed = {"at": 0, "why": None}
+_asked = {"at": 0}              # for false alarms
 _wake = threading.Event()
 
 
@@ -58,7 +66,8 @@ def _path():
 
 
 def state():
-    """{"id": ..., "date": last day reported, "at": when, "networks": how many take part, "seen": {trail: other networks}}"""
+    """{"id": ..., "date": last day reported, "at": when, "networks": how many take part, "seen": {trail: other networks},
+    "false_alarms": {trail: why}, "tag": of that list}"""
 
     try:
         with open(_path(), encoding="utf8") as f:
@@ -92,9 +101,9 @@ def _static_default():
 
 
 def _public_among(wanted):
-    """Which of these trails are public?"""
+    """{trail: "static" or the name of its feed} for those of these trails that are public."""
 
-    retval = set()
+    retval = {}
     try:
         with open(config.TRAILS_FILE, encoding=UNICODE_ENCODING, errors="replace", newline="") as f:
             for line in f:
@@ -102,7 +111,7 @@ def _public_among(wanted):
                 if line.split(",", 1)[0].strip('"') in wanted:
                     for row in csv.reader([line]):
                         if len(row) >= 3 and _is_public(row[2]):
-                            retval.add(row[0])
+                            retval[row[0]] = re.split(r"[\s(+,)]+", row[2].strip("( "))[0]
     except (IOError, OSError):
         pass
     return retval
@@ -111,7 +120,7 @@ def _public_among(wanted):
 def report(date):
     """What is sent about one day, without the id that goes with it."""
 
-    day, found = verdict.Day(), {}
+    day, found, marked = verdict.Day(), {}, triage.false_positives()
     try:
         with open(os.path.join(config.LOG_DIR, "%s.log" % date), "rb") as f:
             for line in f:
@@ -119,24 +128,29 @@ def report(date):
                 threat = day.add(event) if event and "heuristic" not in event["reference"] and "custom" not in event["reference"] else None
                 if threat is None or threat.norm not in found and len(found) >= MAX_FOLLOWED:
                     continue
-                entry = found.setdefault(threat.norm, {"type": threat.type, "events": 0, "devices": set(), "threats": {}})
+                entry = found.setdefault(threat.norm, {"type": threat.type, "events": 0, "devices": set(), "threats": {}, "false_alarm": False})
                 entry["events"] += events_in(line)
                 if len(entry["devices"]) < MAX_DEVICES:
                     entry["devices"].add(threat.dst if verdict.from_outside(threat) else threat.src)
+                if marked and not entry["false_alarm"] and threat.key not in entry["threats"]:
+                    entry["false_alarm"] = threat_uid(event) in marked
                 if len(entry["threats"]) < MAX_DEVICES:
                     entry["threats"][threat.key] = threat
     except (IOError, OSError):
         pass            # a day without an event has no log
 
-    trails = []
+    trails, size = [], 0
     public = _public_among(set(found))
     for trail in sorted(public, key=lambda _: (-found[_]["events"], _))[:MAX_TRAILS]:
         entry = found[trail]
+        size += len(trail) + 150
+        if len(trail) > MAX_TRAIL or size > MAX_REPORT:
+            continue
         threats = list(entry["threats"].values())
         landed = [verdict.landed(_) for _ in threats]
-        trails.append({"trail": trail, "type": entry["type"], "events": entry["events"], "devices": len(entry["devices"]),
+        trails.append({"trail": trail, "type": entry["type"], "list": public[trail], "events": entry["events"], "devices": len(entry["devices"]),
                        "inbound": all(verdict.from_outside(_) for _ in threats),
-                       "connected": True if True in landed else None if None in landed else False})
+                       "connected": True if True in landed else None if None in landed else False, "false_alarm": entry["false_alarm"]})
     return {"version": VERSION, "date": date, "trails": trails}
 
 
@@ -146,6 +160,59 @@ def yesterday(now=None):
     return time.strftime("%Y-%m-%d", time.localtime(time.mktime(time.strptime(today + " 12", "%Y-%m-%d %H")) - 86400))
 
 
+def _ask(path, content=None, headers=()):
+    response = {}
+    headers = dict({"User-agent": USER_AGENT, "Accept-encoding": "gzip"}, **dict(headers))
+    if content is not None:
+        content = gzip.compress(json.dumps(content).encode("utf8"))
+        headers.update({"Content-Type": "application/json", "Content-Encoding": "gzip"})
+    return common.retrieve_content((config.COMMUNITY_URL or DEFAULT_URL).rstrip("/") + path, data=content, headers=headers, response=response), response
+
+
+def fetch_false_alarms():
+    """Which trails turned out to be false alarms. True when the list is another one than before."""
+
+    tag = state().get("tag")
+    text, response = _ask("/v1/false-alarms", headers={"If-None-Match": tag} if tag else ())
+    if response.get("code") == 304:
+        return False
+    try:
+        found = json.loads(text)["false_alarms"]
+        if len(found) > MAX_FALSE_ALARMS or not all(0 < len(trail) <= MAX_TRAIL and isinstance(why, str) and len(why) <= 200 for trail, why in found.items()):
+            raise ValueError
+    except (ValueError, TypeError, KeyError, AttributeError):
+        log_error("the list of false alarms could not be fetched (%s)" % (common.last_retrieve_error or "it is not one"), single=True)
+        return False
+    with _lock:
+        if config.ENABLE_COMMUNITY:
+            _save(dict(state(), false_alarms=found, tag=response["headers"].get("etag")))
+    return True
+
+
+def false_alarms():
+    """{trail: why}"""
+
+    return _cached().get("false_alarms") or {} if config.ENABLE_COMMUNITY else {}
+
+
+def false_alarms_tag():
+    """Another one when the list is another one, for whoever keeps an answer that depends on it."""
+
+    return _cached().get("tag") if config.ENABLE_COMMUNITY else None
+
+
+def is_false_alarm(trail, reference):
+    """`trail` as in verdict.Threat.norm. Never one of the user's own trails, and nothing a heuristic found."""
+
+    return trail in false_alarms() and "custom" not in reference and "heuristic" not in reference
+
+
+def is_false_event(fields):
+    """The same for the fields of a log line (core/logfmt.py)."""
+
+    return bool(false_alarms()) and is_false_alarm(verdict.normalized(fields[8]), fields[10])
+
+
 def send(date):
     """Report one day. Returns the new state, raises ValueError with the reason when it did not arrive."""
 
@@ -153,17 +220,15 @@ def send(date):
         present = state()
         ident = present.get("id") or os.urandom(16).hex()
         if not present.get("id"):
-            _save({"id": ident})        # first: a second one after a lost answer would count as another network
-    content = gzip.compress(json.dumps(dict(report(date), id=ident)).encode("utf8"))
-    url, response = (config.COMMUNITY_URL or DEFAULT_URL).rstrip("/") + "/v1/report", {}
-    text = common.retrieve_content(url, data=content, headers={"User-agent": USER_AGENT, "Content-Type": "application/json", "Content-Encoding": "gzip"}, response=response)
+            _save(dict(present, id=ident))        # first: a second one after a lost answer would count as another network
+    text, response = _ask("/v1/report", dict(report(date), id=ident))
     try:
         answer = json.loads(text)
         networks, seen = int(answer["networks"]), dict((str(trail), int(count)) for trail, count in answer["seen"].items())
     except (ValueError, TypeError, KeyError, AttributeError):
         raise ValueError(common.last_retrieve_error or "HTTP %s, not the answer of a community server" % response.get("code"))
-    present = {"id": ident, "date": date, "at": int(time.time()), "networks": networks, "seen": seen}
     with _lock:
+        present = dict(state(), id=ident, date=date, at=int(time.time()), networks=networks, seen=seen)
         if config.ENABLE_COMMUNITY:
             _save(present)
     return present
@@ -198,17 +263,29 @@ def status():
 
     present = state()
     return {"answered": config.ENABLE_COMMUNITY is not None, "on": bool(config.ENABLE_COMMUNITY), "date": present.get("date"), "at": present.get("at"), "networks": present.get("networks"),
-            "problem": _failed["why"] if config.ENABLE_COMMUNITY else None, "url": config.COMMUNITY_URL or DEFAULT_URL}
+            "problem": _failed["why"] if config.ENABLE_COMMUNITY else None, "url": config.COMMUNITY_URL or DEFAULT_URL,
+            "false_alarms": len(present.get("false_alarms") or {})}
 
 
-def forget():
-    """The id goes with the consent: whoever joins again is a new network."""
+def leave():
+    """Have the server delete what was reported, then forget the id: whoever joins again is a new network."""
 
+    present = state()
+    if present.get("id"):
+        _, response = _ask("/v1/leave", {"id": present["id"]})
+        if response.get("code") != 200:
+            try:
+                if time.time() - os.stat(_path()).st_mtime < LEAVE_PERIOD:
+                    return False
+            except OSError:
+                pass
     with _lock:
-        try:
-            os.unlink(_path())
-        except OSError:
-            pass
+        if not config.ENABLE_COMMUNITY:
+            try:
+                os.unlink(_path())
+            except OSError:
+                pass
+    return True
 
 
 def step(now=None):
@@ -216,10 +293,12 @@ def step(now=None):
 
     now = time.time() if now is None else now
     if not config.ENABLE_COMMUNITY:
-        if os.path.exists(_path()):
-            forget()
-        _failed.update(at=0, why=None)
+        if os.path.exists(_path()) and not 0 <= now - _failed["at"] < RETRY_PERIOD:
+            _failed.update(at=0 if leave() else now, why=None)
         return False
+    if not 0 <= now - _asked["at"] < FALSE_ALARMS_PERIOD:
+        _asked["at"] = now
+        fetch_false_alarms()
     present, date = state(), yesterday(now)
     if present.get("date") and present["date"] >= date or now - _failed["at"] < RETRY_PERIOD and now >= _failed["at"]:
         return False
@@ -241,6 +320,7 @@ def wake():
     """The setting has changed: look now, not in a minute."""
 
     _failed.update(at=0, why=None)
+    _asked["at"] = 0
     _wake.set()
 
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """What leaves the network (core/community.py) and what the other end makes of it (community/server.py)."""
 
+import base64
 import glob
 import gzip
 import importlib.util
@@ -8,17 +9,22 @@ import json
 import os
 import re
 import shutil
+import socket
 import sys
 import tempfile
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from core import alert
 from core import community
+from core import triage
+from core import verdict
 from core.settings import config
 
 _spec = importlib.util.spec_from_file_location("community_server", os.path.join(ROOT, "community", "server.py"))
@@ -32,11 +38,6 @@ def _line(src, sport, dst, dport, proto, kind, trail, info, reference):
     return '"%s 10:11:12.123456" secret-sensor %s %s %s %s %s %s %s "%s" "%s"\n' % (DATE, src, sport, dst, dport, proto, kind, trail, info, reference)
 
 
-def _get(url):
-    with urllib.request.urlopen(url, timeout=20) as reply:  # nosec B310
-        return reply.read().decode("utf8")
-
-
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="maltrail-test-")
@@ -47,6 +48,7 @@ class Base(unittest.TestCase):
         config.LOG_DIR, config.TRAILS_FILE = self.dir, os.path.join(self.dir, "trails.csv")
         config.ENABLE_COMMUNITY, config.UPDATE_SERVER, config.STATIC_TRAILS_URL = True, None, community._static_default()
         community._failed.update(at=0, why=None)
+        community._asked["at"] = 0
         community._cache.update(sig=None, state={})
         with open(config.TRAILS_FILE, "w") as f:
             f.write('evil.example,"some malware","(static)"\n9.8.7.6,known attacker,"blocklist.de (+dshield.org)"\nown.example,mine,(custom)\n'
@@ -68,7 +70,8 @@ class ReportTest(Base):
         self.assertEqual((found["evil.example"]["events"], found["evil.example"]["devices"], found["evil.example"]["inbound"]), (3, 2, False))
         self.assertEqual((found["9.8.7.6"]["events"], found["9.8.7.6"]["devices"], found["9.8.7.6"]["inbound"]), (1, 1, True))
         self.assertEqual(set(report), {"version", "date", "trails"})
-        self.assertEqual(set(found["9.8.7.6"]), {"trail", "type", "events", "devices", "inbound", "connected"})
+        self.assertEqual(set(found["9.8.7.6"]), {"trail", "type", "list", "events", "devices", "inbound", "connected", "false_alarm"})
+        self.assertEqual((found["9.8.7.6"]["list"], found["evil.example"]["list"]), ("blocklist.de", "static"))
 
     def test_nothing_of_the_network(self):
         text = json.dumps(community.report(DATE))
@@ -82,6 +85,28 @@ class ReportTest(Base):
         self.assertEqual([_["trail"] for _ in community.report(DATE)["trails"]], ["9.8.7.6"])
         config.STATIC_TRAILS_URL, config.UPDATE_SERVER = community._static_default(), "http://10.0.0.1:8338/trails"
         self.assertEqual([_["trail"] for _ in community.report(DATE)["trails"]], ["9.8.7.6"])
+
+    def test_marked_as_false_positive(self):
+        with open(os.path.join(self.dir, "%s.log" % DATE)) as f:
+            uid = alert.threat_uid(alert.parse_event_line(f.readline()))
+        self.assertFalse(any(_["false_alarm"] for _ in community.report(DATE)["trails"]))
+        triage.sync("somebody", {"triage": {uid: "fp"}})
+        self.assertEqual([_["trail"] for _ in community.report(DATE)["trails"] if _["false_alarm"]], ["evil.example"])
+
+    def test_a_large_day(self):
+        with open(config.TRAILS_FILE, "a") as f, open(os.path.join(self.dir, "%s.log" % DATE), "a") as g:
+            for number in range(6000):
+                trail = "%s%d.example" % ("a" * 60, number)
+                f.write('%s,x,(static)\n' % trail)
+                g.write(_line("192.168.77.1", "4001", "10.0.0.53", "53", "UDP", "DNS", trail, "x", "(static)"))
+            for number in range(20):        # longer than the server takes
+                f.write('%s%d.example,x,(static)\n' % ("b." * 300, number))
+                g.write(_line("192.168.77.1", "4001", "10.0.0.53", "53", "UDP", "DNS", "%s%d.example" % ("b." * 300, number), "x", "(static)"))
+        found = community.report(DATE)["trails"]
+        self.assertGreater(len(found), 4900)
+        self.assertLessEqual(len(found), server.MAX_TRAILS)
+        self.assertLess(len(json.dumps(found)), server.MAX_UNPACKED)
+        server.checked(json.dumps(dict(community.report(DATE), id="0" * 32)).encode("utf8"))
 
     def test_a_day_without_a_log(self):
         self.assertEqual(community.report("2020-01-01")["trails"], [])
@@ -97,57 +122,113 @@ class ReportTest(Base):
 class ServerTest(Base):
     def setUp(self):
         Base.setUp(self)
-        servers = server.serve(os.path.join(self.dir, "c.sqlite"), ("127.0.0.1", 0), ("127.0.0.1", 0))
+        self.password = b"right"
+        self.store, servers = server.serve(self.dir, ("127.0.0.1", 0), ("127.0.0.1", 0), self.password)
         for _ in servers:
             self.addCleanup(_.server_close)
             self.addCleanup(_.shutdown)
+        self.store.published.load(["evil.example,x,y", "9.8.7.6,x,y", "other.example,x,y"])
+        server.Review.wrong.clear()
         self.public, self.review = ["http://127.0.0.1:%d" % _.server_address[1] for _ in servers]
         config.COMMUNITY_URL = self.public + "/"
 
-    def post(self, content, pack=True, address=None, path="/v1/report"):
-        content = content if isinstance(content, bytes) else json.dumps(content).encode("utf8")
-        request = urllib.request.Request(self.public + path, gzip.compress(content) if pack else content, dict({"X-Forwarded-For": "1.1.1.1, %s" % address} if address else {}))
+    def ask(self, url, content=None, **headers):
+        request = urllib.request.Request(url, content, dict((name.replace("_", "-"), value) for name, value in headers.items()))
         try:
             with urllib.request.urlopen(request, timeout=20) as reply:  # nosec B310
-                return reply.getcode(), json.loads(reply.read().decode("utf8"))
+                return reply.getcode(), reply.read().decode("utf8")
         except urllib.error.HTTPError as ex:
-            return ex.code, json.loads(ex.read().decode("utf8"))
+            return ex.code, ex.read().decode("utf8")
 
-    def network(self, number, **more):
-        return dict({"id": "%032x" % number, "version": "4.0", "date": DATE, "trails": [{"trail": "evil.example", "type": "DNS", "events": 5, "devices": 1, "inbound": False, "connected": True}]}, **more)
+    def post(self, content, pack=True, address=None, path="/v1/report"):
+        content = content if isinstance(content, bytes) else json.dumps(content).encode("utf8")
+        code, text = self.ask(self.public + path, gzip.compress(content) if pack else content, **({"X_Forwarded_For": "1.1.1.1, %s" % address} if address else {}))
+        return code, json.loads(text)
+
+    def page(self, path, content=None, password=b"right", **headers):
+        headers = dict({"Authorization": "Basic " + base64.b64encode(b"me:" + password).decode("ascii")} if password else {}, **headers)
+        if content is not None:
+            headers.setdefault("Content_Type", "application/json")
+            content = json.dumps(content).encode("utf8")
+        code, text = self.ask(self.review + path, content, **headers)
+        return code, json.loads(text) if text[:1] == "{" else text
+
+    def rows(self, view, more=""):
+        code, answer = self.page("/api/rows?view=%s%s" % (view, more))
+        self.assertEqual(code, 200)
+        return answer["rows"]
+
+    def entry(self, trail="evil.example", **more):
+        return dict({"trail": trail, "type": "DNS", "list": "static", "events": 5, "devices": 1, "inbound": False, "connected": True, "false_alarm": False}, **more)
+
+    def network(self, number, *trails, **more):
+        return dict({"id": "%032x" % number, "version": "4.0", "date": DATE, "trails": list(trails) or [self.entry()]}, **more)
+
+    def trusted(self, number, *trails):
+        """A network that reports from a place of its own for the fourth day."""
+
+        self.assertEqual(self.post(self.network(number, *trails), address="5.5.%d.1" % number)[0], 200)
+        self.grow_old()
+
+    def grow_old(self):
+        with self.store.lock, self.store.db:
+            self.store.db.execute("UPDATE networks SET days = 3")
+        self.store.refresh()
 
     def test_the_whole_way(self):
         self.assertTrue(community.step())
-        self.assertEqual((community.status()["networks"], community.status()["date"], community.seen("evil.example")), (1, DATE, None))
+        self.assertEqual((community.status()["date"], community.seen("evil.example")), (DATE, None))
         self.assertFalse(community.step())                              # once a day
-        for number in range(1, 3):
-            self.assertEqual(self.post(self.network(number))[0], 200)
+        self.trusted(1)
+        self.trusted(2)
         community.send(DATE)
         self.assertIsNone(community.seen("evil.example"))               # two others: that could tell who
-        self.post(self.network(3))
-        self.post(self.network(3))                                      # sent twice, counted once
+        self.trusted(3)
+        self.trusted(3)                                                 # sent twice, counted once
         community.send(DATE)
         self.assertEqual(community.seen("evil.example"), {"others": 3, "networks": 4})
         self.assertIsNone(community.seen("9.8.7.6"))
-        self.assertIn("evil.example", _get(self.review + "/"))
-        text = _get(self.public + "/")
-        self.assertIn("4 networks took part", text)
-        self.assertNotIn("evil.example", text)
+        self.assertNotIn("evil.example", self.ask(self.public + "/")[1])
 
         ident = community.state()["id"]
         config.ENABLE_COMMUNITY = False
         self.assertIsNone(community.seen("evil.example"))
         self.assertFalse(community.step())
         self.assertFalse(os.path.exists(community._path()))
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*), COUNT(DISTINCT network) FROM networks LEFT JOIN hits ON network = id").fetchone(), (3, 3))     # deleted there too
         config.ENABLE_COMMUNITY = True
         self.assertTrue(community.step())
         self.assertNotEqual(community.state()["id"], ident)
 
+    def test_leaving_is_tried_again(self):
+        good, now = config.COMMUNITY_URL, time.time()
+        self.assertTrue(community.step(now))
+        config.ENABLE_COMMUNITY, config.COMMUNITY_URL = False, "http://127.0.0.1:9"
+        community.step(now)
+        self.assertTrue(os.path.exists(community._path()))
+        config.COMMUNITY_URL = good
+        community.step(now + 60)
+        self.assertTrue(os.path.exists(community._path()))
+        community.step(now + 3700)
+        self.assertFalse(os.path.exists(community._path()))
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM networks").fetchone(), (0,))
+        config.ENABLE_COMMUNITY = True
+        community.step(now)
+        config.ENABLE_COMMUNITY, config.COMMUNITY_URL = False, "http://127.0.0.1:9"
+        os.utime(community._path(), (now - 8 * 86400, now - 8 * 86400))
+        community._failed["at"] = 0
+        community.step(now)                                             # nobody there for a week
+        self.assertFalse(os.path.exists(community._path()))
+
     def test_nothing_without_a_yes(self):
+        self.store.published.hashes = None
         for answer in (None, False):
             config.ENABLE_COMMUNITY = answer
             self.assertFalse(community.step())
-        self.assertEqual(json.loads(_get(self.public + "/v1/status")), {"networks": 0})
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM networks").fetchone(), (0,))
+        config.ENABLE_COMMUNITY = True
+        self.assertFalse(community.step())                              # the server has no list yet: later
+        self.assertIn("503", community.status()["problem"])
 
     def test_the_other_end_is_away(self):
         good, now = config.COMMUNITY_URL, time.time()
@@ -171,40 +252,230 @@ class ServerTest(Base):
             community._save(dict(state, id=ident + "0" * 24, date="2020-01-01"))
             self.assertEqual(community.step(midnight + hour * 3600), expected)
 
-    def test_hostile_reports(self):
-        entry = self.network(1)["trails"][0]
-        bad = [b"", b"[]", b"{}", b"null", b"[" * 100000, b"\xff\xfe", self.network(1, id="x"), self.network(1, id=5), self.network(1, date="2020-01-01"), self.network(1, date="9999-01-01"),
-               self.network(1, version="<b>"), self.network(1, trails={}), self.network(1, trails=[1]), self.network(1, trails=[entry] * 5001)]
-        bad += [self.network(1, trails=[dict(entry, **_)]) for _ in ({"trail": ""}, {"trail": "x" * 1025}, {"trail": "a\nb"}, {"trail": "\ud800"}, {"trail": 5}, {"type": "<i>"}, {"events": -1}, {"events": 1e400},
-                                                                   {"events": True}, {"events": 10 ** 13}, {"devices": "5"}, {"inbound": 7}, {"inbound": [1]}, {"connected": "yes"})]
-        for content in bad:
-            self.assertEqual(self.post(content)[0], 400, repr(content)[:200])
-        self.assertEqual(self.post(b"not gzip", pack=False)[0], 400)
-        self.assertEqual(self.post(b" " * (9 * 1024 * 1024))[0], 413)       # small when packed
-        self.assertEqual(self.post(os.urandom(600 * 1024), pack=False)[0], 413)
-        self.assertEqual(self.post(self.network(1), path="/v1/other")[0], 404)
-        self.assertEqual(self.post(self.network(1, trails=[dict(entry, trail="<script>alert(1)</script>'); DROP TABLE hits;--")]))[0], 200)
-        text = _get(self.review + "/")
-        self.assertIn("&lt;script&gt;", text)
-        self.assertNotIn("<script", text)
+    def test_false_alarm(self):
+        event = alert.parse_event_line(_line("192.168.77.1", "4001", "10.0.0.53", "53", "UDP", "DNS", "(www).evil.example", "some malware", "(static)"))
+        fields = [None] * 8 + ["(www).evil.example", "some malware", "(static)"]
+        self.assertFalse(community.is_false_event(fields))
+        self.assertEqual(self.page("/api/decide", {"trail": "evil.example", "kind": "false", "reason": "used by <b>many</b>"})[0], 200)
+        self.assertTrue(community.fetch_false_alarms())
+        self.assertFalse(community.fetch_false_alarms())        # 304
+        self.assertEqual(community.false_alarms(), {"evil.example": "used by <b>many</b>"})
+        self.assertTrue(community.is_false_event(fields))
+        self.assertTrue(community.is_false_alarm(verdict.Day().add(event).norm, event["reference"]))
+        self.assertFalse(community.is_false_event(fields[:10] + ["(custom)"]))              # one's own trail
+        self.assertFalse(community.is_false_event(fields[:10] + ["(heuristic)"]))
+        self.assertFalse(community.is_false_event([None] * 8 + ["other.example", "x", "(static)"]))
+        community.send(DATE)                                                                # a report does not lose the list
+        self.assertTrue(community.false_alarms())
+        config.ENABLE_COMMUNITY = False
+        self.assertFalse(community.is_false_event(fields))
+        config.ENABLE_COMMUNITY = True
+        self.assertEqual([_["trail"] for _ in self.rows("false")], ["evil.example"])
+        self.page("/api/decide", {"trail": "evil.example", "kind": None})
+        self.assertTrue(community.fetch_false_alarms())
+        self.assertEqual(community.false_alarms(), {})
+        self.assertEqual(len(self.rows("journal")), 2)
 
-    def test_one_address_cannot_be_many_networks(self):
-        codes = [self.post(self.network(_), address="5.5.5.5")[0] for _ in range(server.MAX_NEW + 5)]
+    def test_a_bad_list_of_false_alarms(self):
+        community._save({"id": "1" * 32, "false_alarms": {"evil.example": "x"}, "tag": "old"})
+        for bad in ("[]", "null", '{"false_alarms": []}', '{"false_alarms": {"a": 5}}', '{"false_alarms": {"": "x"}}', json.dumps({"false_alarms": {"a": "x" * 201}}), json.dumps({"false_alarms": dict(("a%d" % _, "") for _ in range(501))}), "<html>"):
+            self.store.false_alarms = (bad.encode("utf8"), '"new"')
+            self.assertFalse(community.fetch_false_alarms(), bad)
+            self.assertEqual(community.false_alarms(), {"evil.example": "x"}, bad)          # the last good one stays
+
+    def test_fixed_in_the_list(self):
+        for trail in ("evil.example", "gone.example", "long-gone.example"):
+            self.store.decide(trail, "false")
+        with self.store.lock, self.store.db:
+            self.store.db.execute("UPDATE decisions SET gone = '2020-01-01' WHERE trail LIKE 'long%'")
+        self.store.trim()
+        self.assertEqual(dict((_["trail"], bool(_["gone"])) for _ in self.rows("false")), {"evil.example": False, "gone.example": True})
+        self.assertNotIn(b"long-gone", self.store.false_alarms[0])
+
+    def test_trust(self):
+        self.post(self.network(1), address="5.5.1.1")
+        self.store.refresh()
+        self.assertEqual((self.rows("look"), len(self.rows("newcomers"))), ([], 1))
+        for back in range(0, 4):                            # four days in one minute are one day
+            self.assertEqual(self.post(self.network(1, date=server._day(back)), address="5.5.1.1")[0], 200)
+        self.assertEqual(self.store.db.execute("SELECT days FROM networks").fetchone(), (1,))
+        for days in (2, 3):
+            with self.store.lock, self.store.db:
+                self.store.db.execute("UPDATE networks SET last = '2020-01-01'")
+            self.post(self.network(1), address="5.5.1.1")
+            self.assertEqual(self.store.db.execute("SELECT days FROM networks").fetchone(), (days,))
+        self.store.refresh()
+        self.assertEqual([(_["trail"], _["inside"]) for _ in self.rows("look")], [("evil.example", 1)])
+
+    def test_one_place_is_one_network(self):
+        for number in range(1, 9):
+            self.post(self.network(number), address="5.5.5.%d" % number)
+        self.trusted(9)
+        self.assertEqual([_["inside"] for _ in self.rows("look")], [2])
+        self.assertEqual((server.place_of("5.5.5.9"), server.place_of("::ffff:5.5.5.9"), server.place_of("2001:db8:1:2::3"), server.place_of("x")), ("5.5.5.0/24", "5.5.5.0/24", "2001:db8:1::/48", "?"))
+
+    def test_too_many_new_networks(self):
+        codes = [self.post(self.network(_), address="5.5.5.%d" % _)[0] for _ in range(server.MAX_NEW + 5)]
         self.assertEqual(codes, [200] * server.MAX_NEW + [429] * 5)
         self.assertEqual(self.post(self.network(0), address="5.5.5.5")[0], 200)     # a known one still may
-        self.assertEqual(self.post(self.network(999), address="5.5.5.6")[0], 200)
-        with open(os.path.join(self.dir, "c.sqlite"), "rb") as f:
-            self.assertNotIn(b"5.5.5.", f.read())
+        self.assertEqual(self.post(self.network(999), address="5.5.6.6")[0], 200)
+        self.assertEqual(self.store.counted["new"], server.MAX_NEW + 1)             # the refused ones took nobody's place
+        codes = [self.post(self.network(0), address="5.5.5.5")[0] for _ in range(server.MAX_REPORTS)]
+        self.assertEqual((codes[0], codes[-1]), (200, 429))
+        for name in os.listdir(self.dir):
+            if name.startswith("community.sqlite"):
+                with open(os.path.join(self.dir, name), "rb") as f:
+                    self.assertNotIn(b"5.5.5.", f.read())
+
+    def test_names_that_are_not_ours(self):
+        self.trusted(1, self.entry(), self.entry("google.example"), self.entry("192.168.1.1", type="IP", list="blocklist.de"), self.entry("9.9.9.7", type="IP", list="blocklist.de"), self.entry("a b", list="openphish.com"))
+        self.assertEqual({_["trail"] for _ in self.rows("all")}, {"evil.example", "9.9.9.7"})
+        self.assertEqual([(_["unknown"], _["trails"]) for _ in self.rows("networks")], [(3, 5)])
+
+    def test_floods(self):
+        names = ("MAX_UNLISTED", "MAX_UNLISTED_NEWCOMER", "MAX_ROWS", "MAX_NETWORKS")
+        for name in names:
+            self.addCleanup(setattr, server, name, getattr(server, name))
+        server.MAX_UNLISTED, server.MAX_UNLISTED_NEWCOMER, server.MAX_ROWS = 15, 10, 60
+        def flood(number, count):
+            return self.post(self.network(number, *[self.entry("n%d-%d.example" % (number, _), list="openphish.com") for _ in range(count)]), address="5.5.%d.1" % number)[0]
+        count = lambda table: self.store.db.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0]  # nosec B608
+        self.assertEqual((flood(1, 20), count("trails")), (200, 10))
+        self.assertEqual((flood(2, 9), count("trails")), (200, 15))
+        self.assertEqual(flood(3, 20), 429)                                         # newcomers may use half of the day
+        self.grow_old()
+        self.assertEqual(flood(1, 20), 200)
+        server.MAX_NETWORKS = 2
+        self.assertEqual((self.post(self.network(7), address="5.5.7.1")[0], self.post(self.network(2), address="5.5.2.1")[0]), (503, 200))
+
+    def test_no_room(self):
+        self.addCleanup(setattr, server, "MAX_SIZE", server.MAX_SIZE)
+        self.trusted(1)
+        self.post(self.network(2, self.entry("other.example")), address="5.5.2.1")
+        with self.store.lock, self.store.db:
+            self.store.db.executemany("INSERT INTO hits VALUES (?, 1, ?, 1, 1, 0, 0, 0)", [(server._day(day), trail) for day in range(2, 60) for trail in range(1, 500)])
+        server.MAX_SIZE = self.store.size() // 2
+        self.store.trim()
+        self.assertLess(self.store.size(), server.MAX_SIZE * 0.9)
+        self.assertFalse(self.store.full)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM hits WHERE network = 2").fetchone(), (0,))     # who does not count goes first
+        self.assertEqual(self.store.db.execute("SELECT MAX(day) FROM hits").fetchone(), (DATE,))                    # and the oldest days
+        self.assertNotEqual(self.store.db.execute("SELECT MIN(day) FROM hits").fetchone(), (server._day(59),))
+        server.MAX_SIZE = 1000
+        self.store.trim()
+        self.assertTrue(self.store.full)
+        self.assertEqual((self.post(self.network(3), address="5.5.3.1")[0], self.post(self.network(1), address="5.5.1.1")[0]), (503, 200))
+
+    def test_ignored(self):
+        for number in (1, 2, 3):
+            self.trusted(number)
+        ids = dict((_["name"], _["id"]) for _ in self.rows("networks"))
+        first = [value for name, value in ids.items() if server.hashlib.sha256(b"%032x" % 1).hexdigest().startswith(name)][0]
+        self.assertEqual(self.page("/api/ignore", {"network": first, "ignored": True, "note": "liar"})[0], 200)
+        self.assertEqual([_["inside"] for _ in self.rows("look")], [2])
+        self.assertEqual(self.post(self.network(1), address="5.5.1.1")[0], 200)                 # it is not told
+        self.post({"id": "%032x" % 1}, address="5.5.1.1", path="/v1/leave")                     # and leaving does not wash it clean
+        self.store.refresh()
+        self.assertEqual([_["inside"] for _ in self.rows("look")], [2])
+        self.assertEqual([_["note"] for _ in self.rows("networks") if _["ignored"]], ["liar"])
+        self.page("/api/ignore", {"network": first, "ignored": True, "note": "liar", "place": True})
+        self.post(self.network(77), address="5.5.1.200")                                        # a new id from there
+        self.post(self.network(78), address="5.5.9.200")
+        self.grow_old()
+        self.assertEqual([_["inside"] for _ in self.rows("look")], [3])
+        self.page("/api/ignore", {"network": first, "ignored": False})
+        self.assertEqual([_ for _ in self.rows("networks") if _["ignored"]], [])
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM networks WHERE days = 0").fetchone(), (2,))
+
+    def test_hostile_reports(self):
+        entry = self.entry()
+        bad = [b"", b"[]", b"{}", b"null", b"[" * 100000, b"\xff\xfe", b"9" * 100000, self.network(1, id="x"), self.network(1, id=5), self.network(1, date="2020-01-01"), self.network(1, date="9999-01-01"),
+               self.network(1, version="<b>"), self.network(1, trails={}), self.network(1, trails=[1]), self.network(1, trails=[entry] * 5001)]
+        bad += [self.network(1, self.entry(**_)) for _ in ({"trail": ""}, {"trail": "x" * 513}, {"trail": "a\nb"}, {"trail": "\ud800"}, {"trail": 5}, {"type": "<i>"}, {"list": "<i>"}, {"list": 5}, {"events": -1}, {"events": 1e400},
+                                                          {"events": True}, {"events": 10 ** 13}, {"devices": "5"}, {"inbound": 7}, {"inbound": [1]}, {"connected": "yes"}, {"false_alarm": None})]
+        for number, content in enumerate(bad):
+            self.assertEqual(self.post(content, address="5.6.%d.1" % number)[0], 400, repr(content)[:200])
+        self.assertEqual(self.post(b"not gzip", pack=False)[0], 400)
+        self.assertEqual(self.post(b" " * (3 * 1024 * 1024))[0], 413)       # small when packed
+        self.assertEqual(self.post(os.urandom(600 * 1024), pack=False)[0], 413)
+        self.assertEqual(self.post(self.network(1), path="/v1/other")[0], 404)
+        for content in (b"{}", b"[]", b'{"id": 5}', b'{"id": "\\ud800"}'):
+            self.assertEqual(self.post(content, path="/v1/leave")[0], 400)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM networks").fetchone(), (0,))
+        self.assertEqual(self.post(self.network(1, self.entry("<script>alert(1)</script>'); DROP TABLE hits;--", list="openphish.com"), entry))[0], 200)
+        self.assertEqual([_["trail"] for _ in self.rows("newcomers")], ["evil.example"])
+
+    def test_a_slow_sender_is_dropped(self):
+        self.addCleanup(setattr, server, "MAX_WAIT", server.MAX_WAIT)
+        server.MAX_WAIT = 0.5
+        with socket.create_connection(("127.0.0.1", int(self.public.rsplit(":", 1)[1])), 10) as s:
+            s.sendall(b"POST /v1/report HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n")
+            started, answer = time.time(), b""
+            while not answer and time.time() - started < 8:
+                s.sendall(b"x")
+                time.sleep(0.2)
+                s.settimeout(0.05)
+                try:
+                    answer = s.recv(100)
+                except socket.timeout:
+                    pass
+            self.assertIn(b" 408 ", answer)
+
+    def test_the_page_is_closed(self):
+        everything = ("/", "/review.js", "/api/overview", "/api/rows?view=look", "/api/trail?id=1")
+        for path in everything:
+            self.assertEqual([self.page(path, password=_)[0] for _ in (None, b"wrong")], [401, 401], path)
+            self.assertEqual(self.ask(self.public + path.replace("/", "/", 1))[0] == 200, path == "/")      # not on the public port either
+        self.assertEqual(self.page("/api/decide", {"trail": "evil.example", "kind": "false"}, password=b"wrong")[0], 401)
+        for headers in ({"Content_Type": "text/plain"}, {"Sec_Fetch_Site": "cross-site"}):              # another page in the same browser
+            self.assertEqual(self.page("/api/decide", {"trail": "evil.example", "kind": "false"}, **headers)[0], 403)
+        self.assertEqual(self.store.false_alarms[0], b'{"false_alarms": {}}')
+        self.assertEqual(self.page("/")[0], 200)
+        for _ in range(20):
+            code = self.page("/", password=b"wrong")[0]
+        self.assertEqual((code, self.page("/")[0]), (429, 429))
+        _, servers = server.serve(os.path.join(self.dir), ("127.0.0.1", 0), ("127.0.0.1", 0))         # no password was set
+        for _ in servers:
+            self.addCleanup(_.server_close)
+            self.addCleanup(_.shutdown)
+        self.assertEqual(self.ask("http://127.0.0.1:%d/" % servers[1].server_address[1])[0], 403)
+
+    def test_the_page_asks(self):
+        self.trusted(1, *([self.entry()] + [self.entry("a%d_x.example" % _, list="openphish.com", events=_, inbound=_ % 2 == 1) for _ in range(1, 121)]))
+        for view in list(server.Store.VIEWS) + ["networks", "false", "journal"]:
+            for column in list(server.Store.SORTS) + ["-first", "days", "x;DROP TABLE hits"]:
+                self.rows(view, "&sort=" + urllib.parse.quote(column))
+        self.assertEqual([len(self.rows("all", "&page=%d" % _)) for _ in (0, 1, 2, 3, 10 ** 9)], [50, 50, 21, 0, 0])
+        self.assertEqual([_["events"] for _ in self.rows("all", "&sort=-events")][:2], [120, 119])
+        self.assertEqual([_["trail"] for _ in self.rows("all", "&q=A12_")], ["a12_x.example"])           # _ and % are not wildcards
+        for path in ("/api/rows?view=nothing", "/api/rows?view=all&page=x", "/api/trail?id=x", "/api/trail"):
+            self.assertEqual(self.page(path)[0], 400, path)
+        self.assertEqual(self.page("/api/trail?id=99999")[0], 404)
+        code, answer = self.page("/api/trail?id=%d" % self.rows("all", "&q=evil")[0]["id"])
+        self.assertEqual((code, answer["trail"], len(answer["days"]), len(answer["networks"]), answer["listed"]), (200, "evil.example", 1, 1, True))
+        self.assertNotIn("place", json.dumps(answer))
+        for bad in ({}, [], {"trail": 5, "kind": "false"}, {"trail": "x", "kind": "delete"}, {"trail": "x", "kind": "false", "reason": "x" * 201}, {"trail": "x", "kind": "false", "reason": "a\nb"}):
+            self.assertEqual(self.page("/api/decide", bad)[0], 400, bad)
+        self.assertEqual(self.page("/api/overview")[1]["trails"], 121)
 
     def test_old_reports_become_totals(self):
-        store = server.Store(os.path.join(self.dir, "old.sqlite"))
-        store.take("x", json.dumps(self.network(1)).encode("utf8"))
-        store.db.execute("UPDATE hits SET day = '2020-01-01'")
-        store.trimmed = None
-        store.take("x", json.dumps(self.network(2)).encode("utf8"))
-        self.assertEqual(store.db.execute("SELECT day, networks, events FROM totals").fetchall(), [("2020-01-01", 1, 5)])
-        self.assertEqual(store.db.execute("SELECT COUNT(*) FROM hits").fetchone(), (1,))
-        store.db.close()
+        self.trusted(1)
+        self.post(self.network(2, self.entry("other.example")), address="5.5.2.1")
+        with self.store.lock, self.store.db:
+            self.store.db.execute("UPDATE hits SET day = '2020-01-01' WHERE network = 1")
+            self.store.db.execute("UPDATE networks SET last = ?, days = 1 WHERE id = 2", (server._day(20),))      # came once
+        self.store.trim()
+        self.assertEqual(self.store.db.execute("SELECT day, networks, events FROM totals").fetchall(), [("2020-01-01", 1, 5)])
+        self.assertEqual([self.store.db.execute("SELECT COUNT(*) FROM %s" % _).fetchone()[0] for _ in ("hits", "networks", "trails")], [0, 1, 1])  # nosec B608
+
+    def test_the_list_of_trails(self):
+        with open(os.path.join(self.dir, "l.csv"), "w") as f:
+            f.write("".join('t%d.example,x,(static)\n' % _ for _ in range(1000)))
+        published = server.Published(os.path.join(self.dir, "p.bin"))
+        with open(os.path.join(self.dir, "l.csv")) as f:
+            self.assertEqual(published.load(f), 1000)
+        self.assertTrue("t0.example" in published and "t999.example" in published)
+        self.assertFalse("t1000.example" in published)
 
 
 if __name__ == "__main__":

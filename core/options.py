@@ -105,7 +105,7 @@ OPTIONS = (
       "Normally the dashboard asks the public service RIPEstat for the country and owner of an IP address. Turn this on if the server must not contact outside services.",
       unset="false", live=True),
     _("ENABLE_COMMUNITY", "server", "bool", "Take part in the Maltrail community",
-      "Once a day, tells the community server which of Maltrail's public trails were hit on the day before, how often and on how many devices. In return the dashboard shows how many other networks saw the same. Your own trails, local addresses, names of devices or sensors and other traffic are never sent. 'maltrail community' prints exactly what is.",
+      "Once a day, tells the community server which of Maltrail's public trails were hit on the day before, how often, on how many devices, and whether somebody marked it as a false positive. In return the dashboard shows how many other networks saw the same, and you get no alerts about what turned out to be a false alarm. Your own trails, local addresses, names of devices or sensors and other traffic are never sent. 'maltrail community' prints exactly what is.",
       unset="false", live=True),
     _("COMMUNITY_URL", "server", "url", "Community server",
       "Where the daily report goes. Change it only if you run a community server of your own.",

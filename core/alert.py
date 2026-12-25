@@ -389,6 +389,9 @@ def process(line):
     if event is None:
         return False
     threat, sent = _threat_of(event), False
+    from core import community  # it imports this module
+    if threat and community.is_false_alarm(threat.norm, event["reference"]):
+        return False
     if channels.muted(config.ALERT_MUTED, threat.src if threat else event["src_ip"], verdict.subject(event, threat.norm) if threat else event["trail"]):
         return False
     waiting = False
@@ -429,7 +432,8 @@ _summaries = {}         # channel id -> the date its last summary was sent on
 def summary(date, day):
     """A message about one day, from its threats (verdict.Day)."""
 
-    threats = [_ for _ in day.threats.values() if not verdict.is_noise(_)] if day else []
+    from core import community
+    threats = [_ for _ in day.threats.values() if not verdict.is_noise(_) and not community.is_false_alarm(_.norm, _.ref)] if day else []
     tor = [_ for _ in day.threats.values() if verdict.is_tor_visit(_)] if day else []
     threats += tor[:1] if len(tor) >= verdict.TOR_THRESH else []    # one, as the dashboard counts them
     ranks = [(threat, severity_of(threat.info, threat.ref)) for threat in threats]

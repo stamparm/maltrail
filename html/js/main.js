@@ -10,7 +10,7 @@
   // The parser and the aggregator live in js/engine.js, shared with the worker that runs them off
   // the main thread; the names below are the ones this file always used.
   var E = window.MT_ENGINE;
-  var murmur3 = E.murmur3, threatUID = E.threatUID, setList = E.setList, charTrim = E.charTrim, normTrail = E.normTrail, severityOf = E.severityOf, isNoise = E.isNoise, infoKey = E.infoKey,
+  var murmur3 = E.murmur3, threatUID = E.threatUID, setList = E.setList, charTrim = E.charTrim, normTrail = E.normTrail, severityOf = E.severityOf, infoKey = E.infoKey,
       parseEvents = E.parseEvents, aggregate = E.aggregate, aggregateRows = E.aggregateRows, mergeRows = E.mergeRows, MAX_CONDENSED = E.MAX_CONDENSED;
   // Severity is the server's policy (REMOTE_SEVERITY_REGEX), served in <meta name="mt-severity">
   // and compiled by the engine; see engine.js for why there is no second copy of it here.
@@ -257,6 +257,14 @@
   function loadAka() {
     fetch("/aliases", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) { if (!d) return; _aka = d; (state.all || []).forEach(function (t) { t._hay = null; }); if (state.agg && (state.input || state.filters.length)) searchAgain(); }).catch(function () { });
+  }
+  // what the Maltrail community found to be a false alarm: {trail: why} (core/community.py)
+  var _falseAlarms = {};
+  function falseAlarm(t) { var x = normTrail(t.trail); return Object.prototype.hasOwnProperty.call(_falseAlarms, x) && !/custom|heuristic/.test(t.ref) ? _falseAlarms[x] || "Seen on many networks" : null; }
+  function isNoise(t) { return E.isNoise(t) || falseAlarm(t) !== null; }
+  function loadFalseAlarms() {
+    fetch("/false_alarms", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (!d || JSON.stringify(d) === JSON.stringify(_falseAlarms)) return; _falseAlarms = d; if (state.agg) searchAgain(); }).catch(function () { });
   }
   function loadNames() {
     fetch("/names", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
@@ -1339,7 +1347,7 @@
           : l === null ? ["unk", "Your server failed on it: " + c, "The request reached the application and broke something. Worth a look in its error log."]
           : ["ok", "Your server turned it away: " + c, /^3/.test(codes[codes.length - 1]) ? "It was sent elsewhere (a redirect), not served." : "What was asked for was not served."];
       }
-      if (isNoise(t)) return ["unk", "A listed address came to you", "Its bad reputation is the whole finding. No request was flagged."];
+      if (E.isNoise(t)) return ["unk", "A listed address came to you", "Its bad reputation is the whole finding. No request was flagged."];
       return ["unk", "How it ended was not seen", _answers[answerKey(t)] || "The sensor saw it come in, but no answer to it."];
     }
     if (hit) return ["bad", hit.src + " connected to it", "Your DNS resolver looked the name up, and that host opened " + hostText(hit.dst, hit.dport) + " " + hit.dt.toFixed(2) + " s later under the same name."];
@@ -1590,6 +1598,7 @@
         (aka.length ? '<div class="dwr-aka" title="' + esc(aka.join(", ")) + '">also known as ' + esc(aka.slice(0, 8).join(", ")) + (aka.length > 8 ? ' <span class="dwr-ref">+' + (aka.length - 8) + '</span>' : '') + '</div>' : '') +
         attackChipsHTML(t.info) +
         (RETRO_RX.test(t.info) ? '<div class="dwr-retro"><b>RETRO detection.</b> This was first seen on your network on <b>' + esc(RETRO_RX.exec(t.info)[1]) + '</b>, before the trail was listed' + (RETRO_RX.exec(t.info)[2] ? ', under ' + RETRO_RX.exec(t.info)[2] + ' names' : '') + '. The event time is when the trail update found it.' + (t.src === "-" ? '' : ' Every device that contacted it has an event of its own.') + '</div>' : '') +
+        (falseAlarm(t) === null ? '' : '<div class="dwr-retro"><b>Known false alarm.</b> ' + esc(falseAlarm(t)) + '. The Maltrail community looked at this trail. You get no alerts about it, and it is being corrected in the list.</div>') +
         '<div class="dwr-verdict v-' + v[0] + '"><b>' + esc(v[1]) + '</b><span>' + esc(v[2]) + '</span></div>' +
         '<div class="dwr-flow">' + end(srcs, role(srcs[0]), "") +
           '<div class="fl-mid' + (back ? ' back' : '') + '"' + (back ? ' title="' + REPLY_TIP + '"' : '') + '><b>' + fmtN(t.count) + '\u00d7</b><i></i><span' + (rk.length ? ' class="risky" title="' + esc(rk.join("; ")) + '"' : '') + '>' +
@@ -2130,7 +2139,7 @@
     h += '<span class="sevsep" aria-hidden="true"></span>';
     h += '<button class="sevpill tgl' + (state.denoise ? " on" : "") + (state._busy === "dn" ? " busy" : "") + '" data-dn="1" role="switch" aria-checked="' + state.denoise + '" title="' +
       'Hide low threats whose only verdict is a bad-IP list hit on the address that came at you (known attacker, mass scanner), and a few Tor exits - ' +
-      'the internet\'s background noise">' + '<i class="tgdot"></i>denoise</button>';
+      'the internet\'s background noise. Known false alarms of the Maltrail community too">' + '<i class="tgdot"></i>denoise</button>';
     h += '<button class="sevpill tgl' + (state.newOnly ? " on" : "") + (state._busy === "nw" || (state.newOnly && !state._seen && !state._seenErr) ? " busy" : "") + '" data-nw="1" role="switch" aria-checked="' + state.newOnly + '" title="' +
       'Show only threats not logged on any of the 30 days before this one - same indicator, same verdict, from any host. ' +
       'Something that has been there for weeks counts as old, so this is a triage view, not a verdict">' + '<i class="tgdot"></i>novel</button>';
@@ -4172,7 +4181,7 @@
     if (DEMO) { var mx = 0; for (var di = 0; di < d.threats.length; di++) { var p = parseTs(d.threats[di].last); if (p > mx) mx = p; } state._demoNow = mx || null; }   // anchor demo "now" to its latest event so relative times demo correctly
     if (!state.streaming) {   // new-threat detection only on a COMPLETE load (not progressive partials)
       var newOnes = markNew(d.threats, currentDate());
-      var newHigh = newOnes.filter(function (t) { return t.sev === 3; });
+      var newHigh = newOnes.filter(function (t) { return t.sev === 3 && falseAlarm(t) === null; });
       if (state.live && newHigh.length) alertNew(newHigh);
     }
     if (state._hold) state._hold.data = true;
@@ -4218,10 +4227,9 @@
       .then(function (r) { return r.status === 200 ? r.text() : ""; })
       .then(function (u) {
         var link = document.getElementById("login_link"); if (!link) return;
-        if (u) { _sync.account = u; syncState(); loadAka(); loadNames(); }   // logged in, or no auth configured ("?")
+        if (u) { _sync.account = u; syncState(); loadAka(); loadNames(); loadFalseAlarms(); if (!DEMO) askCommunity(); }   // logged in, or no auth configured ("?")
         if (u && u !== "?") { link.textContent = "Log out (" + u + ")"; link.onclick = function () { location.href = "logout"; }; }
         else if (u === "?") { link.style.display = "none"; }              // no auth configured
-        if (u && !DEMO) askCommunity();
         else { link.textContent = "Log in"; link.onclick = showLogin; }   // anonymous, auth required
       }).catch(function () { });
   }

@@ -102,6 +102,21 @@ def sync(account, delta=None, refused=None):
         traceback.print_exc()
         return None
 
+def false_positives():
+    """The ids of the threats somebody marked as a false positive, of every account."""
+
+    try:
+        with _lock:
+            if not _path() or not os.path.isfile(_path()):
+                return set()
+            con = _connect()
+            try:
+                return set(_[0] for _ in con.execute("SELECT key FROM state WHERE kind = 'triage' AND value = ?", (json.dumps("fp"),)))
+            finally:
+                con.close()
+    except sqlite3.Error:
+        return set()
+
 if __name__ == "__main__":
     import tempfile
     config.LOG_DIR = tempfile.mkdtemp()

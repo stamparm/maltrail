@@ -1333,7 +1333,7 @@ def estimate_event_count(filepath, size):
 # and the endpoint becomes a cheap way to occupy a worker.
 MAX_RANGE_DAYS = 92
 
-ENDPOINTS = ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "contacts", "test", "triage", "reference", "aliases", "names", "countries", "ripe", "ptr", "sensors", "config")
+ENDPOINTS = ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "contacts", "test", "triage", "reference", "aliases", "names", "false_alarms", "countries", "ripe", "ptr", "sensors", "config")
 
 
 def _readable(path):
@@ -2762,6 +2762,20 @@ def start_httpd(address=None, port=None, join=False, pem=None):
 
             return json.dumps(getattr(_provenance_open(), "aliases", None) or {})
 
+        def _false_alarms(self, params):
+            """{trail: why} of what the Maltrail community found to be a false alarm. Public knowledge too."""
+
+            if self.get_session() is None:
+                self.send_response(_http_client.UNAUTHORIZED)
+                self.send_header(HTTP_HEADER.CONNECTION, "close")
+                return None
+
+            self.send_response(_http_client.OK)
+            self.send_header(HTTP_HEADER.CONNECTION, "close")
+            self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
+
+            return json.dumps(community.false_alarms()).replace("<!", "<\\u0021")
+
         def _names(self, params):
             """{address: name} of the devices (IP_ALIASES), those in the user's own networks."""
 
@@ -3088,7 +3102,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             # refreshing it would serve the stale answer for up to 8 seconds after an edit - which
             # looks exactly like the feature not working.
             cleared = _cleared_sources()
-            key = (int(time.time()) >> 3, _cleared_cache[0])
+            key = (int(time.time()) >> 3, _cleared_cache[0], community.false_alarms_tag())
 
             if key == _fail2ban_key:
                 content = _fail2ban_cache
@@ -3103,8 +3117,8 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 _ = os.path.join(config.LOG_DIR, "%s.log" % datetime.datetime.now().strftime("%Y-%m-%d"))
                 def attacker(raw):
                     fields = logfmt.fields(raw) if pattern.search(raw) else None
-                    return fields if fields and _is_attacker(fields) and not _only_named_so(pattern, fields) else None
-                sources = _matching_sources(("fail2ban", config.FAIL2BAN_REGEX), _, attacker)
+                    return fields if fields and _is_attacker(fields) and not _only_named_so(pattern, fields) and not community.is_false_event(fields) else None
+                sources = _matching_sources(("fail2ban", config.FAIL2BAN_REGEX, community.false_alarms_tag()), _, attacker)
                 content = "\n".join(_not_cleared(sources, cleared))
 
                 _fail2ban_cache = content
@@ -3163,7 +3177,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
 
             # The rules too: changed on the Settings page they apply to the day so far, not only to what comes next
             rules_key = tuple(config.get("BLACKLIST%s" % bl_name) or ())
-            key += (rules_key,)
+            key += (rules_key, community.false_alarms_tag())
 
             if "BLACKLIST%s" % bl_name in config:
                 try:
@@ -3205,7 +3219,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                     else:
                         def match(raw):
                             line = logfmt.fields(raw)
-                            if line is None or (restricted and not self._line_in_scope(raw, addresses, netmasks, regex)[0]):
+                            if line is None or community.is_false_event(line) or (restricted and not self._line_in_scope(raw, addresses, netmasks, regex)[0]):
                                 return None
                             for bl in blacklist:
                                 if all((r.search(line[f]) is not None) ^ n for f, n, r in bl):
@@ -3213,7 +3227,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                             return None
 
                         _ = os.path.join(config.LOG_DIR, "%s.log" % datetime.datetime.now().strftime("%Y-%m-%d"))
-                        sources = _matching_sources(("blacklist", bl_name, rules_key, self._scope_key(session)), _, match,
+                        sources = _matching_sources(("blacklist", bl_name, rules_key, self._scope_key(session), community.false_alarms_tag()), _, match,
                                                     needles=self._needles if restricted else None)
                         content = "\n".join(_not_cleared(sources, cleared))
 

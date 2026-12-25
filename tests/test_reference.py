@@ -20,6 +20,8 @@ class ReferenceLookupTest(unittest.TestCase):
         # global fixed at import. Point it at the fixture the same way an operator would.
         self._saved = H.config.STATIC_TRAILS_DIR
         H.config.STATIC_TRAILS_DIR = self.tmp
+        self._trails = H.config.TRAILS_FILE         # the sources of a real installation lie next to it, and answer first
+        H.config.TRAILS_FILE = os.path.join(self.tmp, "trails.csv")
         H._reference_cache.clear()
         os.makedirs(os.path.join(self.tmp, "malware"))
         with open(os.path.join(self.tmp, "malware", "fake.txt"), "w") as f:
@@ -30,7 +32,7 @@ class ReferenceLookupTest(unittest.TestCase):
                     "9.9.9.9\nevil.example/path\n")
 
     def tearDown(self):
-        H.config.STATIC_TRAILS_DIR = self._saved
+        H.config.STATIC_TRAILS_DIR, H.config.TRAILS_FILE = self._saved, self._trails
         H._reference_cache.clear()
         shutil.rmtree(self.tmp, ignore_errors=True)
 

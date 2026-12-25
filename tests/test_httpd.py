@@ -2619,7 +2619,7 @@ class TestFail2banReadsTheFieldsCorrectly(unittest.TestCase):
 
     ATTACKER = "203.0.113.66"
 
-    def _serve(self, log_line):
+    def _serve(self, log_line, false_alarms=None, path="/fail2ban"):
         tmp = tempfile.mkdtemp(prefix="mt_f2b_")
         try:
             logdir = os.path.join(tmp, "logs"); os.makedirs(logdir)
@@ -2633,7 +2633,11 @@ class TestFail2banReadsTheFieldsCorrectly(unittest.TestCase):
             cfg = os.path.join(tmp, "srv.conf")
             with open(cfg, "w") as f:
                 f.write("HTTP_ADDRESS 127.0.0.1\nHTTP_PORT %d\n" % port)
-                f.write("FAIL2BAN_ALLOWLIST 127.0.0.1\nFAIL2BAN_REGEX malware\n")
+                f.write("FAIL2BAN_ALLOWLIST 127.0.0.1\nFAIL2BAN_REGEX malware\nBLACKLIST\n    type ~ DNS\n")
+                if false_alarms is not None:
+                    f.write("ENABLE_COMMUNITY true\nCOMMUNITY_URL http://127.0.0.1:9\n")
+                    with open(os.path.join(logdir, "community.json"), "w") as g:
+                        json.dump({"id": "0" * 32, "false_alarms": false_alarms, "tag": "x"}, g)
                 f.write("USE_SERVER_UPDATE_TRAILS false\nMONITOR_INTERFACE any\nCAPTURE_BUFFER 10MB\n")
                 f.write("LOG_DIR %s\nTRAILS_FILE %s\nUPDATE_PERIOD 86400\nSENSOR_NAME probe\n"
                         "DISABLE_CHECK_SUDO true\n" % (logdir, trails))
@@ -2644,12 +2648,18 @@ class TestFail2banReadsTheFieldsCorrectly(unittest.TestCase):
                     try:
                         socket.create_connection(("127.0.0.1", port), timeout=0.5).close(); break
                     except OSError: time.sleep(0.25)
-                _, _, body = _http(port, "GET", "/fail2ban")
+                _, _, body = _http(port, "GET", path)
                 return body.decode("utf-8", "replace").strip()
             finally:
                 _stop_server(proc)
         finally:
             import shutil; shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_a_known_false_alarm_bans_nobody(self):
+        for path in ("/fail2ban", "/blacklist"):
+            self.assertEqual(self._serve(self._text_line("probe"), {"other.example": ""}, path), self.ATTACKER)
+            self.assertEqual(self._serve(self._text_line("probe"), {"evil.example": "used by many"}, path), "")
+        self.assertEqual(json.loads(self._serve("", {"evil.example": "<!login!>"}, "/false_alarms")), {"evil.example": "<!login!>"})
 
     def _text_line(self, sensor):
         from core.log import safe_value

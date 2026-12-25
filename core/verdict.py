@@ -75,6 +75,16 @@ def _norm_trail(trail):
     return (re.sub(r"\([^)]+\)", "", trail[:end]) + trail[end:]).strip(" ").strip(".")
 
 
+def normalized(trail):
+    """What the list of trails calls it: the logged trail without what the sensor saw around it.
+
+    >>> normalized("(cdn).evil.example (connected 1.2.3.4:443)")
+    'evil.example'
+    """
+
+    return _norm_trail(trail)
+
+
 def threat_key(event):
     """The dashboard's threat_text for one event (engine.js: normTrail, infoKey, the ttext ladder).
 
