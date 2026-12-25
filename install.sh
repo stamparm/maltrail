@@ -97,7 +97,7 @@ run_quiet() {
 }
 
 usage() {
-    [ -f "$0" ] || die "piped into a shell there is no text to show. The options: https://github.com/stamparm/maltrail/blob/master/INSTALL.md"
+    [ -f "$0" ] || die "piped into a shell there is no text to show. The options: https://github.com/stamparm/maltrail/blob/master/docs/installation.md"
     sed -n '3,23p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
 }
@@ -406,7 +406,13 @@ replace_tree() {
     warn "the old folder is kept as $kept. Remove it when there is nothing of yours in it."
 }
 
-conf_edited() { [ -n "$(tree_git status --porcelain --untracked-files=no -- maltrail.conf 2>/dev/null)" ]; }
+# Git runs what the configuration of a tree names, so root never asks it about somebody else's. replace_tree brings
+# the file of such a tree along.
+conf_edited() {
+    # shellcheck disable=SC2012 # not find: Tumbleweed's image has none
+    [ "$IN_PLACE" = 1 ] || [ "$(ls -nd "$PREFIX/.git" 2>/dev/null | awk '{print $3}')" = 0 ] || return 1
+    [ -n "$(tree_git status --porcelain --untracked-files=no -- maltrail.conf 2>/dev/null)" ]
+}
 
 clone_or_update() {
     if [ "$IN_PLACE" = 1 ]; then
@@ -453,10 +459,14 @@ clone_or_update() {
         replace_tree 0
     else
         # beside it and then renamed: killed in the middle, a clone looked like a tree with local changes
-        run rm -rf "$PREFIX.new"
-        clone_tree "$PREFIX.new"
-        [ ! -d "$PREFIX" ] || run rmdir "$PREFIX" || die "$PREFIX is not empty and holds no Maltrail, choose another --prefix"
-        run mv "$PREFIX.new" "$PREFIX"
+        if [ "$DRY" = 0 ] && [ -d "$PREFIX" ] && ! rmdir "$PREFIX" 2>/dev/null; then
+            [ -z "$(ls -A "$PREFIX")" ] || die "$PREFIX is not empty and holds no Maltrail, choose another --prefix"
+            clone_tree "$PREFIX"            # a mount point, or a link to an empty folder
+        else
+            run rm -rf "$PREFIX.new"
+            clone_tree "$PREFIX.new"
+            run mv "$PREFIX.new" "$PREFIX"
+        fi
     fi
     [ "$DRY" = 1 ] || [ -f "$PREFIX/server.py" ] || die "$PREFIX/server.py missing after checkout"
 }
@@ -1263,6 +1273,8 @@ summary() {
 main() {
     parse_args "$@"
     need_root
+    while [ "${PREFIX%/}" != "$PREFIX" ]; do PREFIX=${PREFIX%/}; done      # Tab puts one there
+    [ -n "$PREFIX" ] || die "--prefix cannot be /"
     if [ "$UNINSTALL" = 0 ]; then
         detect_in_place
         # an upgrade without the --prefix of the installation made a second copy

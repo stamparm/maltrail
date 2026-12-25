@@ -513,6 +513,18 @@ sh "$SRC"/install.sh "$@" >/tmp/role.log 2>&1 &&
     ls "$UNITS"/*maltrail*server* >/dev/null 2>&1 && ! ls "$UNITS"/*maltrail*sensor* >/dev/null 2>&1 && echo "A role-kept"
 PATH=/sbin:/bin:/usr/sbin:/usr/bin command -v maltrail >/dev/null && echo "A sudo-finds-command"
 
+# 7d. a slash at the end of --prefix (Tab puts it there) and a link to an empty folder: "is not empty"
+mkdir -p /tmp/elsewhere; mv "$PREFIX" /tmp/tree.7c; ln -s /tmp/elsewhere "$PREFIX"
+sh "$SRC"/install.sh "$@" --prefix "$PREFIX/" >/tmp/slash.log 2>&1
+[ -f /tmp/elsewhere/server.py ] && echo "A prefix-slash-and-link"
+rm -f "$PREFIX"; mv /tmp/tree.7c "$PREFIX"
+# 7e. git runs what a tree's configuration names: root must not ask it about a tree of the service's user
+git config --file "$PREFIX/.git/config" core.fsmonitor 'touch /tmp/monitor-ran; false'
+chown -R maltrail "$PREFIX"
+as_user maltrail "cd $PREFIX && git status" >/dev/null 2>&1
+[ -e /tmp/monitor-ran ] && rm -f /tmp/monitor-ran && sh "$SRC"/install.sh "$@" >/tmp/monitor.log 2>&1 &&
+    [ ! -e /tmp/monitor-ran ] && echo "A foreign-git-config-not-run"
+
 # 8. uninstall: gone, but the evidence and the configuration are not
 if sh "$SRC"/install.sh --uninstall --unit-dir "$UNITS" >/tmp/uninstall.log 2>&1; then
     echo "A uninstall-ran"

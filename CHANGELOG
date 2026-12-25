@@ -107,6 +107,8 @@
 [!] A LOG_SERVER_SECRET of digits with a zero in front lost every event of the sensor.
 [!] LOG_SERVER, SYSLOG_SERVER or LOGSTASH_SERVER as a name with both kinds of address sent events only over IPv6, where
     a server does not listen by default.
+[!] Installer: --prefix takes a folder with a slash at its end, an empty mount point and a link to an empty folder. Root
+    never asks git about a tree that belongs to somebody else, git runs what such a tree says.
 [!] 'yes' and 'on' in a MALTRAIL_ variable count as true. MALTRAIL_USE_LOGIN=yes gave a dashboard without a login.
 [!] A new LOG_DIR is made by the sensor too. It refused a folder that was not there, while the server had moved to it.
 [!] FAIL2BAN_ALLOWLIST and BLACKLIST_ALLOWLIST let IPv6 addresses in, a BLACKLIST rule may have more than one space,
