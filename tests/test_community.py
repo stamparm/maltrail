@@ -32,6 +32,11 @@ def _line(src, sport, dst, dport, proto, kind, trail, info, reference):
     return '"%s 10:11:12.123456" secret-sensor %s %s %s %s %s %s %s "%s" "%s"\n' % (DATE, src, sport, dst, dport, proto, kind, trail, info, reference)
 
 
+def _get(url):
+    with urllib.request.urlopen(url, timeout=20) as reply:  # nosec B310
+        return reply.read().decode("utf8")
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="maltrail-test-")
@@ -103,7 +108,7 @@ class ServerTest(Base):
         content = content if isinstance(content, bytes) else json.dumps(content).encode("utf8")
         request = urllib.request.Request(self.public + path, gzip.compress(content) if pack else content, dict({"X-Forwarded-For": "1.1.1.1, %s" % address} if address else {}))
         try:
-            with urllib.request.urlopen(request, timeout=20) as reply:
+            with urllib.request.urlopen(request, timeout=20) as reply:  # nosec B310
                 return reply.getcode(), json.loads(reply.read().decode("utf8"))
         except urllib.error.HTTPError as ex:
             return ex.code, json.loads(ex.read().decode("utf8"))
@@ -124,10 +129,8 @@ class ServerTest(Base):
         community.send(DATE)
         self.assertEqual(community.seen("evil.example"), {"others": 3, "networks": 4})
         self.assertIsNone(community.seen("9.8.7.6"))
-        with urllib.request.urlopen(self.review + "/", timeout=20) as reply:
-            self.assertIn("evil.example", reply.read().decode("utf8"))
-        with urllib.request.urlopen(self.public + "/", timeout=20) as reply:
-            text = reply.read().decode("utf8")
+        self.assertIn("evil.example", _get(self.review + "/"))
+        text = _get(self.public + "/")
         self.assertIn("4 networks took part", text)
         self.assertNotIn("evil.example", text)
 
@@ -144,7 +147,7 @@ class ServerTest(Base):
         for answer in (None, False):
             config.ENABLE_COMMUNITY = answer
             self.assertFalse(community.step())
-        self.assertEqual(json.loads(urllib.request.urlopen(self.public + "/v1/status", timeout=20).read().decode("utf8")), {"networks": 0})
+        self.assertEqual(json.loads(_get(self.public + "/v1/status")), {"networks": 0})
 
     def test_the_other_end_is_away(self):
         good, now = config.COMMUNITY_URL, time.time()
@@ -181,8 +184,7 @@ class ServerTest(Base):
         self.assertEqual(self.post(os.urandom(600 * 1024), pack=False)[0], 413)
         self.assertEqual(self.post(self.network(1), path="/v1/other")[0], 404)
         self.assertEqual(self.post(self.network(1, trails=[dict(entry, trail="<script>alert(1)</script>'); DROP TABLE hits;--")]))[0], 200)
-        with urllib.request.urlopen(self.review + "/", timeout=20) as reply:
-            text = reply.read().decode("utf8")
+        text = _get(self.review + "/")
         self.assertIn("&lt;script&gt;", text)
         self.assertNotIn("<script", text)
 

@@ -613,7 +613,7 @@ def community(arguments):
     state = shared.status()
     print("this server is in the community: it reports once a day to %s" % state["url"] if state["on"] else "this server is not in the community, nothing is sent. Join with: sudo maltrail community on")
     if state["at"]:
-        print("last report: %s, sent %s. %d networks take part" % (state["date"], time.strftime("%Y-%m-%d %H:%M", time.localtime(state["at"])), state["networks"] or 0))
+        print("last report: %s, sent %s. %d %s part" % (state["date"], time.strftime("%Y-%m-%d %H:%M", time.localtime(state["at"])), state["networks"], "network takes" if state["networks"] == 1 else "networks take"))
     report = shared.report(shared.yesterday())
     print("\nWhat it %s for %s, %d trails%s:" % ("sends" if state["on"] else "would send", report["date"], len(report["trails"]), ", with a random id that only tells networks apart" if state["on"] else ""))
     print(json.dumps(report, indent=1, ensure_ascii=False))
