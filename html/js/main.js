@@ -1598,7 +1598,7 @@
         (ext.length ? '<div class="dwr-look">Look up ' + ext.map(function (x, i) { return '<button data-x="' + i + '" title="' + esc(x[2] + " \u00b7 " + x[1]) + '">' + x[2] + ' \u2197</button>'; }).join("") + '</div>' : '') +
         '<div class="dwr-sec dwr-lanes"><h4>' + hdrIcon("events") + (isRange(currentDate()) ? 'Time of day' : 'The day') + '<span class="h4r">' + esc(hms(t.first)) + (t.first === t.last ? '' : ' \u2192 ' + esc(hms(t.last)) + ' \u00b7 ' + durationStr(t.first, t.last)) + '</span></h4>' + lanesHtml(t) + '</div>' +
         (DEMO ? '' : '<div class="dwr-sec dwr-hist"><h4>' + hdrIcon("history") + 'History</h4><div class="hist" id="dwr_hist"></div><div class="hist" id="dwr_hist2"></div>' +
-          '<div class="dwr-netfirst" id="dwr_netfirst"></div><div class="dwr-netfirst" id="dwr_attacker"></div></div><div class="dwr-sec" id="dwr_devs" hidden></div>') +
+          '<div class="dwr-netfirst" id="dwr_community"></div><div class="dwr-netfirst" id="dwr_netfirst"></div><div class="dwr-netfirst" id="dwr_attacker"></div></div><div class="dwr-sec" id="dwr_devs" hidden></div>') +
         '<div class="dwr-sec"><h4>' + hdrIcon("events") + 'Raw events \u00b7 ' + ev.length + (ev.length >= 500 ? "+" : "") + (evShown < ev.length ? " (showing " + evShown + ")" : "") + '<span class="h4r">' + esc(setList(t.sensorS).slice(0, 4).join(", ")) + '</span></h4><div class="dwr-events"><table><thead><tr><th>Time</th>' + COLS.map(function (c) { return '<th>' + c[0] + '</th>'; }).join("") + '<th>Trail</th></tr></thead><tbody>' + evRows + '</tbody></table></div></div>' +
         many(srcs, "sources", 'Sources \u00b7 ', ipChips) +
         many(dsts, "destinations", 'Destinations \u00b7 ', ipChips) +
@@ -3769,7 +3769,10 @@
     fetch("/reference" + E.quiet("trail=" + encodeURIComponent(trail)), { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (m) {
-        if (!m || (!m.reference && !m.source) || !d.classList.contains("open")) return;
+        if (!m || !d.classList.contains("open")) return;
+        var others = d.querySelector("#dwr_community");
+        if (m.community && others) others.innerHTML = "Also seen on <b>" + fmtN(m.community.others) + "</b> other networks this month <span class=\"tt-dim\">(of " + fmtN(m.community.networks) + " in the Maltrail community)</span>";
+        if (!m.reference && !m.source) return;
         var ref = m.reference || "";
         // which maltrail list it came from (prettified filename) - kept for the tooltip, not shouted inline
         var list = (m.source || "").split("/").pop().replace(/\.[^.]+$/, "").replace(/_/g, " ");
@@ -4218,8 +4221,14 @@
         if (u) { _sync.account = u; syncState(); loadAka(); loadNames(); }   // logged in, or no auth configured ("?")
         if (u && u !== "?") { link.textContent = "Log out (" + u + ")"; link.onclick = function () { location.href = "logout"; }; }
         else if (u === "?") { link.style.display = "none"; }              // no auth configured
+        if (u && !DEMO) askCommunity();
         else { link.textContent = "Log in"; link.onclick = showLogin; }   // anonymous, auth required
       }).catch(function () { });
+  }
+
+  function askCommunity() {    // once, and only an admin
+    fetch("/config/me", { credentials: "same-origin", cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (m) { if (m && m.ask_community) MTCommunity.ask(); }).catch(function () { });
   }
 
   function closeTopDialog() { var o = document.querySelectorAll(".modal-overlay"); if (o.length) o[o.length - 1].click(); }

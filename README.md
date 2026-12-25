@@ -166,6 +166,7 @@ other publishers that it knows. You can add your own trails, and a whitelist of 
 | put it behind nginx, Caddy or Traefik | [Behind a reverse proxy](docs/reverse-proxy.md) |
 | add my own indicators, or silence something | [Trails](docs/trails.md) |
 | use the events in a script, a firewall or a SIEM | [Events and API](docs/events-and-api.md), [ready-made integrations](integrations/) |
+| see what other networks saw, and help to improve the trails | [The Maltrail community](docs/community.md) |
 | keep it running well | [Operations](docs/operations.md), [Performance](docs/performance.md) |
 | build the sensor, tune it, fix a problem | [Sensor guide](sensor/docs/INSTALL.md) |
 | know exactly what is detected and how | [Sensor behaviour](sensor/docs/BEHAVIOUR.md), [Sensor architecture](sensor/docs/ARCHITECTURE.md) |

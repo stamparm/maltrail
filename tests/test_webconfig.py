@@ -179,7 +179,7 @@ class RightsTest(Base):
         self.people()
         client = self.client("ana")
         changing = [name for name, _ in webconfig.ACTIONS.items() if _.method == "POST"]
-        self.assertEqual(sorted(set(webconfig.ACTIONS) - set(changing)), ["all", "backup", "me", "trails"])
+        self.assertEqual(sorted(set(webconfig.ACTIONS) - set(changing)), ["all", "backup", "community", "me", "trails"])
         body = json.dumps({"changes": {"SCAN_WINDOW": "60"}})
         for method, headers, status in (("GET", {}, 405), ("POST", {}, 403), ("POST", {"Content-Type": "text/plain"}, 403), ("POST", {"Content-Type": "application/x-www-form-urlencoded"}, 403),
                                         ("POST", {"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"}, 403), ("POST", {"Content-Type": "application/json", "Sec-Fetch-Site": "same-site"}, 403)):
@@ -1247,7 +1247,7 @@ class CommandLineTest(unittest.TestCase):
     # what each request is called on the command line
     SAME = {"me": "users", "code": None, "accept": "user add", "password": "user password", "all": "settings", "save": "set", "confirm": "confirm", "go-back": "go-back", "reset": "reset", "backup": "backup",  # nosec B105
             "restore": "restore", "certificate": "certificate", "locate": "locate", "user/invite": "user invite", "user/reset": "user reset", "user/change": "user role", "user/remove": "user remove", "user/logout": "user logout",
-            "trails": "trails", "trails/update": "trails update", "list/save": "list", "alert/save": "alert add", "alert/remove": "alert remove", "alert/test": "alert test", "alert/mute": "alert mute"}
+            "trails": "trails", "trails/update": "trails update", "list/save": "list", "alert/save": "alert add", "alert/remove": "alert remove", "alert/test": "alert test", "alert/mute": "alert mute", "community": "community"}
 
     def test_the_command_line_can_do_all_of_it(self):
         self.assertEqual(sorted(self.SAME), sorted(webconfig.ACTIONS), "a request nobody gave a command")

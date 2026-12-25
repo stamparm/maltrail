@@ -90,7 +90,7 @@ class TestOneVoice(unittest.TestCase):
             self.assertEqual([_ for _ in found if not _.startswith(("e.g.", "maltrail set "))], [], name)
 
     def test_the_same_thing_has_one_name(self):
-        text = "".join(_read(os.path.join(REPO, "html", _)) for _ in ("index.html", "settings.html", "js/main.js", "js/console.js", "js/settings.js", "js/auth.js"))
+        text = "".join(_read(os.path.join(REPO, "html", _)) for _ in ("index.html", "settings.html", "js/main.js", "js/console.js", "js/settings.js", "js/auth.js", "js/community.js"))
         for word in ("Sign in", "Sign out", "Cannot connect", "Network connection", "Alias for", " silent<", "False-positive"):
             self.assertNotIn(word, text)
         self.assertEqual(text.count('"Log out (" + '), 2)

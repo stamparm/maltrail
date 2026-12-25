@@ -44,6 +44,7 @@ from core.addr import make_mask
 from core.addr import resolve_address
 from core.attribdict import AttribDict
 from core import alert as _alert
+from core import community
 from core import log as _log
 from core import options
 from core import detection
@@ -2244,7 +2245,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             # (index.html is served no-cache, so a changed token forces the browser to refetch the new files)
             try:
                 latest = 0
-                for rel in ("js/main.js", "js/auth.js", "js/settings.js", "css/settings.css", "js/engine.js", "js/worker.js", "js/console.js", "css/main.css"):
+                for rel in ("js/main.js", "js/auth.js", "js/community.js", "js/settings.js", "css/settings.css", "js/engine.js", "js/worker.js", "js/console.js", "css/main.css"):
                     p = os.path.join(HTML_DIR, rel)
                     if os.path.isfile(p):
                         latest = max(latest, int(os.path.getmtime(p)))
@@ -2741,7 +2742,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 # see /check). None when there is no opinion - the trail predates the sidecar or
                 # the sidecar was never built - and the UI then says nothing about it.
                 confidence = _confidence_lookup(trail)
-                payload = json.dumps({"reference": ref, "source": src, "confidence": confidence})
+                payload = json.dumps({"reference": ref, "source": src, "confidence": confidence, "community": community.seen(trail)})
                 return payload
             except Exception:
                 if config.SHOW_DEBUG:

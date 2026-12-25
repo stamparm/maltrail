@@ -81,6 +81,10 @@ Earlier versions and backup
 Looking back
   maltrail who NAME                      which devices contacted this domain or address, and when
 
+The Maltrail community
+  maltrail community                     is this server in it, and exactly what it sends
+  maltrail community on|off              join or leave
+
   maltrail test                          is anything detected? Asks for a harmless name and waits for the event
   maltrail doctor                        check the installation
   maltrail url                           where the dashboard is
@@ -599,6 +603,22 @@ def test(arguments):
     print("detected after %d seconds, by sensor '%s' (asked by %s)" % (state["found"]["seconds"], state["found"]["sensor"], state["found"]["source"]))
 
 
+def community(arguments):
+    from core import community as shared
+    if arguments not in ([], ["on"], ["off"]):
+        raise Problem("usage: maltrail community [on|off]")
+    if arguments:
+        return set_(["ENABLE_COMMUNITY", "true" if arguments == ["on"] else "false"])
+    _configured()
+    state = shared.status()
+    print("this server is in the community: it reports once a day to %s" % state["url"] if state["on"] else "this server is not in the community, nothing is sent. Join with: sudo maltrail community on")
+    if state["at"]:
+        print("last report: %s, sent %s. %d networks take part" % (state["date"], time.strftime("%Y-%m-%d %H:%M", time.localtime(state["at"])), state["networks"] or 0))
+    report = shared.report(shared.yesterday())
+    print("\nWhat it %s for %s, %d trails%s:" % ("sends" if state["on"] else "would send", report["date"], len(report["trails"]), ", with a random id that only tells networks apart" if state["on"] else ""))
+    print(json.dumps(report, indent=1, ensure_ascii=False))
+
+
 def doctor(arguments):
     server = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "server.py")
     os.execv(sys.executable, [sys.executable, "-B", server, "--doctor"])
@@ -608,7 +628,7 @@ COMMANDS = {
     "settings": settings, "get": get, "set": set_, "reset": reset, "history": history, "undo": undo, "go-back": go_back,
     "restore": restore, "import": import_, "doctor": doctor, "users": users_, "user": user, "setup": setup, "trails": trails,
     "list": list_, "certificate": certificate, "confirm": confirm, "locate": locate, "alerts": alerts, "alert": alert,
-    "url": url, "ping": ping, "who": who, "test": test,
+    "url": url, "ping": ping, "who": who, "test": test, "community": community,
 }
 
 

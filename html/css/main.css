@@ -1156,3 +1156,14 @@ body.light .console{--c-bg:#ffffff;--c-bar:#f6f8fb;--c-border:#d5dde8;--c-rule:#
 }
 /* three switches and four buttons on one line at 1280px */
 @media (min-width:1000px) and (max-width:1365px){ .toolbar{gap:6px} .toolbar .sevpill{padding-left:8px;padding-right:8px} .toolbar .ghost-btn.xport,.toolbar .ghost-btn{padding-left:8px;padding-right:8px} .hiddeninfo{margin-left:2px} }
+/* the question about the Maltrail community, and what a report holds (js/community.js) */
+.comm-ask{position:fixed;right:20px;bottom:20px;z-index:9990;width:400px;max-width:calc(100vw - 40px);background:var(--surface);border:1px solid var(--accent);border-radius:14px;padding:20px 22px;box-shadow:0 18px 50px rgba(0,0,0,.45);font-size:13.5px}
+.comm-ask .modal-h{margin-bottom:8px}
+.comm-ask p{margin:0 0 8px;color:var(--muted);line-height:1.5}
+.comm-ask .modal-err{margin:0;min-height:0}
+.comm-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px}
+.comm-actions .linkbtn{flex-basis:100%;text-align:left;background:none;border:0;padding:2px 0 0;font:inherit;color:var(--accent);cursor:pointer}
+.comm-actions .linkbtn:hover{text-decoration:underline}
+.comm-modal{width:640px}
+.comm-modal p{margin:0 0 12px;color:var(--muted);font-size:13.5px;line-height:1.5}
+.comm-modal pre{margin:0;max-height:50vh;overflow:auto;background:var(--input-bg);border:1px solid var(--line-solid);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:12px;color:var(--text)}

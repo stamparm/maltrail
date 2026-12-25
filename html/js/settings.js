@@ -176,7 +176,7 @@
       if (!me.admin) return paint();
       if (location.hash === "#moved") history.replaceState(null, "", "/settings#server");
       var mute = /[#&]mute=([^&]+)/.exec(location.hash);
-      return load().then(function () { if (me.unconfirmed !== null) stillThere(); else if (mute) try { muteDialog(decodeURIComponent(mute[1])); } catch (e) { } });
+      return load().then(function () { if (me.unconfirmed !== null) stillThere(); else if (me.ask_community) MTCommunity.ask(function () { load(); }); if (me.unconfirmed === null && mute) try { muteDialog(decodeURIComponent(mute[1])); } catch (e) { } });
     }).catch(function (e) { show(h("p", { "class": "loading" }, e.message + ", trying again…")); setTimeout(start, 3000); });
   }
   function load() {
@@ -447,6 +447,13 @@
     document.body.appendChild(o); o.querySelector("button").focus();
   }
 
+  function communityState() {
+    var c = data.community, at = c.at && new Date(c.at * 1000);
+    return h("div", { "class": "pad" }, h("p", { style: "margin:0 0 10px" }, !c.on ? "Nothing is shared at the moment." : c.problem ? "The last report could not be sent: " + c.problem + ". It is tried again every hour." :
+      at ? "The report for " + c.date + " was sent. " + c.networks + (c.networks === 1 ? " network takes part." : " networks take part.") : "The first report goes out within a few minutes."),
+      h("div", { "class": "btns" }, button("See exactly what is shared", MTCommunity.show)));
+  }
+
   // ---- the sections ----
   var SECTIONS = {
     server: ["General", function () {
@@ -457,7 +464,8 @@
           ask("Upload a certificate", "Paste the certificate and its private key in PEM format.", "Use certificate", t).then(function (y) { if (y) certificate(null, t.value); });
         })), h("p", { style: "color:var(--muted);margin:10px 0 0" }, "You can create a self-signed certificate here. Browsers show a warning for it the first time.")), rows(["USE_SSL", "SSL_PEM"])),
         box("Appearance", null, rows(["HEADER_LOGO"]), locationRow(), rows(["IP_ALIASES"])),
-        box("Internet access", null, group("server", ["HTTP_ADDRESS", "HTTP_PORT", "USE_SSL", "SSL_PEM", "TRUSTED_PROXIES", "USE_LOGIN", "SESSION_EXPIRATION_HOURS", "ENABLE_MASK_CUSTOM", "HEADER_LOGO", "IP_ALIASES", "HOME_LAT", "HOME_LON"])),
+        box("Community", null, communityState(), rows(["ENABLE_COMMUNITY"])),
+        box("Internet access", null, group("server", ["ENABLE_COMMUNITY", "HTTP_ADDRESS", "HTTP_PORT", "USE_SSL", "SSL_PEM", "TRUSTED_PROXIES", "USE_LOGIN", "SESSION_EXPIRATION_HOURS", "ENABLE_MASK_CUSTOM", "HEADER_LOGO", "IP_ALIASES", "HOME_LAT", "HOME_LON"])),
         box("Event log", null, group("events"), moreHint("events"))];
     }],
     users: ["Users", function () {

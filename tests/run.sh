@@ -17,7 +17,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 MEM_KB=3000000          # ~3 GB address-space cap per interpreter. node alone reserves 1.3 GB
 TIMEOUT=300             # seconds per test file
 
-TESTS="test_addr test_assemble test_common test_datatype test_ignore test_config test_settings test_trailsdict test_trailbuild test_quic_sni test_tls_intel test_httpd test_logd test_meta test_listing test_password test_geo test_reference test_doctests test_enums test_options test_doctor test_drop test_confidence test_adversarial test_frontend test_update test_debug_artifacts test_check_trails test_check_data test_detect_test test_smoke test_alert test_severity_parity test_colorized test_compat test_redistribution test_refs test_refnet test_logfmt test_version_sync test_workflows test_seam test_feeds test_stale_docs test_notify test_verdict test_webconfig"
+TESTS="test_addr test_assemble test_common test_datatype test_ignore test_config test_settings test_trailsdict test_trailbuild test_quic_sni test_tls_intel test_httpd test_logd test_meta test_listing test_password test_geo test_reference test_doctests test_enums test_options test_doctor test_drop test_confidence test_adversarial test_frontend test_update test_debug_artifacts test_check_trails test_check_data test_detect_test test_smoke test_alert test_severity_parity test_colorized test_compat test_redistribution test_refs test_refnet test_logfmt test_version_sync test_workflows test_seam test_feeds test_stale_docs test_notify test_verdict test_webconfig test_community"
 
 # A test file that is not in TESTS is not run by this script or by CI, and nothing else would ever
 # say so - it just sits there passing locally and covering nothing. Fail instead.

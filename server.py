@@ -22,6 +22,7 @@ import time
 import traceback
 
 from core import alert
+from core import community
 from core.common import check_connection
 from core.common import get_ex_message
 from core.common import patch_parser
@@ -136,6 +137,8 @@ def watch_settings(path):
                     config[name] = coerce_option(name, new[name]) if name in new else None
                 if live:
                     print("[i] settings changed: %s" % ", ".join(sorted(live)))
+                if "ENABLE_COMMUNITY" in live or "COMMUNITY_URL" in live:
+                    community.wake()
                 names = [_ for _ in names if _ not in live]
                 raw = dict((_, (raw if _ in names else new).get(_)) for _ in set(raw) | set(new))
                 if not names:
@@ -354,6 +357,7 @@ def main():
     if store.is_settings(config_file):
         watch_settings(config_file)
 
+    community.start()
     alert.start()   # sensor liveness always; the event tailer only with ALERT_WEBHOOK_URL
 
     try:

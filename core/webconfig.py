@@ -18,6 +18,7 @@ import threading
 import time
 
 from core import channels
+from core import community
 from core import lists
 from core import notify
 from core import options
@@ -100,15 +101,26 @@ def _take_over_users(session=None, name=None):
 
 # ---- anyone ----
 
+def _unanswered(name):
+    """Neither yes nor no yet, and a place to write the answer to."""
+
+    try:
+        return managed() and name not in store.effective(store.load_or_empty())
+    except (IOError, OSError, ValueError):
+        return False
+
+
 def me(request, _):
     user = _user(request.session)
     pending = unconfirmed()
+    admin = bool(user and user.admin)
     return {
-        "user": user.name if user else None, "admin": bool(user and user.admin), "networks": user.networks if user else "",
+        "user": user.name if user else None, "admin": admin, "networks": user.networks if user else "",
         "open": config.USE_LOGIN is False or (config.USE_LOGIN is None and not config.USERS), "has_admin": has_admin(), "managed": managed(),
         "version": VERSION, "started": STARTED,
         "unconfirmed": max(0, int(pending["until"] - time.time())) if pending else None,
         "iterations": password.ITERATIONS,
+        "ask_community": admin and _unanswered("ENABLE_COMMUNITY"),
     }
 
 
@@ -197,7 +209,7 @@ def everything(request, _):
     return {
         "options": listed, "logo": options.logo(raw.get("HEADER_LOGO")), "groups": options.GROUPS, "feeds": _feeds(), "state_dir": store.state_dir(), "log": _log(), "history": _history(),
         "refused": refusals(), "lists": dict((kind, dict(lists.read(kind), title=_.title, hint=_.hint)) for kind, _ in lists.KINDS.items()),
-        "alerts": _alerts(), "users": _users(), "trails": trails_status(), "listening": {"address": config.HTTP_ADDRESS, "port": config.HTTP_PORT, "https": bool(config.USE_SSL)},
+        "alerts": _alerts(), "users": _users(), "trails": trails_status(), "community": community.status(), "listening": {"address": config.HTTP_ADDRESS, "port": config.HTTP_PORT, "https": bool(config.USE_SSL)},
     }
 
 
@@ -592,6 +604,12 @@ def trails_state(request, _):
     return trails_status()
 
 
+def community_report(request, _):
+    """What was sent last, or would be, word for word."""
+
+    return dict(community.status(), report=community.report(community.yesterday()))
+
+
 def list_save(request, body):
     entries = body.get("entries")
     if not isinstance(entries, list) or not all(isinstance(_, str) for _ in entries):
@@ -700,6 +718,7 @@ ACTIONS = {
     "user/logout": Action(user_log_out, ADMIN, "POST"),
     "trails": Action(trails_state, ADMIN, "GET"),
     "trails/update": Action(trails_update, ADMIN, "POST"),
+    "community": Action(community_report, ADMIN, "GET"),
     "alert/save": Action(alert_save, ADMIN, "POST"),
     "alert/remove": Action(alert_remove, ADMIN, "POST"),
     "alert/test": Action(alert_test, ADMIN, "POST"),
