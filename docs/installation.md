@@ -38,7 +38,7 @@ sudo sh install.sh --dry-run
 
 | Option | What it does |
 | --- | --- |
-| `--role sensor` | only the sensor. `--role server` only the server |
+| `--role sensor` | only the sensor. `--role server` only the server. An upgrade keeps what is installed |
 | `--ref 3.7` | this version, not the latest release. `--ref master` is the newest code |
 | `--no-service` | does not install or start services |
 | `--conf FILE` | the first time, takes over the settings of this `maltrail.conf`. Later use `sudo maltrail import FILE` |

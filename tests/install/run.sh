@@ -142,6 +142,7 @@ judge() {
                     inplace-adopted inplace-kept-edit inplace-kept-custom-trail
                     inplace-cloned-nothing inplace-uninstall-kept-tree
                     dirty-tree-refused dirty-tree-edit-kept force-upgraded force-kept-custom-trail
+                    edited-conf-kept archive-tree-upgraded role-kept sudo-finds-command
                     uninstall-ran uninstall-removed-tree uninstall-removed-units
                     uninstall-kept-settings uninstall-removed-command uninstall-kept-logs)
     if expects_sensor "$env" && [ -n "$SENSOR_BIN" ]; then

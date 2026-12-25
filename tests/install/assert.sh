@@ -482,15 +482,36 @@ cd / || exit 1
 
 # 7. clone mode: an existing managed tree with local changes must NOT be reset silently
 sh "$SRC"/install.sh "$@" >/dev/null 2>&1
+# ...except maltrail.conf, which is where 3.x had its settings: kept beside, and the update goes on
 echo '# operator edit' >> "$PREFIX/maltrail.conf"
+sh "$SRC"/install.sh "$@" >/tmp/edited.log 2>&1
+grep -q '# operator edit' "$PREFIX/maltrail.conf.old" && ! grep -q 'NOT updated' /tmp/edited.log && echo "A edited-conf-kept"
+echo '# operator edit' >> "$PREFIX/server.py"
 mkdir -p "$PREFIX/trails/custom" && echo 'evil.test,"mine","(custom)"' > "$PREFIX/trails/custom/mine.txt"
 sh "$SRC"/install.sh "$@" >/tmp/dirty.log 2>&1
 grep -q 'NOT updated' /tmp/dirty.log && echo "A dirty-tree-refused"
-grep -q '# operator edit' "$PREFIX/maltrail.conf" && echo "A dirty-tree-edit-kept"
+grep -q '# operator edit' "$PREFIX/server.py" && echo "A dirty-tree-edit-kept"
 # with --force it upgrades, but an UNTRACKED custom trail is still not deleted (no `git clean`)
 sh "$SRC"/install.sh "$@" --force >/tmp/force.log 2>&1
 grep -q 'updating' /tmp/force.log && echo "A force-upgraded"
 [ -f "$PREFIX/trails/custom/mine.txt" ] && echo "A force-kept-custom-trail"
+
+# 7b. a tree unpacked from an archive has no .git, and nothing could be cloned into it
+rm -rf "$PREFIX/.git"
+sh "$SRC"/install.sh "$@" >/tmp/archive.log 2>&1
+[ -d "$PREFIX/.git" ] && [ -f "$PREFIX/trails/custom/mine.txt" ] && echo "A archive-tree-upgraded"
+rm -rf "$PREFIX".old-*
+
+# 7c. the command to upgrade is the same everywhere: a machine with one role must not get the other.
+#     And a sudo that does not look in /usr/local/bin (RHEL, SUSE) must find 'maltrail' all the same.
+rm -f "$UNITS"/*maltrail*sensor*
+if [ "$(uname)" = Linux ]; then
+    mkdir -p /etc/sudoers.d; echo 'Defaults secure_path = /sbin:/bin:/usr/sbin:/usr/bin' > /etc/sudoers.d/zz-harness
+fi
+rm -rf "$PREFIX"      # whatever 7b left, this one is about the role
+sh "$SRC"/install.sh "$@" >/tmp/role.log 2>&1 &&
+    ls "$UNITS"/*maltrail*server* >/dev/null 2>&1 && ! ls "$UNITS"/*maltrail*sensor* >/dev/null 2>&1 && echo "A role-kept"
+PATH=/sbin:/bin:/usr/sbin:/usr/bin command -v maltrail >/dev/null && echo "A sudo-finds-command"
 
 # 8. uninstall: gone, but the evidence and the configuration are not
 if sh "$SRC"/install.sh --uninstall --unit-dir "$UNITS" >/tmp/uninstall.log 2>&1; then
@@ -501,6 +522,6 @@ fi
 [ ! -e "$PREFIX" ] && echo "A uninstall-removed-tree"
 [ ! -e "$UNITS/maltrail-server.service" ] && echo "A uninstall-removed-units"
 [ -f "$SETTINGS" ] && echo "A uninstall-kept-settings"
-[ ! -e /usr/local/bin/maltrail ] && echo "A uninstall-removed-command"
+[ ! -e /usr/local/bin/maltrail ] && [ ! -L /usr/bin/maltrail ] && echo "A uninstall-removed-command"
 [ -d /var/log/maltrail ] && echo "A uninstall-kept-logs"
 exit 0

@@ -6,7 +6,8 @@ Run the installer again. It is the same command as for a new installation:
 curl -fsSL https://raw.githubusercontent.com/stamparm/maltrail/master/install.sh | sudo sh
 ```
 
-Your settings, users, passwords, own trails, events and whitelist stay. You log in as before.
+Your settings, users, passwords, own trails, events and whitelist stay. You log in as before. A machine with only the
+sensor stays one, and an installation in another folder is found.
 
 ## What is different
 

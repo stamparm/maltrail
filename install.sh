@@ -31,7 +31,7 @@ RELEASES=${MALTRAIL_RELEASES:-https://github.com/stamparm/maltrail/releases}
 PREFIX=${MALTRAIL_PREFIX:-/opt/maltrail}
 CONF=${MALTRAIL_CONF:-}  # an older version's maltrail.conf; empty: the one its units name, or /etc/maltrail.conf
 REF=${MALTRAIL_REF:-}    # empty: the latest release, resolved by resolve_ref
-ROLE=${MALTRAIL_ROLE:-both}
+ROLE=${MALTRAIL_ROLE:-}    # empty: what is installed here already, or both
 SENSOR_BIN=${MALTRAIL_SENSOR_BIN:-}
 # Where the sensor is linked so it can be run by name. /usr/local/bin everywhere except NetBSD,
 # whose convention is /usr/pkg/bin and which has no /usr/local/bin to link into.
@@ -97,6 +97,7 @@ run_quiet() {
 }
 
 usage() {
+    [ -f "$0" ] || die "piped into a shell there is no text to show. The options: https://github.com/stamparm/maltrail/blob/master/INSTALL.md"
     sed -n '3,23p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
 }
@@ -128,7 +129,7 @@ parse_args() {
         esac
     done
     case $ROLE in
-        server|sensor|both) ;;
+        server|sensor|both|"") ;;
         *) die "--role must be server, sensor or both (got '$ROLE')" ;;
     esac
 }
@@ -392,7 +393,8 @@ replace_tree() {
     tree=$(cd "$PREFIX" && pwd -P)      # it may be a link to another disk
     fresh="$tree.new"
     kept="$tree.old-$(date +%Y%m%d-%H%M%S)"
-    say "replacing $PREFIX, which did not belong to root"
+    if [ "$1" = 0 ]; then say "replacing $PREFIX, which is no git checkout"
+    else say "replacing $PREFIX, which did not belong to root"; fi
     run rm -rf "$fresh"
     clone_tree "$fresh"
     [ "$DRY" = 1 ] && return 0
@@ -403,6 +405,8 @@ replace_tree() {
     mv "$fresh" "$tree"
     warn "the old folder is kept as $kept. Remove it when there is nothing of yours in it."
 }
+
+conf_edited() { [ -n "$(tree_git status --porcelain --untracked-files=no -- maltrail.conf 2>/dev/null)" ]; }
 
 clone_or_update() {
     if [ "$IN_PLACE" = 1 ]; then
@@ -419,6 +423,14 @@ clone_or_update() {
         replace_tree "$owner"
     elif [ -d "$PREFIX/.git" ]; then
         say "updating $PREFIX (ref: $REF)"
+        # Set up by hand, as the README of 3.x said: the settings are an edited maltrail.conf in here.
+        # It was "local changes, not updated", and --force threw them away.
+        if [ "$CONF" = "$PREFIX/maltrail.conf" ] && [ "$DRY" = 0 ] && conf_edited; then
+            cp -p "$CONF" "$CONF.old"
+            info "your maltrail.conf is kept as $CONF.old"
+            tree_git checkout --quiet -- maltrail.conf
+            CONF=$CONF.old
+        fi
         # A dirty tree is not ours to throw away. CUSTOM_TRAILS_DIR now defaults outside the
         # checkout, but an existing install may still have trails/custom/*.txt - an operator's OWN
         # indicators - are untracked, so `git clean -fd` would delete them, and local edits to
@@ -430,14 +442,21 @@ clone_or_update() {
             warn "commit or move them, or re-run with --force to discard them."
             return 0
         fi
+        run rm -f "$PREFIX/.git/index.lock"       # left by a run that was killed, it stopped every later one
         run tree_git remote set-url origin "$REPO"
         run tree_git fetch --depth 1 --quiet origin "$REF"
         # reset, not merge: a half-applied merge is worse than a replaced tree, and operator
         # configuration lives in $CONF precisely so this cannot reach it.
-        run tree_git checkout --quiet --detach FETCH_HEAD
+        run tree_git checkout --quiet --force --detach FETCH_HEAD
         run tree_git reset --hard --quiet FETCH_HEAD
+    elif [ -f "$PREFIX/server.py" ]; then       # unpacked from an archive
+        replace_tree 0
     else
-        clone_tree "$PREFIX"
+        # beside it and then renamed: killed in the middle, a clone looked like a tree with local changes
+        run rm -rf "$PREFIX.new"
+        clone_tree "$PREFIX.new"
+        [ ! -d "$PREFIX" ] || run rmdir "$PREFIX" || die "$PREFIX is not empty and holds no Maltrail, choose another --prefix"
+        run mv "$PREFIX.new" "$PREFIX"
     fi
     [ "$DRY" = 1 ] || [ -f "$PREFIX/server.py" ] || die "$PREFIX/server.py missing after checkout"
 }
@@ -798,6 +817,12 @@ as_user() {
 ensure_dirs() {
     say "creating $LOG_DIR and $STATE_DIR"
     for d in "$LOG_DIR" "$STATE_DIR"; do
+        # Run by hand as root before: the service could not write to its files, and did not start.
+        # Only folders of our own: with LOG_DIR=/var/log this would give away everybody's.
+        case $d in */*maltrail*)
+            # shellcheck disable=SC2012 # not find: Tumbleweed's image has none
+            if [ -d "$d" ] && [ ! -L "$d" ] && [ "$(ls -nd "$d" | awk '{print $3}')" = 0 ]; then run chown -Rh "$RUN_USER:$RUN_USER" "$d"; fi ;;
+        esac
         run install -d -o "$RUN_USER" -g "$RUN_USER" -m 0750 "$d"
     done
 }
@@ -877,6 +902,27 @@ write_wrapper() { # path variable value command
     chmod 0755 "$1"
 }
 
+# The sudo of RHEL and SUSE does not look in /usr/local/bin, and 'sudo maltrail' was "command not found".
+sudo_misses_links() {
+    _path=$(grep -hs '^[^#]*secure_path' /usr/etc/sudoers /etc/sudoers /etc/sudoers.d/* | tail -1)
+    case $_path in ""|*"$(dirname "$COMMAND_LINK")"*) return 1 ;; esac
+}
+
+link_for_sudo() {
+    if [ "$OS" != Linux ] || ! sudo_misses_links; then return 0; fi
+    for _link in "$COMMAND_LINK" "$SENSOR_LINK"; do
+        _there=/usr/bin/${_link##*/}
+        if [ ! -x "$_link" ] || { [ -e "$_there" ] && [ ! -L "$_there" ]; }; then continue; fi
+        run ln -sf "$_link" "$_there"
+    done
+}
+
+unlink_for_sudo() {
+    for _link in "$COMMAND_LINK" "$SENSOR_LINK"; do
+        if [ "$(readlink "/usr/bin/${_link##*/}" 2>/dev/null)" = "$_link" ]; then run rm -f "/usr/bin/${_link##*/}"; fi
+    done
+}
+
 command_line() { MALTRAIL_STATE_DIR=$STATE_DIR "$PYTHON" "$PREFIX/maltrail" "$@"; }
 
 # The configuration this machine runs with now: the services of an older version name it.
@@ -887,6 +933,8 @@ find_conf() {
         [ -n "$CONF" ] && [ -f "$CONF" ] && return 0
     done
     CONF=/etc/maltrail.conf
+    # set up by hand: units without -c, or none. A tree of 4.0 has one too, which counts only if somebody edited it
+    if [ ! -f "$CONF" ] && [ -f "$PREFIX/maltrail.conf" ] && { ! has_settings || conf_edited; }; then CONF=$PREFIX/maltrail.conf; fi
 }
 
 install_settings() {
@@ -979,6 +1027,8 @@ service_dir() {
     else printf '/usr/local/etc/rc.d'; fi
 }
 
+role_installed() { [ -f "$UNIT_DIR/maltrail-$1.service" ] || [ -f "$(service_dir)/maltrail_$1" ] || [ -f "$(service_dir)/io.maltrail.$1.plist" ]; }
+
 # FreeBSD's and macOS's 'systemctl', silent: status, restart or stop, and the role
 service_ctl() {
     case $OS:$1 in
@@ -1055,10 +1105,13 @@ install_units() {
             printf '    + sed <%s >%s/maltrail-%s.service\n' "$src" "$UNIT_DIR" "$role"
             continue
         fi
+        # a checkout in somebody's home, which the unit would not see at all
+        home=""; case $PREFIX in /home/*|/root/*) home="s#^ProtectHome=.*#ProtectHome=read-only#" ;; esac
         with=" -c $CONF"; if has_settings; then with=""; fi
         [ "$role$OLD_SENSOR" = sensor1 ] && with=" -c $(old_sensor_conf)"
         sed -e "s#^WorkingDirectory=.*#WorkingDirectory=$PREFIX#" \
             -e "s#^Environment=MALTRAIL_STATE_DIR=.*#Environment=MALTRAIL_STATE_DIR=$STATE_DIR#" \
+            -e "$home" \
             -e "s#^ExecStart=/usr/bin/python3 server.py.*#ExecStart=$PYTHON server.py$with#" \
             -e "s#^ExecStart=/opt/maltrail/sensor/target/release/maltrail-sensor.*#ExecStart=$PREFIX/sensor/target/release/maltrail-sensor$with#" \
             -e "s#^ExecStartPre=/opt/maltrail/sensor/target/release/maltrail-sensor.*#ExecStartPre=$PREFIX/sensor/target/release/maltrail-sensor$with -T#" \
@@ -1117,6 +1170,7 @@ do_uninstall() {
             run rm -f "$UNIT_DIR/maltrail-$role.service" "$(service_dir)/maltrail_$role" "$(service_dir)/io.maltrail.$role.plist"
         done
     fi
+    unlink_for_sudo
     run rm -f "$SENSOR_LINK" "$COMMAND_LINK"
     # Never delete a tree this script did not create. A checkout it merely adopted, or any
     # directory an operator pointed it at, is not ours to remove - that would take their work with
@@ -1209,6 +1263,11 @@ summary() {
 main() {
     parse_args "$@"
     need_root
+    if [ "$UNINSTALL" = 0 ]; then
+        detect_in_place
+        # an upgrade without the --prefix of the installation made a second copy
+        if [ "$PREFIX_SET$IN_PLACE${MALTRAIL_PREFIX:-}" = 00 ] && [ -d "$(installed_prefix)" ]; then PREFIX=$(installed_prefix); fi
+    fi
     find_conf
     if [ "$UNINSTALL" = 1 ]; then
         # What to remove is what was INSTALLED, which is recorded outside the tree - not whatever
@@ -1221,8 +1280,13 @@ main() {
         do_uninstall
         return 0
     fi
-    detect_in_place
 
+    # The command to upgrade is the same on every machine, and it made a server of one with only a sensor.
+    if [ -z "$ROLE" ]; then
+        ROLE=both
+        if role_installed sensor && ! role_installed server; then ROLE=sensor; fi
+        if role_installed server && ! role_installed sensor; then ROLE=server; fi
+    fi
     case $ROLE in
         both)   roles="server sensor" ;;
         server) roles="server" ;;
@@ -1242,6 +1306,7 @@ main() {
         rm -f "$STATE_DIR/installed-prefix"
     fi
     case $roles in *sensor*) install_sensor_binary || true ;; esac
+    link_for_sudo
     seed_trail_cache || true
     if [ "$IN_PLACE" = 1 ]; then
         # Taking ownership of a developer's checkout would stop them editing their own files. The
