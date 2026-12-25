@@ -2363,7 +2363,7 @@ out.b = [canon(ref), canon(got.agg), got.deltas];   // the next day, in a fresh 
 console.log(JSON.stringify(out));
 """ % (json.dumps(day_a), json.dumps(day_b), json.dumps(live), chunk_size)
         # The engine, the worker and the fixtures together are far past what a command line holds.
-        # tests/run.sh caps each test's address space at 1.2 GB, and node reserves 1.5 GB of it
+        # tests/run.sh caps each test's address space, and node reserves 1.5 GB of it
         # before running a line (the JIT code range, the compiler and GC thread pools, their
         # stacks): with no JIT and no helper threads it reserves 0.8 GB and this script fits.
         import subprocess

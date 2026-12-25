@@ -1735,7 +1735,7 @@ class TestHttpd(unittest.TestCase):
         #
         # Its own server with MAX_LIVE_STREAMS 3, so the assertion needs five held sockets rather
         # than thirty-five. The first version of this test held 35 and passed standalone but blew
-        # through tests/run.sh's 1.2 GB address-space cap, taking the whole shared-server class
+        # through tests/run.sh's address-space cap, taking the whole shared-server class
         # down with it - a test heavy enough to break the runner is a test that does not run.
         tmp = tempfile.mkdtemp(prefix="mt_sse_")
         try:
@@ -2057,7 +2057,7 @@ class TestHttpd(unittest.TestCase):
             status = _http(self.port, "GET", "/ping", timeout=10)[0]
             latencies.append((time.time() - started, status))
 
-        # tests/run.sh caps the address space at 1.2 GB and a thread reserves 8 MB of it by
+        # tests/run.sh caps the address space and a thread reserves 8 MB of it by
         # default; 24 of them was "can't start new thread" on the CI runners. A client thread
         # here needs a few KB of stack.
         previous = threading.stack_size(256 * 1024)
