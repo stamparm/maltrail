@@ -181,7 +181,14 @@ def set_(arguments):
         raise Problem("alerts have their own commands: maltrail alert")
     if len(arguments) > 2 and not options.is_array(name):
         raise Problem("one value expected. Put quotes around a value with spaces in it")
-    _saved(store.change({name: arguments[1:] if options.is_array(name) else arguments[1]}, _who()))
+    value = arguments[1:] if options.is_array(name) else arguments[1]
+    if name in ("USE_SSL", "SSL_PEM"):      # the server does not start with a bad one
+        from core import webconfig
+        raw = store.effective(dict(store.load_or_empty(), **{name: options.clean(name, value)}))
+        wrong = options.truth(raw.get("USE_SSL") or "") and raw.get("SSL_PEM") and webconfig.certificate_problem(raw["SSL_PEM"])
+        if wrong:
+            raise Problem("SSL_PEM (%s) %s. Make one with: maltrail certificate" % (raw["SSL_PEM"], wrong))
+    _saved(store.change({name: value}, _who()))
 
 
 def reset(arguments):

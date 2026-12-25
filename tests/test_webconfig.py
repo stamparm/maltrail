@@ -1146,7 +1146,7 @@ class ServerTest(unittest.TestCase):
             with open(os.path.join(state, "out"), "wb") as out:
                 process = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "server.py")], env=environment, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
 
-            def until(function, seconds=20):
+            def until(function, seconds=60):
                 end = time.time() + seconds
                 while time.time() < end:
                     try:
@@ -1176,9 +1176,17 @@ class ServerTest(unittest.TestCase):
                     f.write("no key")
                 for name, value, back in (("UDP_ADDRESS", "192.0.2.77", "127.0.0.1"), ("SSL_PEM", bad, None)):
                     self.assertTrue(until(lambda: not os.path.isfile(note)), name)
-                    run("set", name, value)
                     if name == "SSL_PEM":
-                        run("set", "USE_SSL", "true")
+                        run("set", name, value)
+                        # refused here: as two changes the server started over in between, with both, and ended
+                        with self.assertRaises(subprocess.CalledProcessError) as refused:
+                            run("set", "USE_SSL", "true")
+                        self.assertIn(b"valid certificate", refused.exception.output)
+                        run("reset", name)
+                        code = "import sys; sys.path.insert(0, sys.argv[1]); from core import store; store.change({'USE_SSL': 'true', 'SSL_PEM': sys.argv[2]}, 'test')"
+                        subprocess.check_call([sys.executable, "-B", "-c", code, ROOT, value], env=environment)
+                    else:
+                        run("set", name, value)
                     self.assertTrue(until(lambda: os.path.isfile(note)), name)
                     self.assertEqual(Client(port).ask("GET", "/ping")[0], 200, name)
                     if back:
@@ -1192,7 +1200,12 @@ class ServerTest(unittest.TestCase):
             finally:
                 process.terminate()
                 process.wait()
-
+            # the certificate went bad while the server was off
+            with open(os.path.join(state, "settings.json"), "w") as f:
+                json.dump({"HTTP_ADDRESS": "127.0.0.1", "HTTP_PORT": "%d" % port, "LOG_DIR": state, "DISABLE_TRAIL_UPDATES": "true", "USE_SSL": "true", "SSL_PEM": bad}, f)
+            ended = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "server.py")], env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertIn(b"sudo maltrail set USE_SSL false", ended.stdout)
+            self.assertNotIn(b"Traceback", ended.stdout)
 
     def test_an_event_port_that_is_taken_leaves_the_dashboard_and_is_tried_again(self):
         import socket

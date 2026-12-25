@@ -119,6 +119,7 @@
     'potentialinjection.example'. What the name says no longer counts as an attack.
 [!] Control characters of a request no longer reach the log, syslog and the console, a terminal obeyed them.
 [!] Large requests are decoded one after another, 32 of them took 7 GB of memory. Files are for admins only.
+[!] 'maltrail set' refuses a bad certificate, as the Settings page does. The server ended with it and could not start.
 [!] Installer: files in the service user's folder are written as that user. Root followed a link left there.
 [!] 'yes' and 'on' in a MALTRAIL_ variable count as true. MALTRAIL_USE_LOGIN=yes gave a dashboard without a login.
 [!] A new LOG_DIR is made by the sensor too. It refused a folder that was not there, while the server had moved to it.

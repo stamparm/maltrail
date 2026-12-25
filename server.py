@@ -149,6 +149,8 @@ def watch_settings(path):
                 if refused != before:
                     log_error("new settings NOT used, going on with the previous ones: %s" % refused)
                 continue
+            if modified() != seen:      # saved again meanwhile, so these are not the ones that were tried
+                continue
             print("[i] settings changed (%s), starting over with them" % ", ".join(sorted(names)))
             httpd.keep_sessions()
             webconfig.keep_update()
@@ -249,6 +251,10 @@ def main():
         # and nothing tells them: the padlock looks identical. Refuse instead of pretending.
         if uses_published_key(config.SSL_PEM):
             sys.exit("[!] the certificate 'SSL_PEM' ('%s') is the example that %s once came with. Everybody has its key, so it protects nothing\n[?] make your own with 'sudo maltrail certificate', or: %s" % (config.SSL_PEM, NAME, hint))
+
+        wrong = webconfig.certificate_problem(config.SSL_PEM)
+        if wrong:
+            sys.exit("[!] the file 'SSL_PEM' ('%s') %s\n[?] make a certificate with 'sudo maltrail certificate', or go back to HTTP with 'sudo maltrail set USE_SSL false'" % (config.SSL_PEM, wrong))
 
     users = [_.split(':', 3) for _ in (re.sub(r"\s", "", _) for _ in (config.USERS or []))]
     legacy = [_[0] for _ in users if len(_) == 4 and not password.parse(_[1])]
