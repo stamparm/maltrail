@@ -452,12 +452,28 @@ fn unknown_heuristics(disabled: &[String]) -> Vec<String> {
     out
 }
 
+/// MALTRAIL_<NAME>, with the words for a switch that core/options.py: truth() knows. 'yes' in a maltrail.conf
+/// always meant false, but the environment is new and the settings take it.
+fn from_environment(name: &str) -> Option<String> {
+    std::env::var(format!("MALTRAIL_{name}")).ok().filter(|v| !v.is_empty()).map(|v| switch_word(name, v))
+}
+
+fn switch_word(name: &str, value: String) -> String {
+    let switch = BOOL_PREFIXES.iter().any(|p| name.starts_with(p));
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" if switch => "true".to_string(),
+        "0" | "false" | "no" | "off" if switch => "false".to_string(),
+        _ => value,
+    }
+}
+
+const BOOL_PREFIXES: [&str; 6] = ["USE_", "SET_", "CHECK_", "ENABLE_", "SHOW_", "DISABLE_"];
+
 /// An option's text as the value the sensor works with. The one place both kinds of file go through,
 /// so an imported maltrail.conf means what it always did.
 /// `environment`: $NAME is any variable only in a maltrail.conf, which root wrote. In the settings, which a
 /// web admin changes, it could show what a container has in its environment. core/options.py: VARIABLES
 fn typed_value(name: &str, value: &str, root: &Path, environment: bool) -> Value {
-    const BOOL_PREFIXES: [&str; 6] = ["USE_", "SET_", "CHECK_", "ENABLE_", "SHOW_", "DISABLE_"];
     if BOOL_PREFIXES.iter().any(|p| name.starts_with(p)) {
         let lower = value.to_ascii_lowercase();
         if !value.is_empty() && !matches!(lower.as_str(), "0" | "1" | "false" | "true") {
@@ -536,10 +552,8 @@ pub fn parse_settings(content: &str, root: &Path) -> Result<HashMap<String, Valu
         };
     }
     for name in settings::KNOWN_CONFIG_OPTIONS {
-        if let Ok(value) = std::env::var(format!("MALTRAIL_{name}")) {
-            if !value.is_empty() {
-                text.insert(name.to_string(), Some(value));
-            }
+        if let Some(value) = from_environment(name) {
+            text.insert(name.to_string(), Some(value));
         }
     }
 
@@ -681,10 +695,7 @@ pub fn parse_raw(content: &str, root: &Path) -> Result<HashMap<String, Value>, C
         let value = value.trim_matches(|c| c == '\'' || c == '"').trim().to_string();
 
         // MALTRAIL_<NAME> environment override
-        let value = match std::env::var(format!("MALTRAIL_{name}")) {
-            Ok(env) if !env.is_empty() => env,
-            _ => value,
-        };
+        let value = from_environment(&name).unwrap_or(value);
 
         let typed = typed_value(&name, &value, root, true);
         out.insert(name, typed);
@@ -1489,6 +1500,15 @@ mod tests {
     }
 
     /// The defaults in settings.json's place mean what the shipped maltrail.conf means.
+    #[test]
+    fn a_switch_in_the_environment_takes_yes() {
+        // MALTRAIL_USE_HEURISTICS=yes turned the heuristics off
+        for (word, expected) in [("yes", "true"), ("On", "true"), (" 1", "true"), ("no", "false"), ("maybe", "maybe")] {
+            assert_eq!(switch_word("USE_HEURISTICS", word.to_string()), expected);
+        }
+        assert_eq!(switch_word("SENSOR_NAME", "on".to_string()), "on");
+    }
+
     #[test]
     fn no_settings_are_the_shipped_maltrail_conf() {
         let root = root();

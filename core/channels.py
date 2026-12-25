@@ -18,6 +18,7 @@ import re
 
 from core import notify
 from core import store
+from core.addr import addr_in
 from core.common import load_json
 from core.settings import config
 
@@ -190,13 +191,15 @@ def _fits(pattern, value):
 
 def muted(patterns, src, trail):
     """
+    >>> muted(["10.9.1.0/24;*"], "10.9.1.7", "x"), muted(["10.9.1.0/24;*"], "10.9.2.7", "x"), muted(["fd00::/8;*"], "fd00::7", "x")
+    (True, False, True)
     >>> muted(["10.0.0.5;evil.example", "*;*.cdn.example"], "10.0.0.5", "evil.example"), muted(["*;*.cdn.example"], "10.0.0.9", "a.cdn.example"), muted(["10.0.0.5;evil.example"], "10.0.0.6", "evil.example")
     (True, True, False)
     """
 
     for pattern in patterns or ():
         source, _, what = pattern.partition(";")
-        if _fits(source, src) and _fits(what, trail):
+        if (_fits(source, src) or "/" in source and addr_in(src, source)) and _fits(what, trail):
             return True
     return False
 

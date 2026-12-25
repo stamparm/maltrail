@@ -3,6 +3,7 @@
 a bit filter finds the few trails seen more than once, only those are held, the rest streamed). The
 post-processing renames keys while it walks them and which of two colliding keys wins depends on
 insertion order, so both builds must write the same trails.csv, byte for byte."""
+import contextlib
 import io
 import os
 import random
@@ -171,6 +172,11 @@ class UpdateTrailsParityTest(unittest.TestCase):
             self._update_quietly()
             self.assertTrue(U.last_refusal, attempt)
             self.assertAlmostEqual(U.until_next_update(), 3600, delta=60, msg=attempt)
+            # ...and not before: dated back it looked older than feeds/*.py, and every start fetched all of them again
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                U.update_trails(offline=True)
+            self.assertNotIn("checking trails", said.getvalue(), attempt)
             os.utime(config.TRAILS_FILE, (time.time() - 86400 - 5,) * 2)
         # a whole set that is kept says how old it is
         with open(config.TRAILS_FILE, "w") as f:

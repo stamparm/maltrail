@@ -36,6 +36,7 @@ import traceback
 from html import escape
 
 from core import logfmt
+from core.addr import addr_in
 from core.addr import addr_to_int
 from core.addr import canonical_ip_trail
 from core.addr import int_to_addr
@@ -1148,7 +1149,7 @@ def _session_seconds():
         hours = float(config.SESSION_EXPIRATION_HOURS)
     except (TypeError, ValueError):
         hours = SESSION_EXPIRATION_HOURS
-    return 3600 * (hours if hours > 0 else SESSION_EXPIRATION_HOURS)
+    return 3600 * min(hours if hours > 0 else SESSION_EXPIRATION_HOURS, 24 * 3650)      # a cookie has to have a date
 
 
 def _still_valid(session):
@@ -3032,37 +3033,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             if ip.lower().startswith("::ffff:"):
                 ip = ip[7:]     # an IPv4 caller, as a server listening on '::' sees it
 
-            # IPv6? deny (low-hustle choice; avoids false-allow)
-            if ':' in ip and '.' not in ip:
-                return False
-
-            try:
-                ip_int = addr_to_int(ip)
-            except Exception:
-                return False
-
-            for item in items:
-                if not item:
-                    continue
-
-                # exact IPv4
-                if re.search(r"\A\d+\.\d+\.\d+\.\d+\Z", item):
-                    if ip == item:
-                        return True
-                    continue
-
-                # IPv4 CIDR
-                m = re.match(r"\A(\d+\.\d+\.\d+\.\d+)/(\d+)\Z", item)
-                if m:
-                    prefix, bits = m.group(1), int(m.group(2))
-                    if 0 <= bits <= 32:
-                        try:
-                            if ip_int & make_mask(bits) == addr_to_int(prefix) & make_mask(bits):
-                                return True
-                        except Exception:
-                            pass
-
-            return False
+            return any(addr_in(ip, _) for _ in items)
 
         def _fail2ban(self, params):
             global _fail2ban_cache
@@ -3173,8 +3144,8 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                     blacklist = []
                     for bl in config["BLACKLIST%s" % bl_name]:
                         rules = []
-                        for e in bl.split(' and '):
-                            f, n, p = e.strip().split(' ', 2)
+                        for e in re.split(r"\s+and\s+", bl):      # as options.check() reads it
+                            f, n, p = e.strip().split(None, 2)
                             # Indices into logfmt.FIELDS. This used to index a naive
                             # raw.split(' ', 10), which needed three pad entries because the
                             # QUOTED timestamp splits into two tokens on a space - and which

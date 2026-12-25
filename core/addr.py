@@ -5,6 +5,7 @@ Copyright (c) 2014-present Maltrail developers (https://github.com/stamparm/malt
 See the file 'LICENSE' for copying permission
 """
 
+import ipaddress
 import re
 import socket
 
@@ -65,6 +66,19 @@ def int_to_addr(value):
     """
 
     return '.'.join(str(value >> n & 0xff) for n in (24, 16, 8, 0))
+
+def addr_in(address, network):
+    """
+    Whether `address` is in `network`, which is a network or one address, of IPv4 or IPv6
+
+    >>> addr_in("10.9.1.7", "10.9.1.0/24"), addr_in("::1", "0:0::1"), addr_in("10.9.1.7", "::/0"), addr_in("10.9.1.7", "nonsense")
+    (True, True, False, False)
+    """
+
+    try:
+        return ipaddress.ip_address(address.split('%')[0]) in ipaddress.ip_network(network, strict=False)
+    except ValueError:
+        return False
 
 def make_mask(bits):
     """

@@ -112,6 +112,8 @@ pub fn run(cfg: &Config) -> i32 {
     // --- log storage -----------------------------------------------------------------
     if cfg.disable_local_log_storage {
         r.line(Level::Ok, "log storage", "disabled ('DISABLE_LOCAL_LOG_STORAGE')");
+    } else if !cfg.log_dir.is_dir() && cfg.log_dir.ancestors().find(|p| p.is_dir()).is_some_and(writable) {
+        r.line(Level::Ok, "log directory", &format!("'{}' will be made", cfg.log_dir.display()));
     } else if !cfg.log_dir.is_dir() {
         r.line(
             Level::Fail,

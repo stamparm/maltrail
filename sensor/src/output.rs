@@ -1305,7 +1305,13 @@ fn resolve_endpoint(endpoint: &str) -> Option<SocketAddr> {
     }
     // Strip a scope-id suffix ("fe80::1%eno1"), which ToSocketAddrs cannot parse.
     let host = host.split('%').next().unwrap_or(&host);
-    (host, port).to_socket_addrs().ok()?.next()
+    let all: Vec<SocketAddr> = (host, port).to_socket_addrs().ok()?.collect();
+    ipv4_first(&all)
+}
+
+/// A server listens on IPv4 by default, and for a name with both kinds of address everything went to IPv6.
+fn ipv4_first(all: &[SocketAddr]) -> Option<SocketAddr> {
+    all.iter().find(|a| a.is_ipv4()).or(all.first()).copied()
 }
 
 // --- error log -------------------------------------------------------------------
@@ -1734,6 +1740,8 @@ mod tests {
         assert_eq!(resolve_endpoint("127.0.0.1:8337"), Some("127.0.0.1:8337".parse().unwrap()));
         assert_eq!(resolve_endpoint("[::1]:514"), Some("[::1]:514".parse().unwrap()));
         assert_eq!(resolve_endpoint("127.0.0.1"), None);
+        let (six, four) = ("[::1]:514".parse().unwrap(), "127.0.0.1:514".parse().unwrap());
+        assert_eq!((ipv4_first(&[six, four]), ipv4_first(&[six]), ipv4_first(&[])), (Some(four), Some(six), None));
         // the capture thread asks this one only: a name must not be looked up there
         for endpoint in ["127.0.0.1:8337", "[::1]:514"] {
             assert_eq!(parse_endpoint_ip(endpoint), resolve_endpoint(endpoint));

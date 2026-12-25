@@ -108,7 +108,7 @@ def _environment(name):
     if value and options.is_array(name):
         # an alert's channel and 'source;trail' have a ; of their own
         return [_.strip() for _ in re.split(r"\n" if name.startswith("ALERT_") else r"[;\n]", value) if _.strip()]
-    return value
+    return options.clean(name, value) if value else value       # USE_LOGIN=yes counted as false: open to everybody
 
 
 def locked():

@@ -585,7 +585,7 @@ def fetch_provenance(offline=False):
     every deployed sensor paying it for a feature it does not have.
     """
 
-    if offline or not config.STATIC_TRAILS_URL or config.STATIC_TRAILS_PROVENANCE is False:
+    if offline or not config.STATIC_TRAILS_URL or str(config.STATIC_TRAILS_PROVENANCE).lower() in ("false", "0"):
         return
 
     # Published beside the aggregate: .../trails.csv.gz -> .../trails-provenance.bin.gz
@@ -1301,7 +1301,11 @@ def _update_trails(force, offline):
                 for filename in filenames:
                     trail_files.add(os.path.abspath(os.path.join(dirpath, filename)))
 
-        if not trails and (force or not os.path.isfile(config.TRAILS_FILE) or _age(config.TRAILS_FILE) >= config.UPDATE_PERIOD or os.stat(config.TRAILS_FILE).st_size == 0 or any(os.stat(_).st_mtime > os.stat(config.TRAILS_FILE).st_mtime for _ in trail_files)):
+        try:
+            written = max(os.stat(config.TRAILS_FILE).st_mtime, os.stat(config.TRAILS_FILE).st_ctime)     # _due_soon() dates it back
+        except OSError:
+            written = 0
+        if not trails and (force or not os.path.isfile(config.TRAILS_FILE) or _age(config.TRAILS_FILE) >= config.UPDATE_PERIOD or os.stat(config.TRAILS_FILE).st_size == 0 or any(os.stat(_).st_mtime > written for _ in trail_files)):
             if not config.offline:
                 print("[i] updating trails (this can take a while)...")
             else:
@@ -1476,6 +1480,8 @@ def _update_trails(force, offline):
             rows, scores = build.build(disabled_info_regex, ip_minimum_feeds)
 
             tmp_trails_file = "%s.new" % config.TRAILS_FILE
+            if os.path.dirname(config.TRAILS_FILE) and not os.path.isdir(os.path.dirname(config.TRAILS_FILE)):
+                os.makedirs(os.path.dirname(config.TRAILS_FILE), 0o755)
             # Without the static trails this build is feeds and custom only - a few percent of the
             # set. Writing it would replace a working trails.csv with that, and from there it goes
             # to every sensor that pulls from this server; each would then look healthy while

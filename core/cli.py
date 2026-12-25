@@ -126,6 +126,8 @@ def _saved(names):
     print("saved: %s" % ", ".join(names) if names else "nothing to change, it is already so")
     if names:
         print("A running server and sensor take it over within a few seconds")
+    if set(names) & {"CAPTURE_FILTER", "MONITOR_INTERFACE", "REMOTE_SEVERITY_REGEX"}:
+        print("Only the sensor can tell whether it can work with that: 'maltrail-sensor -T' checks it")
 
 
 def settings(arguments):

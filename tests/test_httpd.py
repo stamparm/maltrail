@@ -2978,7 +2978,7 @@ class TestFail2banNamesTheOutsideParty(unittest.TestCase):
         port = _free_port()
         cfg = os.path.join(tmp, "srv.conf")
         with open(cfg, "w") as f:
-            f.write("HTTP_ADDRESS ::\nHTTP_PORT %d\nFAIL2BAN_REGEX mass scanner\nFAIL2BAN_ALLOWLIST 127.0.0.1\nUSE_SERVER_UPDATE_TRAILS false\nMONITOR_INTERFACE any\n"
+            f.write("HTTP_ADDRESS ::\nHTTP_PORT %d\nFAIL2BAN_REGEX mass scanner\nFAIL2BAN_ALLOWLIST 127.0.0.1,::1\nBLACKLIST\n    type  ~  IP  and  src_ip ~ ^203\nBLACKLIST_ALLOWLIST 127.0.0.1\nUSE_SERVER_UPDATE_TRAILS false\nMONITOR_INTERFACE any\n"
                     "CAPTURE_BUFFER 10MB\nLOG_DIR %s\nUPDATE_PERIOD 86400\nDISABLE_CHECK_SUDO true\n" % (port, tmp))
         proc = subprocess.Popen([sys.executable, "server.py", "-c", cfg], cwd=REPO, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(_stop_server, proc)
@@ -2990,6 +2990,17 @@ class TestFail2banNamesTheOutsideParty(unittest.TestCase):
                 time.sleep(0.25)
         status, _, body = _http(port, "GET", "/fail2ban")
         self.assertEqual((status, body.split()), (200, [b"203.0.113.9"]))
+        # two spaces are fine for `maltrail set`, and here the rule was "invalid"
+        status, _, body = _http(port, "GET", "/blacklist")
+        self.assertEqual((status, body.split()), (200, [b"203.0.113.9"]))
+        # an IPv6 address was accepted in the list and never let in
+        try:
+            socket.create_connection(("::1", port), timeout=10).close()
+        except OSError:
+            self.skipTest("no IPv6 loopback here")
+        with socket.create_connection(("::1", port), timeout=10) as s, s.makefile("rb") as answer:
+            s.sendall(b"GET /fail2ban HTTP/1.0\r\n\r\n")
+            self.assertEqual(answer.readline().split()[1], b"200")
 
 
 class TestFail2banWithoutARegex(unittest.TestCase):

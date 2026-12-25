@@ -25,7 +25,8 @@ maltrail set IP_ALIASES 192.168.0.10:nas '[2001:db8::5]:printer'
 
 This one names devices. An IPv6 address goes in brackets.
 
-A wrong value is refused with the reason, and nothing is saved. [All settings](settings.md) has the full list.
+A wrong value is refused with the reason, and nothing is saved. Only the sensor knows whether an interface exists or a
+capture filter works. `maltrail-sensor -T` checks these, and a running sensor keeps the old value until the new one works. [All settings](settings.md) has the full list.
 
 ## Users
 

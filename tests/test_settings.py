@@ -331,6 +331,12 @@ class TestTheFile(_Case):
         with self.assertRaises(store.Refused):
             store.change({"HTTP_PORT": "8333"}, "test")
 
+    def test_the_environment_takes_yes_for_a_switch(self):
+        # MALTRAIL_USE_LOGIN=yes was false: a dashboard without a login, and the settings had taken the same word
+        for word, expected in (("yes", True), ("On", True), ("1", True), ("no", False), ("off", False)):
+            os.environ["MALTRAIL_USE_LOGIN"] = word
+            self.assertIs(self.config(store.settings_path())[0]["USE_LOGIN"], expected, word)
+
     def test_one_wrong_value_does_not_keep_the_server_down(self):
         path = self.write(store.SETTINGS_NAME, json.dumps({"HTTP_PORT": "lots", "SCAN_WINDOW": 45, "USE_HEURISTICS": False}))
         config, printed = self.config(path)
