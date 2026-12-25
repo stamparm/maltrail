@@ -181,6 +181,26 @@ class TestHunt(ListingTestCase):
         self.assertEqual([_[8] for _ in self.events()], ["(www).evil.com"])
         self.assertEqual(L.after_update(), 0, "reported once")
 
+    def test_a_damaged_memory_is_started_over_and_a_busy_one_is_not(self):
+        import sqlite3
+        self.write_trails([("old.com", "a (malware)", "f")])
+        L.after_update()
+        self.write_trails([("old.com", "a (malware)", "f"), ("evil.com", "apt x (malware)", "(static)")])
+        original = L.record
+        try:
+            def locked(*_, **__):
+                raise sqlite3.OperationalError("database is locked")
+            L.record = locked
+            L.after_update()
+        finally:
+            L.record = original
+        self.assertEqual(L.after_update(), 1, "it was thrown away")
+        with open(L.history_path(), "wb") as f:
+            f.write(b"\0garbage" * 5000)
+        L.after_update()
+        self.write_trails([("old.com", "a (malware)", "f"), ("evil.com", "apt x (malware)", "(static)"), ("bad.com", "apt x (malware)", "(static)")])
+        self.assertEqual([_[0] for _ in L.record()["new"]], ["bad.com"], "it never worked again")
+
     def test_a_busy_store_puts_the_check_off_to_the_next_update(self):
         import sqlite3
         self.write_trails([("old.com", "a (malware)", "f")])

@@ -328,6 +328,30 @@ class FeedRetryTest(unittest.TestCase):
         self.assertEqual(U._fetch_feed(fetch, "f.py"), {"a.example": ("i", "r")})
         self.assertEqual(len(calls), 1)
 
+    def test_a_network_that_answers_nothing_is_not_asked_three_times(self):
+        def dead(error):
+            def fetch():
+                calls.append(1)
+                U.common.last_retrieve_error = error
+                return {}
+            return fetch
+        self.addCleanup(setattr, U, "_dead_feeds", 0)
+        self.addCleanup(setattr, U.common, "last_retrieve_error", None)
+        calls = []
+        U._fetch_feed(dead("timed out"), "f.py")
+        self.assertEqual(len(calls), 1, "each try can take half a minute per address")
+        counts = []
+        U._dead_feeds = 0
+        for _ in range(4):
+            calls = []
+            U._fetch_feed(dead("Connection refused"), "f.py")
+            counts.append(len(calls))
+        self.assertEqual(counts, [3, 3, 3, 1])
+        U._fetch_feed(self._feed({"a.example": ("i", "r")})[0], "f.py")      # one that answers: the network is back
+        calls = []
+        U._fetch_feed(dead("Connection refused"), "f.py")
+        self.assertEqual(len(calls), 3)
+
     def test_an_empty_feed_stays_empty_and_a_dead_one_is_none(self):
         self.assertEqual(U._fetch_feed(self._feed({}, {}, {})[0], "f.py"), {})
         self.assertIsNone(U._fetch_feed(self._feed(*[IOError("x")] * 3)[0], "f.py"))
@@ -589,6 +613,23 @@ class UpdateFailureTest(_Quiet):
         self.assertTrue(U.fetch_static_trails())
         self.assertTrue(os.path.isfile(cache))
 
+    def test_a_damaged_main_trail_list_is_fetched_again(self):
+        import hashlib
+        rows = b"evil.example.com,malware,(static)\n" * 1000
+        self.put(config, "STATIC_TRAILS_URL", "http://127.0.0.1:9/trails.csv")
+        asked = []
+        self.put(U, "retrieve_content", lambda url, **_: asked.append(url) or (hashlib.sha256(rows).hexdigest() if url.endswith(".sha256") else rows))
+        cache = "%s.static" % config.TRAILS_FILE
+        for damage, fetches in ((None, 2), (None, 1), (rows[:20000], 2), (b"\0" * len(rows), 2)):
+            if damage:
+                with open(cache, "wb") as f:
+                    f.write(damage)
+            del asked[:]
+            U.fetch_static_trails()
+            self.assertEqual(len(asked), fetches)
+            with open(cache, "rb") as f:
+                self.assertEqual(f.read(), rows)
+
     def test_a_lost_connection_does_not_lose_the_feeds(self):
         self.put(config, "USE_FEED_UPDATES", True)
         self.put(config, "DISABLED_FEEDS", None)
@@ -682,6 +723,15 @@ class CustomTrailsFormatsTest(_Quiet):
             f.write(content)
         config.CUSTOM_TRAILS_DIR = self.tmp
         return custom_trails.fetch()
+
+    def test_a_file_that_cannot_be_read_costs_only_itself(self):
+        # each of these stopped every trail update
+        from core import custom_trails
+        self.put(custom_trails, "log_error", lambda *_, **__: None)
+        os.mkdir(os.path.join(self.tmp, "folder.txt"))
+        if hasattr(os, "symlink") and os.name != "nt":
+            os.symlink(os.path.join(self.tmp, "gone"), os.path.join(self.tmp, "a.txt"))
+        self.assertIn("evil.example", self.fetch(b"evil.example\n"))
 
     def test_a_network_is_its_addresses(self):
         # '203.0.113.0/24' is an example the dashboard gives, and it matched nothing

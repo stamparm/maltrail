@@ -307,7 +307,14 @@ def after_update(trails_file=None):
     """update_trails()'s hook: remember the set, hunt what is new, write the hits. Never raises."""
 
     try:
-        result = record(trails_file)
+        try:
+            result = record(trails_file)
+        except sqlite3.DatabaseError as ex:
+            if type(ex) is not sqlite3.DatabaseError:       # the subclasses are: locked, no space, ...
+                raise
+            print("[!] '%s' is damaged (%s), starting it over" % (history_path(trails_file), ex))
+            os.remove(history_path(trails_file))
+            result = record(trails_file)
         if not result or result["baseline"] or not result["new"]:
             return 0
         if not config.LOG_DIR or not os.path.isfile(os.path.join(config.LOG_DIR, META_DB_FILENAME)):

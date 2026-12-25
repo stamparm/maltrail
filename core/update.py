@@ -67,6 +67,7 @@ from core.settings import IPCAT_SQLITE_FILE
 from core.settings import IPCAT_URL
 from core.settings import IS_WIN
 from core.settings import LOCAL_STATIC_TRAIL_FILES
+from core.settings import MIN_TRAILS
 from core.settings import ROOT_DIR
 from core.settings import UNICODE_ENCODING
 from core.settings import USERS_DIR
@@ -96,6 +97,10 @@ _NON_ASCII_REGEX = re.compile(r"[^\x00-\x7f]")
 
 # seconds to wait before each attempt at a feed that came back empty or raised
 FEED_RETRY_DELAYS = (0, 10, 30)
+# after so many dead feeds in a row it is the network, not a blip: behind a firewall that lets only GitHub
+# through, the first start waited 17 minutes for retries before it detected anything
+DEAD_FEEDS_IN_A_ROW = 3
+_dead_feeds = 0
 
 
 def _fetch_feed(function, filename):
@@ -107,17 +112,21 @@ def _fetch_feed(function, filename):
     Tor exits for a whole day to one network blip - all three fetched fine moments later.
     """
 
+    global _dead_feeds
     results = None
-    for delay in FEED_RETRY_DELAYS:
+    for delay in FEED_RETRY_DELAYS[:1] if _dead_feeds >= DEAD_FEEDS_IN_A_ROW else FEED_RETRY_DELAYS:
         if delay:
             time.sleep(delay)
+        common.last_retrieve_error = None
         try:
             results = function()
         except Exception as ex:
             print("[x] something went wrong during processing of feed file '%s' ('%s')" % (filename, ex))
             continue
-        if results:
+        # half a minute per address is spent by then, and a feed can have a dozen
+        if results or "timed out" in (common.last_retrieve_error or ""):
             break
+    _dead_feeds = 0 if results or not common.last_retrieve_error else _dead_feeds + 1
     return results
 
 LAST_GOOD_PERIOD = 7 * 86400
@@ -140,6 +149,14 @@ def until_next_update():
     return config.UPDATE_PERIOD - age + 1 if age < config.UPDATE_PERIOD else config.UPDATE_PERIOD
 
 UPDATE_LOCK_WAIT = 1800
+UPDATE_RETRY = 3600
+
+def _due_soon(path):
+    """Without the static trails almost nothing is detected: `path` is due again in an hour, not in UPDATE_PERIOD."""
+
+    if config.UPDATE_PERIOD > UPDATE_RETRY:
+        due = time.time() - config.UPDATE_PERIOD + UPDATE_RETRY
+        os.utime(path, (due, due))
 
 @contextlib.contextmanager
 def _one_update_at_a_time():
@@ -366,6 +383,16 @@ def _rejected(path, current):
         return "it has %d lines against %d of the present one (under TRAIL_RELOAD_MIN_RATIO %s)" % (new, old, ratio)
     return None
 
+def _sha256(path):
+    sha = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                sha.update(chunk)
+    except (OSError, IOError):
+        return None
+    return sha.hexdigest()
+
 def fetch_static_trails(offline=False):
     """The static trail aggregate: fetched from STATIC_TRAILS_URL, cached next to TRAILS_FILE.
 
@@ -438,7 +465,7 @@ def fetch_static_trails(offline=False):
         bogus_digest = bool(published) and not re.match(r"\A[0-9a-f]{64}\Z", published)
         published = None if bogus_digest else (published or None)
 
-        if published and published == _cached_sha() and os.path.isfile(cache):
+        if published and published == _cached_sha() and published == _sha256(cache):      # the file too: a damaged one stayed until the next publication
             print(" [o] '%s' (unchanged, %s)" % (url, published[:12]))
             usable = refreshed = _usable(cache)
             # The cache's mtime is when the static set was last confirmed current - the trail age
@@ -1462,6 +1489,8 @@ def _update_trails(force, offline):
                 try:
                     from core.log import log_error
                     log_error(message)
+                    if _lines(config.TRAILS_FILE) < MIN_TRAILS:     # what is kept is such a build itself
+                        _due_soon(config.TRAILS_FILE)
                 except Exception:
                     pass
             try:
@@ -1475,6 +1504,8 @@ def _update_trails(force, offline):
 
                     # an empty build never replaces the trails a deployment has
                     if written:
+                        if static_missing:
+                            _due_soon(tmp_trails_file)
                         _atomic_replace(tmp_trails_file, config.TRAILS_FILE)
                         _write_scores(scores)
                         success = True

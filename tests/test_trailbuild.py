@@ -162,6 +162,23 @@ class UpdateTrailsParityTest(unittest.TestCase):
             self.assertNotEqual(f.read(), working, "with no static source configured the build must still be written")
         self.assertIsNone(U.last_refusal)
 
+    def test_a_build_without_the_static_set_is_due_again_in_an_hour(self):
+        # GitHub down at the first start: the sensor ran a day with a few percent of the trails, and a restart did not help
+        os.remove("%s.static" % config.TRAILS_FILE)
+        self.addCleanup(setattr, config, "UPDATE_PERIOD", config.get("UPDATE_PERIOD"))
+        config.UPDATE_PERIOD = 86400
+        for attempt in ("the first start", "the next try, that fails too"):
+            self._update_quietly()
+            self.assertTrue(U.last_refusal, attempt)
+            self.assertAlmostEqual(U.until_next_update(), 3600, delta=60, msg=attempt)
+            os.utime(config.TRAILS_FILE, (time.time() - 86400 - 5,) * 2)
+        # a whole set that is kept says how old it is
+        with open(config.TRAILS_FILE, "w") as f:
+            f.write("".join("t%d.example,malware,(static)\n" % _ for _ in range(100000)))
+        os.utime(config.TRAILS_FILE, (time.time() - 3 * 86400,) * 2)
+        self._update_quietly()
+        self.assertGreater(U._age(config.TRAILS_FILE), 2 * 86400)
+
     def test_static_trails_stream_with_the_csv_dialect(self):
         static = U._StaticTrails("%s.static" % config.TRAILS_FILE)
         rows = dict(static.items())
