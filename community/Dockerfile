@@ -1,6 +1,6 @@
 # built from the root of the repository: docker build -f community/Dockerfile .
 FROM python:3.12-alpine
-COPY core/provenance.py community/server.py community/review.html community/review.css community/review.js /app/
+COPY core/provenance.py community/server.py community/review.html community/review.css community/review.js html/images/mlogo.svg /app/
 RUN mkdir /data && chown 10001:10001 /data
 USER 10001:10001
 VOLUME /data

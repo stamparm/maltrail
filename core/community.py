@@ -51,7 +51,7 @@ MAX_TRAIL = 512
 MAX_REPORT = 1500000
 LEAVE_PERIOD = 7 * 86400    # for so long it is tried to tell the server that this one has left
 FALSE_ALARMS_PERIOD = 1800  # how often they are asked for
-MAX_FALSE_ALARMS = 500      # more than that is nobody's considered opinion, and not taken
+MAX_FALSE_ALARMS = 5000     # of a longer list the first ones
 MAX_REPLY = 3 * 1024 * 1024 # bytes. A server gone bad must not take this one along
 MAX_FOLLOWED = 50000        # trails of a day kept in memory while its log is read
 MAX_DEVICES = 1000
@@ -218,8 +218,8 @@ def fetch_false_alarms():
         return False
     try:
         found = json.loads(text)["false_alarms"]
-        if len(found) > MAX_FALSE_ALARMS or not all(0 < len(trail) <= MAX_TRAIL and isinstance(why, str) and len(why) <= 200 for trail, why in found.items()):
-            raise ValueError
+        # the other end may be years newer: what is not understood is left out, not everything with it
+        found = dict([(trail, why[:200] if isinstance(why, str) else "") for trail, why in sorted(found.items()) if 0 < len(trail) <= MAX_TRAIL][:MAX_FALSE_ALARMS])
     except BAD_REPLY:
         log_error("the list of false alarms could not be fetched (%s)" % (common.last_retrieve_error or "it is not one"), single=True)
         return False
@@ -266,7 +266,8 @@ def send(date):
     text, response = _ask("/v1/report", dict(content, id=ident))
     try:
         answer = json.loads(text)
-        networks, seen = int(answer["networks"]), dict((str(trail), int(count)) for trail, count in answer["seen"].items() if trail in sent)
+        others = answer.get("seen")
+        networks, seen = int(answer["networks"]), dict((trail, count) for trail, count in others.items() if trail in sent and isinstance(count, int)) if isinstance(others, dict) else {}
     except BAD_REPLY:
         raise ValueError(common.last_retrieve_error or "HTTP %s, not the answer of a community server" % response.get("code"))
     with _lock:

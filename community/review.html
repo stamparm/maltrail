@@ -3,23 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
 <title>Maltrail community</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="mlogo.svg">
 <link rel="stylesheet" href="review.css">
 </head>
 <body>
-<header><h1>Maltrail community</h1><span id="state"></span></header>
-<main>
-<nav id="tabs"></nav>
+<a class="skip" href="#main">Skip to the table</a>
+<header>
+<a class="brand" href="#/decide"><img src="mlogo.svg" alt="M"><b>altrail</b><span>community</span></a>
+<form id="find" role="search"><input id="q" type="search" aria-label="Search" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">/</kbd></form>
+<button id="theme" type="button" aria-label="Light or dark"><i></i></button>
+</header>
+<nav id="cards" aria-label="Sections"></nav>
+<main id="main" tabindex="-1">
 <div id="notes"></div>
-<div class="bar"><input id="q" type="search" placeholder="Search a name or malware…" aria-label="Search" autocomplete="off" spellcheck="false"><span id="only"></span><span class="grow"></span><button id="copy" type="button" hidden>Copy names to remove</button></div>
-<p id="about"></p>
-<div class="wrap"><table><thead id="head"></thead><tbody id="rows"></tbody></table></div>
-<div id="pager"></div>
+<div id="top"></div>
+<div id="bar"></div>
+<div id="list"></div>
 </main>
-<dialog id="box"></dialog>
-<div id="toast" role="status" hidden></div>
+<dialog id="box" aria-labelledby="box-title"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
 <script src="review.js"></script>
 </body>
 </html>

@@ -1,282 +1,374 @@
-// The maintainers' page. Text goes in with textContent only: every name in here was sent by a stranger.
+// The maintainers' page. One table for everything, always one page of it, sorted and searched by the server. Where one is
+// stands in the address (#/trails/attackers?q=x&page=2), so Back, reload and bookmarks work.
+// Text goes in with textContent only: every name in here was sent by a stranger.
 (function () {
   "use strict";
-  var $ = function (id) { return document.getElementById(id); };
-  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; }
-  function add(parent) { for (var i = 1; i < arguments.length; i++) if (arguments[i]) parent.appendChild(arguments[i]); return parent; }
-  function button(text, act, cls) { var b = el("button", cls, text); b.type = "button"; b.onclick = act; return b; }
-  function tag(text, cls) { return el("span", "tag " + (cls || ""), text); }
+  var $ = function (id) { return document.getElementById(id); }, SVG = "http://www.w3.org/2000/svg";
+  function el(tag, attributes) {      // el("a", {class: "x", href: "#"}, "text", node, ...)
+    var e = document.createElement(tag), i, a = attributes || {};
+    Object.keys(a).forEach(function (k) { if (typeof a[k] === "function") e[k] = a[k]; else if (a[k] !== undefined && a[k] !== null && a[k] !== false) e.setAttribute(k, a[k]); });
+    for (i = 2; i < arguments.length; i++) if (arguments[i] || arguments[i] === 0) e.appendChild(arguments[i].nodeType ? arguments[i] : document.createTextNode(arguments[i]));
+    return e;
+  }
+  function put(id) { var box = $(id), i; box.textContent = ""; for (i = 1; i < arguments.length; i++) if (arguments[i]) box.appendChild(arguments[i]); }
+  function button(text, act, cls, label) { return el("button", { type: "button", "class": cls, onclick: act, "aria-label": label }, text); }
+  function tag(text, cls, title) { return el("span", { "class": "tag " + (cls || ""), title: title }, text); }
   function n(x) { return Number(x || 0).toLocaleString("en"); }
-  function when(s) { return s ? new Date(s * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""; }
-  function date(s) { return s ? new Date(s + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "-"; }
   function many(x, one, more) { return n(x) + " " + (x === 1 ? one : more || one + "s"); }
-  function toast(text, bad) { var t = $("toast"); t.textContent = text; t.className = bad ? "bad" : ""; t.hidden = false; clearTimeout(t._t); t._t = setTimeout(function () { t.hidden = true; }, 6000); }
+  function when(s) { return new Date(s * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); }
+  function date(s) { return s ? new Date(s + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "-"; }
+  function daysBack(i) { return new Date(Date.now() - i * 864e5).toISOString().slice(0, 10); }
+  function toast(text, bad) { var t = $("toast"); t.textContent = text; t.className = bad ? "bad" : ""; clearTimeout(t._t); t._t = setTimeout(function () { t.textContent = ""; }, 5000); }
+  function failed(e) { document.body.classList.remove("wait"); toast(e.message, true); }
   function call(path, body) {
     return fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-store" })
       .then(function (r) { return r.json().then(function (a) { if (!r.ok) throw new Error(a.error || "HTTP " + r.status); return a; }); });
   }
-  function failed(e) { toast(e.message, true); }
+  var store = { get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { } } };
 
-  // tab: [name, {choice: [name, what it is, columns, what an empty one says]}]
-  var DECIDE = ["trail", "share", "devices", "act"], ONES = ["trail", "inside", "outside", "events", "act"];
-  var TABS = {
-    look: ["To decide", {
-      urgent: ["Urgent", "Is it malware, or a mistake in our list? Devices inside of the networks contacted these. Click one to see where it comes from and who reported it.", DECIDE, "Nothing urgent."],
-      few: ["On a few networks", "No hurry. Most of these are what the list is for. Whatever becomes common or grows moves to the urgent ones by itself.", DECIDE, "Nothing yet."],
-      suspicious: ["Suspicious services", "Dynamic DNS, IP lookups and the like. They are on the list on purpose, but they are no malware and normal software uses them too. So being common says nothing here.", DECIDE, "Nothing yet."]
-    }],
-    all: ["All trails", {
-      all: ["Everything", "All trails that trusted networks reported in the last 30 days.", ONES, "Nothing yet. A trail comes here when a trusted network has reported it."],
-      attackers: ["Attackers", "Came from outside, to the most networks first.", ["trail", "outside", "week", "events"], "No attackers yet. They come here when a trusted network has reported them."],
-      newcomers: ["Not trusted yet", "Only reported by networks that are too new, or that you have to check first. Names come before plain addresses, which are mostly attackers.", ["trail", "networks", "since"], "Nothing is waiting."]
-    }],
-    decided: ["Decided", {
-      "false": ["False alarms", "Members get no alerts about these, and their dashboards say so. When a trail is gone from our list for 14 days, its line here goes by itself.", ["trail", "reason", "at", "state", "undo"], "No false alarms yet. Those you call one come here, and can be taken back."],
-      real: ["Stay on the list", "Somebody looked at these and kept them. They are not asked about again.", ["trail", "reason", "at", "undo"], "Nothing yet. Trails you keep on the list come here, and can be taken back."],
-      journal: ["Journal", "Everything that was decided on this page.", ["at", "what"], "Nothing was decided yet."]
-    }],
-    networks: ["Networks", { networks: ["", "The servers that report to us. Those you should check are first, ignored ones last. Click one to see what it sent.", ["name", "runs", "first", "last", "days", "trails", "unknown", "ignore"], "No network has reported yet. Maltrail servers report once a day when their admin said yes."] }]
-  };
-  var GROUPS = {
-    1: ["Probably false alarms", "On at least half of the networks, or marked false by users in two or more of them. Malware is rarely that common."],
-    2: ["Growing", "On at least twice as many networks as last week. This can be a real outbreak, or a trail that was added lately and is wrong. Open it before you decide."]
-  };
-  var TITLES = { trail: "Trail", share: "Networks", devices: "Most devices in one network", inside: "Contacted from inside", outside: "Came from outside", networks: "Networks", since: "First seen", events: "Events", week: "This week", reason: "Why", at: "When", state: "In our list", name: "Network", runs: "Runs on", first: "First report", last: "Last report", days: "Days", trails: "Trails", unknown: "Not on our list", what: "What", act: "", undo: "", ignore: "" };
-  var HINTS = { inside: "Networks where a device contacted it", outside: "Networks that it contacted", share: "Networks where a device contacted it", devices: "Many devices in a network look like normal software, a single one like an infection", days: "Days with a report", trails: "In the last report", unknown: "Names in the last report that nobody has listed. A real server sends hardly any", events: "In the last 30 days" };
-  var SORTABLE = ["trail", "inside", "outside", "events", "week", "first", "last", "days", "trails", "unknown"], NUMBERS = ["networks", "devices", "events", "week", "days", "trails", "unknown"];
-  var tab = "look", view = "urgent", page = 0, sort = "", asked = 0, facts = {}, shown = [];
+  // ---- what there is ----
 
-  function ask(title, text, yes, act, placeholder, needed, other, act2) {
-    var box = $("box"), input = placeholder && el("input"), go = button(yes, enter, "go");
-    function enter() { if (go.disabled) return; box.close(); act(input ? input.value : ""); }
-    box.textContent = "";
-    if (input) {
-      input.placeholder = placeholder; input.maxLength = 200; go.disabled = !!needed;
-      input.oninput = function () { go.disabled = needed && !input.value.trim(); };
-      input.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); enter(); } };       // or the button behind gets the key too, and asks again
-      box.onclick = function (e) { if (e.target.tagName !== "BUTTON") input.focus(); };
-    }
-    add(box, el("h2", null, title), el("p", "sub", text), input, add(el("div", "end"), button("Cancel", function () { box.close(); }), other && button(other, function () { box.close(); act2(input ? input.value : ""); }), go));
-    box.showModal(); if (input) input.focus();
+  // section: views, each [name, what it is, columns, what an empty one says, which number of the overview]
+  var DECIDE = ["pick", "trail", "type", "why", "share", "spark", "devices", "says", "act"], ONES = ["trail", "type", "why", "inside", "outside", "spark", "events", "state"];
+  var HOSTS = ["network", "runs", "sensors", "packets", "first", "last", "days", "trails", "unknown", "flags"];
+  var SECTIONS = {
+    decide: { views: {
+      urgent: ["urgent", "Malware, or a mistake in our list?", DECIDE, "Nothing urgent.", function (o) { return (o.look[1] || 0) + (o.look[2] || 0); }],
+      likely: ["probably false", "On at least half of the networks, or marked false in two or more. Malware is rarely that common.", DECIDE, "Nothing looks like a false alarm.", function (o) { return o.look[1]; }],
+      growing: ["growing", "On twice as many networks as last week. A real outbreak, or a wrong trail that was added lately.", DECIDE, "Nothing is growing.", function (o) { return o.look[2]; }],
+      few: ["on a few networks", "No hurry, most of these are what the list is for.", DECIDE, "Nothing here.", function (o) { return o.look[3]; }],
+      suspicious: ["suspicious services", "Dynamic DNS, IP lookups and the like. Listed on purpose, though normal software uses them too.", DECIDE, "Nothing here.", function (o) { return o.look[4]; }]
+    } },
+    trails: { views: {
+      all: ["all", "Hit on trusted networks in the last 30 days.", ONES, "Nothing yet. Trails come here when a trusted network reports them.", function (o) { return o.trails; }],
+      inside: ["contacted from inside", "A device in the network contacted it.", ONES, "Nothing yet.", function (o) { return o.inside; }],
+      attackers: ["attackers", "It contacted the network from outside.", ONES, "Nothing yet.", function (o) { return o.attackers; }],
+      newcomers: ["not trusted yet", "Only from networks that are new or suspicious.", ["trail", "type", "why", "reported", "since"], "Nothing is waiting."]
+    } },
+    networks: { views: {
+      networks: ["all", "The servers that report to us.", HOSTS, "No network has reported yet.", function (o) { return o.active + o.waiting + o.held + o.ignored; }],
+      trusted: ["trusted", "Reported on 3 different days or more.", HOSTS, "None yet."],
+      "new": ["new", "They count after reports on 3 different days.", HOSTS, "None.", function (o) { return o.waiting; }],
+      held: ["suspicious", "Much of what they send is not on our list, which a real server hardly does. Left out until you decide.", HOSTS, "None.", function (o) { return o.held; }],
+      ignored: ["ignored", "Left out. They are not told.", HOSTS, "None.", function (o) { return o.ignored; }]
+    } },
+    decided: { views: {
+      "false": ["false alarms", "Members get no alerts about these. A line goes by itself 14 days after the trail is gone from our list.", ["trail", "type", "reason", "at", "listed", "act"], "No false alarms yet.", function (o) { return o["false"]; }],
+      real: ["kept", "Looked at, and they stay on the list.", ["trail", "type", "reason", "at", "act"], "Nothing yet.", function (o) { return o.real; }],
+      journal: ["journal", "Everything that was decided here.", ["at", "what"], "Nothing yet."]
+    } },
+    trail: { of: "trails", views: { reporters: ["", "", ["network", "runs", "days", "last", "events", "devices", "flags"], "No network reported it in the last 30 days."] } },
+    network: { of: "networks", views: {
+      sent: ["all", "What it sent in the last 30 days.", ["trail", "type", "why", "days", "last", "events", "devices", "elsewhere", "flags"], "Nothing that is on a list."],
+      "sent-inside": ["contacted from inside", "A device in this network contacted it.", ["trail", "type", "why", "days", "last", "events", "devices", "elsewhere", "flags"], "Nothing."],
+      "sent-outside": ["attackers", "It contacted this network from outside.", ["trail", "type", "why", "days", "last", "events", "devices", "elsewhere", "flags"], "Nothing."]
+    } }
+  };
+  // column: [title, width, sort key, classes, what a mouse and a screen reader are told more]
+  var COLUMNS = {
+    pick: ["", "36px", "", "pick"], trail: ["Trail", "", "trail", "wide"], type: ["Type", "68px", "type"], why: ["Listed as", "17%", "", ""], share: ["Networks", "132px", "inside", "", "Trusted networks where a device contacted it"],
+    spark: ["30 days", "116px", "", "opt"], devices: ["Devices", "84px", "devices", "n", "The most in one network. Many look like normal software, a single one like an infection"], says: ["Signs", "210px", ""], act: ["", "196px", "", "act"],
+    inside: ["From inside", "112px", "inside", "n", "Trusted networks where a device contacted it"], outside: ["From outside", "112px", "outside", "n", "Trusted networks that it contacted"], events: ["Events", "96px", "events", "n"], state: ["Decided", "112px", ""],
+    reported: ["Networks", "96px", "", "n"], since: ["First seen", "100px", ""], network: ["Network", "120px", "name", "wide"], runs: ["Runs on", "", ""], sensors: ["Sensors", "76px", "", "n opt"], packets: ["Packets/s", "92px", "", "n opt"],
+    first: ["First", "76px", "first"], last: ["Last", "76px", "last"], days: ["Days", "66px", "days", "n", "Days with a report"], trails: ["Trails", "76px", "trails", "n", "In the last report"], unknown: ["Not listed", "96px", "unknown", "n", "Trails in the last report that are on no list of ours"],
+    flags: ["", "24%", ""], reason: ["Why", "", "reason", "wide"], at: ["When", "124px", "at"], listed: ["In our list", "104px", ""], what: ["What", "", "", "wide"], elsewhere: ["Networks", "92px", "inside", "n", "Trusted networks where a device contacted it"]
+  };
+  var NOT_SORTED = { journal: 1, newcomers: 1 };
+  var facts = null, at = {}, rows = [], asked = 0, scrolled = {}, cameFrom = {};
+
+  // ---- the address ----
+
+  function read() {
+    var parts = location.hash.replace(/^#\/?/, "").split("?"), path = parts[0].split("/"), p = new URLSearchParams(parts[1] || ""), s = SECTIONS[path[0]] ? path[0] : "decide", one = SECTIONS[s].of, v = one ? path[2] : path[1];
+    return { section: s, id: one ? parseInt(path[1], 10) || 0 : 0, view: SECTIONS[s].views[v] ? v : Object.keys(SECTIONS[s].views)[0], q: p.get("q") || "", sort: p.get("sort") || "", page: Math.max(0, (parseInt(p.get("page"), 10) || 1) - 1),
+      size: [25, 50, 100].indexOf(+p.get("size")) > -1 ? +p.get("size") : +store.get("size") || 50 };
+  }
+  function to(change) {       // the address with something changed
+    var a = Object.assign({}, at, change), p = new URLSearchParams();
+    if (!("page" in change)) a.page = 0;
+    if (a.q) p.set("q", a.q); if (a.sort) p.set("sort", a.sort); if (a.page) p.set("page", a.page + 1); if (a.size !== 50 || store.get("size")) p.set("size", a.size);
+    return "#/" + a.section + (SECTIONS[a.section].of ? "/" + a.id : "") + "/" + a.view + (p.toString() ? "?" + p : "");
+  }
+  function link(section, view, id) { return "#/" + section + (id ? "/" + id : "") + (view ? "/" + view : ""); }
+
+  // ---- words about a row ----
+
+  function why(r) { return r.why ? r.why[0] : r.list && r.list !== "static" && r.list !== "?" ? "feed " + r.list : ""; }
+  function listed(r) { return !!r.why || !!r.list && r.list !== "static"; }
+  function flags(r) {
+    var t = [];
+    if (r.ignored) t.push(tag("ignored", "bad", r.ignored > 1 ? "With its whole address range" : ""));
+    else if (r.held === 1) t.push(tag("suspicious", "warn"));
+    else if (r.held === 2) t.push(tag("trusted by hand", "warn"));
+    else if ((r.reports || r.days) < facts.trust_days && r.neighbours) t.push(tag("new, day " + Math.max(r.reports || r.days, 1) + " of " + facts.trust_days));
+    if (r.neighbours > 1) t.push(tag(r.neighbours + " from one range", r.neighbours > 4 ? "warn" : "", "Networks from the same address range. Together they count as one"));
+    if (r.inbound === 1) t.push(tag("from outside"));
+    if (r.connected === 1) t.push(tag("connected", "", "The connection was made, it was more than an attempt"));
+    if (r.marked === 1) t.push(tag("marked false", "warn", "A user there marked it as a false positive"));
+    if (r.kind) t.push(tag(r.kind === "false" ? "false alarm" : "kept", r.kind === "false" ? "good" : ""));
+    if (r.note) t.push(el("span", { "class": "sub", title: r.note }, r.note));
+    return t;
   }
 
   // ---- deciding ----
 
-  function decide(r, kind, reason, cell) {
-    cell.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
-    call("/api/decide", { trail: r.trail, kind: kind, reason: reason || "" }).then(function () {
-      r.kind = kind; r.reason = reason;
-      toast(r.trail + (kind === "false" ? ": members get no alerts about it from the next half hour on" : kind ? " stays on the list" : " is undecided again"));
-      // the row stays where it is, and for a moment there is nothing to click: a double click hit the next one
-      choices(r, cell); cell.querySelectorAll("button").forEach(function (b) { b.disabled = true; setTimeout(function () { b.disabled = false; }, 700); });
-      overview();
-    }, function (e) { failed(e); choices(r, cell); });
+  function ask(title, text, yes, act, label, needed, other, act2) {
+    var box = $("box"), input = label && el("input", { id: "box-in", maxlength: 200, autocomplete: "off" }), go = button(yes, enter, "go");
+    function enter() { if (go.disabled) return; box.close(); act(input ? input.value.trim() : ""); }
+    if (input) {
+      go.disabled = !!needed; input.oninput = function () { go.disabled = needed && !input.value.trim(); };
+      input.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); enter(); } };       // or the button behind gets the key too, and asks again
+    }
+    put("box", el("h2", { id: "box-title" }, title), el("p", { "class": "sub" }, text), input && el("label", { "for": "box-in" }, label), input,
+      el("div", { "class": "end" }, button("Cancel", function () { box.close(); }), other && button(other, function () { box.close(); act2(input ? input.value.trim() : ""); }), go));
+    box.showModal(); (input || go).focus();
   }
-  function evidence(r) { return why(r) + (r.inside ? ", contacted in " + n(r.inside) + " of " + many(facts.active, "network") : "") + (r.marked ? ", marked false in " + n(r.marked) : "") + ". "; }
-  function choices(r, cell) {
-    var row = cell.closest("tr"); cell.textContent = "";
-    if (row) row.classList.toggle("done", !!r.kind);
-    if (r.kind) return add(cell, tab !== "decided" && tag(r.kind === "false" ? "false alarm" : "stays on the list", r.kind === "false" ? "good" : ""), r.kind === "real" && r.reason && tab !== "decided" && el("span", "sub", r.reason + " "), r.kind === "real" && button(r.reason ? "Change why" : "Say why", function () {
-      ask("Why does " + r.trail + " stay?", "For whoever looks at it next. Only shown on this page.", "Save", function (why) { if (why.trim()) decide(r, "real", why, cell); }, "For example: command server of a botnet, seen in a sandbox");
-    }), button("Undo", function () { decide(r, null, "", cell); }));
-    return add(cell, button("Keep on the list", function () { decide(r, "real", "", cell); }), button("False alarm…", function () {
-      ask("False alarm: " + r.trail, evidence(r) + "Every member stops alerting on it within half an hour, and their dashboards say it is a known false alarm. You can undo this. It does not change our list: remove it there too, for everybody who is not a member.", "Call it a false alarm", function (why) { decide(r, "false", why, cell); }, "Why? Members see this, for example: used by many normal programs", true);
-    }, "bad"));
+  function decide(some, kind, reason) {
+    some.forEach(function (r) { if (r.cell) r.cell.querySelectorAll("button").forEach(function (b) { b.disabled = true; }); });
+    call("/api/decide", { trail: some.map(function (r) { return r.trail; }), kind: kind, reason: reason || "" }).then(function () {
+      var what = some.length === 1 ? some[0].trail : many(some.length, "trail");
+      toast(what + (kind === "false" ? ": no alerts from the next half hour on" : kind ? (some.length === 1 ? " stays" : " stay") + " on the list" : (some.length === 1 ? " is" : " are") + " undecided again"));
+      some.forEach(function (r) {
+        r.kind = kind; r.reason = reason; if (!r.cell) return;
+        choices(r); if (r.box) { r.box.checked = false; r.box.disabled = !!kind; }
+        // the row stays where it is, and for a moment there is nothing to click: a double click would hit what comes next
+        r.cell.querySelectorAll("button").forEach(function (b) { b.disabled = true; setTimeout(function () { b.disabled = false; }, 600); });
+      });
+      picked(); overview();
+    }, function (e) { failed(e); some.forEach(function (r) { if (r.cell) choices(r); }); });
   }
-  function ignore(r, ignored, note, place, hold) { call("/api/ignore", { network: r.id, ignored: ignored, note: note || "", place: !!place, hold: !!hold }).then(function () { toast(ignored ? "Ignored, the numbers are without it now" : r.ignored ? "No longer ignored" : hold ? "Left out again" : "It is trusted now"); overview().then(load); }, failed); }
-  function network(r, cell) {
-    if (r.ignored) return add(cell, button("Stop ignoring", function () {
-      var all = r.ignored > 1 && r.neighbours > 1;
-      ask(all ? "Stop ignoring this address range?" : "Stop ignoring network " + r.name + "?", (r.note ? "It was ignored because: " + r.note + ". " : "") + (all ? "The whole range was ignored, so all networks in it come back. " : "") + "Their reports count again, unless they were left out before.", "Stop ignoring", function () { ignore(r, false); });
-    }));
-    return add(cell, r.held === 2 && button("Stop trusting", function () { ignore(r, false, "", false, true); }), r.held === 1 && button("Trust it…", function () {
-      ask("Trust network " + r.name + "?", n(r.unknown) + " of the " + n(r.trails) + " trails it sent last are not on our list. A real server hardly sends any, so this is most likely not one. When you trust it, all it reports counts. You can undo this.", "Trust it", function () { ignore(r, false); });
-    }), button("Ignore…", function () {
-      ask("Ignore network " + r.name + "?", "Its reports stop counting, old ones too. It is not told, and you can undo it." + (r.neighbours > 1 ? " There are " + r.neighbours + " networks from the same address range. You can ignore all of them, and whoever comes from there later." : ""), r.neighbours > 1 ? "Ignore all " + r.neighbours : "Ignore it", function (why) { ignore(r, true, why, r.neighbours > 1); }, "Why? Only shown on this page", false, r.neighbours > 1 && "Only this one", function (why) { ignore(r, true, why); });
-    }, "bad"));
+  function askFalse(some) {
+    var r = some[0], more = some.length > 1;
+    ask(more ? "Call " + n(some.length) + " trails false alarms?" : "Is " + r.trail + " a false alarm?",
+      (more ? some.slice(0, 8).map(function (x) { return x.trail; }).join(", ") + (some.length > 8 ? " and " + n(some.length - 8) + " more" : "") : (why(r) || "Not on our list any more") + (r.inside ? ", contacted in " + n(r.inside) + " of " + many(facts.active, "network") : "") + (r.marked ? ", marked false in " + n(r.marked) : ""))
+      + ". Within half an hour no member is alerted on " + (more ? "them" : "it") + " any more. It can be undone. Our list does not change by this: correct it too, for everybody who is not a member.",
+      "Call it a false alarm", function (why) { decide(some, "false", why); }, "Why? Members see this", true);
+  }
+  function choices(r) {
+    var c = r.cell, row = c.closest("tr"); c.textContent = "";
+    if (row) row.classList.toggle("done", !!r.kind && at.section !== "decided");
+    function add() { for (var i = 0; i < arguments.length; i++) if (arguments[i]) c.appendChild(arguments[i]); }
+    if (!r.kind) return add(button("keep", function () { decide([r], "real"); }, "", "Keep " + r.trail + " on the list"), button("false alarm", function () { askFalse([r]); }, "bad", "Call " + r.trail + " a false alarm"));
+    add(at.section !== "decided" && tag(r.kind === "false" ? "false alarm" : "kept", r.kind === "false" ? "good" : "", r.reason), r.kind === "real" && button("why", function () {
+      ask("Why does " + r.trail + " stay?", (r.reason ? "So far: " + r.reason + ". " : "") + "For whoever looks at it next.", "Save", function (why) { decide([r], "real", why); }, "Why? Only shown on this page", true);
+    }, "", "Say why " + r.trail + " stays"), button("undo", function () { decide([r], null); }, "", "Undo the decision about " + r.trail));
+  }
+  function picked() {
+    var some = rows.filter(function (r) { return r.box && r.box.checked; }), all = $("pick-all"), can = rows.filter(function (r) { return r.box && !r.box.disabled; });
+    if (all) { all.checked = some.length > 0 && some.length === can.length; all.indeterminate = some.length > 0 && some.length < can.length; }
+    var box = $("picked"); if (!box) return; box.textContent = "";
+    if (some.length) [el("b", {}, many(some.length, "trail")), button("keep", function () { decide(some, "real"); }), button("false alarm", function () { askFalse(some); }, "bad")].forEach(function (x) { box.appendChild(x); });
+  }
+  function ignore(r, ignored, note, place, hold) {
+    document.querySelectorAll(".facts .act button").forEach(function (b) { b.disabled = true; }); toast("Counting everything again…");
+    call("/api/ignore", { network: r.id, ignored: ignored, note: note || "", place: !!place, hold: !!hold }).then(function () { toast(ignored ? "Ignored. The numbers are without it now" : r.ignored ? "No longer ignored" : hold ? "Left out again" : "It is trusted now"); overview(); show(); }, function (e) { show(); failed(e); });
+  }
+  function hostActions(r) {
+    var range = r.neighbours > 1;
+    if (r.ignored) return [button("stop ignoring", function () {
+      ask("Stop ignoring " + (r.ignored > 1 && range ? "this whole address range?" : r.name + "?"), (r.note ? "It was ignored because: " + r.note + ". " : "") + "Its reports count again, unless it was left out before.", "Stop ignoring", function () { ignore(r, false); });
+    })];
+    return [r.held === 1 && button("trust", function () { ask("Trust " + r.name + "?", n(r.unknown) + " of the " + n(r.trails) + " trails it sent last are on no list of ours. A real server hardly sends any, so most likely this is none. It can be undone.", "Trust it", function () { ignore(r, false); }); }),
+      r.held === 2 && button("stop trusting", function () { ignore(r, false, "", false, true); }),
+      button("ignore", function () {
+        ask("Ignore " + r.name + "?", "Its reports stop counting, old ones too. It is not told, and it can be undone." + (range ? " There are " + r.neighbours + " networks from the same address range. Ignoring all of them includes whoever comes from there later." : ""), range ? "Ignore all " + r.neighbours : "Ignore it",
+          function (why) { ignore(r, true, why, range); }, "Why? Only shown on this page", false, range && "Only this one", function (why) { ignore(r, true, why); });
+      }, "bad")];
   }
 
-  // ---- cells ----
+  // ---- the table ----
 
-  function why(r) { return r.why ? r.why[0] + (r.why[1].indexOf("(static)") === 0 ? "" : ", from " + r.why[1]) : r.list && r.list !== "static" ? "from the feed " + r.list : "gone from our list"; }
-  function listed(r) { return !!r.why || !!r.list && r.list !== "static"; }
-  function about(r) {      // what to know about a network, wherever it is named
-    var t = [];
-    if (r.ignored) t.push(tag(r.ignored > 1 ? "ignored with its address range" : "ignored", "bad"));
-    else if (r.held === 1) t.push(tag("suspicious, not trusted", "warn"));
-    else if (r.held === 2) t.push(tag("suspicious, but trusted by us", "warn"));
-    else if (r.days < facts.trust_days) t.push(tag("new, day " + Math.max(r.days, 1) + " of " + facts.trust_days));
-    if (r.neighbours > 1) t.push(tag(r.neighbours + " from one address range", r.neighbours > 4 ? "warn" : ""));
-    return t;
-  }
-  function share(x) {
-    var bar = el("span", "share"), i = el("i"), part = facts.active ? Math.min(100, Math.round(100 * x / facts.active)) : 0;
-    i.style.width = part + "%";
-    return add(el("td"), add(bar, i), document.createTextNode(n(x) + (facts.active ? " of " + n(facts.active) : "")));
-  }
   function cell(key, r) {
-    var c, d;
-    if (key === "trail") {
-      c = add(el("td", "name"), add(el("div"), r.id ? button(r.trail, function () { open(c.closest("tr"), "trail", r); }) : document.createTextNode(r.trail)));
-      d = add(el("div", "why"), el("span", "sub", why(r)));
-      if (tab === "look") add(d, r.marked && tag("marked false in " + many(r.marked, "network"), r.marked > 1 ? "warn" : ""), r.sort === 2 && tag("last week " + n(r.before) + ", now " + n(r.week), "hot"), r.connected && tag("connection made in " + many(r.connected, "network")));
-      if (tab === "decided" && !listed(r)) d.textContent = "";
-      return add(c, d);
+    var c = el("td", { "class": COLUMNS[key][3] }), d = r[key];
+    function add() { for (var i = 0; i < arguments.length; i++) if (arguments[i] || arguments[i] === 0) c.appendChild(arguments[i].nodeType ? arguments[i] : document.createTextNode(arguments[i])); return c; }
+    function number(x) { return add(el("span", { "class": "num" }, x === null || x === undefined ? "-" : n(x))); }
+    switch (key) {
+      case "pick": r.box = el("input", { type: "checkbox", "aria-label": "Select " + r.trail, onchange: picked }); r.box.disabled = !!r.kind; return add(r.box);
+      case "trail": c.title = r.trail; return add(r.id ? el("a", { "class": "name", href: link("trail", "", r.id) }, r.trail) : el("span", { "class": "name" }, r.trail));
+      case "network": return add(el("a", { "class": "name", href: link("network", "", r.id) }, r.name));
+      case "type": return r.type ? add(el("span", { "class": "type " + r.type }, r.type)) : c;
+      case "why": d = why(r); c.title = d + (r.why ? " " + r.why[1] : ""); return add(d ? d : el("span", { "class": "sub" }, "gone from our list"));
+      case "share": d = facts.active ? Math.min(100, Math.round(100 * r.inside / facts.active)) : 0; var i = el("i"); i.style.width = d + "%"; c.title = n(r.inside) + " of " + many(facts.active, "trusted network"); return add(el("span", { "class": "meter" }, i), el("span", { "class": "num" }, n(r.inside)), el("span", { "class": "sub" }, " " + d + "%"));
+      case "spark": c.id = "spark-" + r.id; return c;
+      case "says": return add(r.marked > 0 && tag("marked false in " + n(r.marked), r.marked > 1 ? "warn" : ""), r.sort === 2 && tag(n(r.before) + " → " + n(r.week) + " in a week", "bad"), r.connected > 0 && tag("connected in " + n(r.connected), "", "Networks where the connection was made, not only tried"));
+      case "act": r.cell = c; choices(r); return c;
+      case "state": return r.kind ? add(tag(r.kind === "false" ? "false alarm" : "kept", r.kind === "false" ? "good" : "", r.reason)) : c;
+      case "inside": case "outside": return r[key] ? number(r[key]) : add(el("span", { "class": "sub" }, "-"));
+      case "elsewhere": return number(r.inside);
+      case "reported": return number(r.networks);
+      case "since": return add(date(r.first));
+      case "first": case "last": return add(date(d));
+      case "runs": d = [r.hardware, r.system].filter(Boolean).join(", "); c.title = d; return add(d || el("span", { "class": "sub" }, "not said"));
+      case "unknown": number(d); if (d > 20 && d * 5 > r.trails) c.style.color = "var(--high)"; return c;
+      case "flags": flags(r).forEach(function (t) { add(t); }); return c;
+      case "at": return add(el("span", { "class": "sub" }, when(d)));
+      case "listed": return add(tag(listed(r) ? "still there" : "removed", listed(r) ? "warn" : "good"));
+      case "reason": case "what": c.title = d || ""; return add(d || el("span", { "class": "sub" }, "-"));
     }
-    if (key === "share") return share(r.inside);
-    if (key === "inside" || key === "outside") return r[key] ? share(r[key]) : el("td", "sub", "-");
-    if (key === "at") return el("td", "sub", when(r.at));
-    if (key === "since") return el("td", "sub", date(r.first));
-    if (key === "state") return add(el("td"), tag(listed(r) ? "still there" : "removed", listed(r) ? "warn" : "good"));
-    if (key === "name") { c = add(el("td", "name"), add(el("div"), button(r.name, function () { open(c.closest("tr"), "network", r); }))); d = el("div", "why"); about(r).forEach(function (t) { add(d, t); }); return add(c, d, r.note && el("div", "why sub", r.note)); }
-    if (key === "runs") return add(el("td"), el("div", null, r.hardware || "not said"), el("div", "sub", r.system));
-    if (key === "first" || key === "last") return el("td", "sub", date(r[key]));
-    if (key === "unknown") return el("td", "n" + (r.unknown > 20 && r.unknown * 5 > r.trails ? " bad" : ""), n(r.unknown));
-    if (key === "act" && !r.kind && tab === "all" && !r.inside) return el("td");       // attackers from outside are no false alarms
-    if (key === "act" || key === "undo") return choices(r, el("td", "act"));
-    if (key === "ignore") return network(r, el("td", "act"));
-    d = r[key];
-    return el("td", NUMBERS.indexOf(key) > -1 ? "n" : key === "events" ? "n" : "", NUMBERS.indexOf(key) > -1 ? n(d) : d === null || d === "" ? "-" : d);
+    return number(d);
   }
-  function row(columns, r) {
-    var tr = el("tr", r.kind && tab !== "decided" ? "done" : "");
-    columns.forEach(function (key) { var c = cell(key, r); if (TITLES[key]) c.setAttribute("data-label", TITLES[key]); add(tr, c); });
-    return tr;
+  function table(a) {
+    var view = SECTIONS[at.section].views[at.view], columns = view[2], head = el("tr"), body = el("tbody"), sorted = at.sort.replace("-", "");
+    columns = columns.filter(function (k) { return k !== "flags" || a.rows.some(function (r) { return flags(r).length; }); });
+    columns.forEach(function (key) {
+      var c = COLUMNS[key], on = c[2] && sorted === c[2], down = at.sort.charAt(0) === "-", th = el("th", { scope: "col", "class": (c[3] || "").replace(/^(act|wide)$/, ""), title: c[4], "aria-sort": on ? down ? "descending" : "ascending" : null });
+      if (c[1]) th.style.width = c[1];
+      if (key === "pick") th.appendChild(el("input", { type: "checkbox", id: "pick-all", "aria-label": "Select all on this page", onchange: function () { var v = this.checked; rows.forEach(function (r) { if (r.box && !r.box.disabled) r.box.checked = v; }); picked(); } }));
+      else if (c[2] && !NOT_SORTED[at.view]) th.appendChild(el("a", { href: to({ sort: (on ? down : /^(trail|type|name|reason)$/.test(c[2])) ? c[2] : "-" + c[2] }) }, c[0] + (on ? down ? " ▾" : " ▴" : "")));
+      else th.appendChild(c[0] ? document.createTextNode(c[0]) : el("span", { "class": "vh" }, key === "act" ? "Decide" : "Remarks"));
+      head.appendChild(th);
+    });
+    rows = a.rows;
+    rows.forEach(function (r) {
+      var tr = el("tr", { "class": at.section === "decide" ? "e" + r.sort : r.held === 1 && !r.ignored ? "e1" : "" });
+      columns.forEach(function (key) { var c = cell(key, r); if (COLUMNS[key][0] && !/^(trail|network|type|why|says|runs|what|reason|flags)$/.test(key)) c.setAttribute("data-l", COLUMNS[key][0]); tr.appendChild(c); });
+      if (r.kind && at.section === "decide") tr.className += " done";
+      if (r.id) { tr.setAttribute("data-to", ""); tr.onclick = function (e) { if (!e.target.closest("a,button,input") && !String(getSelection())) location.hash = link(r.name ? "network" : "trail", "", r.id); }; }
+      body.appendChild(tr);
+    });
+    if (!rows.length) return el("div", { "class": "wrap empty" }, el("p", {}, at.q ? "Nothing with “" + at.q + "” here." : view[3]), at.q && at.section === "decide" ? el("a", { href: to({ section: "trails", view: "all" }) }, "Search all trails") : null);
+    return el("div", { "class": "wrap" }, el("table", {}, el("caption", { "class": "vh" }, (view[0] || "Networks that reported it") + ", page " + (a.page + 1) + " of " + a.pages), el("thead", {}, head), body));
+  }
+  function pager(a) {
+    var from = a.page * a.size + 1, box = el("nav", { "class": "pager", "aria-label": "Pages" }, el("span", {}, n(from) + " to " + n(from + a.rows.length - 1) + " of " + n(a.total) + (a.more ? " or more" : "")), el("span", { "class": "grow" }));
+    if (a.pages < 2) return box;
+    function step(text, page, label) { box.appendChild(page < 0 || page >= a.pages || page === a.page ? button(text, null, "", label) : el("a", { "class": "pill", href: to({ page: page }), "aria-label": label }, text)); if (box.lastChild.tagName === "BUTTON") box.lastChild.disabled = true; }
+    step("«", 0, "First page"); step("‹ back", a.page - 1, "Previous page");
+    box.appendChild(el("label", {}, "page ", el("input", { value: a.page + 1, inputmode: "numeric", "aria-label": "Go to page", onchange: function () { location.hash = to({ page: Math.min(a.pages, Math.max(1, parseInt(this.value, 10) || 1)) - 1 }); } }), " of " + n(a.pages)));
+    step("next ›", a.page + 1, "Next page"); step("»", a.pages - 1, "Last page");
+    return box;
+  }
+  function tools() {
+    var views = SECTIONS[at.section].views, line = el("div"), keys = Object.keys(views);
+    if (keys.length > 1) keys.forEach(function (v) { var count = views[v][4] && facts ? views[v][4](facts) : null; line.appendChild(el("a", { "class": "pill", href: to({ view: v, sort: "" }), "aria-current": v === at.view ? "true" : null }, views[v][0], count === null || count === undefined && !views[v][4] ? null : el("b", {}, n(count)))); });
+    else line.appendChild(el("b", {}, "Networks that reported it"));
+    line.appendChild(el("span", { "class": "about" }, views[at.view][1])); line.appendChild(el("span", { "class": "grow" }));
+    if (at.section === "decide") line.appendChild(el("span", { id: "picked", "aria-live": "polite", "class": "act" }));
+    if (at.view === "false") line.appendChild(button("copy those to remove", copy));
+    var seg = el("div", { "class": "seg", role: "group", "aria-label": "Rows on a page" });
+    [25, 50, 100].forEach(function (s) { seg.appendChild(el("a", { href: to({ size: s }), "aria-current": s === at.size ? "true" : null, "aria-label": s + " rows on a page", onclick: function () { store.set("size", s); } }, s)); });
+    line.appendChild(seg); return line;
+  }
+  function copy() {
+    var some = rows.filter(function (r) { return r.kind === "false" && listed(r); }), t = el("textarea", {}), ok = false;
+    t.value = some.map(function (r) { return r.trail; }).join("\n"); document.body.appendChild(t); t.select();
+    try { ok = document.execCommand("copy"); } catch (e) { } t.remove(); toast(ok ? many(some.length, "name") + " of this page copied" : "Copying did not work", !ok);
   }
 
-  // ---- a row, opened ----
+  // ---- charts ----
 
-  function open(tr, what, r) {
-    var next = tr.nextSibling;
-    if (next && next.className === "open") { next.remove(); tr.classList.remove("on"); return; }
-    call("/api/" + what + "?id=" + r.id).then(function (a) {
-      var old = document.querySelector("tr.open"), c = el("td"), line = add(el("tr", "open"), c);
-      if (old) { old.previousSibling.classList.remove("on"); old.remove(); }
-      c.colSpan = tr.children.length; (what === "trail" ? trail : sender)(c, a);
-      tr.classList.add("on"); tr.after(line);
-    }, failed);
+  function bars(cls, width, height, sets, gap) {       // sets: [[class, [31 numbers]]], one on top of the other
+    var svg = document.createElementNS(SVG, "svg"), count = sets[0][1].length, step = width / count, most = 1, i;
+    for (i = 0; i < count; i++) most = Math.max(most, sets.reduce(function (x, s) { return x + s[1][i]; }, 0));
+    svg.setAttribute("class", cls); svg.setAttribute("viewBox", "0 0 " + width + " " + height); svg.setAttribute("preserveAspectRatio", "none"); svg.setAttribute("aria-hidden", "true");
+    function rect(x, y, h, c) { var r = document.createElementNS(SVG, "rect"); r.setAttribute("x", x); r.setAttribute("y", y); r.setAttribute("width", step - gap); r.setAttribute("height", h); if (c) r.setAttribute("class", c); svg.appendChild(r); }
+    for (i = 0; i < count; i++) { var y = height; sets.forEach(function (s) { var h = s[1][i] ? Math.max(1, (height - 1) * s[1][i] / most) : 0; if (h) rect(i * step, y -= h, h, s[0]); }); if (y === height && cls === "days") rect(i * step, height - 1, 1, "z"); }
+    return svg;
   }
-  function list(names, rows) {
-    var t = el("table"), h = el("tr"), body = el("tbody");
-    names.forEach(function (x) { add(h, el("th", x === "Events" || x === "Devices" || x === "Days" ? "n" : "", x)); });
-    rows.forEach(function (cells) { var tr = el("tr"); cells.forEach(function (c, i) { if (names[i]) c.setAttribute("data-label", names[i]); add(tr, c); }); add(body, tr); });
-    return add(el("div", "wrap"), add(t, add(el("thead"), h), body));
+  function chart(title, days, sets) {     // days: [{day, ...}], sets: [[class, name of the number, what it is]]
+    var by = {}, i, filled = [];
+    days.forEach(function (d) { by[d.day] = d; });
+    for (i = 30; i >= 0; i--) filled.push(by[daysBack(i)] || {});
+    var numbers = sets.map(function (s) { return [s[0], filled.map(function (d) { return d[s[1]] || 0; })]; }), totals = numbers[0][1].map(function (_, i) { return numbers.reduce(function (x, s) { return x + s[1][i]; }, 0); });
+    return el("figure", {}, el("figcaption", {}, title + ", at most " + n(Math.max.apply(null, totals))), bars("days", 620, 92, numbers, 3), el("div", { "class": "axis" }, el("span", {}, date(daysBack(30))), el("span", {}, "today")));
   }
-  function out(text, url) { var a = el("a", null, text); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; }
-  function chart(days) {        // [{day, networks, waiting, events}] of the last 30
-    var bars = el("div", "days"), by = {}, most = 1, i, day, d;
-    days.forEach(function (d) { by[d.day] = d; most = Math.max(most, d.networks + (d.waiting || 0)); });
-    for (i = 30; i >= 0; i--) {
-      day = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10); d = by[day];
-      var col = el("span"), a = el("i", "new"), b = el("i");
-      if (d) { a.style.height = 100 * (d.waiting || 0) / most + "%"; b.style.height = 100 * d.networks / most + "%"; }
-      col.title = date(day) + ": " + (d ? many(d.networks, "network") + (d.waiting ? " and " + n(d.waiting) + " that are not trusted" : "") + (d.events === undefined ? "" : ", " + many(d.events, "event")) : "nothing"); add(bars, add(col, a, b));
-    }
-    return add(el("div", "chart"), el("span", "sub", n(most)), bars);
+  function sparks() {
+    var ids = rows.filter(function (r) { return r.id && $("spark-" + r.id); }).map(function (r) { return r.id; }), mine = asked;
+    if (ids.length && matchMedia("(min-width:1181px)").matches) call("/api/sparks?ids=" + ids).then(function (a) { if (mine === asked) Object.keys(a).forEach(function (id) { var c = $("spark-" + id); if (c) { c.appendChild(bars("spark", 93, 20, [["", a[id]]], 1)); c.title = "Networks per day: " + a[id].join(" "); } }); }, function () { });
   }
-  function trail(c, r) {
-    var waiting = r.days.some(function (d) { return d.waiting > 0; }), s = r.source || {}, from = el("p");
-    if (s.file) add(from, el("b", null, "Listed in: "), out(s.file, "https://github.com/stamparm/trails/blob/main/" + s.file.split("/").map(encodeURIComponent).join("/")));
-    if (/^https?:\/\//.test(s.report)) add(from, el("b", null, " because of: "), out(s.report.split(" ")[0], s.report.split(" ")[0]), document.createTextNode(s.report.split(" ").slice(1).join(" ").replace(/^\(#\s*/, " (")));
-    else if (s.report) add(from, el("b", null, " because of: "), document.createTextNode(s.report));
-    else if (s.file) add(from, document.createTextNode(", the file names no report for it"));
-    if (!s.file) add(from, el("b", null, "Listed as: "), document.createTextNode(why(r) + ". Where it comes from is not known here"));
-    var links = add(el("p", "links"), out("Find it in our trails", "https://github.com/search?type=code&q=" + encodeURIComponent("repo:stamparm/trails \"" + r.trail + "\"")), out("Look it up at VirusTotal", "https://www.virustotal.com/gui/search/" + encodeURIComponent(encodeURIComponent(r.trail))));
-    add(c, from, s.names && add(el("p"), el("b", null, "Also called: "), document.createTextNode(s.names)), r.reason && add(el("p"), el("b", null, "Decided: "), document.createTextNode(r.reason)), links,
-      el("p", "sub", "Networks per day, last 30 days" + (waiting ? " (grey: not trusted)" : "") + ". First hit on " + date(r.days.length && r.days[0].day < r.first ? r.days[0].day : r.first) + "."), chart(r.days));
-    if (r.networks.length) add(c, list(["Network", "Runs on", "Last hit", "Events", "Devices", ""], r.networks.map(function (x) {
-      var t = el("td"); about(x).forEach(function (one) { add(t, one); });
-      return [el("td", "name", x.name), el("td", "", x.hardware || "not said"), el("td", "sub", date(x.last)), el("td", "n", n(x.events)), el("td", "n", n(x.devices)), add(t, x.inbound === 1 && tag("from outside"), x.connected === 1 && tag("connected"), x.marked === 1 && tag("marked false", "warn"))];
-    })), r.networks.length === 50 && el("p", "sub", "The first 50."));
+
+  // ---- one trail, one network ----
+
+  function list(pairs) { var d = el("dl"); pairs.forEach(function (p) { if (p && p[1]) { d.appendChild(el("dt", {}, p[0])); d.appendChild(p[1].nodeType ? el("dd", {}, p[1]) : el("dd", {}, p[1])); } }); return d; }
+  function out(text, url) { return el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, text); }
+  function trailFacts(r) {
+    var s = r.source || {}, sum = r.summary || {}, report = (s.report || "").split(" "), web = /^https?:\/\//.test(report[0]), waits = r.days.some(function (d) { return d.waiting; });
+    Object.assign(r, { inside: sum.inside, marked: sum.marked }); r.cell = el("span", { "class": "act" }); choices(r);
+    return el("section", { "class": "wrap facts" }, el("h1", {}, r.trail, el("span", { "class": "type " + r.type }, r.type), r.cell),
+      list([["Listed as", why(r) || "gone from our list"], ["Also called", s.names], ["In the file", s.file && out(s.file, "https://github.com/stamparm/trails/blob/main/" + s.file.split("/").map(encodeURIComponent).join("/"))],
+        ["Because of", web ? el("span", {}, out(report[0], report[0]), " " + report.slice(1).join(" ").replace(/^\(#\s*/, "(")) : s.report || (s.file && "the file names no report")],
+        ["Contacted from inside", sum.inside && many(sum.inside, "network") + " of " + n(r.active) + ", up to " + many(sum.devices, "device") + " in one" + (sum.connected ? ". The connection was made in " + n(sum.connected) : "")], ["Came from outside", sum.outside && "to " + many(sum.outside, "network") + " of " + n(r.active)],
+        ["This week", r.summary && many(sum.week, "network") + ", the week before " + n(sum.before)], ["Marked false", sum.marked && "in " + many(sum.marked, "network")], ["Decided", r.kind && (r.kind === "false" ? "false alarm" : "stays") + (r.reason ? ": " + r.reason : "")],
+        ["Look it up", el("span", {}, out("our trails", "https://github.com/search?type=code&q=" + encodeURIComponent("repo:stamparm/trails \"" + r.trail + "\"")), ", ", out("VirusTotal", "https://www.virustotal.com/gui/search/" + encodeURIComponent(encodeURIComponent(r.trail))))]]),
+      chart("Networks per day" + (waits ? ", grey: not trusted" : ""), r.days, [["a", "networks"], ["b", "waiting"]]));
   }
-  function sender(c, r) {
-    var facts = [r.system, r.hardware, r.sensors && many(r.sensors, "sensor"), r.packets !== null && r.packets !== undefined && n(r.packets) + " packets/s", r.lost !== null && r.lost !== undefined && r.lost + "% lost", "Maltrail " + r.version].filter(Boolean).join(", ");
-    add(c, add(el("p"), el("b", null, "Runs on: "), document.createTextNode(facts)),
-      el("p", "sub", "Last report: " + many(r.trails, "trail") + ", " + n(r.unknown) + " of them not on our list" + (r.unknown ? " and dropped." : ".") + (r.sent.length ? " What it sent in the last 30 days" + (r.more ? ", the first 100" : "") + ":" : "")),
-      r.sent.length && list(["Trail", "Days", "Events", "Devices", ""], r.sent.map(function (x) {
-        return [add(el("td", "name"), el("div", null, x.trail), el("div", "why sub", why(x))), el("td", "n", n(x.days)), el("td", "n", n(x.events)), el("td", "n", n(x.devices)), add(el("td"), x.inbound === 1 && tag("from outside"), x.connected === 1 && tag("connected"), x.marked === 1 && tag("marked false", "warn"))];
-      })));
+  function networkFacts(r) {
+    var act = el("span", { "class": "act" }); hostActions(r).forEach(function (b) { if (b) act.appendChild(b); });
+    var h = el("h1", {}, r.name); flags(Object.assign({}, r, { note: "" })).forEach(function (t) { h.appendChild(t); }); h.appendChild(act);
+    r.sent.forEach(function (d) { d.outside = d.trails - d.inside; });
+    return el("section", { "class": "wrap facts" }, h,
+      list([["Runs on", [r.hardware, r.system, "Maltrail " + r.version].filter(Boolean).join(", ")], ["Sensors", r.sensors && n(r.sensors)], ["Traffic", r.packets !== null && r.packets !== undefined && n(r.packets) + " packets/s" + (r.lost !== null && r.lost !== undefined ? ", " + r.lost + "% lost" : "")],
+        ["Reports", "on " + many(r.days, "day") + ", from " + date(r.first) + " to " + date(r.last)], ["Last report", many(r.trails, "trail") + (r.unknown ? ", " + n(r.unknown) + " of them on no list of ours, and dropped" : ", all on our lists")], ["Ignored because", r.ignored && r.note]]),
+      chart("Trails per day, grey: attackers from outside", r.sent, [["a", "inside"], ["b", "outside"]]));
   }
 
   // ---- the page ----
 
-  function choice() { return TABS[tab][1][view]; }
-  function paint(a) {
-    var head = $("head"), body = $("rows"), columns = choice()[2], h = el("tr"), group = 0;
-    facts.active = a.active; shown = a.rows; head.textContent = body.textContent = "";
-    columns.forEach(function (key) {
-      var th = el("th", NUMBERS.indexOf(key) > -1 ? "n" : ""), on = sort.replace("-", "") === key, can = tab !== "look" && tab !== "decided" && view !== "newcomers" && SORTABLE.indexOf(key) > -1;
-      if (HINTS[key]) th.title = HINTS[key];
-      add(h, add(th, can ? button(TITLES[key] + (on ? sort.charAt(0) === "-" ? " ↓" : " ↑" : ""), function () { sort = sort === "-" + key ? key : "-" + key; page = 0; load(); }, on ? "on" : "") : document.createTextNode(TITLES[key])));
+  function show() {
+    var now = read(), mine = ++asked, one = SECTIONS[now.section].of, same = one && at.section === now.section && at.id === now.id, key = location.hash;
+    if (at.key && at.key !== key) scrolled[at.key] = scrollY;
+    now.key = key; at = now;
+    if (!one) cameFrom = {}, cameFrom[at.section === "networks" ? "networks" : "trails"] = key || null;       // "back" is the list one came from, on its page
+    if (!facts) return;
+    document.body.classList.add("wait");
+    cards(); if (document.activeElement !== $("q")) $("q").value = at.q;
+    $("q").placeholder = at.section === "networks" || at.section === "trail" ? "Search a network, hardware or system" : at.view === "journal" ? "Search the journal" : at.section === "network" ? "Search what it sent" : "Search a name, an address or malware";
+    Promise.all([call("/api/rows?view=" + at.view + "&id=" + at.id + "&page=" + at.page + "&size=" + at.size + "&sort=" + encodeURIComponent(at.sort) + "&q=" + encodeURIComponent(at.q)), one ? call("/api/" + at.section + "?id=" + at.id) : null]).then(function (a) {
+      if (mine !== asked) return;
+      facts.active = a[0].active; at.page = a[0].page;
+      if (one) put("top", el("a", { "class": "back", href: cameFrom[one] || link(one) }, "‹ " + one), (at.section === "trail" ? trailFacts : networkFacts)(a[1]));
+      else put("top");
+      put("bar", tools()); put("list", table(a[0]), a[0].rows.length ? pager(a[0]) : null);
+      document.title = (one ? a[1].trail || a[1].name : at.section) + " - Maltrail community";
+      document.body.classList.remove("wait"); sparks();
+      if (!same || !one) scrollTo(0, scrolled[key] || 0);
+    }).catch(function (e) {
+      if (mine !== asked) return;
+      failed(e);
+      if (one) { put("top", el("a", { "class": "back", href: cameFrom[one] || link(one) }, "‹ " + one)); put("bar"); put("list", el("div", { "class": "wrap empty" }, e.message)); }
     });
-    if (a.rows.length) add(head, h);
-    if (tab === "networks" && facts.joined && facts.joined.length) growth();
-    a.rows.forEach(function (r) {
-      if (view === "urgent" && r.sort !== group) {
-        group = r.sort; var g = add(el("td"), add(el("div"), el("b", null, GROUPS[group][0]), el("em", null, n((facts.look || {})[group]))), el("div", "sub", GROUPS[group][1]));
-        g.colSpan = columns.length; add(body, add(el("tr", "group g" + group), g));
-      }
-      add(body, row(columns, r));
-    });
-    if (!a.rows.length) {
-      var q = $("q").value.trim(), c = add(el("td", "empty"), el("p", null, q ? "Nothing found here." : choice()[3]), q && view !== "all" && tab !== "networks" && button("Search all trails", function () { go("all"); }));
-      add(body, add(el("tr"), c));
-    }
-    $("copy").hidden = view !== "false" || !a.rows.length;
-    var p = $("pager"); p.textContent = "";
-    if (a.pages > 1) {
-      var back = button("Back", function () { page--; load(); up(); }), on = button("Next", function () { page++; load(); up(); });
-      back.disabled = a.page < 1; on.disabled = a.page >= a.pages - 1;
-      add(p, back, el("span", "sub", "Page " + (a.page + 1) + " of " + n(a.pages) + ", " + n(a.total) + (a.more ? "+" : "") + " in all"), on);
-    }
   }
-  function up() { $("tabs").scrollIntoView(); }
-  function growth() {
-    var days = [], sum = 0, by = {}, i, day;
+  function growth() {       // networks that take part, on each of the last 31 days
+    var by = {}, sum = 0, days = [], i;
     facts.joined.forEach(function (d) { by[d[0]] = d[1]; });
-    for (i = 30; i >= 0; i--) { day = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10); sum += by[day] || 0; if (sum) days.push({ day: day, networks: sum }); }
-    var c = el("td"); c.colSpan = choice()[2].length;
-    add($("rows"), add(el("tr", "group"), add(c, el("div", "sub", "Networks that take part, last 30 days, without suspicious and ignored ones"), chart(days))));
+    for (i = 30; i >= 0; i--) days.push(sum += by[daysBack(i)] || 0);
+    return el("span", { "class": "opt end", title: "Networks that take part, in the last 30 days" }, bars("spark", 93, 20, [["", days]], 1));
   }
-  function load() {
-    var mine = ++asked, only = $("only"), some = TABS[tab][1];
-    Object.keys(TABS).forEach(function (t) { $("tab-" + t).className = t === tab ? "on" : ""; });
-    only.textContent = "";
-    if (Object.keys(some).length > 1) Object.keys(some).forEach(function (v) { add(only, button(some[v][0], function () { go(tab, v); }, v === view ? "on" : "")); });
-    $("about").textContent = choice()[1];
-    call("/api/rows?view=" + view + "&page=" + page + "&sort=" + encodeURIComponent(sort) + "&q=" + encodeURIComponent($("q").value.trim())).then(function (a) { if (mine === asked) paint(a); }, function (e) { if (mine === asked) failed(e); });
+  function cards() {
+    var o = facts, here = SECTIONS[at.section].of || at.section;
+    function card(section, name, number, text, warn, more) { return el("a", { href: link(section), "aria-current": here === section ? "page" : null }, el("strong", {}, name), el("b", {}, n(number)), el("span", {}, text), warn && el("span", { "class": "warn" }, warn), more); }
+    put("cards", card("decide", "To decide", (o.look[1] || 0) + (o.look[2] || 0), n(o.look[1]) + " probably false, " + n(o.look[2]) + " growing"), card("trails", "Trails", o.trails, "hit in 30 days"),
+      card("networks", "Networks", o.active, "trusted, " + n(o.waiting) + " new", o.held ? n(o.held) + " suspicious" : "", o.active + o.waiting > 1 && growth()), card("decided", "Decided", o["false"] + o.real, n(o["false"]) + " false alarms, " + n(o.real) + " kept"));
   }
-  function go(t, v) {
-    if ((t === "networks") !== (tab === "networks")) $("q").value = "";        // names of trails are not names of networks
-    if ((t === "networks") !== (tab === "networks")) setTimeout(overview, 0);
-    tab = t; view = v || Object.keys(TABS[t][1])[0]; page = 0; sort = ""; $("toast").hidden = true;
-    $("q").placeholder = t === "networks" ? "Search a network…" : "Search a name or malware…"; load();
-  }
-  function note(cls, title, text, yes, act) { add($("notes"), add(el("div", "note " + cls), add(el("div"), el("b", null, title), document.createTextNode(" " + text)), yes && button(yes, act))); }
+  function note(cls, title, text, name, href) { return el("div", { "class": "note " + cls }, el("p", {}, el("b", {}, title + " "), text), name && el("a", { href: href }, name)); }
   function overview() {
     return call("/api/overview").then(function (o) {
-      var s = $("state"), old = Date.now() / 1000 - o.published_at > 3 * 86400, left = o.trust_days - (o.oldest || 0), first = !facts.trust_days;
-      facts = o; $("notes").textContent = "";
-      s.textContent = [o.active && many(o.active, "trusted network"), o.waiting && many(o.waiting, "network") + " too new to count", o.ignored && n(o.ignored) + " ignored", n(o.today) + " reported today", o.trails && many(o.trails, "trail") + " hit in 30 days"].filter(Boolean).join(" · ");
-      s.title = n(o.published) + " trails on our list. The database has " + (o.size / 1048576).toFixed(0) + " of " + n(Math.round(o.room / 1048576)) + " MB";
-      if (o.full) note("bad", "The database is full.", "New networks are turned away until old days are cleaned up.");
-      if (!o.published) note("warn", "The list of trails is not here yet.", "Reports are turned away until it is, and the servers send them again later.");
-      else if (old) note("warn", "The list of trails is old.", "The last update that worked was on " + when(o.published_at) + ".");
-      if (o.held && tab !== "networks") note("warn", many(o.held, "suspicious network") + ".", "Much of what " + (o.held === 1 ? "it" : "they") + " sent is not on our list, which a real server hardly does. Left out of all numbers until you decide.", "Check " + (o.held === 1 ? "it" : "them"), function () { go("networks"); });
-      if (!o.active && !o.networks) note("good", "It works, and waits for the first report.", "Maltrail servers report once a day when their admin said yes.");
-      else if (!o.active) note("good", "It works.", many(o.networks, "network has", "networks have") + " reported" + (o.today === o.networks ? " today" : ", " + n(o.today) + " of them today") + ". A network is trusted after reports on " + o.trust_days + " different days, so that nobody can flood us. " + (left > 0 ? "The first one has " + n(o.oldest) + ", so there is something to decide from about " + date(new Date(Date.now() + left * 864e5).toISOString().slice(0, 10)) + " on. Until then there is nothing to do." : "The first one is there, its trails show up within minutes."), tab !== "networks" && "See what was reported", function () { go("networks"); });
-      $("tab-look").lastChild.textContent = n((o.look[1] || 0) + (o.look[2] || 0));
-      $("tab-networks").lastChild.textContent = o.held ? n(o.held) : "";
-      if (first) load();
+      var first = !facts, left = o.trust_days - (o.oldest || 0), notes = ["notes"];
+      facts = o;
+      if (o.full) notes.push(note("bad", "The database is full.", "New networks are turned away until old days are cleaned up."));
+      if (!o.published) notes.push(note("warn", "The list of trails is not here yet.", "Reports are turned away until it is, and the servers send them again later."));
+      else if (Date.now() / 1000 - o.published_at > 3 * 86400) notes.push(note("warn", "The list of trails is old.", "The last update that worked was on " + when(o.published_at) + "."));
+      if (!o.active) notes.push(note("good", "It works.", !o.networks ? "Waiting for the first report." : many(o.networks, "network has", "networks have") + " reported. They count after reports on " + o.trust_days + " different days, so there is something to decide from about " + date(daysBack(-Math.max(left, 0))) + " on. Until then there is nothing to do.", o.networks && "what was reported", link("trails", "newcomers")));
+      put.apply(null, notes);
+      if (first) show(); else { cards(); if ($("bar").firstChild) { put("bar", tools()); picked(); } }
     }, failed);
   }
 
-  Object.keys(TABS).forEach(function (t) { var b = button(TABS[t][0], function () { go(t); }); b.id = "tab-" + t; add($("tabs"), add(b, el("em"))); });
-  var typing; $("q").oninput = function () { clearTimeout(typing); typing = setTimeout(function () { page = 0; load(); }, 250); };
-  $("copy").onclick = function () {
-    var t = el("textarea"); shown = shown.filter(function (r) { return r.kind === "false" && listed(r); }); t.value = shown.map(function (r) { return r.trail; }).join("\n"); add(document.body, t); t.select();
-    var ok = false; try { ok = document.execCommand("copy"); } catch (e) { } t.remove(); toast(ok ? many(shown.length, "name") + " copied" : "Copying did not work", !ok);
-  };
+  function theme(light) { document.documentElement.classList.toggle("light", light); }
+  theme(store.get("theme") ? store.get("theme") === "light" : matchMedia("(prefers-color-scheme:light)").matches);
+  $("theme").onclick = function () { var light = !document.documentElement.classList.contains("light"); theme(light); store.set("theme", light ? "light" : "dark"); };
+  var typing;
+  function search() { clearTimeout(typing); var q = $("q").value.trim(); if (q !== at.q) history.replaceState(null, "", to({ q: q })), show(); }
+  $("q").oninput = function () { clearTimeout(typing); typing = setTimeout(search, 300); };
+  $("find").onsubmit = function (e) { e.preventDefault(); search(); };
+  document.addEventListener("keydown", function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey || $("box").open) return;
+    if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $("q").focus(); $("q").select(); }
+    if (e.key === "Escape" && document.activeElement === $("q")) { $("q").value = ""; search(); $("q").blur(); }
+  });
+  addEventListener("hashchange", show);
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+  document.querySelector(".skip").onclick = function (e) { e.preventDefault(); $("main").focus(); };
   overview();
-  setInterval(function () { if (!document.hidden) overview(); }, 60000);
+  setInterval(function () { if (!document.hidden && !$("box").open) overview(); }, 60000);
 })();
