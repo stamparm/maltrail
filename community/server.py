@@ -345,7 +345,11 @@ class Published(object):
         except (IOError, OSError):
             pass
         with urllib.request.urlopen(url + ".gz", timeout=60) as reply, open(new + ".new", "wb") as f:  # nosec B310
-            for chunk in iter(lambda unpacked=gzip.GzipFile(fileobj=reply): unpacked.read(1024 * 1024), b""):
+            unpacked = gzip.GzipFile(fileobj=reply)
+            while True:
+                chunk = unpacked.read(1024 * 1024)
+                if not chunk:
+                    break
                 size += len(chunk)
                 if size > 200 * 1024 * 1024:
                     raise ValueError("'%s' is too large" % url)
