@@ -73,7 +73,7 @@ networks. Single reports are deleted after 90 days, then only totals stay.
 Anybody can send anything to such a server, so it does not believe much:
 
 - a network counts after it has reported on three different days, and all networks of one address range count as one
-- names that are not on Maltrail's list are dropped, and whoever sends many of them stands out
+- names that are not on Maltrail's list are dropped, and a network that sends many of them does not count until a person has looked at it
 - a sender who plays games is ignored, and is not told so
 - reports, new networks, new names and the size of the database all have a limit
 - **no trail is ever added, removed or called a false alarm by reports alone**. A person looks at each
@@ -84,14 +84,14 @@ The code of both sides is open: [the client](../core/community.py) and [the serv
 many sites, you can run a server for them and enter it as `COMMUNITY_URL`:
 
 ```bash
-docker build -t maltrail-community community
+docker build -t maltrail-community -f community/Dockerfile .
 echo 'a long password' > password
 docker run -d -p 8080:8080 -p 127.0.0.1:8081:8081 -v community:/data -v $PWD/password:/password:ro \
   -e COMMUNITY_PASSWORD_FILE=/password maltrail-community
 ```
 
 Put a reverse proxy with HTTPS in front of port 8080, one that sets `X-Forwarded-For` itself
-and takes in a whole request before it passes it on (nginx does, Traefik needs the `buffering` middleware). Port 8081 is the page for you: what needs
-a look, what is spreading, which networks look odd. One click there calls a trail a false alarm for all your sites. It asks for
+and takes in a whole request before it passes it on (nginx does, Traefik needs the `buffering` middleware). Port 8081 is the page for you: which trails
+are probably false alarms, which are growing, why each is on the list, and which networks look odd. There you can call a trail a false alarm for all your sites. It asks for
 the password (any user name), and without a password file it stays closed. The server needs internet access to fetch the list of
 trails. `COMMUNITY_MAX_MB` limits the database, 2048 without it.
