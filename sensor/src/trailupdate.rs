@@ -157,6 +157,10 @@ pub fn python_probe() -> Option<PythonProbe> {
         "python3.6",
         "python3",
         "python",
+        // rc(8) starts services with PATH=/sbin:/bin:/usr/sbin:/usr/bin, and on FreeBSD (and
+        // OPNsense) every Python is in /usr/local/bin: without this the sensor started by
+        // `service` had no interpreter, no trails, and exited.
+        "/usr/local/bin/python3",
     ];
     let mut fallback: Option<PythonProbe> = None;
     for candidate in CANDIDATES {

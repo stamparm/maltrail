@@ -434,6 +434,14 @@ def read_config(config_file):
     for name, value in raw.items():
         config[name] = coerce_option(name, value, not store.is_settings(config_file))
 
+    # Same rule as taking such a file over (store.from_conf): a maltrail.conf from before 3.2 says nothing
+    # about these, and up to 3.1 the trails came with the program. Read directly with '-c' (OPNsense's plugin,
+    # anything that generates its own file) it got no STATIC_TRAILS_URL and so ~5% of the trails.
+    if not store.is_settings(config_file) and not any(_ in raw for _ in options.SINCE_3_2):
+        for name in options.SINCE_3_2:
+            if options.BY_NAME[name].default is not None:
+                config[name] = coerce_option(name, options.BY_NAME[name].default)
+
     for option in ("MONITOR_INTERFACE", "LOG_DIR"):
         if option not in config:
             sys.exit("[!] '%s' has to be set and is missing in '%s'" % (option, config_file))

@@ -13,6 +13,9 @@
 //! errors, things that *might* are warnings, and it never modifies anything (it does not run a
 //! trail update, and it does not create the log directory).
 
+/// core/options.py:SINCE_3_2 (tests/test_settings.py keeps the two equal)
+const SINCE_3_2: &[&str] = &["ALERT_FORMAT", "ALERT_SEVERITY", "ALERT_THROTTLE", "STATIC_TRAILS_URL"];
+
 use std::path::Path;
 
 use crate::config::Config;
@@ -273,8 +276,11 @@ pub fn run(cfg: &Config) -> i32 {
     // Only when this sensor is the one doing the updating. With DISABLE_TRAIL_UPDATES the file is
     // built by the server or a cron job and where its content came from is not this sensor's call.
     if !cfg.disable_trail_updates {
-        let configured =
-            cfg.raw.get("STATIC_TRAILS_URL").and_then(|v| v.as_str()).map(|v| !v.trim().is_empty()).unwrap_or(false);
+        // A file from before 3.2 names none of the options that came with it, and the updater
+        // (core/settings.py:read_config) gives such a file the default address - so does this.
+        let older = !SINCE_3_2.iter().any(|name| cfg.raw.contains_key(*name));
+        let configured = older
+            || cfg.raw.get("STATIC_TRAILS_URL").and_then(|v| v.as_str()).map(|v| !v.trim().is_empty()).unwrap_or(false);
         if !configured {
             r.line(
                 Level::Fail,

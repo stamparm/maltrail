@@ -240,6 +240,16 @@ class TestImport(_Case):
         off, _ = store.import_conf(self.write("off.conf", "ALERT_THROTTLE 60\nUSE_HEURISTICS true\n"), "test")       # the control: 3.2 or newer
         self.assertIsNone(off["STATIC_TRAILS_URL"])
 
+    def test_an_old_file_read_directly_gets_the_trails_address(self):
+        """OPNsense's plugin writes a 3.1-style maltrail.conf and runs with '-c': no STATIC_TRAILS_URL, 5% of the trails."""
+
+        config, _ = self.config(self.write("old.conf", "MONITOR_INTERFACE any\nLOG_DIR %s\nHTTP_PORT 8338\nUPDATE_PERIOD 86400\nUSE_HEURISTICS true\n" % self.dir))
+        self.assertIn("trails.csv.gz", config["STATIC_TRAILS_URL"])
+        config, _ = self.config(self.write("new.conf", "MONITOR_INTERFACE any\nLOG_DIR %s\nHTTP_PORT 8338\nUPDATE_PERIOD 86400\nALERT_THROTTLE 60\n" % self.dir))
+        self.assertNotIn("STATIC_TRAILS_URL", config)      # the control: 3.2 or newer, left empty on purpose
+        with open(os.path.join(REPO, "sensor", "src", "selftest.rs")) as f:
+            self.assertIn('const SINCE_3_2: &[&str] = &[%s];' % ", ".join('"%s"' % _ for _ in options.SINCE_3_2), f.read())
+
     def test_own_trails_in_the_old_folder_are_read_again(self):
         with mock.patch.object(store, "old_custom_trails", lambda: ["mine.txt"]):
             stored, notes = store.import_conf(self.write("a.conf", "HTTP_PORT 8111\n"), "test")
