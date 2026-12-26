@@ -337,6 +337,18 @@ class ServerTest(Base):
         self.store.refresh()
         self.assertEqual([(_["trail"], _["inside"]) for _ in self.rows("few")], [("evil.example", 1)])
 
+    def test_who_contributes(self):
+        of = self.store.countries.of
+        self.assertEqual([of(_) for _ in ("161.53.72.120", "::ffff:161.53.72.120", "2001:b68::1", "192.168.0.7", "::1", "x")], ["HR", "HR", "HR", "", "", ""])
+        self.assertEqual(self.post(self.network(1), address="161.53.72.120")[0], 200)
+        self.assertEqual(self.post(self.network(1), address="10.0.0.1")[0], 200)        # not known now, so what was known stays
+        self.assertEqual(self.post(self.network(2), address="8.8.8.8")[0], 200)
+        found = self.page("/api/overview")[1]["contributors"]
+        self.assertEqual((found["count"], sorted(map(tuple, found["countries"]))), (2, [("HR", 1), ("US", 1)]))
+        self.assertEqual([_["country"] for _ in self.rows("networks", "&q=croatia&countries=HR")], ["HR"])
+        self.assertEqual(self.rows("networks", "&q=croatia&countries=')%20OR%201%20--"), [])
+        self.assertEqual([_["country"] for _ in self.rows("networks", "&sort=-country")], ["US", "HR"])
+
     def test_one_place_is_one_network(self):
         for number in range(1, 9):
             self.post(self.network(number), address="5.5.5.%d" % number)
@@ -552,7 +564,7 @@ class ServerTest(Base):
         overview = self.page("/api/overview")[1]
         self.assertEqual((overview["held"], overview["active"], overview["look"]), (2, 1, {"3": 1}))
         held = [_ for _ in self.rows("networks") if _["held"] == server.HELD]
-        self.assertEqual(self.rows("networks")[:2], held)                                       # first on the page
+        self.assertEqual(self.rows("networks")[-2:], held)                                      # after those who help
         code, answer = self.page("/api/network?id=%d" % held[0]["id"])
         self.assertEqual((code, answer["sent"]), (200, [{"day": DATE, "trails": 1, "inside": 1, "events": 5}]))
         self.assertEqual([(_["trail"], _["why"]) for _ in self.rows("sent", "&id=%d" % held[0]["id"])], [("evil.example", ["x", "y"])])
@@ -599,12 +611,12 @@ class ServerTest(Base):
             self.assertLessEqual(set(then["trails"][0]), set(entry))
 
     def test_a_newer_server(self):
-        self.store.take = lambda place, content: {"format": 7, "networks": 12, "seen": {"evil.example": 5, "other.example": {"count": 3}}, "news": ["x"]}
+        self.store.take = lambda *_: {"format": 7, "networks": 12, "seen": {"evil.example": 5, "other.example": {"count": 3}}, "news": ["x"]}
         report = community.report
         self.addCleanup(setattr, community, "report", report)
         community.report = lambda date: dict(self.SENT["4.0-rc5"], trails=[self.entry(), self.entry("other.example")])
         self.assertEqual({name: value for name, value in community.send(DATE).items() if name in ("networks", "seen")}, {"networks": 12, "seen": {"evil.example": 5}})
-        self.store.take = lambda place, content: {"networks": 12}
+        self.store.take = lambda *_: {"networks": 12}
         self.assertEqual(community.send(DATE)["seen"], {})
 
     def test_a_database_of_a_later_version(self):

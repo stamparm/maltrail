@@ -17,7 +17,8 @@ Anybody can send anything, so:
 - every kind of growth has a limit, and the oldest days go first when the database reaches MAX_SIZE
 
 What is kept: the report, under a hash of its random id, and a keyed hash of the sender's address range (/24, or
-/48 with IPv6), which only tells whether two networks are in the same place. The address itself is never stored.
+/48 with IPv6), which only tells whether two networks are in the same place. Of the address
+itself only the country is stored.
 """
 
 import array
@@ -83,7 +84,7 @@ MAX_FALSE_ALARMS = 500      # as many as core/community.py of 4.0-rc5 takes
 MAX_LISTED = 100000         # rows of the page that can be paged to. Beyond that one has to search
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS networks (id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT UNIQUE, place BLOB, first TEXT, last TEXT, date TEXT, days INTEGER, version TEXT, trails INTEGER, unknown INTEGER, ignored INTEGER DEFAULT 0, note TEXT, setup TEXT, held INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS networks (id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT UNIQUE, place BLOB, first TEXT, last TEXT, date TEXT, days INTEGER, version TEXT, trails INTEGER, unknown INTEGER, ignored INTEGER DEFAULT 0, note TEXT, setup TEXT, held INTEGER DEFAULT 0, country TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS trails (id INTEGER PRIMARY KEY AUTOINCREMENT, trail TEXT UNIQUE, type TEXT, list TEXT, first TEXT);
 CREATE TABLE IF NOT EXISTS hits (day TEXT, network INTEGER, trail INTEGER, events INTEGER, devices INTEGER, inbound INTEGER, connected INTEGER, marked INTEGER, PRIMARY KEY (day, network, trail)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS hits_trail ON hits (trail, day);
@@ -160,6 +161,38 @@ def place_of(address):
         return "?"
     ip = getattr(ip, "ipv4_mapped", None) or ip
     return str(ipaddress.ip_network("%s/%d" % (ip, 24 if ip.version == 4 else 48), strict=False))
+
+
+class Countries(object):
+    """Which country an address is registered in, from the tables Maltrail comes with (see core/geo.py). Nobody is asked."""
+
+    def __init__(self):
+        self.tables = {}
+        for version, name in ((4, "ip2cc.csv.gz"), (6, "ip2cc6.csv.gz")):
+            path = next((_ for _ in (os.path.join(HERE, name), os.path.join(HERE, "..", "data", name)) if os.path.isfile(_)), None)
+            starts, names, at = array.array("Q"), [], 0         # of an IPv6 address the first half
+            if path:
+                with gzip.open(path, "rt", encoding="ascii") as f:
+                    if not next(f).startswith("#hexdelta1"):
+                        continue
+                    for line in f:
+                        step, _, name = line.strip().partition(",")
+                        at += int(step, 16)
+                        starts.append(at)
+                        names.append(sys.intern(name))
+            self.tables[version] = starts, names
+
+    def of(self, address):
+        """'HR', or '' for local addresses and whatever else is in no country"""
+
+        try:
+            ip = ipaddress.ip_address(address)
+        except ValueError:
+            return ""
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        starts, names = self.tables.get(ip.version, ((), ()))
+        at = bisect.bisect_right(starts, int(ip) >> (64 if ip.version == 6 else 0)) - 1
+        return names[at] if at >= 0 and ip.is_global else ""
 
 
 def checked(content):
@@ -441,6 +474,7 @@ class Store(object):
         self._upgrade()
         self.published = Published(os.path.join(folder, "published.bin"))
         self.key = self._key(os.path.join(folder, "key"))
+        self.countries = Countries()
         self.hour, self.counted = None, collections.Counter()
         self.trimmed = None
         self.active = 0                     # places that count, see refresh()
@@ -514,7 +548,9 @@ class Store(object):
             raise Refused(429, "too many reports")
         self._count(("reports", place), MAX_REPORTS)
 
-    def take(self, place, content):
+    def take(self, place, content, address=""):
+        """Of the address only the country is kept."""
+
         if self.published.hashes is None:
             raise Refused(503, "the list of trails is not here yet, try again later")
         ident, version, date, found, setup = checked(content)
@@ -541,7 +577,7 @@ class Store(object):
             if held == NOT_HELD and unknown > 20 and unknown * 5 > len(found):
                 held = HELD         # until a person says otherwise: one good report does not help
             trusted = days >= TRUST_DAYS and not ignored and held != HELD
-            self.db.execute("UPDATE networks SET place = ?, last = ?, date = MAX(IFNULL(date, ''), ?), days = ?, version = ?, trails = ?, unknown = ?, setup = ?, held = ? WHERE id = ?", (place, today, date, days, version, len(found), unknown, json.dumps(setup), held, network))
+            self.db.execute("UPDATE networks SET place = ?, last = ?, date = MAX(IFNULL(date, ''), ?), days = ?, version = ?, trails = ?, unknown = ?, setup = ?, held = ?, country = IFNULL(NULLIF(?, ''), country) WHERE id = ?", (place, today, date, days, version, len(found), unknown, json.dumps(setup), held, self.countries.of(address), network))
             seen = {}
             if not ignored:         # it is not told that it is ignored
                 # sent again: it replaces the first one, and only what it adds is counted
@@ -568,7 +604,7 @@ class Store(object):
                     seen[trail] = others
             return {"networks": max(self.active, 1), "seen": seen}
 
-    def leave(self, _, content):
+    def leave(self, _, content, address=""):
         """Forget a network and all it ever reported."""
 
         try:
@@ -735,18 +771,21 @@ class Store(object):
 
     # view: (which ones, in what order), all of them with a page, a search and a sorting of their own
     NETWORKS = {"networks": "1", "trusted": "n.ignored = 0 AND n.held <> 1 AND n.days >= %d" % TRUST_DAYS, "new": "n.ignored = 0 AND n.held <> 1 AND n.days < %d" % TRUST_DAYS, "held": "n.ignored = 0 AND n.held = 1", "ignored": "n.ignored > 0"}
-    NETWORK_SORTS = {"first": "n.first", "last": "n.last", "days": "n.days", "trails": "n.trails", "unknown": "n.unknown", "name": "n.hash"}
+    NETWORK_SORTS = {"first": "n.first", "last": "n.last", "days": "n.days", "trails": "n.trails", "unknown": "n.unknown", "name": "n.hash", "country": "n.country"}
     PARTS = {"sent": "1", "sent-inside": "x.inbound = 0", "sent-outside": "x.inbound = 1", "reporters": "1"}
     PART_SORTS = {"trail": "t.trail", "type": "t.type", "days": "x.days", "events": "x.events", "devices": "x.devices", "last": "x.last", "inside": "s.inside"}
-    REPORTER_SORTS = {"name": "n.hash", "days": "x.days", "events": "x.events", "devices": "x.devices", "last": "x.last"}
+    REPORTER_SORTS = {"name": "n.hash", "country": "n.country", "days": "x.days", "events": "x.events", "devices": "x.devices", "last": "x.last"}
 
-    def rows(self, view, search="", sort="", page=0, size=PAGE, ident=0):
+    def rows(self, view, search="", sort="", page=0, size=PAGE, ident=0, countries=""):
+        """`countries`: codes that the search stands for as well. The browser knows what they are called."""
+
         size = int(size)
         if size not in (25, 50, 100):
             raise Refused(400, "25, 50 or 100")
         page = max(0, min(int(page), MAX_LISTED // size - 1))
         like = "%" + re.sub(r"([%_\\])", r"\\\1", search[:200].lower()) + "%"
-        found = lambda *columns: "(%s)" % " OR ".join("%s LIKE ? ESCAPE '\\'" % _ for _ in columns)
+        found = lambda *columns: "(%s)" % " OR ".join(_ if _ is within else "%s LIKE ? ESCAPE '\\'" % _ for _ in columns)
+        within = "n.country IN (%s)" % ",".join("'%s'" % _ for _ in re.findall(r"\b[A-Z]{2}\b", countries[:1000]))
         named = ("t.trail", "reason(t.trail)") if search else ("t.trail",)      # asking for the reason of every trail takes a while
         neighbours = "(SELECT COUNT(*) FROM networks x WHERE x.place = n.place) AS neighbours"
 
@@ -756,8 +795,8 @@ class Store(object):
 
         def function(db):
             if view in self.NETWORKS:
-                return self._paged(db, "n.id, substr(n.hash, 1, 10) AS name, n.first, n.last, n.days, n.version, n.trails, n.unknown, n.ignored, n.held, n.note, n.setup, %s" % neighbours, "networks n", "%s AND %s" % (self.NETWORKS[view], found("n.hash", "IFNULL(n.setup, '')", "IFNULL(n.note, '')")),
-                                   sorted_by(self.NETWORK_SORTS, "n.held = 1 AND n.ignored = 0 DESC, n.ignored > 0, n.unknown * 1.0 / MAX(n.trails, 1) DESC, n.last DESC, n.id"), (like,) * 3, page, size)
+                return self._paged(db, "n.id, substr(n.hash, 1, 10) AS name, n.first, n.last, n.days, n.version, n.trails, n.unknown, n.ignored, n.held, n.note, n.setup, n.country, %s" % neighbours, "networks n", "%s AND %s" % (self.NETWORKS[view], found("n.hash", "IFNULL(n.setup, '')", "IFNULL(n.note, '')", within)),
+                                   sorted_by(self.NETWORK_SORTS, "n.ignored > 0, n.held = 1, n.first DESC, n.id DESC"), (like,) * 3, page, size)
             if view in ("false", "real"):
                 return self._paged(db, "d.trail, d.kind, d.reason, d.at, d.gone, s.inside, t.list, t.type, t.id", "decisions d LEFT JOIN trails t ON t.trail = d.trail LEFT JOIN summary s ON s.trail = t.id", "d.kind = '%s' AND %s" % (view, found("d.trail", "d.reason")),  # nosec B608
                                    sorted_by({"trail": "d.trail", "at": "d.at", "reason": "d.reason"}, "d.at DESC, d.trail"), (like,) * 2, page, size)
@@ -765,7 +804,7 @@ class Store(object):
                 return self._paged(db, "at, what", "journal", found("what"), "rowid DESC", (like,), page, size)
             if view == "reporters":
                 source = "(SELECT network, COUNT(*) AS days, MAX(day) AS last, SUM(events) AS events, MAX(devices) AS devices, MAX(connected) AS connected, MAX(marked) AS marked, MIN(inbound) AS inbound FROM hits WHERE trail = %d AND day >= '%s' GROUP BY network) x JOIN networks n ON n.id = x.network" % (int(ident), _day(WINDOW))  # nosec B608
-                return self._paged(db, "n.id, substr(n.hash, 1, 10) AS name, n.days AS reports, n.ignored, n.held, n.setup, %s, x.*" % neighbours, source, found("n.hash", "IFNULL(n.setup, '')"), sorted_by(self.REPORTER_SORTS, "%s DESC, x.events DESC, n.id" % COUNTS.replace("days", "n.days")), (like,) * 2, page, size)
+                return self._paged(db, "n.id, substr(n.hash, 1, 10) AS name, n.days AS reports, n.ignored, n.held, n.setup, n.country, %s, x.*" % neighbours, source, found("n.hash", "IFNULL(n.setup, '')", within), sorted_by(self.REPORTER_SORTS, "%s DESC, x.events DESC, n.id" % COUNTS.replace("days", "n.days")), (like,) * 2, page, size)
             if view in self.PARTS:
                 days = ",".join("'%s'" % _day(_) for _ in range(-1, WINDOW + 1))        # each day by itself, the way the table is sorted
                 source = "(SELECT trail, COUNT(*) AS days, MAX(day) AS last, SUM(events) AS events, MAX(devices) AS devices, MAX(connected) AS connected, MAX(marked) AS marked, MIN(inbound) AS inbound FROM hits WHERE day IN (%s) AND network = %d GROUP BY trail) x JOIN trails t ON t.id = x.trail LEFT JOIN summary s ON s.trail = t.id LEFT JOIN decisions d ON d.trail = t.trail" % (days, int(ident))  # nosec B608
@@ -806,6 +845,20 @@ class Store(object):
         row.update(system=_system(setup) if setup else "", hardware=_hardware(setup) if setup else "", sensors=setup.get("sensors"), packets=setup.get("packets"), lost=setup.get("lost"))
         return row
 
+    @staticmethod
+    def _contributors(db):
+        """Everybody who reported lately, whether it counts already or not, without the suspicious and the ignored"""
+
+        countries, hardware, systems, sensors, packets, count = collections.Counter(), collections.Counter(), collections.Counter(), 0, 0, 0
+        for country, setup in db.execute("SELECT country, setup FROM networks WHERE ignored = 0 AND held <> 1 AND last >= ?", (_day(WINDOW),)):
+            setup, count = json.loads(setup or "{}"), count + 1
+            countries[country or ""] += 1
+            hardware[setup and _hardware(setup) or ""] += 1
+            systems[setup and _system(setup) or ""] += 1
+            sensors += setup.get("sensors") or 0
+            packets += setup.get("packets") or 0
+        return {"count": count, "sensors": sensors, "packets": packets, "countries": countries.most_common(), "hardware": hardware.most_common(12), "systems": systems.most_common(12)}
+
     def overview(self):
         def function(db):
             one = lambda query, *arguments: db.execute(query, arguments).fetchone()[0]
@@ -813,6 +866,7 @@ class Store(object):
                     "held": one("SELECT COUNT(*) FROM networks WHERE ignored = 0 AND held = 1"),
                     "ignored": one("SELECT COUNT(*) FROM networks WHERE ignored > 0"), "today": one("SELECT COUNT(*) FROM networks WHERE last = ? AND ignored = 0", _day()), "trails": one("SELECT COUNT(*) FROM summary"),
                     "look": dict(db.execute("SELECT s.sort, COUNT(*) FROM summary s JOIN trails t ON t.id = s.trail LEFT JOIN decisions d ON d.trail = t.trail WHERE d.kind IS NULL AND s.inside > 0 GROUP BY s.sort").fetchall()),
+                    "reported": one("SELECT COUNT(*) FROM trails"), "contributors": self._contributors(db),
                     "joined": [tuple(_) for _ in db.execute("SELECT MAX(first, ?), COUNT(*) FROM networks WHERE ignored = 0 AND held <> 1 GROUP BY 1 ORDER BY 1", (_day(WINDOW),))],
                     "false": one("SELECT COUNT(*) FROM decisions WHERE kind = 'false'"), "real": one("SELECT COUNT(*) FROM decisions WHERE kind = 'real'"),
                     "attackers": one("SELECT COUNT(*) FROM summary WHERE outside > 0"), "inside": one("SELECT COUNT(*) FROM summary WHERE inside > 0")}
@@ -838,7 +892,7 @@ class Store(object):
         """Who is it, and what has it sent?"""
 
         def function(db):
-            row = db.execute("SELECT id, substr(hash, 1, 10) AS name, first, last, days, version, trails, unknown, ignored, held, note, setup, (SELECT COUNT(*) FROM networks x WHERE x.place = n.place) AS neighbours FROM networks n WHERE id = ?", (int(ident),)).fetchone()
+            row = db.execute("SELECT id, substr(hash, 1, 10) AS name, first, last, days, version, trails, unknown, ignored, held, note, setup, country, (SELECT COUNT(*) FROM networks x WHERE x.place = n.place) AS neighbours FROM networks n WHERE id = ?", (int(ident),)).fetchone()
             if row is None:
                 raise Refused(404, "there is no such network")
             days = [_day(_) for _ in range(-1, WINDOW + 1)]         # each day by itself, the way the table is sorted
@@ -904,7 +958,7 @@ FRONT = """<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport 
 <h2>What is in a report</h2>
 <p>For each trail of the public lists that was hit on the day before: how many events, on how many devices, from outside or from inside, whether a connection was made, and whether somebody marked it as a false positive. Also what Maltrail runs on: system, hardware, number of sensors, traffic, lost packets and where alerts go. The version of Maltrail and a random id that tells one network from another go with it.</p>
 <p>Never in it: your own trails, local addresses, names of devices, sensors or users, times of day, and any other traffic.</p>
-<p>The address a report comes from is not stored. A keyed hash of its range is, so that nobody can pose as many networks. Single reports are deleted after %d days, then only totals stay. Who leaves is deleted at once.</p>
+<p>The address a report comes from is not stored. Its country is, and a keyed hash of its range, so that nobody can pose as many networks. Single reports are deleted after %d days, then only totals stay. Who leaves is deleted at once.</p>
 <h2>Join or leave</h2>
 <p>In the dashboard under Settings, or with <code>sudo maltrail community on</code> and <code>off</code>. <code>maltrail community</code> prints the whole report. The code of both sides is open: <a href="https://github.com/stamparm/maltrail/blob/master/core/community.py">client</a>, <a href="https://github.com/stamparm/maltrail/tree/master/community">server</a>.</p></html>"""
 
@@ -1027,7 +1081,7 @@ class Public(Handler):
             if not _at_work.acquire(timeout=5):
                 raise Refused(503, "try again later")
             try:
-                retval = action(place, unpack(content))
+                retval = action(place, unpack(content), address)
             finally:
                 _at_work.release()
             self.answer(200, retval)
@@ -1074,7 +1128,7 @@ class Review(Handler):
                 if path == "/api/overview":
                     return self.answer(200, self.store.overview())
                 if path == "/api/rows":
-                    return self.answer(200, self.store.rows(query.get("view", "urgent"), query.get("q", ""), query.get("sort", ""), query.get("page", "0"), query.get("size", Store.PAGE), query.get("id", "0")))
+                    return self.answer(200, self.store.rows(query.get("view", "urgent"), query.get("q", ""), query.get("sort", ""), query.get("page", "0"), query.get("size", Store.PAGE), query.get("id", "0"), query.get("countries", "")))
                 if path == "/api/sparks":
                     return self.answer(200, self.store.sparks(query.get("ids", "")))
                 if path in ("/api/trail", "/api/network"):

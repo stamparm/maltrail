@@ -67,8 +67,8 @@ Maltrail cannot know what else is on that list.
 
 ## What happens with it
 
-The address a report comes from is not stored. Only a keyed hash of its address range is, so that nobody can pose as many
-networks. Single reports are deleted after 90 days, then only totals stay.
+The address a report comes from is not stored. Its country is, so that we see where Maltrail is used, and a keyed hash of its
+address range, so that nobody can pose as many networks. Single reports are deleted after 90 days, then only totals stay.
 
 Anybody can send anything to such a server, so it does not believe much:
 

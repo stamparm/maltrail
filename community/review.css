@@ -35,8 +35,6 @@ button.bad:hover:not(:disabled){border-color:var(--high);color:var(--high)}
 #cards strong{font-size:13px;color:var(--text);font-weight:600}
 #cards b{font:700 19px var(--mono);color:var(--text)}
 #cards .warn{color:var(--warn)}
-#cards .end{margin-left:auto}#cards .end svg{width:60px}
-@media(max-width:1590px){#cards .end{display:none}}
 main{padding:12px 16px 40px}
 .note{display:flex;align-items:center;gap:14px;margin-bottom:12px;padding:8px 14px;background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--good);border-radius:8px}
 .note.warn{border-left-color:var(--warn)}.note.bad{border-left-color:var(--high)}
@@ -101,6 +99,21 @@ figcaption{color:var(--muted);margin-bottom:5px}
 svg.days{display:block;width:100%;height:92px}
 svg.days .a{fill:var(--accent)}svg.days .b{fill:var(--muted);opacity:.6}svg.days .z{fill:var(--line)}
 .axis{display:flex;justify-content:space-between;color:var(--muted);font-size:11.5px;margin-top:3px}
+.who{margin-bottom:14px}
+.tiles{display:flex;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.tiles div{flex:1;min-width:128px;padding:12px 18px;border-right:1px solid var(--line)}
+.tiles div:last-child{border-right:0}
+.tiles b{display:block;font:700 25px/1.2 var(--mono)}
+.tiles div:first-child b{color:var(--accent)}
+.tiles span{color:var(--muted)}
+.shares{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.3fr);gap:16px 34px;padding:14px 18px 16px}
+.shares h2,.shares figcaption{font-size:13px;font-weight:600;margin:0 0 8px;color:var(--muted)}
+.shares ul{list-style:none;margin:0;padding:0}
+.shares li{display:grid;grid-template-columns:minmax(0,1fr) auto 38px 70px;gap:9px;align-items:center;line-height:23px}
+.shares li>:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);text-decoration:none}
+.shares a:hover{color:var(--accent)!important;text-decoration:underline!important}
+.shares li b{font:600 13px var(--mono);text-align:right}.shares li .sub{text-align:right;font-size:12px}
+.shares .meter{width:70px;margin:0}
 dialog{width:560px;max-width:94vw;max-height:90vh;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px 22px}
 dialog::backdrop{background:#050910b8}
 dialog h2{font-size:15px;margin:0 0 8px;overflow-wrap:anywhere}
@@ -112,7 +125,8 @@ dialog .end{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-
 #toast:empty{display:none}
 #toast.bad{border-color:var(--high)}
 .wait #list{opacity:.55}
-@media(max-width:1180px){.opt{display:none}}
+@media(min-width:1181px) and (max-width:1560px){.shares{gap:16px 26px}.shares li{grid-template-columns:minmax(0,1fr) auto 32px 34px}.shares .meter{width:34px}}
+@media(max-width:1180px){.opt{display:none}.shares{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){
 header{gap:10px;padding:0 12px}.brand span,#find kbd{display:none}
 #cards{grid-template-columns:1fr 1fr;padding:10px 12px 0;gap:8px}
@@ -132,5 +146,6 @@ td[data-l]::before{content:attr(data-l) " ";color:var(--muted)}
 .act button{margin:3px 8px 3px 0;padding:7px 12px}
 .facts{grid-template-columns:minmax(0,1fr);padding:12px 14px}.facts h1{grid-column:auto}.facts h1 .act{margin-left:0}
 .pager{flex-wrap:wrap}
+.shares{grid-template-columns:minmax(0,1fr);padding:12px 14px}.tiles div{min-width:33%;padding:9px 12px;border-right:0}.tiles b{font-size:20px}
 }
 @media(forced-colors:active){.meter i,svg.spark,svg.days .a{forced-color-adjust:none}}
