@@ -122,9 +122,10 @@
   // where the info names what it is. "domain", "ipinfo" or "generic" are lists of things that have nothing in
   // common. Mirrored by core/verdict.py:is_family.
   var FAMILY_RE = /(?:\(malware\)|\bpua \(suspicious\))$/, MIXED_RE = /\b(?:generic|fakeapp|fakeav|unknown)\b/;
+  var TOR_RE = /^tor exit node|\(tor node\)$/;
   var _famCache = Object.create(null), _famCacheN = 0;
   function isFamily(type, ikey, heur, src, nt) {
-    if (type === "IP" && ikey.indexOf(TOR) === 0) return nt !== src;   // a device of ours and the Tor exits it went to, a torrent met 14 a day
+    if (type === "IP" && TOR_RE.test(ikey)) return nt !== src;   // a device of ours and the Tor nodes it went to, a torrent met 14 a day
     if (heur || type !== "DNS") return false;
     var c = _famCache[ikey]; if (c !== undefined) return c;
     if (_famCacheN > 20000) { _famCache = Object.create(null); _famCacheN = 0; }
@@ -152,6 +153,28 @@
   // are not: whoever is behind them changes exits, so they become one threat (floodKey) that is never noise.
   function isNoise(t) { return (t.sev === 1 || (t.sev === 2 && torVisit(t.trail, t.info, t.src))) && ("" + t.ref).indexOf(HEUR_INFIX) < 0 && normTrail(t.trail) === t.src; }
   function torVisit(trail, info, src) { return ("" + info).indexOf(TOR) === 0 && normTrail(trail) === src; }
+  // Nobody has to act on a stranger who got nothing: of 1,580 on one network in 58 days not one was let in, and they were
+  // two rows of three. At most medium, and only with proof on both ends. Theirs: a source outside, not a server that
+  // answers (port 53, 80, 443). Ours: every destination is private or was visited by a listed address (visited()), or
+  // else it is a machine of ours with a public address that went somewhere, and that is a threat.
+  // A request whose answer nobody saw stays. What says nothing of an answer (user agent, list of paths, a scan) is a knock.
+  // "ipinfo" and "domain" are what a device does all day, and tell something only beside a threat of the same device:
+  // the opened threat has them there. Mirrored by core/verdict.py:is_background.
+  var CONTEXT_RE = /^(?:ipinfo|domain) \(suspicious\)$/, KNOCK_RE = /^(?:UA|PATH|JA3|JA4|DNS)$/;
+  function visited(threats) {
+    var out = new Set();
+    threats.forEach(function (t) { if (t.type === "IP" && !LOCAL_RE.test(t.src) && (t.trail === TOR && t.kind === "flood" || normTrail(t.trail) === t.src)) t.dstS.vals.forEach(function (d) { out.add(d); }); });
+    return out;
+  }
+  function isBackground(t, own) {
+    var heur = ("" + t.ref).indexOf(HEUR_INFIX) > -1, f = t.facts ? t.facts.split(",") : [], codes, asked;
+    var knock = !LOCAL_RE.test(t.src) && setList(t.dstS).every(function (d) { return d === "\u2026" || LOCAL_RE.test(d) || own.has(d); });
+    if (!knock) return t.sev === 1 && t.type === "DNS" && !heur && CONTEXT_RE.test(infoKey(t.info));
+    if (t.sev > 2 || setList(t.srcS).some(function (s) { return LOCAL_RE.test(s); }) || setList(t.sportS).some(function (p) { return p === "53" || p === "80" || p === "443"; })) return false;
+    codes = f.filter(function (c) { return /^\d/.test(c); }); asked = t.type === "URL" || t.type === "HTTP";
+    if (f.some(function (c) { return !/^\d|^spoke$|^unseen$/.test(c); }) || codes.some(function (c) { return c.charAt(0) === "2" || c.charAt(0) === "5" && c !== "501"; })) return false;
+    return asked ? codes.length > 0 && f.indexOf("unseen") < 0 : KNOCK_RE.test(t.type) || heur;
+  }
   // The events one line stands for. A throttled or condensed line writes each field its events
   // differed in as a comma list - one source port per connection - and the overflow as " (+N more)".
   // Counted as one, a replayed tripice day showed 286 events for 7,126; this reads back 7,064, and
@@ -481,7 +504,7 @@
 
   root.MT_ENGINE = {
     murmur3: murmur3, padz: padz, threatUID: threatUID, hourOf: hourOf,
-    newSet: newSet, accum: accum, setList: setList, fwdClient: fwdClient, charTrim: charTrim, normTrail: normTrail, trailsOf: trailsOf, factOf: factOf, infoKey: infoKey, isNoise: isNoise, rowWeight: rowWeight, floodKey: floodKey,
+    newSet: newSet, accum: accum, setList: setList, fwdClient: fwdClient, charTrim: charTrim, normTrail: normTrail, trailsOf: trailsOf, factOf: factOf, infoKey: infoKey, isNoise: isNoise, visited: visited, isBackground: isBackground, rowWeight: rowWeight, floodKey: floodKey,
     SEVERITY_FALLBACK: SEVERITY_FALLBACK, setSeverity: setSeverity, severityOf: severityOf,
     EVENT_FIELDS: EVENT_FIELDS, jsonEventRow: jsonEventRow, parseEvents: parseEvents, aggregate: aggregate, aggregateRows: aggregateRows, mergeRows: mergeRows,
     DGA_INFIX: DGA_INFIX, DNS_EXH_INFIX: DNS_EXH_INFIX, HEUR_INFIX: HEUR_INFIX, FLOOD_PREFIX: FLOOD_PREFIX, FLOOD_THRESH: FLOOD_THRESH, TOR: TOR, torVisit: torVisit,

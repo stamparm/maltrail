@@ -35,7 +35,7 @@ VARS = ("HTTP_CODE_RE", "OUTCOME_TRAIL_RE", "ASKED_RE", "OUTCOMES", "ASK_WAIT_SE
 
 DRIVER = r"""
 var input = %s, E = self.MT_ENGINE, _dataVer = 0;
-var setList = E.setList, normTrail = E.normTrail, isNoise = E.isNoise, state = { aliases: input.names };
+var setList = E.setList, normTrail = E.normTrail, isNoise = function (t) { return E.isNoise(t) || E.isBackground(t, state._mine); }, state = { aliases: input.names };
 E.setSeverity(input.severity);
 %s
 var agg = E.aggregateRows([]), out = [];
@@ -90,7 +90,7 @@ def python(chunks, names=None):
             event = parse_event_line(line) if line else None
             if event:
                 day.add(event)
-        out.append(dict((key, [verdict.landed(_), verdict.is_noise(_), verdict.sentence(_, names)]) for key, _ in day.threats.items()))
+        out.append(dict((key, [verdict.landed(_), verdict.is_noise(_) or verdict.is_background(_), verdict.sentence(_, names)]) for key, _ in day.threats.items()))
     return out
 
 
@@ -213,17 +213,18 @@ def fuzzed(seed, count):
     """Lines out of small pools, so threats repeat, change their facts and pair up."""
 
     rnd = random.Random(seed)
-    notes = ["", "", " (HTTP 200)", " (HTTP 301)", " (HTTP 404)", " (HTTP 503)", " (connected)", " (connected %s:443)" % WEB, " (refused)", " (no answer)",
+    notes = ["", "", " (HTTP 200)", " (HTTP 301)", " (HTTP 404)", " (HTTP 503)", " (HTTP 501)", " (connected)", " (connected %s:443)" % WEB, " (refused)", " (no answer)",
              " (NXDOMAIN)", " (SERVFAIL)", " (REFUSED)", " (sinkholed 192.0.2.1)", " (resolved %s, no connection)" % WEB, " (resolved %s)" % WEB, " (resolved 0.0.0.0, no connection)", " (Mozilla/5.0)"]
     infos = [("known attacker", "(static)"), ("x (malicious)", "(static)"), ("x (malware)", "(static)"), ("long domain (suspicious)", "(heuristic)"), ("potential dga domain (suspicious)", "(heuristic)"),
-             ("mass scanner (+4 more)", "a.example (+b,c)"), ("potential dns exhaustion (suspicious)", "(heuristic)")]
+             ("mass scanner (+4 more)", "a.example (+b,c)"), ("potential dns exhaustion (suspicious)", "(heuristic)"),
+             ("ipinfo (suspicious)", "(static)"), ("domain (suspicious) (+2 more)", "(static)"), ("bad script (malicious)", "(static)")]
     lines = [row("10.0.0.5", DNS, "53", "UDP", "DNS", "z0.example")]       # what makes it the resolver
     for i in range(count):
         src = rnd.choice([DNS, DNS, DNS, DNS, "10.0.0.5", "192.168.1.6", "172.31.0.7", OUT, "172.32.0.1", "100.64.0.1", "2001:db8::1", "fd00::1", "172.71.1.1," + OUT])
-        kind = rnd.choice(["DNS"] * (12 if src == DNS else 1) + ["URL", "IP", "IPORT", "UA", "JA3"])
+        kind = rnd.choice(["DNS"] * (12 if src == DNS else 1) + ["URL", "IP", "IPORT", "UA", "JA3", "PATH", "HTTP"])
         trail = src if rnd.random() < 0.1 else rnd.choice(["", "(www).", "(WWW)."]) + "z%d.example" % rnd.randrange(25) + rnd.choice(["", "", "(/a\\(b\\))", "."])
         info, ref = rnd.choice(infos)
-        lines.append(row(src, rnd.choice([WEB, "9.9.9.9", "9.9.9.9," + WEB]), rnd.choice(["53", "53", "53", "443", "80,53", "8080"] if src == DNS else ["53", "443", "443", "8080"]), rnd.choice(["UDP", "TCP"]), kind,
+        lines.append(row(src, rnd.choice([WEB, "9.9.9.9", "9.9.9.9," + WEB, IN, IN + ",10.0.0.3"]), rnd.choice(["53", "53", "53", "443", "80,53", "8080"] if src == DNS else ["53", "443", "443", "8080"]), rnd.choice(["UDP", "TCP"]), kind,
                          trail + rnd.choice(notes), info, ref, rnd.choice(["40000", "40000", "53", "40000,40001"]),
                          "10:%02d:%02d.%03d000" % (i // 600, i // 10 % 60, rnd.randrange(8) * 125)))
         if kind == "DNS" and src == DNS and lines[-1].find("no connection") > -1 and rnd.random() < 0.3:     # the client goes there
@@ -304,6 +305,36 @@ class VerdictParity(unittest.TestCase):
                  row("198.51.100.9", IN, "80", "TCP", "UA", *ua, sport="2")]                                            # nor on this one
         found = javascript(lines, override="isNoise = function (t) { return !!state._echo[t.uidc]; };")[-1]
         self.assertEqual(sorted(key for key, _ in found.items() if _[1]), [DNS + "~>one.example", OUT + "~>evil-agentsuspicious user agent (suspicious)"], found)
+
+    def test_background_is_a_stranger_who_got_nothing(self):
+        own, own6, evil6, rce = "192.0.2.80", "2a02:db8::5", "2a02:db8:1::9", ("remote code (suspicious)", "(heuristic)")
+        hidden = [row(OUT, IN, "80", "TCP", "URL", "a.example(/1) (HTTP 404)", *rce),
+                  row("198.51.100.8", own, "80", "TCP", "URL", "a.example(/1) (HTTP 301)", "web shells (malicious)"),       # our public server, visited() knows it
+                  row("198.51.100.9", IN, "80", "TCP", "UA", "evil-agent", "user agent (suspicious)", "(heuristic)"),
+                  row("198.51.100.10", IN, "80", "TCP", "PATH", "/a, /b, /c", "potential web scanning (suspicious)", "(heuristic)"),
+                  row("198.51.100.11", IN, "80", "TCP", "DNS", "ip.example (HTTP 501)", "dynamic domain (suspicious)"),     # is it an open proxy? no
+                  row("198.51.100.12", IN, "22", "TCP", "IP", "198.51.100.12", "potential port scanning (suspicious)", "(heuristic)"),
+                  row("10.0.0.5", WEB, "443", "TCP", "DNS", "(api).ipinfo.example (connected)", "ipinfo (suspicious)"),
+                  row("10.0.0.5", DNS, "53", "UDP", "DNS", "(x).cc", "domain (suspicious)"),
+                  row(own6, evil6, "443", "TCP", "DNS", "(x).cc", "domain (suspicious)")]
+        shown = [row("198.51.100.20", IN, "80", "TCP", "URL", "b.example(/1) (HTTP 200)", *rce),
+                 row("198.51.100.21", IN, "80", "TCP", "URL", "b.example(/1) (HTTP 500)", *rce),
+                 row("198.51.100.22", IN, "80", "TCP", "URL", "b.example(/1)", *rce),                                       # nobody saw the answer
+                 row("198.51.100.23", IN, "80", "TCP", "URL", "b.example(/1) (HTTP 404)", "emotet (malware)"),              # high
+                 row("198.51.100.24", IN, "80", "TCP", "DNS", "(api).ipinfo.example (HTTP 200)", "ipinfo (suspicious)"),    # an open proxy
+                 row("198.51.100.25", "10.0.0.5", "40001", "UDP", "DNS", "(parked).site", "parked site (suspicious)", "(heuristic)", sport="53"),   # an answer to our question
+                 row(own, WEB, "80", "TCP", "URL", "drop.example(/x.sh) (HTTP 404)", "bad script (malicious)"),             # our public server fetches it
+                 row(own, WEB, "80", "TCP", "UA", "evil-agent", "user agent (suspicious)", "(heuristic)"),
+                 row(own6, evil6, "443", "TCP", "DNS", "c2.example", "dynamic domain (suspicious)"),                        # our laptop on IPv6
+                 row("10.0.0.6", WEB, "443", "TCP", "DNS", "(y).example", "android pua (suspicious)"),
+                 row("10.0.0.6", WEB, "4444", "TCP", "IP", WEB, "known attacker")]
+        visit = [row("198.51.100.99", own, "22", "TCP", "IP", "198.51.100.99", "mass scanner")]
+        for found in (javascript(["\n".join(visit + hidden + shown)])[-1], python(["\n".join(visit + hidden + shown)])[-1]):
+            noise = sorted(key for key, _ in found.items() if _[1])
+            self.assertEqual(len(found), len(visit + hidden + shown))
+            for line in shown:
+                self.assertNotIn(verdict.threat_key(parse_event_line(line)), noise)
+            self.assertEqual(len(noise), len(visit + hidden), noise)
 
     def test_fuzzed_days(self):
         paired = 0

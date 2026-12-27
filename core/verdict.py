@@ -45,7 +45,13 @@ _TIME_RE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):(
 
 # engine.js:FAMILY_RE and MIXED_RE
 _FAMILY_RE = re.compile(r"(?:\(malware\)|\bpua \(suspicious\))\Z")
+_TOR_RE = re.compile(r"\Ator exit node|\(tor node\)\Z")
 _MIXED_RE = re.compile(r"\b(?:generic|fakeapp|fakeav|unknown)\b")
+
+# engine.js:CONTEXT_RE and KNOCK_RE
+_CONTEXT_RE = re.compile(r"\A(?:ipinfo|domain) \(suspicious\)\Z")
+_KNOCKS = ("UA", "PATH", "JA3", "JA4", "DNS")
+MAX_ENDS = 1000         # addresses kept per threat, and of ours per Day
 
 TOR_THRESH = 5          # engine.js:TOR_THRESH
 ASK_WAIT_SECS = 10      # main.js:ASK_WAIT_SECS, the sensor's CONNECT_WAIT_SECS
@@ -98,7 +104,7 @@ def is_family(event):
     """
 
     info = _MORE_RE.sub("", event.get("info", ""))
-    if event.get("type") == "IP" and info.startswith("tor exit node"):      # a device of ours and the exits it went to
+    if event.get("type") == "IP" and _TOR_RE.search(info):      # a device of ours and the exits it went to
         return _norm_trail(event["trail"]) != _fwd_client(event["src_ip"])
     return event.get("type") == "DNS" and "heuristic" not in event.get("reference", "") and bool(_FAMILY_RE.search(info)) and not _MIXED_RE.search(info)
 
@@ -203,7 +209,7 @@ class Threat(object):
     """What the answers below need, not the events: its size does not grow with them."""
 
     __slots__ = ("day", "key", "src", "trail", "norm", "info", "ref", "type", "low", "medium", "facts",
-                 "dst", "wan", "spoke", "unseen", "tcp_to", "connected_to", "asked_for", "asks", "lans", "hit", "names")
+                 "dst", "wan", "spoke", "unseen", "tcp_to", "connected_to", "asked_for", "asks", "lans", "hit", "names", "ends", "serves")
 
     def __init__(self, day, key, event):
         self.day, self.key = day, key
@@ -224,6 +230,8 @@ class Threat(object):
         self.asks = False           # a lookup on port 53 by a local host: a resolver, maybe
         self.lans = set()           # local hosts it went to: the resolver, when it asks
         self.names = {self.norm: self.trail}    # normalized -> as logged first: a family has several
+        self.ends = set()           # every address it went to
+        self.serves = False         # it spoke from port 53, 80 or 443: a server's answer
         self.hit = None             # (delay, src, dst, dport): who connected after this lookup
 
 
@@ -238,6 +246,7 @@ class Day(object):
         self._asked = set()                         # local hosts that another one sent a lookup to
         self._upstream = set()                      # local hosts whose own lookups went to the internet
         self._resolver = None                       # (what it was worked out from, the address): see resolver()
+        self.own = set()                            # engine.js:visited, addresses that a listed one came to: ours
         self._names = collections.OrderedDict()     # normalized trail -> (lookups, connections), each (seconds, name, ...)
 
     def add(self, event):
@@ -269,6 +278,12 @@ class Day(object):
                 threat.connected_to = match.group(1) if match else ""
         if not threat.dst:
             threat.dst = next((_ for _ in dst.split(",") if _), "")
+        ends = [_ for _ in dst.split(",") if _]
+        if len(threat.ends) < MAX_ENDS:
+            threat.ends.update(ends)
+        threat.serves = threat.serves or any(_ in ("53", "80", "443") for _ in event["src_port"].split(","))
+        if threat.type == "IP" and threat.norm == threat.src and outside(threat.src) and len(self.own) < MAX_ENDS:
+            self.own.update(ends)
         # an address or a port alone is flagged on the first packet, answered or not
         if tcp and dport != "53" and event["src_port"] != "53" and threat.type not in ("IP", "IPORT", "PORT"):
             threat.tcp_to = threat.tcp_to or _host(dst, dport)
@@ -393,6 +408,20 @@ def is_noise(threat):
     """What the dashboard's 'denoise' hides: a LOW list hit or a Tor exit on the address that came to us, nothing else seen."""
 
     return (threat.low or is_tor_visit(threat)) and "heuristic" not in threat.ref and threat.norm == threat.src
+
+
+def is_background(threat):
+    """What else 'denoise' hides: a stranger who got nothing, and a lookup that says something only beside a real
+    threat (engine.js:isBackground, which says why)."""
+
+    if not outside(threat.src) or threat.src == "-" or any(outside(_) and _ not in threat.day.own for _ in threat.ends):
+        return threat.low and threat.type == "DNS" and "heuristic" not in threat.ref and bool(_CONTEXT_RE.match(_MORE_RE.sub("", threat.info)))
+    codes = _codes(threat)
+    if not (threat.low or threat.medium) or threat.serves or threat.facts - set(codes) or any(_[0] == "2" or _[0] == "5" and _ != "501" for _ in codes):
+        return False
+    if threat.type in ("URL", "HTTP"):
+        return bool(codes) and not threat.unseen
+    return threat.type in _KNOCKS or "heuristic" in threat.ref
 
 
 def is_tor_visit(threat):

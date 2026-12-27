@@ -954,6 +954,15 @@ class LandedTest(_QueueIsolation):
         self.assertEqual(alert.check_landed(self.now + alert.LANDED_WAIT + 5), 0)
         self.assertFalse(alert._watched)
 
+    def test_a_stranger_who_got_nothing_rings_no_phone(self):
+        config.ALERT_CHANNELS = [_.replace('"severity": "high"', '"severity": "low"') for _ in config.ALERT_CHANNELS]
+        line = '"%s 10:00:0%d.000000" box 198.51.100.7 4421 10.0.0.2 80 TCP URL "a.example(/%d) (HTTP %d)" "web shells (malicious)" (static)'
+        self.assertFalse(alert.process(line % (self.today, 1, 1, 404)))
+        self.assertTrue(alert.process(line % (self.today, 2, 2, 200)), "the one that got through, and the first must not have used up its message")
+        self.assertFalse(alert.process(self._line("(x).cc", "domain (suspicious)", kind="DNS")))
+        self.assertTrue(alert.process(self._line("c2.example", "dynamic domain (suspicious)", kind="DNS")))
+        self.assertEqual(len(self._got("one")), 2)
+
     def test_a_high_one_is_told_once_to_each(self):
         for _ in range(3):
             alert.process(self._line("evil.example", "apt x (malware)"))

@@ -264,7 +264,7 @@
     var l = E.trailsOf(t); if (/custom|heuristic/.test(t.ref) || !l.every(function (x) { return Object.prototype.hasOwnProperty.call(_falseAlarms, x); })) return null;
     return _falseAlarms[l[0]] || "Seen on many networks";
   }
-  function isNoise(t) { return E.isNoise(t) || falseAlarm(t) !== null || !!(state._echo || {})[t.uidc]; }
+  function isNoise(t) { return E.isNoise(t) || E.isBackground(t, state._mine || new Set()) || falseAlarm(t) !== null || !!(state._echo || {})[t.uidc]; }
   function loadFalseAlarms() {
     fetch("/false_alarms", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) { if (!d || JSON.stringify(d) === JSON.stringify(_falseAlarms)) return; _falseAlarms = d; if (state.agg) searchAgain(); }).catch(function () { });
@@ -2155,8 +2155,8 @@
     });
     h += '<span class="sevsep" aria-hidden="true"></span>';
     h += '<button class="sevpill tgl' + (state.denoise ? " on" : "") + (state._busy === "dn" ? " busy" : "") + '" data-dn="1" role="switch" aria-checked="' + state.denoise + '" title="' +
-      'Hide low threats whose only verdict is a bad-IP list hit on the address that came at you (known attacker, mass scanner), and a few Tor exits - ' +
-      'the internet\'s background noise. Known false alarms of the Maltrail community and rows that only repeat another one too">' + '<i class="tgdot"></i>denoise</button>';
+      'Hide what nobody has to act on: strangers who knocked and got nothing, lookups of what-is-my-IP services and of unusual domain endings, ' +
+      'known false alarms of the Maltrail community, and rows that only repeat another one. What got through always stays">' + '<i class="tgdot"></i>denoise</button>';
     h += '<button class="sevpill tgl' + (state.newOnly ? " on" : "") + (state._busy === "nw" || (state.newOnly && !state._seen && !state._seenErr) ? " busy" : "") + '" data-nw="1" role="switch" aria-checked="' + state.newOnly + '" title="' +
       'Show only threats not logged on any of the 30 days before this one - same indicator, same verdict, from any host. ' +
       'Something that has been there for weeks counts as old, so this is a triage view, not a verdict">' + '<i class="tgdot"></i>novel</button>';
@@ -2812,7 +2812,7 @@
   // both walk the whole day: once per change of the data, not on every page, sort and filter
   function whoAsked() {
     if (state._askVer === _dataVer && state._askN === (state.all || []).length) return;
-    state._askVer = _dataVer; state._askN = (state.all || []).length; state._resolver = dnsResolver(); state._askedBy = askedBy(); state._echo = echoes();
+    state._askVer = _dataVer; state._askN = (state.all || []).length; state._resolver = dnsResolver(); state._askedBy = askedBy(); state._echo = echoes(); state._mine = E.visited(state.all || []);
   }
   // Rows that only repeat another one, noise for denoise: the resolver looking up what a device has a row of its own
   // for (its question, or the connection that followed), and the user agent of a request whose URL was flagged as well.

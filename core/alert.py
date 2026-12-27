@@ -353,7 +353,7 @@ def delivery_status():
 
 # ---- which events ----
 #
-# At once when the severity is reached. Whatever is lower counts for a channel with `landed` when it is what
+# At once when the severity is reached, unless denoise hides it. Whatever is lower counts for a channel with `landed` when it is what
 # the dashboard shows with denoise, novel and landed on: not noise, not seen on an earlier day, and it got
 # through. How a threat ended can be written after it, so such a one is watched for LANDED_WAIT seconds.
 
@@ -396,6 +396,8 @@ def process(line):
         return False
     if channels.muted(config.ALERT_MUTED, threat.src if threat else event["src_ip"], verdict.subject(event, norm) if threat else event["trail"]):
         return False
+    if threat and (verdict.is_noise(threat) or verdict.is_background(threat)):      # what the dashboard's denoise hides rings nobody's phone
+        return False
     waiting = False
     for channel in channels.active():
         if wanted(event, channel):
@@ -403,7 +405,7 @@ def process(line):
                 sent = send(event, channel, threat) or sent
         elif channel["landed"]:
             waiting = True
-    if waiting and threat and not verdict.is_noise(threat):
+    if waiting and threat:
         _watched[threat.key] = (event, threat, time.time() + LANDED_WAIT)
         while len(_watched) > MAX_ALERT_QUEUE:
             _watched.popitem(last=False)
@@ -435,7 +437,7 @@ def summary(date, day):
     """A message about one day, from its threats (verdict.Day)."""
 
     from core import community
-    threats = [_ for _ in day.threats.values() if not verdict.is_noise(_) and not all(community.is_false_alarm(name, _.ref) for name in _.names)] if day else []
+    threats = [_ for _ in day.threats.values() if not verdict.is_noise(_) and not verdict.is_background(_) and not all(community.is_false_alarm(name, _.ref) for name in _.names)] if day else []
     tor = [_ for _ in day.threats.values() if verdict.is_tor_visit(_)] if day else []
     threats += tor[:1] if len(tor) >= verdict.TOR_THRESH else []    # one, as the dashboard counts them
     ranks = [(threat, severity_of(threat.info, threat.ref)) for threat in threats]

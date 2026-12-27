@@ -17,6 +17,17 @@ addresses send to the same server. The colour says how bad it is:
 | medium | places that spread malware, exploit kits, devices that look infected |
 | low | scanners and other known bad addresses knocking at yours, and suspicious behaviour that is on no list |
 
+Most of what reaches a server on the internet is strangers trying doors. **denoise** is on from the start and hides
+what nobody has to act on:
+
+- somebody from outside who scanned you or tried an attack and got nothing (`HTTP 404`, a redirect, a refusal),
+- a device that asked for its own public address (`ipinfo`), or for a name with an unusual ending such as `.xyz`,
+- known false alarms of the community, and rows that only repeat another one.
+
+An attack your server answered with `HTTP 200` or with an error stays, and so does one whose answer the sensor did not
+see, and every threat rated high. The line above the table says how many are hidden, and a click shows them. All of it
+is in the log and in every search of Retro-hunt. Alerts and the daily summary leave out the same.
+
 Open a threat to see:
 
 - **what came of it**, when the sensor saw it: `connected`, `refused`, `no answer`, `NXDOMAIN`, or the answer of

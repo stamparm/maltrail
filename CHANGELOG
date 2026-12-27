@@ -36,6 +36,14 @@
 [+] An opened threat and Retro-hunt list every device that contacted the name or the address, with the first and
     the last time, also from before it was listed. 'maltrail who NAME' does the same. A retro detection is an
     event for each of those devices, it was one for the last of them.
+[=] The dashboard shows threats, not visitors. 'denoise' now also hides whoever scanned or attacked a server and got nothing,
+    and lookups of ipinfo services and of unusual domain endings such as .xyz. On a home network with a web server that was
+    50 rows a day, and now it is 9. What got through, what nobody saw the end of, and all that is rated high stays. Alerts and
+    the daily summary follow the same rule.
+[!] A device with a torrent client is no longer reported for port scanning. Inside your network, and for a scan that also
+    tries a port below 1024, nothing changes.
+[!] A web request that a client's TCP sent again is one event, not two. The second one never had an answer. A summary of a
+    conversation no longer says that a device contacted itself.
 [=] The documentation is new: a short README with three steps to a working installation, and a page for each topic.
     Messages of the server, the sensor and the installer are in plain words and say what to do. The technical
     details at the sensor's start are shown with '--debug'.
