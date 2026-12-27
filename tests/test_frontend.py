@@ -2597,11 +2597,13 @@ console.log(whole.threats.length === 2 && sum(whole) === sum(cut) ? "OK" : sum(w
         # the first ones are threats of their own kind (engine.js:isSweep) until there are too many
         out = self._eval((), """
 var rows = [], cut = null;
-for (var i = 0; i < 120; i++) rows.push('"2026-10-15 01:00:00.000000" s1 5.5.5.' + (i % 60) + ' ' + (2000 + i) + ' 10.0.0.2 80 TCP URL "10.0.0.2(/.env)" "config file access (suspicious)" (heuristic)');
+for (var i = 0; i < 24; i++) rows.push('"2026-10-15 01:00:00.000000" s1 5.5.5.' + (i % 12) + ' ' + (2000 + i) + ' 10.0.0.2 80 TCP URL "10.0.0.2(/.env)" "config file access (suspicious)" (heuristic)');
 function sum(a) { return JSON.stringify(a.threats.map(function (t) { return [t.kind, t.uidc, t.count, t.srcS.n]; })); }
 var whole = aggregateRows(parseEvents(rows.join("\\n")));
 for (i = 0; i < rows.length; i += 7) cut = mergeRows(cut, parseEvents(rows.slice(i, i + 7).join("\\n")));
-console.log(whole.threats.length === 1 && sum(whole) === sum(cut) ? "OK" : sum(whole) + " | " + sum(cut));
+// controls: 9 of them, or 12 devices of our own, are not a botnet
+var few = aggregateRows(parseEvents(rows.slice(0, 9).join("\\n"))).threats.length, own = aggregateRows(parseEvents(rows.join("\\n").replace(/5\\.5\\.5\\./g, "10.5.5."))).threats.length;
+console.log(few !== 9 || own !== 12 ? few + " " + own : whole.threats.length === 1 && sum(whole) === sum(cut) ? "OK" : sum(whole) + " | " + sum(cut));
 """, engine=True)
         self.assertEqual("OK", out)
 

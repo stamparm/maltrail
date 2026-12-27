@@ -421,6 +421,7 @@
     spare name every half an hour was a row and an alert for each. The row says '+3', the opened threat lists the names.
     The same goes for one attacker trying one kind of attack on all your sites, and for one device and the Tor exits it went to.
     A name that got through is still told, also when an earlier one was not.
+[+] One exploit sent to one server by ten or more addresses in a day is one threat. A botnet of 30 was 30 rows.
 [+] 'denoise' hides rows that only repeat another one: the DNS server looking up what a device has a row for, and the user
     agent of a request whose address was flagged too.
 [!] 'no connection' was said of devices whose connections the sensor cannot see, such as a phone on Wi-Fi of which a mirror

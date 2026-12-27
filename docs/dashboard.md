@@ -8,7 +8,8 @@ keys.
 
 A device that asks for the same bad name a thousand times is one threat with a thousand events. Malware often tries one
 name after another. Those are one threat too, with `+3` after the name, and the opened threat lists them. So is one
-attacker who tries the same kind of attack on several addresses or sites of yours. The colour says how bad it is:
+attacker who tries the same kind of attack on several addresses or sites of yours, and one exploit that ten or more
+addresses send to the same server. The colour says how bad it is:
 
 | Severity | What it means |
 | --- | --- |

@@ -39,7 +39,7 @@
     h1 ^= h1 >>> 16;
     return h1 >>> 0;
   }
-  var DGA_INFIX = " dga ", DNS_EXH_INFIX = " dns exhaustion ", HEUR_INFIX = "heuristic", FLOOD_PREFIX = "...", FLOOD_THRESH = 50, TOR = "tor exit node", TOR_THRESH = 5;
+  var DGA_INFIX = " dga ", DNS_EXH_INFIX = " dns exhaustion ", HEUR_INFIX = "heuristic", FLOOD_PREFIX = "...", FLOOD_THRESH = 50, TOR = "tor exit node", TOR_THRESH = 5, BOTNET = "\u001fbotnet", BOTNET_THRESH = 10;
   var MAX_CONDENSED = 100, MAX_SOURCES = 20000;   // per-threat caps on the distinct values of a column. Sources are searched for and exported: at 100, a third of 150 attackers could not be found
   var MAX_STORED_EVENTS = 60000;   // global cap on retained raw event rows (drawer drill-down) — bounds memory at 100MB+ scale
   var MAX_THREATS = 120000;        // hard ceiling on distinct threats kept — prevents OOM on pathological high-cardinality logs
@@ -169,8 +169,14 @@
   // the detection is part of the key for heuristics.
   // Tor exits that came by share a key whatever their address, and TOR_THRESH of them on one day are enough. Not per
   // server: a condensed line names several servers at once.
-  function isFull(fk, n) { return n > FLOOD_THRESH && fk.indexOf(TOR) !== 0; }
-  function floodKey(trail, info, ref, src) { if (torVisit(trail, info, src)) return TOR; var n = normTrail(trail); return ("" + ref).indexOf(HEUR_INFIX) > -1 ? n + "\u001f" + infoKey(info) : n; }
+  // A botnet sends one exploit to one server from wherever it is: 30 addresses a day were 30 rows with the same words.
+  // Only for what a request carries, since 10 devices of ours with a long domain each are no such thing.
+  function isFull(fk, n) { return fk.slice(-BOTNET.length) === BOTNET ? n >= BOTNET_THRESH : n > FLOOD_THRESH && fk.indexOf(TOR) !== 0; }
+  function floodKey(trail, info, ref, src, type) {
+    if (torVisit(trail, info, src)) return TOR;
+    var n = normTrail(trail); if (("" + ref).indexOf(HEUR_INFIX) < 0) return n;
+    return n + "\u001f" + infoKey(info) + ((type === "URL" || type === "HTTP") && !LOCAL_RE.test(src) ? BOTNET : "");
+  }
   function padz(s, w) { s = "" + s; while (s.length < w) s = "0" + s; return s; }
   // legacy-exact getThreatUID: murmur3(threat_text, seed 13); 6-hex + N0/F0/D0 for dns-exhaustion/flood/dga, else 8-hex
   function threatUID(text, kind) {
@@ -298,7 +304,7 @@
     for (r = 0; r < rows.length; r++) {
       row = rows[r];
       if (!row || row.length < 11 || !/^[A-Z0-9]+$/.test(row[7])) continue;
-      nt = floodKey(row[8], row[9], row[10], fwdClient(row[2])); var ts0 = trailSrcs.get(nt); if (!ts0) trailSrcs.set(nt, ts0 = new Set()); ts0.add(fwdClient(row[2]));
+      nt = floodKey(row[8], row[9], row[10], fwdClient(row[2]), row[7]); var ts0 = trailSrcs.get(nt); if (!ts0) trailSrcs.set(nt, ts0 = new Set()); ts0.add(fwdClient(row[2]));
       if (nt === TOR) { nt += row[0].slice(0, 10); ts0 = trailSrcs.get(nt); if (!ts0) trailSrcs.set(nt, ts0 = new Set()); ts0.add(fwdClient(row[2])); if (ts0.size >= TOR_THRESH) flood.add(TOR); }
     }
     trailSrcs.forEach(function (ts, fk) { if (isFull(fk, ts.size)) flood.add(fk); });
@@ -323,7 +329,7 @@
       trailCounts.set(nt, (trailCounts.get(nt) || 0) + w);   // distinct INDICATORS, not raw strings: normTrail strips the variable (...) part so heuristic families ((x).com, rDNS, UA detail) collapse — matches legacy semantics
       typeCounts[type] = (typeCounts[type] || 0) + w;
       (typeHours[type] || (typeHours[type] = new Array(24).fill(0)))[hr] += w;
-      var ikey = infoKey(info), fk = floodKey(trail, info, ref, src);
+      var ikey = infoKey(info), fk = floodKey(trail, info, ref, src, type);
       var dnsx = info.indexOf(DNS_EXH_INFIX) > -1, isFlood = flood.has(fk),
           dga = info.indexOf(DGA_INFIX) > -1, heur = ref.indexOf(HEUR_INFIX) > -1;
       var ttext, kind = null;
@@ -422,13 +428,13 @@
       var tc = agg.trailCounts.get(nt); if (tc === undefined) { agg.trailsN++; agg.trailCounts.set(nt, w); } else agg.trailCounts.set(nt, tc + w);   // distinct INDICATORS (normalized)
       agg.typeCounts[type] = (agg.typeCounts[type] || 0) + w;
       (agg.typeHours[type] || (agg.typeHours[type] = new Array(24).fill(0)))[hr] += w;
-      var fk0 = floodKey(trail, info, ref, src), tset = trailSrcs.get(fk0); if (tset === undefined) trailSrcs.set(fk0, tset = new Set());
+      var fk0 = floodKey(trail, info, ref, src, type), tset = trailSrcs.get(fk0); if (tset === undefined) trailSrcs.set(fk0, tset = new Set());
       if (fk0 === TOR) {
         var day = fk0 + time.slice(0, 10), dset = trailSrcs.get(day); if (!dset) trailSrcs.set(day, dset = new Set());
         tset.add(src); dset.add(src);
         if (!flood.has(TOR) && dset.size >= TOR_THRESH) { flood.add(TOR); foldFlood(agg, TOR, tset, nt, infoKey(info), false, gone, touched); }
       } else if (!tset.has(src)) { tset.add(src); if (!flood.has(fk0) && isFull(fk0, tset.size)) { flood.add(fk0); foldFlood(agg, fk0, tset, nt, infoKey(info), ref.indexOf(HEUR_INFIX) > -1, gone, touched); } }   // count distinct srcs only when a NEW one appears
-      var ikey = infoKey(info), fk = floodKey(trail, info, ref, src);
+      var ikey = infoKey(info), fk = floodKey(trail, info, ref, src, type);
       var dnsx = info.indexOf(DNS_EXH_INFIX) > -1, isFlood = flood.has(fk),
           dga = info.indexOf(DGA_INFIX) > -1, heur = ref.indexOf(HEUR_INFIX) > -1;
       var ttext, kind = null;

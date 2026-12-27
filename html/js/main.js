@@ -312,7 +312,7 @@
     if (th.kind === "family") return E.trailsOf(th).map(function (nt) { return threatUID(th.src + "~>" + nt); }).join(" ") + " " + namesOf(th).join(" ") + " ";
     if (th.kind !== "flood") return "";
     var nt = normTrail(th.trail), tail = /heuristic/i.test(th.ref) ? infoKey(th.info) : "";
-    return setList(th.srcS).map(function (ip) { return threatUID(ip + "~>" + (th.trail === E.TOR ? ip : nt + tail)); }).join(" ") + " ";
+    return setList(th.srcS).map(function (ip) { return threatUID(ip + "~>" + (th.trail === E.TOR ? ip : nt + tail)) + (th.type === "URL" ? " " + threatUID(ip + "~>" + infoKey(th.info)) : ""); }).join(" ") + " ";
   }
   function threatHay(th) {
     return (th.uidc + " " + partIds(th) + setList(th.srcS).join(" ") + " " + setList(th.dstS).join(" ") + " " +

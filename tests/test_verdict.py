@@ -65,7 +65,8 @@ def _script(data, override):
     # verdict.py); the page's own code does too once the threshold is out of reach.
     engine, changed = re.subn(r"FLOOD_THRESH = 50\b", "FLOOD_THRESH = 1e9", engine)
     engine, tor = re.subn(r"TOR_THRESH = 5\b", "TOR_THRESH = 1e9", engine)
-    assert changed == tor == 1, "FLOOD_THRESH moved, so floods are compared as one row"
+    engine, bots = re.subn(r"BOTNET_THRESH = 10\b", "BOTNET_THRESH = 1e9", engine)
+    assert changed == tor == bots == 1, "FLOOD_THRESH moved, so floods are compared as one row"
     papa = "(function (exports, module, define) { %s\n}).call(globalThis);" % _read("thirdparty.min.js")
     return "\n".join(("var self = globalThis;", papa, engine, DRIVER % (data, "".join(parts) + "\n" + override)))
 
