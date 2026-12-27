@@ -1,5 +1,5 @@
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><img src="docs/logo.svg" alt="Maltrail" width="300"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png"><img src="docs/logo.png" alt="Maltrail" width="360"></picture>
   <br>
   <strong>Malicious traffic detection system</strong>
 </p>

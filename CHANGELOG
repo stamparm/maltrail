@@ -417,7 +417,8 @@
     glyph, and the decision is a rule table whose tooltip names the rule that decided.
 [=] Dashboard: reverse DNS in the IP tooltip, readable provider tags, a trail in the drawer shown as
     what it names.
-[=] Dashboard: new logo and SVG icons, search across the header like Kibana's filter bar, and a
+[=] The M of the logo is made of clay now and it looks back at you.
+[=] Dashboard: SVG icons, search across the header like Kibana's filter bar, and a
     sweep of alignment and label fixes checked in Firefox.
 [!] install.sh: every re-run (the documented upgrade) died on git's "dubious ownership"; the
     installed sensor lost its capabilities to a later chown; 'maltrail-sensor -T' checked the

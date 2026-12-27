@@ -1316,7 +1316,7 @@ class Public(Handler):
 
 class Review(Handler):
     POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-    FILES = {"/": ("review.html", "text/html"), "/review.js": ("review.js", "text/javascript"), "/review.css": ("review.css", "text/css"), "/mlogo.svg": ("mlogo.svg", "image/svg+xml")}
+    FILES = {"/": ("review.html", "text/html"), "/review.js": ("review.js", "text/javascript"), "/review.css": ("review.css", "text/css"), "/mlogo.png": ("mlogo.png", "image/png")}
     password, user = None, ""
     wrong = collections.deque(maxlen=20)
 

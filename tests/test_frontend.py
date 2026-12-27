@@ -803,7 +803,7 @@ class TestServedAssets(unittest.TestCase):
     )
 
     # Only directory-prefixed paths count as references. Everything the frontend and the server
-    # actually ask for is written that way ("css/main.css", "images/mlogo.svg"), and a bare
+    # actually ask for is written that way ("css/main.css", "images/mlogo.png"), and a bare
     # "main.js" would otherwise match the several comments that name the legacy files by filename.
     ASSET_RE = re.compile(r"""["'(]\s*/?((?:images|js|css)/[A-Za-z0-9._/-]+)""")
 
