@@ -78,6 +78,11 @@ Earlier versions and backup
   maltrail restore FILE                  load a saved setup
   maltrail import FILE                   take over a maltrail.conf
 
+New versions of Maltrail
+  maltrail update                        update to the newest release. Settings, users and events stay
+  maltrail update check                  only look
+  maltrail update auto on|off            do it by itself, once a day
+
 Looking back
   maltrail who NAME                      which devices contacted this domain or address, and when
 
@@ -542,10 +547,10 @@ def ping(arguments):
 
     from core.common import dashboard_answers
     raw = store.effective(store.load_or_empty())
-    address = dashboard_answers(options.truth(raw.get("USE_SSL") or ""), raw.get("HTTP_ADDRESS"), raw["HTTP_PORT"])
-    if not address:
+    found = dashboard_answers(options.truth(raw.get("USE_SSL") or ""), raw.get("HTTP_ADDRESS"), raw["HTTP_PORT"])
+    if not found:
         raise Problem("something else answers on port %s" % raw["HTTP_PORT"])
-    print("the dashboard answers at %s" % address)
+    print("the dashboard answers at %s, version %s" % found)
 
 
 def who(arguments):
@@ -624,6 +629,15 @@ def community(arguments):
     print(json.dumps(report, indent=1, ensure_ascii=False))
 
 
+def update(arguments):
+    from core import release
+    if arguments[:1] == ["auto"] and arguments[1:] in ([], ["on"], ["off"]):
+        return release.auto(arguments[1] == "on" if arguments[1:] else None)
+    if arguments not in ([], ["check"], ["--unattended"]):
+        raise Problem("usage: maltrail update [check | auto [on|off]]")
+    release.update(check=arguments == ["check"], unattended=arguments == ["--unattended"])
+
+
 def doctor(arguments):
     server = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "server.py")
     os.execv(sys.executable, [sys.executable, "-B", server, "--doctor"])
@@ -633,7 +647,7 @@ COMMANDS = {
     "settings": settings, "get": get, "set": set_, "reset": reset, "history": history, "undo": undo, "go-back": go_back,
     "restore": restore, "import": import_, "doctor": doctor, "users": users_, "user": user, "setup": setup, "trails": trails,
     "list": list_, "certificate": certificate, "confirm": confirm, "locate": locate, "alerts": alerts, "alert": alert,
-    "url": url, "ping": ping, "who": who, "test": test, "community": community,
+    "url": url, "ping": ping, "who": who, "test": test, "community": community, "update": update,
 }
 
 
@@ -672,6 +686,10 @@ def main(arguments):
             if hasattr(os, "fchmod") and stat.S_ISREG(os.fstat(handle).st_mode):      # not on Windows
                 os.fchmod(handle, 0o600)
             output = os.fdopen(handle, "w", encoding="utf8")
+
+        if command == "update":         # the one command that needs root to the end
+            update(arguments)
+            return 0
 
         store.drop_privileges()
         if os.path.isdir(store.SERVICE_STATE_DIR) and not os.environ.get("MALTRAIL_STATE_DIR") and store.state_dir() != store.SERVICE_STATE_DIR:

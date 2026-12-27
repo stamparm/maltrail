@@ -628,6 +628,8 @@ jobs:
           push: true
           # ':latest' only for a real release — see "Classify the tag" above.
           tags: ${{ steps.tag.outputs.tags }}
+          # so that it can say when there is a newer one, and how to get it (core/release.py)
+          build-args: MALTRAIL_RELEASE=${{ github.ref_name }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

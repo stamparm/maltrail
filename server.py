@@ -33,6 +33,7 @@ from core import httpd
 from core import password
 from core import meta
 from core import options as option_table
+from core import release
 from core import store
 from core import users as user_table
 from core import webconfig
@@ -358,6 +359,7 @@ def main():
         watch_settings(config_file)
 
     community.start()
+    release.start()
     alert.start()   # sensor liveness always; the event tailer only with ALERT_WEBHOOK_URL
 
     try:

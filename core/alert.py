@@ -456,6 +456,10 @@ def summary(date, day):
     if len(groups) > 10:
         lines.append("and %d more" % (len(groups) - 10))
     lines += ["Silent sensor: %s" % _ for _ in silent]
+    from core import release
+    newer = release.notice()
+    if newer:
+        lines.append("Maltrail %s is available: %s" % (newer["version"], newer["url"]))
     return {"kind": "summary", "title": title, "text": "\n".join(lines), "severity": "high" if count["high"] or silent else "low", "link": "%s/#date=%s" % (_dashboard(), date),
             "fields": [("High", "%d" % count["high"]), ("Medium", "%d" % count["medium"]), ("Low", "%d" % count["low"])]}
 

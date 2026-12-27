@@ -88,6 +88,16 @@ maltrail who 203.0.113.5           the same for an address. It also lists who wa
 It reads all event logs and the sensor's memory of names and addresses, which also covers the time before something was
 listed. The dashboard shows the same list when a threat is opened, and in Retro-hunt.
 
+## A new version of Maltrail
+
+```
+maltrail update                    updates to the newest release and checks that everything runs again
+maltrail update check              only looks
+maltrail update auto on            does it by itself once a day, 'off' stops it
+```
+
+Settings, users, own trails and events stay. More in [Installation](installation.md#upgrading).
+
 ## The community
 
 ```bash

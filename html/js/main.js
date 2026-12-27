@@ -1242,6 +1242,7 @@
     moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
     close: '<path d="M18 6 6 18M6 6l12 12"/>',
+    copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
     term: '<path d="m4 17 6-5-6-5"/><path d="M12 19h8"/>',
     restore: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
     down: '<path d="M12 4v13M6 11l6 6 6-6"/>',
@@ -3602,7 +3603,8 @@
            '<span class="sens-ago">' + _sensorAgo(age) +
            // Packets the capture dropped since the sensor started (heartbeat counters, newer sensors).
            (s.captured > 0 && s.dropped > 0 ? ' &middot; ' + (100 * s.dropped / s.captured).toFixed(1) + '% dropped' : '') +
-           '</span>' + (s.problem ? '<span class="sens-why">' + esc(s.problem.charAt(0).toUpperCase() + s.problem.slice(1)) + '</span>' : '') + '</div>';
+           '</span>' + (s.problem ? '<span class="sens-why">' + esc(s.problem.charAt(0).toUpperCase() + s.problem.slice(1)) + '</span>' : '') +
+           (s.older ? '<span class="sens-why">Older than the server. On that machine, run: ' + cmdHtml(s.older) + '</span>' : '') + '</div>';
     });
     res.innerHTML = h + "</div>";
   }
@@ -4229,16 +4231,28 @@
       .then(function (r) { return r.status === 200 ? r.text() : ""; })
       .then(function (u) {
         var link = document.getElementById("login_link"); if (!link) return;
-        if (u) { _sync.account = u; syncState(); loadAka(); loadNames(); loadFalseAlarms(); if (!DEMO) askCommunity(); }   // logged in, or no auth configured ("?")
+        if (u) { _sync.account = u; syncState(); loadAka(); loadNames(); loadFalseAlarms(); if (!DEMO) askThings(); }   // logged in, or no auth configured ("?")
         if (u && u !== "?") { link.textContent = "Log out (" + u + ")"; link.onclick = function () { location.href = "logout"; }; }
         else if (u === "?") { link.style.display = "none"; }              // no auth configured
         else { link.textContent = "Log in"; link.onclick = showLogin; }   // anonymous, auth required
       }).catch(function () { });
   }
 
-  function askCommunity() {    // once, and only an admin
+  function askThings() {    // one card at a time: the question about the community, only an admin and only once, or a new version
     fetch("/config/me", { credentials: "same-origin", cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (m) { if (m && m.ask_community) MTCommunity.ask(); }).catch(function () { });
+      .then(function (m) { if (m && m.ask_community) MTCommunity.ask(); else if (m && m.update) newVersion(m.update); }).catch(function () { });
+  }
+  // a command to run, copied with a click
+  function cmdHtml(c) { return '<button class="cmd" type="button" data-cmd="' + esc(c) + '" title="Copy"><code>' + esc(c) + '</code>' + icon("copy", 13) + '</button>'; }
+  document.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest(".cmd"); if (b) copyText(b.getAttribute("data-cmd"), b); });
+  function newVersion(u) {
+    var seen = ""; try { seen = localStorage.getItem("mt_update_seen") || ""; } catch (e) { }
+    if (seen === u.version) return;      // closed, until the version after it
+    var c = document.createElement("section"); c.className = "comm-ask upd-note"; c.id = "update_note"; c.setAttribute("aria-label", "New version");
+    c.innerHTML = '<div class="modal-h">Maltrail ' + esc(u.version) + ' is available<button class="modal-x" type="button" aria-label="Close" title="Close, until the next version">' + icon("close", 13) + '</button></div>' +
+      '<p>' + esc(u.text) + '</p>' + (u.command ? cmdHtml(u.command) : '') + '<a href="' + esc(u.url) + '" target="_blank" rel="noopener noreferrer">What is new</a>';
+    c.querySelector(".modal-x").onclick = function () { try { localStorage.setItem("mt_update_seen", u.version); } catch (e) { } c.remove(); };
+    document.body.appendChild(c);
   }
 
   function closeTopDialog() { var o = document.querySelectorAll(".modal-overlay"); if (o.length) o[o.length - 1].click(); }

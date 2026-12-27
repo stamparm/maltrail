@@ -47,6 +47,8 @@ That is all. The dashboard is at `http://<your machine>:8338`, and the trails up
 
 **Other ways to install:** [Docker](docker/README.md), [Windows](docs/installation.md#windows),
 [only a sensor](docs/installation.md#a-sensor-on-another-machine), [from source](sensor/docs/INSTALL.md).
+**Updating later:** `sudo maltrail update`. The dashboard says when there is a new version.
+
 **Coming from 3.7 or older?** Run the same command and read [Upgrading to 4.0](docs/upgrading.md).
 
 The installer is verified on twelve Linux distributions, counting releases (Debian 12 and 13, Ubuntu 22.04 and 24.04,

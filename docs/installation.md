@@ -79,8 +79,36 @@ server refuses events that do not come from your sensors. The clocks of both mac
 
 ## Upgrading
 
-Run the installer again. Settings, users, own trails and events stay. From 3.7 or older, see
-[Upgrading to 4.0](upgrading.md).
+```bash
+sudo maltrail update
+```
+
+This gets the newest release and restarts what was running. Settings, users, own trails and events stay. At the end it
+checks that the dashboard and the sensor run with the new version. When something cannot be downloaded, nothing changes.
+Do it on every machine with a sensor too.
+
+`maltrail update check` only looks. The dashboard shows admins when there is a new version. For that the server asks
+GitHub once a day which release is the newest, and sends nothing about itself. `sudo maltrail set CHECK_NEW_VERSION false`
+turns it off.
+
+To never think about it again:
+
+```bash
+sudo maltrail update auto on
+```
+
+It then looks every day at a random time, and updates to releases that are at least two days old. It uses a systemd timer,
+or cron where there is no systemd. `sudo maltrail update auto off` stops it, and so does removing Maltrail.
+
+Not every copy can update itself. In these cases `maltrail update` shows the right commands and changes nothing:
+
+| Maltrail came | Update it |
+| --- | --- |
+| as a container | see [Docker](../docker/README.md#a-new-version) |
+| as a package of FreeBSD or a plugin of OPNsense | the way the system updates its packages |
+| as a git checkout | with `git pull`, then run `sudo sh install.sh` in it again if it was installed that way |
+
+Version 3.7 and older do not have the command. Run the installer again and see [Upgrading to 4.0](upgrading.md).
 
 ## Where things are
 

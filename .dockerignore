@@ -19,3 +19,5 @@ misc
 docker/README.md
 *.md
 !README.md
+
+.release

@@ -21,6 +21,9 @@
     Maltrail says so when somebody edits it later. A file given with '-c' works as before.
 [+] New command 'maltrail': lists, changes, resets and checks every setting, keeps the last ten versions
     ('maltrail undo'), saves and restores a whole setup, and works when the server does not.
+[+] 'sudo maltrail update' gets the newest release, keeps everything, and checks that all of it runs again.
+    'maltrail update auto on' does it by itself, for releases that are at least two days old. The dashboard says when
+    there is a new version (CHECK_NEW_VERSION), and marks sensors that are older than the server.
 [+] The Maltrail community, off until an admin says yes: a daily report of the public trails that were hit, without
     anything about your network. An opened threat then says how many other networks saw the same, and what turned out
     to be a false alarm is not alerted on any more within half an hour, long before the list of trails is fixed.

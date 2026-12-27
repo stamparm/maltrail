@@ -1165,5 +1165,15 @@ body.light .console{--c-bg:#ffffff;--c-bar:#f6f8fb;--c-border:#d5dde8;--c-rule:#
 .comm-actions .linkbtn{flex-basis:100%;text-align:left;background:none;border:0;padding:2px 0 0;font:inherit;color:var(--accent);cursor:pointer}
 .comm-actions .linkbtn:hover{text-decoration:underline}
 .comm-modal{width:640px}
+/* a newer Maltrail, and the command for it (js/main.js newVersion, paintSensors) */
+.upd-note{width:340px;padding:16px 18px}
+.upd-note .modal-h{display:flex;align-items:center;font-size:15px}
+.upd-note a{display:inline-block;margin-top:10px;color:var(--accent);text-decoration:none}
+.upd-note a:hover{text-decoration:underline}
+.cmd{display:inline-flex;align-items:center;gap:8px;max-width:100%;text-align:left;background:var(--input-bg);border:1px solid var(--line-solid);border-radius:7px;padding:3px 8px;color:var(--muted);cursor:pointer;font:inherit}
+.cmd code{font-family:var(--mono);font-size:12px;color:var(--text);overflow-wrap:anywhere}
+.cmd:hover{border-color:var(--accent)} .cmd.copied,.cmd.copied code{color:#34D399;border-color:#34D399}
+.cmd svg{flex:none}
+.upd-note .cmd{display:flex;justify-content:space-between;width:100%;padding:8px 10px}
 .comm-modal p{margin:0 0 12px;color:var(--muted);font-size:13.5px;line-height:1.5}
 .comm-modal pre{margin:0;max-height:50vh;overflow:auto;background:var(--input-bg);border:1px solid var(--line-solid);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:12px;color:var(--text)}
