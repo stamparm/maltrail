@@ -124,6 +124,8 @@
   function times(x) { return x === 1 ? "once" : x === 2 ? "twice" : n(x) + " times"; }
   function saw(r) {        // one contributor's report
     var t = [], top = (r.most || [])[0];
+    // the first report goes out when somebody joins and is about the day before, when Maltrail was often not there yet
+    if (!top && !r.malwares && !r.attackers) return [r.first === r.last ? "Joined on " + date(r.first) + ", and the first report is about the day before. The next one says more." : "Nothing on our lists was seen, neither from inside nor from outside."];
     if (r.malwares) t.push(el("b", { "class": "hot" }, "Malware: " + r.malware.join(", ") + (r.malwares > r.malware.length ? " and " + n(r.malwares - r.malware.length) + " more" : "") + ". "));
     if (top && r.contacted > 1) t.push("Mostly ", el("span", { "class": "name" }, shown(top)), ", " + times(top.asked) + ", " + Math.round(100 * top.asked / r.asked) + "% of what went out. ");
     else if (top) t.push(many(Math.max(1, top.devices), "device") + (top.type === "DNS" ? " looked up " : " contacted "), el("span", { "class": "name" }, shown(top)), " " + times(top.asked) + ". Nothing else went out. ");
