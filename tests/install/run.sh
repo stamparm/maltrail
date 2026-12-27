@@ -139,15 +139,17 @@ judge() {
     local expected=(tree unpacker settings user logdir logdir-writable
                     unit-server unit-server-settings server-ping first-admin-by-link
                     rerun-ok settings-preserved trails-update-by-hand rerun-asks-no-new-admin upgrade-took-over-conf upgrade-left-the-file old-tree-replaced old-tree-kept-custom-trail old-tree-reads-custom-trail old-tree-files-taken-over old-tree-kept-beside tree-after-rerun tree-not-writable planted-record-ignored rerun-restarts-unit
+                    update-leaves-a-branch update-check update-broken-download-changes-nothing update update-already-newest update-auto
                     inplace-adopted inplace-kept-edit inplace-kept-custom-trail
                     inplace-cloned-nothing inplace-uninstall-kept-tree
                     dirty-tree-refused dirty-tree-edit-kept force-upgraded force-kept-custom-trail
                     edited-conf-kept archive-tree-upgraded role-kept sudo-finds-command prefix-slash-and-link foreign-git-config-not-run
-                    uninstall-ran uninstall-removed-tree uninstall-removed-units
+                    uninstall-ran uninstall-removed-tree uninstall-removed-units uninstall-removed-auto-update
                     uninstall-kept-settings uninstall-removed-command uninstall-kept-logs)
     if expects_sensor "$env" && [ -n "$SENSOR_BIN" ]; then
         expected+=(unit-sensor unit-sensor-settings)
         # A binary that cannot even start on this distribution says nothing about install.sh.
+        expected+=(update-says-what-is-missing)
         [ "$skip_sensor" = 0 ] && expected+=(sensor-runs sensor-selftest sensor-captures sensor-captures-ip)
     fi
 

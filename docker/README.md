@@ -118,6 +118,32 @@ docker run -d --name maltrail-sensor \
 
 The health check has to be named, because the one of the image asks the dashboard, which a sensor does not have.
 
+## A new version
+
+Admins see it in the dashboard when there is one. The volumes keep settings, users and events, so a container can be
+replaced any time.
+
+With the image you built with compose, in the copy of the repository:
+
+```bash
+git pull
+docker compose -f docker/docker-compose.yml up -d --build
+```
+
+With the finished image, and a compose file of your own that names it:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+With `docker run`, get the image, remove the old container and start it again with the same command as before:
+
+```bash
+docker pull ghcr.io/stamparm/maltrail:latest
+docker rm -f maltrail-server
+```
+
 ## When something does not work
 
 ```bash

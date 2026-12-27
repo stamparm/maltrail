@@ -23,6 +23,7 @@ from core import lists
 from core import notify
 from core import options
 from core import password
+from core import release
 from core import store
 from core import users
 from core.common import load_json
@@ -110,17 +111,22 @@ def _unanswered(name):
         return False
 
 
+def viewing_is_open():
+    return config.USE_LOGIN is False or (config.USE_LOGIN is None and not config.USERS)
+
+
 def me(request, _):
     user = _user(request.session)
     pending = unconfirmed()
     admin = bool(user and user.admin)
     return {
         "user": user.name if user else None, "admin": admin, "networks": user.networks if user else "",
-        "open": config.USE_LOGIN is False or (config.USE_LOGIN is None and not config.USERS), "has_admin": has_admin(), "managed": managed(),
+        "open": viewing_is_open(), "has_admin": has_admin(), "managed": managed(),
         "version": VERSION, "started": STARTED,
         "unconfirmed": max(0, int(pending["until"] - time.time())) if pending else None,
         "iterations": password.ITERATIONS,
         "ask_community": admin and _unanswered("ENABLE_COMMUNITY"),
+        "update": release.notice() if admin or viewing_is_open() else None,
     }
 
 

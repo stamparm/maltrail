@@ -468,7 +468,10 @@ clone_or_update() {
             run mv "$PREFIX.new" "$PREFIX"
         fi
     fi
-    [ "$DRY" = 1 ] || [ -f "$PREFIX/server.py" ] || die "$PREFIX/server.py missing after checkout"
+    if [ "$DRY" = 1 ]; then return 0; fi
+    [ -f "$PREFIX/server.py" ] || die "$PREFIX/server.py missing after checkout"
+    # A release candidate carries the VERSION of the release after it, so 'maltrail update' reads here what this is
+    printf '%s\n' "$REF" > "$PREFIX/.release"
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -1183,6 +1186,9 @@ do_uninstall() {
             run rm -f "$UNIT_DIR/maltrail-$role.service" "$(service_dir)/maltrail_$role" "$(service_dir)/io.maltrail.$role.plist"
         done
     fi
+    # what 'maltrail update auto on' made. --unit-dir is for services that are somewhere else, this never is
+    if have_systemd && [ -f /etc/systemd/system/maltrail-update.timer ]; then run systemctl disable --now maltrail-update.timer 2>/dev/null || true; fi
+    run rm -f /etc/systemd/system/maltrail-update.timer /etc/systemd/system/maltrail-update.service /etc/cron.d/maltrail-update /usr/local/etc/cron.d/maltrail-update
     unlink_for_sudo
     run rm -f "$SENSOR_LINK" "$COMMAND_LINK"
     # Never delete a tree this script did not create. A checkout it merely adopted, or any

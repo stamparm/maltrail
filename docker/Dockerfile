@@ -53,6 +53,9 @@ COPY . /opt/maltrail/
 # maltrail.conf in the tree is for a sensor on its own: without it a mounted one is the operator's,
 # and is taken over into the state volume at the first start.
 RUN ln -s /opt/maltrail/maltrail /usr/local/bin/maltrail && rm -f /opt/maltrail/maltrail.conf
+# Only the published image knows its release, see core/release.py. An empty one means it was built from a copy of the repository.
+ARG MALTRAIL_RELEASE=
+RUN printf '%s\n' "$MALTRAIL_RELEASE" > /opt/maltrail/.release
 COPY --from=sensor-build /build/sensor/target/release/maltrail-sensor /usr/local/bin/maltrail-sensor
 
 # Server: 8338/tcp reporting UI, 8337/udp event intake from remote sensors.

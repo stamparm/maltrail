@@ -856,7 +856,7 @@ def port_holder(port, udp=False):
     return None
 
 def dashboard_answers(secure, host, port, timeout=10):
-    """The address where the dashboard of this machine answers, None if that is something else. Raises if nothing does."""
+    """(address, version) of the dashboard that answers on this machine, None if that is something else. Raises if nothing does."""
 
     import ssl
     import urllib.request
@@ -865,7 +865,8 @@ def dashboard_answers(secure, host, port, timeout=10):
     context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # its own certificate, asked on this machine
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
     address = "%s://%s:%s" % ("https" if secure else "http", host, port)
-    return address if opener.open(address + "/ping", timeout=timeout).read().strip() == b"pong" else None
+    answer = opener.open(address + "/ping", timeout=timeout)
+    return (address, (answer.headers.get("Server") or "").rpartition("/")[2]) if answer.read().strip() == b"pong" else None
 
 _JSON_TOKEN_RE = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*(?:"|\\?\Z)|[\[\]{}]', re.S)
 

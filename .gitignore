@@ -41,3 +41,6 @@ refnet-run/
 
 # Raw transcripts from tests/install/record.py - regenerated on every run, machine-specific.
 .compat-raw/
+
+# What install.sh installed here (core/release.py)
+/.release

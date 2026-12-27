@@ -49,6 +49,7 @@ from core import log as _log
 from core import options
 from core import detection
 from core import password
+from core import release as _release
 from core import store
 from core import users
 from core import verdict
@@ -3022,7 +3023,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             now, sensors = time.time(), []
             for row in _log.sensor_status():
                 stale = _log.sensor_stale(row, now)
-                sensors.append(dict(row, stale=stale, problem="" if stale else (_log.sensor_problem(row) or ("", ""))[1]))
+                sensors.append(dict(row, stale=stale, older=_release.older(row.get("version")), problem="" if stale else (_log.sensor_problem(row) or ("", ""))[1]))
             # Senders whose datagrams were refused (bad secret, clock skew): a sensor in that state
             # sends nothing that gets through, heartbeats included, so it is not in `sensors` at all.
             rejected = _log.rejected_status()

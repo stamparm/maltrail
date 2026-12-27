@@ -387,6 +387,80 @@ if [ "$(uname)" = Linux ] && [ ! -d /run/systemd/system ]; then
     rm -rf /run/systemd /tmp/stub-bin
 fi
 
+# 5b-1. 'maltrail update', the whole way: a release 99.1 on a GitHub of our own, with a systemctl that really runs the
+#       server, so that a dashboard left on the old version is noticed.
+if [ "$(uname)" = Linux ] && [ ! -d /run/systemd/system ]; then
+    gh=/tmp/gh; mkdir -p "$gh/m/raw/99.1" /run/systemd/system /etc/systemd/system "$gh/bin"
+    git clone --depth 1 --quiet "file://$SRC" "$gh/repo"
+    sed -i 's/^VERSION = .*/VERSION = "99.1"/' "$gh/repo/core/settings.py"
+    git -C "$gh/repo" -c user.name=t -c user.email=t@example.com commit -qam 99.1 && git -C "$gh/repo" tag 99.1
+    chown -R 0:0 "$gh/repo"
+    head -c 300 "$gh/repo/install.sh" > "$gh/m/raw/99.1/install.sh"       # a download that broke off
+    printf '#!/bin/sh\necho "Maltrail (sensor) #v99.1 {x}"\n' > "$gh/sensor"; chmod +x "$gh/sensor"
+    cat > "$gh/github.py" <<'GITHUB'
+import http.server
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_HEAD(self):
+        self.do_GET()
+    def do_GET(self):
+        if self.path == "/m/releases/latest":
+            self.send_response(302); self.send_header("Location", "/m/releases/tag/99.1"); self.end_headers()
+        elif self.path == "/m/releases/tag/99.1":
+            self.send_response(200); self.end_headers()
+        else:
+            super().do_GET()
+http.server.HTTPServer(("127.0.0.1", 9180), Handler).serve_forever()
+GITHUB
+    ( cd "$gh" && exec "$python" github.py ) >/tmp/github.log 2>&1 & github=$!
+    cat > "$gh/start.py" <<'START'
+import os, pwd
+user = pwd.getpwnam("maltrail")
+os.setgroups([]); os.setgid(user.pw_gid); os.setuid(user.pw_uid)
+os.chdir("/opt/maltrail")
+os.environ["MALTRAIL_STATE_DIR"] = "/var/lib/maltrail"
+os.execvp("python3", ["python3", "server.py"])
+START
+    cat > "$gh/bin/systemctl" <<'STUB'
+#!/bin/sh
+echo "$*" >> /tmp/systemctl-update.log
+running() { [ -s /tmp/server.pid ] && kill -0 "$(cat /tmp/server.pid)" 2>/dev/null; }
+case "$*" in
+    "is-active --quiet maltrail-server") running ;;
+    is-active*) exit 3 ;;
+    "restart maltrail-server.service")
+        running && kill "$(cat /tmp/server.pid)" && sleep 1
+        python3 /tmp/gh/start.py >/tmp/server-update.log 2>&1 & echo $! > /tmp/server.pid ;;
+esac
+STUB
+    chmod +x "$gh/bin/systemctl"
+    update() { env PATH="$gh/bin:$PATH" MALTRAIL_UNIT_DIR="$UNITS" MALTRAIL_REPO="file://$gh/repo" MALTRAIL_RELEASES=http://127.0.0.1:9180/m/releases "$@"; }
+    # the server of step 3 still runs where there is no pkill (debian), and would keep the port
+    for p in /proc/[0-9]*; do grep -qs 'server\.py' "$p/cmdline" && kill "${p#/proc/}" 2>/dev/null; done; sleep 1
+    PATH="$gh/bin:$PATH" systemctl restart maltrail-server.service; sleep 5
+    was=$(git -c safe.directory="$PREFIX" -C "$PREFIX" rev-parse HEAD)
+    here=$(cat "$PREFIX/.release")
+    ! update maltrail update >/tmp/update-branch.log 2>&1 && grep -q -- "--ref $here" /tmp/update-branch.log && echo "A update-leaves-a-branch"
+    rm "$PREFIX/.release"           # from here on it is a release
+    update maltrail update check >/tmp/update-check.log 2>&1 && grep -q '^Maltrail 99.1 is available' /tmp/update-check.log && echo "A update-check"
+    ! update maltrail update >/tmp/update-broken.log 2>&1 && grep -q 'Nothing was changed' /tmp/update-broken.log &&
+        [ "$(git -c safe.directory="$PREFIX" -C "$PREFIX" rev-parse HEAD)" = "$was" ] && echo "A update-broken-download-changes-nothing"
+    cp "$gh/repo/install.sh" "$gh/m/raw/99.1/install.sh"
+    # a release whose sensor cannot be had: the program is new, the sensor is not, and that is no success
+    if [ -x "$SENSOR" ]; then
+        if ! update maltrail update >/tmp/update-half.log 2>&1 && grep -q 'NOT complete: the sensor' /tmp/update-half.log; then echo "A update-says-what-is-missing"; else cat /tmp/update-half.log; fi
+        sh "$SRC"/install.sh "$@" >/dev/null 2>&1; rm "$PREFIX/.release"
+        PATH="$gh/bin:$PATH" systemctl restart maltrail-server.service; sleep 5
+    fi
+    if update MALTRAIL_SENSOR_BIN="$gh/sensor" maltrail update >/tmp/update.log 2>&1 && grep -q '^Updated from .* to 99.1: the server runs, the dashboard answers' /tmp/update.log &&
+        maltrail ping | grep -q 'version 99.1' && [ "$(maltrail get HEADER_LOGO)" = marker ]; then echo "A update"; else echo "maltrail update:"; cat /tmp/update.log /tmp/server-update.log; fi
+    update maltrail update 2>&1 | grep -q '99.1 is the newest there is' && echo "A update-already-newest"
+    update maltrail update auto on >/tmp/auto.log 2>&1 && [ -f /etc/systemd/system/maltrail-update.timer ] && grep -q 'enable --now --quiet maltrail-update.timer' /tmp/systemctl-update.log && echo "A update-auto"
+    kill "$(cat /tmp/server.pid)" "$github" 2>/dev/null
+    tail -n 12 /tmp/update-check.log /tmp/update-broken.log /tmp/update-half.log /tmp/update.log /tmp/auto.log 2>/dev/null
+    rm -rf /run/systemd "$gh"
+    sh "$SRC"/install.sh "$@" >/dev/null 2>&1       # back to what is tested here
+fi
+
 # 5b-2. The same on FreeBSD and macOS, with their real services: the commands the installer prints start both,
 #       another run restarts them, and --uninstall leaves none. Without --unit-dir: every run here had it, and
 #       for months nobody saw that the files went to /etc/systemd/system without it.
@@ -532,6 +606,7 @@ else
     echo "uninstall failed:"; tail -20 /tmp/uninstall.log
 fi
 [ ! -e "$PREFIX" ] && echo "A uninstall-removed-tree"
+[ -s /tmp/auto.log ] && [ ! -e /etc/systemd/system/maltrail-update.timer ] && [ ! -e /etc/systemd/system/maltrail-update.service ] && echo "A uninstall-removed-auto-update"
 [ ! -e "$UNITS/maltrail-server.service" ] && echo "A uninstall-removed-units"
 [ -f "$SETTINGS" ] && echo "A uninstall-kept-settings"
 [ ! -e /usr/local/bin/maltrail ] && [ ! -L /usr/bin/maltrail ] && echo "A uninstall-removed-command"
