@@ -216,7 +216,7 @@ class BodyTest(unittest.TestCase):
     def test_threat_is_the_id_the_dashboard_shows(self):
         # expected values computed by html/js/engine.js:threatUID, not by the code under test
         config.ALERT_FORMAT = "%(threat)s"
-        self.assertEqual(body(self.event), "86905c1d")
+        self.assertEqual(body(self.event), "edb466aa")
         heuristic = {"src_ip": "10.0.0.5", "trail": "(a8f3k).com", "info": "long domain (suspicious)", "reference": "(heuristic)"}
         self.assertEqual(alert.threat_uid(heuristic), "6b007af1")
 
@@ -824,9 +824,20 @@ class ResumeTest(_QueueIsolation):
         config.ALERT_THROTTLE = 86400
         self._run_then_stop()
         alert._throttle.clear()
-        self._append("before.biz", "other.biz")
+        self._append("before.biz", "spare-name.biz")            # one malware, one threat
+        with open(self.path, "a") as f:
+            f.write(event_line("other.biz", "apt x (malware)") + "\n")
         alert._tail_once(alert._load_tail())
         self.assertEqual(self.sent, ["other.biz"])
+
+    def test_the_name_that_got_through_is_told_after_the_ones_that_did_not(self):
+        config.ALERT_THROTTLE = 86400
+        self._append('"one.biz (NXDOMAIN)"')
+        state = {"path": None, "offset": 0}
+        alert._tail_once(state)
+        self._append('"two.biz (NXDOMAIN)"', '"three.biz (refused)"', '"four.biz (connected 203.0.113.9:443)"', '"five.biz (connected 203.0.113.9:443)"')
+        alert._tail_once(state)
+        self.assertEqual(self.sent, ["two.biz (NXDOMAIN)", "four.biz (connected 203.0.113.9:443)"])
 
     def test_the_resume_is_capped(self):
         self._run_then_stop()

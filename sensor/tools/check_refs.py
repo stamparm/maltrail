@@ -47,7 +47,7 @@ NOT_COMMITS = {
     "b20112211": "a user-agent fragment",
     "c010101":   "a user-agent fragment",
     "cceeded":   "a CSS colour in core/httpd.py",
-    "86905c1d":  "a dashboard threat id (engine.js:threatUID) asserted in tests/test_alert.py",
+    "edb466aa":  "a dashboard threat id (engine.js:threatUID) asserted in tests/test_alert.py",
     "6b007af1":  "a dashboard threat id (engine.js:threatUID) asserted in tests/test_alert.py",
 }
 

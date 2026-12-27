@@ -30,7 +30,7 @@ NODE = shutil.which("node") or shutil.which("nodejs")
 JS_DIR = os.path.join(ROOT, "html", "js")
 
 FUNCTIONS = ("isPubIP", "isPrivIP", "fromOutside", "spoke", "landed", "verdictOf", "hostText", "answerKey", "facts", "httpCodes", "outcomes",
-             "isResolver", "dnsResolver", "evSec", "askedBy", "askedFor", "whoAsked", "readableTrail", "aliasOf")
+             "isResolver", "dnsResolver", "evSec", "askedBy", "askedFor", "whoAsked", "echoes", "readableTrail", "aliasOf")
 VARS = ("HTTP_CODE_RE", "OUTCOME_TRAIL_RE", "ASKED_RE", "OUTCOMES", "ASK_WAIT_SECS", "_answers", "IP_ALIASES")
 
 DRIVER = r"""
@@ -102,7 +102,7 @@ def differences(chunks, names=None, override=""):
     return retval
 
 
-def row(src, dst, dport, proto, kind, trail, info="x (malware)", ref="(static)", sport="40000", at="10:00:00.000000"):
+def row(src, dst, dport, proto, kind, trail, info="x (malicious)", ref="(static)", sport="40000", at="10:00:00.000000"):
     out = io.StringIO()
     csv.writer(out, delimiter=" ", lineterminator="").writerow(["2026-01-02 " + at, "box", src, sport, dst, dport, proto, kind, trail, info, ref])
     return out.getvalue()
@@ -114,17 +114,26 @@ OUT, IN, DNS, WEB = "198.51.100.7", "10.0.0.2", "10.0.0.53", "203.0.113.9"
 CASES = [
     row("-", "198.51.100.77", "-", "-", "IP", "198.51.100.77", "x (malware) (retro, seen since 2025-12-01 10:00:00)", sport="-"),      # core/listing.py
     # at our server
-    row(OUT, IN, "80", "TCP", "URL", "a.example(/1) (HTTP 200)", ref="(heuristic)"),
-    row(OUT, IN, "80", "TCP", "URL", "b.example(/1) (HTTP 404)", ref="(heuristic)"),
-    row(OUT, IN, "80", "TCP", "URL", "b.example(/2) (HTTP 200)", ref="(heuristic)"),            # the one that worked, later
-    row(OUT, IN, "80", "TCP", "URL", "c.example(/1) (HTTP 404)", ref="(heuristic)"),
-    row(OUT, IN, "80", "TCP", "URL", "c.example(/2) (HTTP 500)", ref="(heuristic)"),
-    row(OUT, IN, "80", "TCP", "URL", "c2.example(/1) (HTTP 403)", ref="(heuristic)"),
-    row(OUT, IN, "80", "TCP", "URL", "c2.example(/upload/view.php)", ref="(heuristic)"),        # the one nobody saw the answer to
+    row(OUT, IN, "80", "TCP", "URL", "a.example(/1) (HTTP 200)", "a scan (suspicious)", "(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "b.example(/1) (HTTP 404)", "b scan (suspicious)", "(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "b.example(/2) (HTTP 200)", "b scan (suspicious)", "(heuristic)"),            # the one that worked, later
+    row(OUT, IN, "80", "TCP", "URL", "c.example(/1) (HTTP 404)", "c scan (suspicious)", "(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "c.example(/2) (HTTP 500)", "c scan (suspicious)", "(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "c2.example(/1) (HTTP 403)", "c2 scan (suspicious)", "(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "c2.example(/upload/view.php)", "c2 scan (suspicious)", "(heuristic)"),        # the one nobody saw the answer to
     row("10.0.0.5", "10.0.0.1", "445", "TCP", "PORT", "445", "potential infection (suspicious)", "(heuristic)"),    # a SYN, not a connection
-    row(OUT, IN, "80", "TCP", "URL", "d.example(/1) (HTTP 302)", ref="(heuristic)"),
-    row(OUT, IN, "80", "TCP", "URL", "d2.example(/1) (HTTP 404)", ref="(heuristic)"),
-    row(OUT, IN, "80", "TCP", "URL", "e.example(/1)", ref="(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "d.example(/1) (HTTP 302)", "d scan (suspicious)", "(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "d2.example(/1) (HTTP 404)", "d2 scan (suspicious)", "(heuristic)"),
+    row(OUT, IN, "80", "TCP", "URL", "e.example(/1)", "e scan (suspicious)", "(heuristic)"),
+    row("198.51.100.30", IN, "80", "TCP", "URL", "h1.example(/a)/shell.php (HTTP 404)", "web shells (malicious)"),
+    row("198.51.100.30", IN, "80", "TCP", "URL", "h1.example(/a)/c99.php (HTTP 200)", "web shells (malicious)"),
+    # one attacker, one finding, two sites of ours; a host of ours that does the same is asked site by site
+    row(OUT, IN, "80", "TCP", "URL", "h1.example(/.git/head) (HTTP 404)", "config file access (suspicious)", "(heuristic)"),
+    row("172.71.1.1," + OUT, IN, "80", "TCP", "URL", "h2.example(/.git/head) (HTTP 200)", "config file access (suspicious)", "(heuristic)"),
+    row("2001:db8::7", IN, "80", "TCP", "URL", "h1.example(/.git/head) (HTTP 404)", "config file access (suspicious)", "(heuristic)"),
+    row("2001:db8::7", IN, "80", "TCP", "URL", "h2.example(/.git/head) (HTTP 404)", "config file access (suspicious)", "(heuristic)"),
+    row("10.0.0.5", WEB, "80", "TCP", "URL", "h1.example(/.git/head) (HTTP 404)", "config file access (suspicious)", "(heuristic)"),
+    row("10.0.0.5", WEB, "80", "TCP", "URL", "h2.example(/.git/head) (HTTP 404)", "config file access (suspicious)", "(heuristic)"),
     row("2001:db8::1", IN, "80", "TCP", "URL", "f.example(/1) (HTTP 403)"),
     row("172.71.1.1," + OUT, IN, "80", "TCP", "URL", "g.example(/1) (HTTP 200)"),               # through a CDN
     row("10.0.0.9,2", IN, "80", "TCP", "URL", "g2.example(/1)"),
@@ -134,6 +143,7 @@ CASES = [
     row("10.0.0.5", OUT, "22", "TCP", "IP", OUT, "known attacker"),                             # we went to it
     row("198.51.100.10", IN, "443", "TCP", "IP", "198.51.100.10", "tor exit node (suspicious)"),    # noise
     row("10.0.0.5", "198.51.100.10", "443", "TCP", "IP", "198.51.100.10", "tor exit node (suspicious)"),
+    row("10.0.0.5", "198.51.100.11", "1", "TCP", "IP", "198.51.100.11 (refused)", "tor exit node (suspicious)"),    # the same torrent
     # lookups and connections of a host of ours
     row("10.0.0.5", "9.9.9.9", "53", "UDP", "DNS", "h.example (NXDOMAIN)"),
     row("10.0.0.5", "9.9.9.9", "53", "UDP", "DNS", "h.example (connected %s:443)" % WEB),       # later the name was registered
@@ -143,6 +153,14 @@ CASES = [
     row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "l.example (sinkholed 192.0.2.1)"),
     row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "m.example (resolved %s, no connection)" % WEB),
     row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "m2.example (resolved 0.0.0.0, no connection)"),
+    row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "m3.example (resolved %s)" % WEB),
+    row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "m4.example (resolved 0.0.0.0)"),
+    # one app and the names it tries, one threat; a list of things that have nothing in common is not
+    row("10.0.0.8", "10.0.0.1", "53", "UDP", "DNS", "int.one.example (resolved 0.0.0.0, no connection)", "android pua (suspicious)"),
+    row("10.0.0.8", "10.0.0.1", "53", "UDP", "DNS", "int.two.example (NXDOMAIN)", "android pua (suspicious)"),
+    row("10.0.0.8", WEB, "443", "TCP", "DNS", "int.three.example", "android pua (suspicious) (+3 more)"),
+    row("10.0.0.8", "10.0.0.1", "53", "UDP", "DNS", "four.example (NXDOMAIN)", "generic (malware)"),
+    row("10.0.0.8", "10.0.0.1", "53", "UDP", "DNS", "five.example (NXDOMAIN)", "generic (malware)"),
     row("10.0.0.5", WEB, "443", "TCP", "IP", "203.0.113.10 (connected)"),
     row("10.0.0.5", WEB, "443", "TCP", "IPORT", "203.0.113.10:443 (connected, asked for www.example.com)"),
     row("10.0.0.5", WEB + ",203.0.113.11", "443", "TCP", "IP", "203.0.113.11 (refused)"),
@@ -174,7 +192,7 @@ CASES = [
 # A resolver makes the lookups here, and is recognised by that. Its lookup is written after the
 # connection of the client that asked, because it waits for an outcome
 RESOLVER = [row(DNS, "9.9.9.9", "53", "UDP", "DNS", "v%d.example%s" % (i, note)) for i, note in enumerate(
-    ["", " (NXDOMAIN)", " (SERVFAIL)", " (sinkholed 192.0.2.1)", " (resolved %s, no connection)" % WEB])]
+    ["", " (NXDOMAIN)", " (SERVFAIL)", " (sinkholed 192.0.2.1)", " (resolved %s, no connection)" % WEB, " (resolved %s)" % WEB])]
 RESOLVER += [
     row("10.0.0.6", WEB, "443", "TCP", "DNS", "(www).w.example", at="10:00:10.125000"),
     row(DNS, "9.9.9.9", "53", "UDP", "DNS", "(www).w.example (resolved %s, no connection)" % WEB, at="10:00:10.000000"),
@@ -195,8 +213,8 @@ def fuzzed(seed, count):
 
     rnd = random.Random(seed)
     notes = ["", "", " (HTTP 200)", " (HTTP 301)", " (HTTP 404)", " (HTTP 503)", " (connected)", " (connected %s:443)" % WEB, " (refused)", " (no answer)",
-             " (NXDOMAIN)", " (SERVFAIL)", " (REFUSED)", " (sinkholed 192.0.2.1)", " (resolved %s, no connection)" % WEB, " (resolved %s, no connection)" % WEB, " (resolved 0.0.0.0, no connection)", " (Mozilla/5.0)"]
-    infos = [("known attacker", "(static)"), ("x (malware)", "(static)"), ("long domain (suspicious)", "(heuristic)"), ("potential dga domain (suspicious)", "(heuristic)"),
+             " (NXDOMAIN)", " (SERVFAIL)", " (REFUSED)", " (sinkholed 192.0.2.1)", " (resolved %s, no connection)" % WEB, " (resolved %s)" % WEB, " (resolved 0.0.0.0, no connection)", " (Mozilla/5.0)"]
+    infos = [("known attacker", "(static)"), ("x (malicious)", "(static)"), ("x (malware)", "(static)"), ("long domain (suspicious)", "(heuristic)"), ("potential dga domain (suspicious)", "(heuristic)"),
              ("mass scanner (+4 more)", "a.example (+b,c)"), ("potential dns exhaustion (suspicious)", "(heuristic)")]
     lines = [row("10.0.0.5", DNS, "53", "UDP", "DNS", "z0.example")]       # what makes it the resolver
     for i in range(count):
@@ -241,7 +259,7 @@ class VerdictParity(unittest.TestCase):
         self.assertTrue(any(" connected to it. " in _ for _ in said))
         self.assertTrue(any(" and asked it for www.example.com." in _ for _ in said))
         ended = dict((repr(key), _[0]) for key, _ in python(CASES)[-1].items())
-        self.assertEqual([_ for key, _ in ended.items() if "c2.example" in key or "~>445" in key], [None, None], sorted(ended))
+        self.assertEqual([_ for key, _ in ended.items() if "~>c2 scan" in key or "~>445" in key], [None, None], sorted(ended))
         answers = set(_[0] for _ in python(CASES)[-1].values())
         self.assertEqual(answers, {True, False, None})
 
@@ -251,6 +269,40 @@ class VerdictParity(unittest.TestCase):
         for extra, expected in ([], False), ([row("10.0.0.5", "10.0.0.9", "53", "UDP", "DNS", "w1.example")], True):
             self.assertEqual([], differences(burst + extra))
             self.assertEqual(expected, "Pi-hole" in python(burst + extra)[-1]["10.0.0.9~>w1.example"][2])
+
+    def test_a_resolver_with_one_lookup_beside_a_busy_phone(self):
+        # tripice, 2026-12-25: the Pi-hole's only lookup of the day read "no connection"
+        lines = [row("10.0.0.8", DNS, "53", "UDP", "DNS", "w%d.example (NXDOMAIN)" % i) for i in range(4)]
+        lines.append(row(DNS, "9.9.9.10", "53", "UDP", "DNS", "(s9).us.to (resolved %s, no connection)" % WEB, "dynamic domain (suspicious)"))
+        self.assertEqual([], differences(lines))
+        self.assertIn("Looked up by your DNS resolver", python(lines)[-1][DNS + "~>us.to"][2])
+
+    def test_one_malware_on_one_device_is_one_threat(self):
+        names = ["int.vaicore.site", "int.akisinn.info", "int.dewrain.site", "int.akisinn.site"]
+        lines = [row("10.0.0.8", DNS, "53", "UDP", "DNS", "%s (resolved 0.0.0.0, no connection)" % _, "android pua (suspicious)") for _ in names]
+        self.assertEqual([], differences(lines))
+        self.assertEqual(list(python(lines)[-1]), ["10.0.0.8~>android pua (suspicious)"])
+        lines.append(row("10.0.0.9", DNS, "53", "UDP", "DNS", names[0], "android pua (suspicious)"))        # another device
+        self.assertEqual(len(python(lines)[-1]), 2)
+        day = verdict.Day(families=False)
+        for line in lines:
+            day.add(parse_event_line(line))
+        self.assertEqual(len(day.threats), 5)
+
+    def test_rows_that_repeat_another_are_noise(self):
+        ua, url = ("evil-agent", "suspicious user agent (suspicious)", "(heuristic)"), ("a.example(/x)", "remote code execution (suspicious)", "(heuristic)")
+        lines = [row(DNS, "9.9.9.9", "53", "UDP", "DNS", "(a).one.example (resolved %s)" % WEB, at="10:00:01.000000"),
+                 row("10.0.0.6", DNS, "53", "UDP", "DNS", "(a).one.example (connected %s:443)" % WEB, at="10:00:00.990000"),
+                 row(DNS, "9.9.9.9", "53", "UDP", "DNS", "(a).two.example (NXDOMAIN)", at="10:00:01.000000"),           # nobody seen asking
+                 row("10.0.0.6", DNS, "53", "UDP", "DNS", "(b).two.example (NXDOMAIN)", at="10:00:01.000000"),          # another name
+                 row(DNS, "9.9.9.9", "53", "UDP", "DNS", "three.example (NXDOMAIN)", at="10:00:01.000000"),
+                 row("10.0.0.6", DNS, "53", "UDP", "DNS", "three.example (NXDOMAIN)", at="10:09:01.000000"),            # later
+                 row(OUT, IN, "80", "TCP", "UA", *ua, sport="1111"), row(OUT, IN, "80", "TCP", "URL", *url, sport="1111"),
+                 row("198.51.100.8", IN, "80", "TCP", "UA", *ua, sport="1111"),                                         # no flagged URL
+                 row("198.51.100.9", IN, "80", "TCP", "UA", *ua, sport="1"), row("198.51.100.9", IN, "80", "TCP", "URL", *url, sport="1"),
+                 row("198.51.100.9", IN, "80", "TCP", "UA", *ua, sport="2")]                                            # nor on this one
+        found = javascript(lines, override="isNoise = function (t) { return !!state._echo[t.uidc]; };")[-1]
+        self.assertEqual(sorted(key for key, _ in found.items() if _[1]), [DNS + "~>one.example", OUT + "~>evil-agentsuspicious user agent (suspicious)"], found)
 
     def test_fuzzed_days(self):
         paired = 0

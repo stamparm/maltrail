@@ -42,14 +42,15 @@ pub enum Await {
 
 impl Await {
     /// The trail annotation for an answer that did not come: the facts known by then, or nothing. `over`:
-    /// the whole wait passed. Cut short by the sensor stopping, nobody knows if one was on its way.
-    pub fn timed_out(&self, over: bool) -> Option<String> {
+    /// the whole wait passed. Cut short by the sensor stopping, nobody knows if one was on its way. `seen`:
+    /// connections of that client do reach this sensor (`Held::sees`), so the missing one was not made.
+    pub fn timed_out(&self, over: bool, seen: bool) -> Option<String> {
         match self {
             Await::Http | Await::Answer => None,
             Await::Syn => over.then(|| "no answer".to_string()),
             Await::Hello => Some("connected".to_string()),
             Await::Connect(addrs) => {
-                Some(format!("resolved {}{}", addr_list(addrs), if over { ", no connection" } else { "" }))
+                Some(format!("resolved {}{}", addr_list(addrs), if over && seen { ", no connection" } else { "" }))
             }
         }
     }
@@ -107,10 +108,23 @@ type Waiting = crate::fasthash::FastMap<Conn, std::collections::VecDeque<(u64, A
 /// workers: with `source` fanout the question lands on the client's worker and its answer on the other
 /// side's, so a per-worker table matched about 1 in N. The lock is taken to hold - only for a detection -
 /// and to collect only while `waiting` says something is held, so the per-packet path stays lock-free.
-#[derive(Default)]
 pub struct Held {
     waiting: std::sync::atomic::AtomicUsize,
     held: std::sync::Mutex<Waiting>,
+    /// Clients that a server on the internet was seen answering. A mirror port often shows a Wi-Fi device
+    /// asking the DNS server and none of its connections, which go straight to the router: a phone's lookup
+    /// said "no connection" whatever the phone did next.
+    seen: std::sync::Mutex<LruMap<Ip, ()>>,
+}
+
+impl Default for Held {
+    fn default() -> Self {
+        Held {
+            waiting: Default::default(),
+            held: Default::default(),
+            seen: std::sync::Mutex::new(LruMap::new(HELD_MAX)),
+        }
+    }
 }
 
 impl Held {
@@ -145,6 +159,14 @@ impl Held {
         queue.push_back((until, awaits, events));
         self.waiting.store(held.len(), std::sync::atomic::Ordering::Release);
         None
+    }
+
+    /// `client` got an answer from the internet: its connections pass this sensor. Remembered for the
+    /// clients of held lookups, the only ones it is asked of.
+    pub fn sees(&self, client: Ip) {
+        if lock(&self.held).contains_key(&(client, 0, client, 0)) {
+            lock(&self.seen).insert(client, ());
+        }
     }
 
     /// Connections something is held for.
@@ -195,14 +217,15 @@ impl Held {
             return Vec::new();
         }
         let mut held = lock(&self.held);
+        let mut seen = lock(&self.seen);
         let mut out = Vec::new();
-        held.retain(|_, queue| {
+        held.retain(|conn, queue| {
             queue.retain_mut(|(until, awaits, events)| {
                 let over = *until <= now;
                 // No wait is this long: the clock went back (NTP, a resumed VM). It would be held until it is there again.
                 let set_back = *until > now.saturating_add(2 * CONNECT_WAIT_SECS);
                 if all || over || set_back {
-                    out.push((awaits.timed_out(over), std::mem::take(events)));
+                    out.push((awaits.timed_out(over, seen.get(&conn.0).is_some()), std::mem::take(events)));
                     return false;
                 }
                 true

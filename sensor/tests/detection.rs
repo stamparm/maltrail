@@ -321,9 +321,14 @@ fn a_lookup_of_a_listed_name_says_what_came_of_it() {
     );
     assert_eq!(
         lookup(0, &[[93, 184, 216, 34], [93, 184, 216, 35]], &[syn]),
-        ["evil-c2.com (resolved 93.184.216.34 +1, no connection)"]
+        ["evil-c2.com (resolved 93.184.216.34 +1)"],
+        "its SYN went by, but no answer from outside ever did"
     );
     assert_eq!(lookup(0, &[[6, 6, 6, 6]], &[]), ["evil-c2.com (sinkholed 6.6.6.6)"]);
+    // A phone on Wi-Fi: its questions pass the mirror port, its connections never do. That none was seen says nothing
+    assert_eq!(lookup(0, &[[93, 184, 216, 34]], &[]), ["evil-c2.com (resolved 93.184.216.34)"]);
+    let inside = ipv4(6, "10.0.0.9", "10.0.0.5", &tcp(443, 50000, 0x12, b""));
+    assert_eq!(lookup(0, &[[93, 184, 216, 34]], &[inside]), ["evil-c2.com (resolved 93.184.216.34)"]);
     // a reply from another address is not the C2 answering
     let other = ipv4(6, "93.184.216.99", "10.0.0.5", &tcp(443, 50000, 0x12, b""));
     assert_eq!(lookup(0, &[[93, 184, 216, 34]], &[other]), ["evil-c2.com (resolved 93.184.216.34, no connection)"]);
@@ -2257,7 +2262,7 @@ fn an_alias_listed_like_the_name_asked_for_does_not_split_the_lookup() {
     let trails_seen: Vec<String> = h.events().iter().map(|e| e.trail.clone()).collect();
     assert_eq!(
         trails_seen,
-        vec![format!("{query} (resolved 93.184.216.34, no connection)")],
+        vec![format!("{query} (resolved 93.184.216.34)")],
         "the request's event, and nothing for its echo"
     );
 
@@ -2662,6 +2667,7 @@ fn a_wait_cut_short_by_the_stop_is_not_no_answer() {
         let mut h = Harness::new(&[("66.66.66.66", "malware (x)", "feed"), ("evil.com", "malware (y)", "feed")]);
         h.feed_ip(&ipv4(17, "10.0.0.5", "192.0.2.53", &udp(40000, 53, &dns_query("evil.com", 1, 1, 0x0100))), 1000);
         h.feed_ip(&answer("evil.com", 0, &[[203, 0, 113, 9]]), 1000);
+        h.feed_ip(&ipv4(6, "198.51.100.7", "10.0.0.5", &tcp(443, 40001, 0x12, &[])), 1000);
         h.feed_ip(&ipv4(6, "10.0.0.5", "66.66.66.66", &tcp(40000, 4444, 0x02, &[])), 1001);
         maltrail_sensor::process::release_held(&mut h.state, sec, true);
         h.raw_events().into_iter().map(|e| e.trail).collect::<Vec<_>>()

@@ -417,6 +417,14 @@
     glyph, and the decision is a rule table whose tooltip names the rule that decided.
 [=] Dashboard: reverse DNS in the IP tooltip, readable provider tags, a trail in the drawer shown as
     what it names.
+[+] One malware on one device is one threat and one alert, whatever name it tries. An Android app that asked for another
+    spare name every half an hour was a row and an alert for each. The row says '+3', the opened threat lists the names.
+    The same goes for one attacker trying one kind of attack on all your sites, and for one device and the Tor exits it went to.
+    A name that got through is still told, also when an earlier one was not.
+[+] 'denoise' hides rows that only repeat another one: the DNS server looking up what a device has a row for, and the user
+    agent of a request whose address was flagged too.
+[!] 'no connection' was said of devices whose connections the sensor cannot see, such as a phone on Wi-Fi of which a mirror
+    port shows only the DNS lookups. Now it says so. The network's DNS server is recognised also by a single lookup.
 [=] The M of the logo is made of clay now and it looks back at you.
 [=] Dashboard: SVG icons, search across the header like Kibana's filter bar, and a
     sweep of alignment and label fixes checked in Firefox.

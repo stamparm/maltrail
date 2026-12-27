@@ -1,12 +1,14 @@
 # The dashboard
 
-**TL;DR:** Each row is a threat, which means one device and one trail. Click it to see everything about it. Type in the
-search field to filter, press `h` to search all earlier days, and press `?` for all keys.
+**TL;DR:** Each row is a threat, which means one device and one trail, or one device and one malware. Click it to see
+everything about it. Type in the search field to filter, press `h` to search all earlier days, and press `?` for all
+keys.
 
 ## Reading a threat
 
-A device that asks for the same bad name a thousand times is one threat with a thousand events. The colour says how bad
-it is:
+A device that asks for the same bad name a thousand times is one threat with a thousand events. Malware often tries one
+name after another. Those are one threat too, with `+3` after the name, and the opened threat lists them. So is one
+attacker who tries the same kind of attack on several addresses or sites of yours. The colour says how bad it is:
 
 | Severity | What it means |
 | --- | --- |
@@ -18,6 +20,7 @@ Open a threat to see:
 
 - **what came of it**, when the sensor saw it: `connected`, `refused`, `no answer`, `NXDOMAIN`, or the answer of
   a web server such as `HTTP 404`. This says what was answered, not whether an attack worked.
+  Without any of these the sensor did not see it. It often sees the DNS lookups of a Wi-Fi device but not its connections.
 - **which devices** contacted the same name or address, with the first and the last time, also from before it was listed,
 - its last 30 days, the events themselves, and other threats of the same device,
 - who owns the address, and links for looking it up elsewhere.

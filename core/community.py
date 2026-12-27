@@ -265,7 +265,7 @@ def setup():
 def report(date):
     """What is sent about one day, without the id that goes with it."""
 
-    day, found, marked, finds = verdict.Day(), {}, triage.false_positives(), Finds() if config.ENABLE_COMMUNITY_FINDS is not False else None
+    day, found, marked, finds = verdict.Day(families=False), {}, triage.false_positives(), Finds() if config.ENABLE_COMMUNITY_FINDS is not False else None
     try:
         with open(os.path.join(config.LOG_DIR, "%s.log" % date), "rb") as f:
             for line in f:

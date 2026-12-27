@@ -1597,7 +1597,7 @@ class TestThreatGrouping(unittest.TestCase):
     """
 
     NAMES = ("charTrim", "unescParen", "normTrail", "infoKey", "rowWeight", "floodKey", "isFull", "torVisit", "padz", "murmur3", "threatUID", "hourOf",
-             "newSet", "accum", "fwdClient", "factOf", "spokeOf", "addFact", "addFacts", "aggregateRows")
+             "newSet", "accum", "fwdClient", "factOf", "spokeOf", "addFact", "addFacts", "isFamily", "isSweep", "aggregateRows")
 
     def setUp(self):
         self.js = _read(ENGINE_JS)
@@ -1616,7 +1616,7 @@ class TestThreatGrouping(unittest.TestCase):
 
     def _threats(self, rows):
         consts = "\n".join(l for l in self.js.split("\n")
-                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE)\b", l))
+                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE|FAMILY_RE|LOCAL_RE|_famCache)\b", l))
         script = (consts + "\n" + _severity_js(_read(MAIN_JS)) + "\n".join(self._function(_) for _ in self.NAMES) +
                   "\nconsole.log(JSON.stringify(aggregateRows(%s).threats.map(function (t) { return [t.kind, t.count, t.srcS.n]; })));"
                   % json.dumps(rows))
@@ -1668,7 +1668,7 @@ class TestThreatGrouping(unittest.TestCase):
         trail = "192.168.0.200(/dd.php)"
         rows = [self._row("203.0.113.9", trail + suffix, "web shells (suspicious)", kind="URL") for suffix in ("", " (HTTP 404)", " (HTTP 200)", " (HTTP 404)")]
         consts = "\n".join(l for l in self.js.split("\n")
-                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE)\b", l))
+                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE|FAMILY_RE|LOCAL_RE|_famCache)\b", l))
         script = (consts + "\n" + _severity_js(main) + "\n".join(self._function(_) for _ in self.NAMES) + main[i:j] +
                   "\nvar ts = aggregateRows(%s).threats; console.log(JSON.stringify([ts.length, httpCodes(ts[0]), ts[0].count]));" % json.dumps(rows))
         import subprocess
@@ -1683,7 +1683,7 @@ class TestThreatGrouping(unittest.TestCase):
         rows = [self._row("203.0.113.9", trail + " (HTTP 404)", "web scan (suspicious)", kind="URL") for _ in range(600)]
         last = [self._row("203.0.113.9", trail + " (HTTP 200)", "web scan (suspicious)", kind="URL")]
         consts = "\n".join(l for l in self.js.split("\n")
-                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE)\b", l))
+                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE|FAMILY_RE|LOCAL_RE|_famCache)\b", l))
         script = (consts + "\n" + _severity_js(main) + "\n".join(self._function(_) for _ in self.NAMES + ("mergeRows",)) + main[i:j] +
                   "\nvar rows = %s, last = %s, full = aggregateRows(rows.concat(last)).threats, merged = mergeRows(aggregateRows(rows), last).threats;"
                   "\nconsole.log(JSON.stringify([full.length, full[0].events.length, httpCodes(full[0]), merged.length, httpCodes(merged[0])]));" % (json.dumps(rows), json.dumps(last)))
@@ -1700,7 +1700,7 @@ class TestThreatGrouping(unittest.TestCase):
                  self._row("10.0.0.5", "evil-c2.com (resolved 93.184.216.34 +1, no connection)", "c2 (malware)", kind="DNS"),
                  self._row("10.0.0.5", "evil-c2.com", "c2 (malware)", kind="DNS")]
         consts = "\n".join(l for l in self.js.split("\n")
-                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE)\b", l))
+                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE|FAMILY_RE|LOCAL_RE|_famCache)\b", l))
         script = (consts + "\n" + _severity_js(main) + "\n".join(self._function(_) for _ in self.NAMES) + main[i:j] +
                   "\nvar ts = aggregateRows(%s).threats;"
                   "\nconsole.log(JSON.stringify([ts.length, outcomes(ts[0]), httpCodes(ts[0])]));" % json.dumps(rows))
@@ -1862,7 +1862,7 @@ console.log(JSON.stringify(out));
         # The dashboard's denoise toggle (on by default) hides a LOW threat whose only verdict is a
         # bad-IP list hit on the address the traffic came FROM - on tripice 119 of a day's 167.
         consts = "\n".join(l for l in self.js.split("\n")
-                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE)\b", l))
+                           if re.match(r"\s+var (DGA_INFIX|MAX_THREATS|MAX_STORED_EVENTS|MAX_CONDENSED|_ntCache|PATH_LIST_RE|MORE_RE|OUTCOME_RE|FAMILY_RE|LOCAL_RE|_famCache)\b", l))
         rows = [
             self._row("45.148.10.7", "45.148.10.7", "known attacker", "(static)", kind="IP"),          # noise
             self._row("45.148.10.8", "45.148.10.8", "mass scanner", "(static)", kind="IP"),            # noise
@@ -1913,7 +1913,7 @@ console.log(JSON.stringify(out));
         # one scanner through a dozen Cloudflare edges was a dozen threats keyed on the edge
         rows = [self._row("172.71.1.1,203.0.113.9", "example.com/.env", "config file access (suspicious)", kind="URL"),
                 self._row("172.70.2.2,203.0.113.9", "example.com/.env", "config file access (suspicious)", kind="URL")]
-        self.assertEqual(self._threats(rows), [[None, 2, 1]])
+        self.assertEqual(self._threats(rows), [["sweep", 2, 1]])
         # positive control: two clients are two threats, and a client an old sensor cut to "2" stays per edge
         rows[1][2] = "172.70.2.2,203.0.113.10"
         self.assertEqual(len(self._threats(rows)), 2)
@@ -2509,9 +2509,7 @@ class TestAskedThroughTheResolver(unittest.TestCase):
         fns.append(re.search(r"\n  function isPubIP\(.*?\n  \}\n", js, re.S))
         self.assertTrue(all(fns), "main.js no longer defines what askedBy() needs")
         consts = [re.search(r"\n  var %s = .*?\n" % n, js).group(0) for n in ("ASK_WAIT_SECS", "HTTP_CODE_RE", "OUTCOME_TRAIL_RE")]
-        nt = re.search(r"\n  function normTrail\(.*?\n", eng).group(0)
-        helpers = "".join(re.search(r"\n  (?:var|function) %s\b.*?\n" % n, eng).group(0) for n in ("PATH_LIST_RE", "charTrim", "unescParen"))
-        script = ("var _ntCache = Object.create(null), _ntCacheN = 0;" + helpers + nt + "".join(consts) + "".join(f.group(0) for f in fns) +
+        script = ("var self = globalThis;" + eng + "\nvar E = self.MT_ENGINE, normTrail = E.normTrail;" + "".join(consts) + "".join(f.group(0) for f in fns) +
                   "var state = {_resolver: {ip: '192.168.1.100'}, all: [" +
                   "{uidc: 'a', src: '192.168.1.100', type: 'DNS', trail: %s, events: [%s]}," % (json.dumps(self.LOOKUP[8]), json.dumps(self.LOOKUP)) +
                   "{uidc: 'b', src: %s, type: 'DNS', trail: %s, events: [%s]}]};" % (json.dumps(client[2]), json.dumps(client[8]), json.dumps(client)) +
@@ -2577,7 +2575,7 @@ class TestAnalystWorkflow(unittest.TestCase):
 
     def _eval(self, names, body, engine=False):
         node = _node_or_skip(self)
-        script = ("var self = globalThis;\n" + PAPA_SHIM + "self.Papa = Papa;\n" + _read(ENGINE_JS) + "\nObject.assign(globalThis, self.MT_ENGINE);\n" if engine else "") + \
+        script = ("var self = globalThis;\n" + PAPA_SHIM + "self.Papa = Papa;\n" + _read(ENGINE_JS) + "\nObject.assign(globalThis, self.MT_ENGINE);\nvar E = self.MT_ENGINE;\n" if engine else "") + \
             "\n".join(self._page_function(_) for _ in names) + "\n" + body
         return _run_node(node, script).decode("utf8", "replace").strip()
 
@@ -2592,6 +2590,18 @@ function sum(a) { return [a.threats.length, a.events, JSON.stringify(a.sevCount)
 var whole = aggregateRows(parseEvents(rows.join("\\n"))), cut = null;
 for (i = 0; i < rows.length; i += 7) cut = mergeRows(cut, parseEvents(rows.slice(i, i + 7).join("\\n")));
 console.log(whole.threats.length === 2 && sum(whole) === sum(cut) ? "OK" : sum(whole) + " | " + sum(cut));
+""", engine=True)
+        self.assertEqual("OK", out)
+
+    def test_an_attack_from_many_sources_is_one_threat_wherever_the_stream_was_cut(self):
+        # the first ones are threats of their own kind (engine.js:isSweep) until there are too many
+        out = self._eval((), """
+var rows = [], cut = null;
+for (var i = 0; i < 120; i++) rows.push('"2026-10-15 01:00:00.000000" s1 5.5.5.' + (i % 60) + ' ' + (2000 + i) + ' 10.0.0.2 80 TCP URL "10.0.0.2(/.env)" "config file access (suspicious)" (heuristic)');
+function sum(a) { return JSON.stringify(a.threats.map(function (t) { return [t.kind, t.uidc, t.count, t.srcS.n]; })); }
+var whole = aggregateRows(parseEvents(rows.join("\\n")));
+for (i = 0; i < rows.length; i += 7) cut = mergeRows(cut, parseEvents(rows.slice(i, i + 7).join("\\n")));
+console.log(whole.threats.length === 1 && sum(whole) === sum(cut) ? "OK" : sum(whole) + " | " + sum(cut));
 """, engine=True)
         self.assertEqual("OK", out)
 
@@ -2641,10 +2651,10 @@ console.log([rows(), rows(14)].map(function (r) { var cut = null; r.forEach(func
     def test_whitelisting_one_host_does_not_hide_a_flood(self):
         out = self._eval(("isWL",), """
 var state = { wl: { src: { "10.0.0.1": 1 }, trail: {} } };
-function wlAny() { return true; } function normTrail(t) { return t; }
+function wlAny() { return true; }
 function t(ips) { return { trail: "x", src: ips[0], srcS: { vals: new Set(ips) } }; }
 console.log([isWL(t(["10.0.0.1"])), isWL(t(["10.0.0.1", "10.0.0.2"])), isWL(t(["10.0.0.3"]))].join());
-""")
+""", engine=True)
         self.assertEqual("true,false,false", out)
 
     def test_exported_indicators_are_the_attackers(self):
@@ -2696,8 +2706,9 @@ console.log([asked, trailTok({ type: "DNS", trail: "evil.com" }), obsOf({ type: 
         # only the class goes, the icon stands for it. Reworded ("sql injection attempt") it could not be searched for,
         # and without any bracket "bad reputation (tor node)" lost which kind of node it was
         cases = [("potential remote code execution (suspicious)", "potential remote code execution"), ("potential sql injection (suspicious)", "potential sql injection"),
-                 ("bad reputation (tor node)", "bad reputation (tor node)"), ("emotet (malware)", "emotet"), ("known attacker", "known attacker")]
-        out = self._eval(("infoShown",), "console.log(JSON.stringify(%s.map(infoShown)));" % json.dumps([_[0] for _ in cases]))
+                 ("bad reputation (tor node)", "bad reputation (tor node)"), ("emotet (malware)", "emotet"), ("known attacker", "known attacker"),
+                 ("ipinfo (suspicious) (+2 more)", "ipinfo")]
+        out = self._eval(("infoShown",), "console.log(JSON.stringify(%s.map(infoShown)));" % json.dumps([_[0] for _ in cases]), engine=True)
         self.assertEqual([_[1] for _ in cases], json.loads(out))
 
     def test_first_seen_is_asked_for_the_name_on_the_wire(self):

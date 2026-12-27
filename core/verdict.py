@@ -43,6 +43,10 @@ _BLOCKED_RE = re.compile(r" \(resolved (?:0\.0\.0\.0|::)[ ,)]")
 _NOTE_RE = re.compile(r" \([^()]*\)\Z")
 _TIME_RE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2}(?:\.[0-9]+)?)")
 
+# engine.js:FAMILY_RE and MIXED_RE
+_FAMILY_RE = re.compile(r"(?:\(malware\)|\bpua \(suspicious\))\Z")
+_MIXED_RE = re.compile(r"\b(?:generic|fakeapp|fakeav|unknown)\b")
+
 TOR_THRESH = 5          # engine.js:TOR_THRESH
 ASK_WAIT_SECS = 10      # main.js:ASK_WAIT_SECS, the sensor's CONNECT_WAIT_SECS
 
@@ -86,8 +90,45 @@ def normalized(trail):
     return _norm_trail(trail)
 
 
-def threat_key(event):
-    """The dashboard's threat_text for one event (engine.js: normTrail, infoKey, the ttext ladder).
+def is_family(event):
+    """One malware on one device is one threat, whatever name it tries (engine.js:isFamily, which says why).
+
+    >>> [is_family({"type": "DNS", "info": _, "reference": "(static)"}) for _ in ("android pua (suspicious)", "emotet (malware)", "generic (malware)", "domain (suspicious)")]
+    [True, True, False, False]
+    """
+
+    info = _MORE_RE.sub("", event.get("info", ""))
+    if event.get("type") == "IP" and info.startswith("tor exit node"):      # a device of ours and the exits it went to
+        return _norm_trail(event["trail"]) != _fwd_client(event["src_ip"])
+    return event.get("type") == "DNS" and "heuristic" not in event.get("reference", "") and bool(_FAMILY_RE.search(info)) and not _MIXED_RE.search(info)
+
+
+def is_sweep(event):
+    """One finding of one attacker is one threat, whichever of our sites it was tried on (engine.js:isSweep).
+
+    >>> [is_sweep({"type": "URL", "src_ip": _}) for _ in ("91.92.47.138", "2a02:8388::9", "10.0.0.5", "fe80::1")]
+    [True, True, False, False]
+    """
+
+    return event.get("type") == "URL" and event["src_ip"] != "-" and outside(_fwd_client(event["src_ip"]))
+
+
+def another_got_through(event):
+    """Did this name of a family, or this site of a sweep, answer? Worth a message even when an earlier one had its own.
+
+    >>> [another_got_through({"type": "DNS", "info": "emotet (malware)", "reference": "(static)", "src_ip": "10.0.0.5", "proto": "UDP", "dst_port": "53", "trail": _}) for _ in ("a.example (NXDOMAIN)", "b.example (connected 203.0.113.9:443)")]
+    [False, True]
+    """
+
+    if not is_family(event) and not is_sweep(event):
+        return False
+    fact = _fact(event["trail"])
+    return fact == "connected" or fact[:1] == "2" or not fact and event["type"] == "DNS" and event.get("proto") == "TCP" and event.get("dst_port") != "53"
+
+
+def threat_key(event, families=True):
+    """The dashboard's threat_text for one event (engine.js: normTrail, infoKey, the ttext ladder). Without
+    `families` every name of a malware, and every site of an attack, has its own.
 
     >>> threat_key({"src_ip": "10.0.0.5", "trail": "(api).ipify.org", "info": "ipinfo (suspicious)", "reference": "(static)"})
     '10.0.0.5~>ipify.org'
@@ -101,6 +142,8 @@ def threat_key(event):
     if " dns exhaustion " in info:
         return "%s~>%s" % (ikey, trail)
     if " dga " in info:
+        return "%s~>%s" % (src, ikey)
+    if families and (is_family(event) or is_sweep(event)):
         return "%s~>%s" % (src, ikey)
     if "heuristic" in ref:
         return "%s~>%s%s" % (src, trail, ikey)
@@ -125,7 +168,9 @@ def _fact(trail):
     # REFUSED is a DNS server that will not answer, refused a reset
     if _BLOCKED_RE.search(trail):
         return "blocked"
-    return {"resolved": "no-connection", "REFUSED": "dns-refused"}.get(match.group(1)) or match.group(1).lower().replace(" ", "-")
+    if match.group(1) == "resolved":        # alone: that host's connections do not pass the sensor
+        return "no-connection" if trail.endswith(", no connection)") else "resolved"
+    return {"REFUSED": "dns-refused"}.get(match.group(1)) or match.group(1).lower().replace(" ", "-")
 
 
 def full_name(trail):
@@ -158,7 +203,7 @@ class Threat(object):
     """What the answers below need, not the events: its size does not grow with them."""
 
     __slots__ = ("day", "key", "src", "trail", "norm", "info", "ref", "type", "low", "medium", "facts",
-                 "dst", "spoke", "unseen", "tcp_to", "connected_to", "asked_for", "asks", "lans", "hit")
+                 "dst", "wan", "spoke", "unseen", "tcp_to", "connected_to", "asked_for", "asks", "lans", "hit", "names")
 
     def __init__(self, day, key, event):
         self.day, self.key = day, key
@@ -170,6 +215,7 @@ class Threat(object):
         self.low, self.medium = severity == "low", severity == "medium"
         self.facts = set()
         self.dst = ""               # the first destination
+        self.wan = False            # it went to the internet
         self.spoke = False          # a TCP event that was not DNS
         self.unseen = False         # one of those has no answer on record
         self.tcp_to = ""            # where the first of those went
@@ -177,17 +223,21 @@ class Threat(object):
         self.asked_for = ""         # "(connected, asked for www.example.com)"
         self.asks = False           # a lookup on port 53 by a local host: a resolver, maybe
         self.lans = set()           # local hosts it went to: the resolver, when it asks
+        self.names = {self.norm: self.trail}    # normalized -> as logged first: a family has several
         self.hit = None             # (delay, src, dst, dport): who connected after this lookup
 
 
 class Day(object):
     """The threats of one day's log, built one event at a time."""
 
-    def __init__(self):
+    def __init__(self, families=True):
+        self.families = families                    # False: every name of a malware is a threat of its own, for who asks about names
         self.threats = collections.OrderedDict()    # threat_key -> Threat, the longest quiet first
         self._asking = collections.Counter()        # local source -> its threats that are lookups (Threat.asks)
         self._asking_total = 0
         self._asked = set()                         # local hosts that another one sent a lookup to
+        self._upstream = set()                      # local hosts whose own lookups went to the internet
+        self._resolver = None                       # (what it was worked out from, the address): see resolver()
         self._names = collections.OrderedDict()     # normalized trail -> (lookups, connections), each (seconds, name, ...)
 
     def add(self, event):
@@ -196,7 +246,7 @@ class Day(object):
         if not _TYPE_RE.match(event["type"]):
             return None
 
-        key = threat_key(event)
+        key = threat_key(event, self.families)
         threat = self.threats.get(key)
         if threat is None:
             while len(self.threats) >= MAX_THREATS:
@@ -205,6 +255,8 @@ class Day(object):
         else:
             self.threats.move_to_end(key)
 
+        if len(threat.names) < MAX_PER_NAME:
+            threat.names.setdefault(_norm_trail(event["trail"]), event["trail"])
         trail, dst, dport, tcp = event["trail"], event["dst_ip"], event["dst_port"], event["proto"] == "TCP"
         fact = _fact(trail)
         if fact:
@@ -227,19 +279,34 @@ class Day(object):
                 threat.asks = True
                 self._asking[threat.src] += 1
                 self._asking_total += 1
+                self._resolver = None
             if threat.type == "DNS" and len(threat.lans) < 100:
                 threat.lans.update(_ for _ in dst.split(",") if _is_private(_) and _ != threat.src)
+            threat.wan = threat.wan or any(_IPV4_RE.match(_) and not _is_private(_) for _ in dst.split(","))
             if threat.asks:
                 self._asked |= threat.lans
+                if threat.wan:
+                    self._upstream.add(threat.src)
             self._pair(threat, event)
         return threat
 
     def _forget(self, threat):
         if threat.asks:
             self._asking_total -= 1
+            self._resolver = None
             self._asking[threat.src] -= 1
             if not self._asking[threat.src]:
                 del self._asking[threat.src]
+
+    def resolver(self):
+        """main.js:dnsResolver, the local host that asks for the others, or None."""
+
+        state = (len(self._asked), len(self._upstream))     # the counts drop it when they change
+        if self._resolver is None or self._resolver[0] != state:
+            found = [(-count, src) for src, count in self._asking.items()
+                     if src in self._asked and (src in self._upstream or count >= 2 and count * 3 >= self._asking_total * 2)]
+            self._resolver = (state, min(found)[1] if found else None)
+        return self._resolver[1]
 
     def _pair(self, threat, event):
         """main.js:askedBy. The network's resolver looks a listed name up, and the client that asked then
@@ -249,8 +316,9 @@ class Day(object):
         at = _seconds(event["time"])
         if at is None:
             return
-        lookups, connections = self._names.pop(threat.norm, None) or (collections.deque(maxlen=MAX_PER_NAME), collections.deque(maxlen=MAX_PER_NAME))
-        self._names[threat.norm] = (lookups, connections)
+        norm = _norm_trail(event["trail"])          # not threat.norm: a family has several
+        lookups, connections = self._names.pop(norm, None) or (collections.deque(maxlen=MAX_PER_NAME), collections.deque(maxlen=MAX_PER_NAME))
+        self._names[norm] = (lookups, connections)
         if len(self._names) > MAX_NAMES:
             self._names.popitem(last=False)
 
@@ -260,7 +328,7 @@ class Day(object):
             connections.append(connection)
             for lookup in lookups:
                 _match(lookup, connection)
-        if threat.type == "DNS" and event["trail"].endswith(", no connection)"):
+        if threat.type == "DNS" and _fact(event["trail"]) in ("no-connection", "resolved"):
             lookup = (at, name, threat)
             lookups.append(lookup)
             for connection in connections:
@@ -292,9 +360,7 @@ def from_outside(threat):
 
 
 def _is_resolver(threat):
-    # main.js:dnsResolver - the one local source of most of the day's DNS threats, which others ask
-    count = threat.day._asking.get(threat.src, 0)
-    return threat.src in threat.day._asked and count >= 2 and count * 3 >= threat.day._asking_total * 2
+    return threat.src == threat.day.resolver()
 
 
 def _spoke(threat):
@@ -316,8 +382,10 @@ def landed(threat):
         return False if codes and not threat.unseen and not any(_[0] == "5" for _ in codes) else None
     if codes or "connected" in threat.facts or _spoke(threat):
         return True
-    if _is_resolver(threat) and "no-connection" in threat.facts:
+    if _is_resolver(threat) and threat.facts & {"no-connection", "resolved"}:
         return True if threat.hit else None     # the client connects, not the resolver
+    if "resolved" in threat.facts:
+        return None
     return False if threat.facts else None
 
 
@@ -375,7 +443,9 @@ def _verdict(threat, names):
         return "The other side answered HTTP %s" % code, "%s sent the request and got a reply." % who
     if "sinkholed" in facts:
         return "Taken down: the name leads to a sinkhole", "Nobody is at the other end any more, but whatever asked is probably still there." + ask
-    if "no-connection" in facts:
+    if "resolved" in facts and not resolver:
+        return "Looked up, the rest was not seen", "The name resolved. The connections of %s do not pass this sensor, so whether it went there is not known." % who
+    if "no-connection" in facts or "resolved" in facts:
         if resolver:
             return "Looked up by your DNS resolver", "The name resolves. Whether the client went there was not seen." + ask
         return "Looked up, never contacted", "The name resolved, but %s did not connect to it." % who

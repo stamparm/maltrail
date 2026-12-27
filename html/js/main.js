@@ -260,8 +260,11 @@
   }
   // what the Maltrail community found to be a false alarm: {trail: why} (core/community.py)
   var _falseAlarms = {};
-  function falseAlarm(t) { var x = normTrail(t.trail); return Object.prototype.hasOwnProperty.call(_falseAlarms, x) && !/custom|heuristic/.test(t.ref) ? _falseAlarms[x] || "Seen on many networks" : null; }
-  function isNoise(t) { return E.isNoise(t) || falseAlarm(t) !== null; }
+  function falseAlarm(t) {   // all of its names, or it is none
+    var l = E.trailsOf(t); if (/custom|heuristic/.test(t.ref) || !l.every(function (x) { return Object.prototype.hasOwnProperty.call(_falseAlarms, x); })) return null;
+    return _falseAlarms[l[0]] || "Seen on many networks";
+  }
+  function isNoise(t) { return E.isNoise(t) || falseAlarm(t) !== null || !!(state._echo || {})[t.uidc]; }
   function loadFalseAlarms() {
     fetch("/false_alarms", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) { if (!d || JSON.stringify(d) === JSON.stringify(_falseAlarms)) return; _falseAlarms = d; if (state.agg) searchAgain(); }).catch(function () { });
@@ -302,8 +305,11 @@
     try { name = _ccNames.of(cc).toLowerCase(); } catch (e) {}
     return name.indexOf(part) > -1;
   }
-  // A flood holds the threats of its sources, and a link in an alert sent before it was one has the id of its own
+  // A flood holds the threats of its sources, and a link in an alert sent before it was one has the id of its own.
+  // Up to 4.0-rc6 every name of a malware was a threat too, and its id is in those alerts
   function partIds(th) {
+    if (th.kind === "sweep") return E.trailsOf(th).map(function (nt) { return threatUID(th.src + "~>" + nt + (/heuristic/i.test(th.ref) ? infoKey(th.info) : "")); }).join(" ") + " " + namesOf(th).join(" ") + " ";
+    if (th.kind === "family") return E.trailsOf(th).map(function (nt) { return threatUID(th.src + "~>" + nt); }).join(" ") + " " + namesOf(th).join(" ") + " ";
     if (th.kind !== "flood") return "";
     var nt = normTrail(th.trail), tail = /heuristic/i.test(th.ref) ? infoKey(th.info) : "";
     return setList(th.srcS).map(function (ip) { return threatUID(ip + "~>" + (th.trail === E.TOR ? ip : nt + tail)); }).join(" ") + " ";
@@ -431,7 +437,7 @@
       typeCounts[t.type] = (typeCounts[t.type] || 0) + t.count;
       var tph = typeHours[t.type] || (typeHours[t.type] = new Array(24).fill(0));
       for (var h2 = 0; h2 < 24; h2++) tph[h2] += th[h2];
-      var nt = normTrail(t.trail); trailCounts.set(nt, (trailCounts.get(nt) || 0) + t.count);
+      E.trailsOf(t).forEach(function (nt, i) { trailCounts.set(nt, (trailCounts.get(nt) || 0) + (i ? 0 : t.count)); });
       srcCounts.set(t.src, (srcCounts.get(t.src) || 0) + t.count);
       if (t.srcS && t.srcS.vals) t.srcS.vals.forEach(function (x) { srcDistinct.add(x); });
     }
@@ -904,7 +910,7 @@
   function isWL(t) {
     if (!wlAny()) return false;
     var w = state.wl;
-    if (w.trail[normTrail(t.trail)]) return true;
+    if (E.trailsOf(t).every(function (x) { return w.trail[x]; }) || (t.kind === "family" || t.kind === "sweep") && namesOf(t).every(function (x) { return w.trail[x]; })) return true;
     // "(next-tv).xyz" groups on "xyz": the rule names next-tv.xyz, and hides the threat while that is all there is in it
     if (t.type === "DNS" && normTrail(t.trail).indexOf(".") < 0 && w.trail[obsOf(t)] && t.events.every(function (r) { return w.trail[obsOf({ type: t.type, trail: r[8] })]; })) return true;
     // every source, not any: one whitelisted host among sixty hid the whole flood.
@@ -916,7 +922,7 @@
     return true;
   }
   function whitelistSrc(ip) { if (ip) { state.wl.src[ip] = 1; saveWL(); state.page = 0; refresh(); } }
-  function whitelistTrail(tr) { tr = normTrail(tr); if (tr) { state.wl.trail[tr] = 1; saveWL(); state.page = 0; refresh(); } }
+  function whitelistTrail(t) { namesOf(t).forEach(function (tr) { tr = normTrail(tr); if (tr && tr !== "*") state.wl.trail[tr] = 1; }); saveWL(); state.page = 0; refresh(); }
   function unWL(kind, val) { if (state.wl[kind]) delete state.wl[kind][val]; saveWL(); refresh(); }
   function clearWL() { state.wl = { src: {}, trail: {} }; saveWL(); refresh(); }
   function openLookup(kind, val) {
@@ -1003,6 +1009,7 @@
   // address - never a DNS threat's resolver, nor the server of yours an attack came at.
   var CDN_RE = /cloudflare|fastly|akamai|cloudfront/i;   // the edge a request came through is not who sent it, and half the web is behind it
   function iocsOf(t) {
+    if (t.kind === "family") return namesOf(t);
     var out = [], inbound = fromOutside(t), heur = /heuristic/i.test(t.ref);
     if (t.type === "UA" && !inbound) return out;   // a program's name is nothing to block
     if (inbound && t.type === "DNS" && setList(t.sportS).indexOf("53") > -1) inbound = false;   // a DNS server's answer to a question of ours
@@ -1332,7 +1339,8 @@
       return codes.length && f.indexOf("unseen") < 0 && !codes.some(function (c) { return c.charAt(0) === "5"; }) ? false : null;
     }
     if (codes.length || f.indexOf("connected") > -1 || spoke(t)) return true;
-    if (isResolver(t) && f.indexOf("no-connection") > -1) return (state._askedBy || {})[t.uidc] ? true : null;   // the client connects, not the resolver
+    if (isResolver(t) && (f.indexOf("no-connection") > -1 || f.indexOf("resolved") > -1)) return (state._askedBy || {})[t.uidc] ? true : null;   // the client connects, not the resolver
+    if (f.indexOf("resolved") > -1) return null;
     return f.length ? false : null;
   }
   // [tone, headline, one sentence], plain text: the drawer shows it, "copy report" pastes it.
@@ -1362,7 +1370,8 @@
     }
     if (codes.length) return ["bad", "The other side answered HTTP " + codes.join(", "), who + " sent the request and got a reply."];
     if (o.indexOf("sinkholed") > -1) return ["unk", "Taken down: the name leads to a sinkhole", "Nobody is at the other end any more, but whatever asked is probably still there." + ask];
-    if (o.indexOf("no-connection") > -1) return res ? ["unk", "Looked up by your DNS resolver", "The name resolves. Whether the client went there was not seen." + ask]
+    if (o.indexOf("resolved") > -1 && !res) return ["unk", "Looked up, the rest was not seen", "The name resolved. The connections of " + who + " do not pass this sensor, so whether it went there is not known."];
+    if (o.indexOf("no-connection") > -1 || o.indexOf("resolved") > -1) return res ? ["unk", "Looked up by your DNS resolver", "The name resolves. Whether the client went there was not seen." + ask]
       : ["ok", "Looked up, never contacted", "The name resolved, but " + who + " did not connect to it."];
     if (o.indexOf("blocked") > -1) return ["ok", "Blocked by a DNS filter", "The name was answered with 0.0.0.0, which leads nowhere. Whatever asked for it is still there." + ask];
     if (o.indexOf("refused") > -1) return ["ok", "Refused", "The other side answered with a reset. " + who + " tried."];
@@ -1466,7 +1475,7 @@
   function caseText(t) {
     var v = verdictOf(t), ip = threatExtIP(t), g = ip && ripe[ip], l = [];
     l.push(sevName(t.sev).toUpperCase() + ": " + ("" + t.info).replace(RETRO_RX, "") + " " + t.ref);
-    l.push("What:   " + readableTrail(t.trail) + " [" + t.type + "]");
+    l.push("What:   " + (t.kind === "family" ? namesOf(t).join(", ") : readableTrail(t.trail) + (t.kind === "sweep" && moreNames(t) ? ", also tried " + namesOf(t).slice(1).join(", ") : "")) + " [" + t.type + "]");
     l.push("From:   " + setList(t.srcS).slice(0, 10).join(", "));
     l.push("To:     " + setList(t.dstS).slice(0, 10).join(", ") + "  port " + setList(t.dportS).slice(0, 10).join(", ") + " " + setList(t.protoS).join("/"));
     l.push("When:   " + zoned(("" + t.first).slice(0, 19)) + " to " + zoned(("" + t.last).slice(0, 19)) + ", " + t.count + " event" + (t.count === 1 ? "" : "s") + ", sensor " + setList(t.sensorS).join(", "));
@@ -1495,8 +1504,8 @@
     var bySrc = new Map(), byTrail = new Map(), all = state.all;
     var put = function (m, k, x) { var l = m.get(k); if (l) l.push(x); else m.set(k, [x]); };
     for (var i = 0; i < all.length; i++) {
-      var x = all[i], nt = normTrail(x.trail);
-      put(byTrail, nt, x);
+      var x = all[i];
+      E.trailsOf(x).forEach(function (one) { put(byTrail, one, x); });
       // the union the old walk tested: the threat's primary source plus every distinct source its
       // events carried (those differ only once the condensed set has hit its cap)
       var vals = x.srcS && x.srcS.vals;
@@ -1521,12 +1530,18 @@
   }
   // a listed TLD ("(encode).su") groups on "su": what to look up and hunt is the name that was seen
   function obsOf(t) { var nt = normTrail(t.trail); return t.type === "DNS" && nt.indexOf(".") < 0 ? readableTrail(("" + t.trail).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, "")) : nt; }
+  // every one of them: a malware on one device is one threat with all the names it tried (engine.js:isFamily)
+  function namesOf(t) {
+    if (t.kind !== "family" && t.kind !== "sweep") return [obsOf(t)];
+    return Array.from(new Set([t.trail].concat(t.events.map(function (r) { return r[8]; })).map(function (x) { return obsOf({ type: t.type, trail: x }); })));
+  }
+  function moreNames(t) { var n = namesOf(t).length - 1; return n ? " +" + n : ""; }
   // The name that was on the wire, which is what network memory is keyed on. "(api).ipify.org" matched the entry ipify.org,
   // and asking for that one said "first seen yesterday, 2 contacts" of a name in use for two months
   function seenAs(t) { var s = t.type === "DNS" ? readableTrail(("" + t.trail).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, "")).replace(/[\s,].*$/, "") : "*"; return s.indexOf("*") < 0 ? s : obsOf(t); }
   // INFO in the table: the logged words, less the "(class)" the icon stands for. Never reworded: FAIL2BAN_REGEX, the
   // severities and a search all go by them, and "potential ..." cut short still claims too little, not too much.
-  function infoShown(info) { return info.replace(/\s*\((?:malware|malicious|suspicious)\)\s*$/i, ""); }
+  function infoShown(info) { return infoKey(info).replace(/\s*\((?:malware|malicious|suspicious)\)\s*$/i, ""); }
   // Can a whitelist rule name this trail? A heuristic on "(btmaq).com" groups on "com" and a list of paths on "*":
   // such a rule hid every detection of that kind, on every device.
   function wlTrailable(t) { var nt = normTrail(t.trail); return nt !== "*" && (nt.indexOf(".") > -1 || !/heuristic/i.test(t.ref)); }
@@ -1595,6 +1610,7 @@
         '<button class="dwr-close" id="dwr_close" aria-label="Close detail">' + icon("close", 14) + '</button></div>' +
       '<div class="dwr-body">' +
         '<div class="dwr-trail' + (t.trail.length > 160 ? ' long' : '') + '" title="' + esc(t.trail) + '">' + segsHtml(trailSegs(viaResolver(t, t.trail).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, ""), t.ref, t.type)) + '</div>' +
+        (moreNames(t) ? '<div class="dwr-aka">also ' + (t.type === "IP" ? "went to " : t.kind === "sweep" && /heuristic/i.test(t.ref) ? "tried on " : "tried ") + esc(namesOf(t).slice(1, 13).join(", ")) + (namesOf(t).length > 13 ? ' <span class="dwr-ref">+' + (namesOf(t).length - 13) + '</span>' : '') + '</div>' : '') +
         '<div class="dwr-info">' + esc(("" + t.info).replace(RETRO_RX, "")) + (t.ref ? '  <span class="dwr-ref">' + esc(t.ref) + '</span>' : '') + ' <span class="dwr-source" id="dwr_source"></span></div>' +
         (aka.length ? '<div class="dwr-aka" title="' + esc(aka.join(", ")) + '">also known as ' + esc(aka.slice(0, 8).join(", ")) + (aka.length > 8 ? ' <span class="dwr-ref">+' + (aka.length - 8) + '</span>' : '') + '</div>' : '') +
         attackChipsHTML(t.info) +
@@ -1626,7 +1642,7 @@
           '<div class="dwr-status">' + ['investigating', 'resolved', 'fp'].map(function (k) { return '<button data-st="' + k + '" class="trbtn tr-' + k + (trg === k ? ' on' : '') + '" aria-pressed="' + (trg === k) + '">' + TRIAGE_LABEL[k] + '</button>'; }).join('') + '</div>' +
           '<div class="dwr-actions">' + (DEMO ? '' : '<button data-a="hunt" title="Every day this trail appears in the logs, plus when the network first saw it">\u27F2 Retro-hunt</button>') +
             '<span class="bgrp"><i>Copy</i><button data-a="copy" title="The whole case as text, for a ticket">Report</button><button data-a="ioc" title="The indicators, defanged">IOCs</button></span>' +
-            '<span class="bgrp"><i>Whitelist</i><button data-a="wls" title="' + esc("Hide everything from " + t.src + " in this dashboard. It is still logged and alerted") + '">Source</button>' + (wlTrailable(t) ? '<button data-a="wlt" title="' + esc("Hide " + obsOf(t) + " from any device in this dashboard. It is still logged and alerted") + '">Trail</button>' : '') + '</span>' +
+            '<span class="bgrp"><i>Whitelist</i><button data-a="wls" title="' + esc("Hide everything from " + t.src + " in this dashboard. It is still logged and alerted") + '">Source</button>' + (wlTrailable(t) ? '<button data-a="wlt" title="' + esc("Hide " + namesOf(t).join(", ") + " from any device in this dashboard. It is still logged and alerted") + '">Trail</button>' : '') + '</span>' +
             '<button data-a="hide">' + (state.hidden[t.uidc] ? "Show" : "Hide") + '</button></div>' +
       '</div>';
     d.querySelector("#dwr_close").onclick = closeDrawer;
@@ -1645,7 +1661,7 @@
     });
     var _hu = d.querySelector('[data-a="hunt"]'); if (_hu) _hu.onclick = function () { closeDrawer(); openHunt(_huntObservable(_obs) || _obs); };
     d.querySelector('[data-a="wls"]').onclick = function () { whitelistSrc(t.src); closeDrawer(); };
-    var _wlt = d.querySelector('[data-a="wlt"]'); if (_wlt) _wlt.onclick = function () { whitelistTrail(obsOf(t)); closeDrawer(); };
+    var _wlt = d.querySelector('[data-a="wlt"]'); if (_wlt) _wlt.onclick = function () { whitelistTrail(t); closeDrawer(); };
     d.querySelector('[data-a="hide"]').onclick = function () { toggleHide(t.uidc); closeDrawer(); };
     d.querySelector('[data-a="copy"]').onclick = function () { copyText(caseText(t), this); };
     d.querySelector('[data-a="ioc"]').onclick = function () { copyText(iocsOf(t).map(defang).join("\n"), this); };
@@ -1722,7 +1738,7 @@
       ["Clear status", function () { setTriage(t.uidc, null); }, ""],
       "sep",
       ["Whitelist source  " + src, function () { whitelistSrc(src); }, ""],
-      wlTrailable(t) ? ["Whitelist trail  " + short(obs), function () { whitelistTrail(obs); }, ""] : null,
+      wlTrailable(t) ? ["Whitelist trail  " + short(obs) + moreNames(t), function () { whitelistTrail(t); }, ""] : null,
       "sep",
       ["Filter → only this source", function () { addFilter("src:" + src); }, ""],
       ["Filter → exclude this source", function () { addFilter("-src:" + src); }, ""],
@@ -1918,7 +1934,7 @@
         var tr = _lc(t.trail), b = tr.replace(TRAIL_NOTES_RE, ""), v = [tr], r = _lc(readableTrail(t.trail));
         if (b !== tr) { v.push(b); tr.slice(b.length).replace(/\(([^()]*)\)/g, function (_, x) { v.push(x); }); }
         if (r !== tr) v.push(r);
-        return v;
+        return t.kind === "family" || t.kind === "sweep" ? v.concat(namesOf(t).map(_lc)) : v;
       case "info": return [_lc(t.info)];
       case "alias": return akaOf(t.info).map(_lc);
       case "family": return [familyOf(t.info)];
@@ -2057,14 +2073,14 @@
     if (state._vbSig !== bsig || !base) {
       var chips = state.filters, q = compileQuery(state.input);
       var hidden = state.hidden, showH = state.showHidden, dn = state.denoise, noiseN = 0, seen = state._seen, nOnly = state.newOnly, oldN = 0, lOnly = state.landedOnly, missN = 0, hidN = 0, wlN = 0;
-      if (lOnly) whoAsked();
+      whoAsked();
       base = state.all.filter(function (t) {
         if (!showH && hidden[t.uidc]) { hidN++; return false; }
         if (isWL(t)) { wlN++; return false; }
         for (var ci = 0; ci < chips.length; ci++) if (!matchToken(t, chips[ci])) return false;
         if (!q(t)) return false;
-        if (isNoise(t)) { noiseN++; if (dn) return false; }   // counted either way: the pill says how many it hides, or would
-        if (seen && (t.trail === E.TOR ? setList(t.srcS) : [normTrail(t.trail)]).every(function (x) { return seen.has(x + "\u0001" + infoKey(t.info)); })) { oldN++; if (nOnly) return false; }   // logged on an earlier day (/seen)
+        if (isNoise(t)) { noiseN++; if (dn && state.input !== t.uidc) return false; }   // counted either way: the pill says how many it hides, or would
+        if (seen && (t.trail === E.TOR ? setList(t.srcS) : E.trailsOf(t)).every(function (x) { return seen.has(x + "\u0001" + infoKey(t.info)); })) { oldN++; if (nOnly) return false; }   // logged on an earlier day (/seen)
         if (lOnly && !landed(t)) { missN++; return false; }
         return true;
       });
@@ -2140,7 +2156,7 @@
     h += '<span class="sevsep" aria-hidden="true"></span>';
     h += '<button class="sevpill tgl' + (state.denoise ? " on" : "") + (state._busy === "dn" ? " busy" : "") + '" data-dn="1" role="switch" aria-checked="' + state.denoise + '" title="' +
       'Hide low threats whose only verdict is a bad-IP list hit on the address that came at you (known attacker, mass scanner), and a few Tor exits - ' +
-      'the internet\'s background noise. Known false alarms of the Maltrail community too">' + '<i class="tgdot"></i>denoise</button>';
+      'the internet\'s background noise. Known false alarms of the Maltrail community and rows that only repeat another one too">' + '<i class="tgdot"></i>denoise</button>';
     h += '<button class="sevpill tgl' + (state.newOnly ? " on" : "") + (state._busy === "nw" || (state.newOnly && !state._seen && !state._seenErr) ? " busy" : "") + '" data-nw="1" role="switch" aria-checked="' + state.newOnly + '" title="' +
       'Show only threats not logged on any of the 30 days before this one - same indicator, same verdict, from any host. ' +
       'Something that has been there for weeks counts as old, so this is a triage view, not a verdict">' + '<i class="tgdot"></i>novel</button>';
@@ -2597,16 +2613,19 @@
   // The network's own DNS resolver (a Pi-hole, the router): every DNS threat then names IT as the source, and the
   // host that asked is only in the resolver's query log. Recognised as the one private source that sends most of
   // the day's DNS threats to port 53 upstream, and that another device asks. Without the second, the infected
-  // workstation behind a day's 89 lookups was "your DNS resolver", and its own lookups were hidden. ponytail: a share heuristic; an alias or setting if it misfires.
+  // workstation behind a day's 89 lookups was "your DNS resolver", and its own lookups were hidden. Less than most will
+  // do for one that asks the internet: a Pi-hole's one lookup beside a phone's four read "no connection".
   function dnsResolver() {
-    var all = state.all || [], n = 0, by = {}, asked = {};
+    var all = state.all || [], n = 0, by = {}, asked = {}, up = {};
     for (var i = 0; i < all.length; i++) {
       var t = all[i]; if (t.type !== "DNS" || !isPrivIP(t.src) || setList(t.dportS).indexOf("53") < 0) continue;
       n++; by[t.src] = (by[t.src] || 0) + 1;
-      setList(t.dstS).forEach(function (ip) { if (ip !== t.src) asked[ip] = 1; });
+      setList(t.dstS).forEach(function (ip) { if (ip !== t.src) asked[ip] = 1; if (isPubIP(ip)) up[t.src] = 1; });
     }
-    for (var k in by) if (asked[k] && by[k] >= 2 && by[k] * 3 >= n * 2) return { ip: k, n: by[k], all: n };
-    return null;
+    // one that is asked and asks the internet itself is a resolver, however few its threats
+    var best = null;
+    for (var k in by) if (asked[k] && (up[k] || by[k] >= 2 && by[k] * 3 >= n * 2) && (!best || by[k] > best.n || by[k] === best.n && k < best.ip)) best = { ip: k, n: by[k], all: n };
+    return best;
   }
   function resolverChip(t) {
     var r = state._resolver; if (!r || t.src !== r.ip) return "";
@@ -2735,7 +2754,7 @@
   function facts(t) { return t.facts ? t.facts.split(",") : []; }   // engine.js:addFact, over every event
   function httpCodes(t) { return facts(t).filter(function (f) { return /^\d{3}$/.test(f); }).sort(); }
   // What came of an outbound hit, the most telling first: one lookup that connected outweighs a day of NXDOMAINs.
-  var OUTCOMES = ["connected", "no-connection", "blocked", "sinkholed", "refused", "no-answer", "nxdomain", "servfail", "dns-refused"];
+  var OUTCOMES = ["connected", "resolved", "no-connection", "blocked", "sinkholed", "refused", "no-answer", "nxdomain", "servfail", "dns-refused"];
   var OUTCOME_TIP = { "connected": "The host reached the listed address (or an address the listed name resolved to)",
                       "no-connection": "The name resolved, but the host did not contact the address within 10 s",
                       "blocked": "The name was answered with 0.0.0.0, as a DNS filter (Pi-hole) does",
@@ -2749,9 +2768,9 @@
     if (l[0] !== "connected" && !httpCodes(t).length && spoke(t)) l = ["connected"].concat(l.filter(function (o) { return o !== "no-connection"; }));
     // the network's resolver asked on a client's behalf: the client connects, never the resolver, so its
     // "no connection" is no evidence either way (it read "DNS resolver · no connection" on every lookup)
-    if (!isResolver(t)) return l;
+    if (!isResolver(t)) return l.filter(function (o) { return o !== "resolved"; });     // no chip: nothing is known
     var hit = (state._askedBy || {})[t.uidc];
-    return l.map(function (o) { return o !== "no-connection" ? o : hit ? "connected" : "via-resolver"; })
+    return l.map(function (o) { return o !== "no-connection" && o !== "resolved" ? o : hit ? "connected" : "via-resolver"; })
             .filter(function (o, i, a) { return a.indexOf(o) === i; });
   }
   // Who the resolver asked for. A lookup through the network's resolver is followed, when the client goes
@@ -2767,14 +2786,15 @@
   function askedBy() {
     var r = state._resolver, all = state.all || [], out = {}; if (!r) return out;
     var same = new Map();
-    all.forEach(function (t) { var nt = normTrail(t.trail), l = same.get(nt); if (l) l.push(t); else same.set(nt, [t]); });
+    all.forEach(function (t) { E.trailsOf(t).forEach(function (nt) { var l = same.get(nt); if (l) l.push(t); else same.set(nt, [t]); }); });
     var name = function (x) { return readableTrail(("" + x).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, "")).toLowerCase(); };
     all.forEach(function (t) {
       if (t.src !== r.ip || t.type !== "DNS") return;
-      var nt = normTrail(t.trail), looks = [];
-      t.events.forEach(function (e) { if (/, no connection\)$/.test(e[8])) looks.push([evSec(e[0]), name(e[8])]); });
+      var looks = [], met = new Set();
+      t.events.forEach(function (e) { if (/^(no-connection|resolved)$/.test(E.factOf(e[8]))) looks.push([evSec(e[0]), name(e[8])]); });
       if (!looks.length) return;
-      (same.get(nt) || []).forEach(function (u) {   // not all: 3,000 lookups on a day of 23,000 threats froze the page for 5 s
+      E.trailsOf(t).forEach(function (nt) { (same.get(nt) || []).forEach(function (u) { met.add(u); }); });
+      met.forEach(function (u) {   // not all: 3,000 lookups on a day of 23,000 threats froze the page for 5 s
         if (u === t || u.src === r.ip || !isPrivIP(u.src)) return;
         u.events.forEach(function (e) {
           if (/\b53\b/.test(e[3] + "," + e[5])) return;   // it asked for the name too, which is no connection
@@ -2792,7 +2812,28 @@
   // both walk the whole day: once per change of the data, not on every page, sort and filter
   function whoAsked() {
     if (state._askVer === _dataVer && state._askN === (state.all || []).length) return;
-    state._askVer = _dataVer; state._askN = (state.all || []).length; state._resolver = dnsResolver(); state._askedBy = askedBy();
+    state._askVer = _dataVer; state._askN = (state.all || []).length; state._resolver = dnsResolver(); state._askedBy = askedBy(); state._echo = echoes();
+  }
+  // Rows that only repeat another one, noise for denoise: the resolver looking up what a device has a row of its own
+  // for (its question, or the connection that followed), and the user agent of a request whose URL was flagged as well.
+  function echoes() {
+    var r = state._resolver, all = state.all || [], out = {}, asks = new Map(), urls = new Set();
+    var name = function (x) { return readableTrail(("" + x).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, "")).toLowerCase(); };
+    var conn = function (e) { return [E.fwdClient(e[2]), e[3], e[4], e[5]].join(); };
+    var whole = function (t) { return t.events.length && t.events.length < 500; };   // past that the rest is not here
+    all.forEach(function (t) {
+      if (t.type === "URL") t.events.forEach(function (e) { urls.add(conn(e)); });
+      if (r && t.src !== r.ip && isPrivIP(t.src)) t.events.forEach(function (e) {
+        var n = name(e[8]), l = asks.get(n); if (l) l.push(evSec(e[0])); else asks.set(n, [evSec(e[0])]);
+      });
+    });
+    all.forEach(function (t) {
+      if (t.type === "UA" && whole(t) && t.events.every(function (e) { return urls.has(conn(e)); })) out[t.uidc] = 1;
+      if (r && t.type === "DNS" && t.src === r.ip && whole(t) && t.events.every(function (e) {
+        var at = evSec(e[0]); return (asks.get(name(e[8])) || []).some(function (x) { return x - at >= -3 && x - at <= ASK_WAIT_SECS; });
+      })) out[t.uidc] = 1;
+    });
+    return out;
   }
   function isResolver(t) { var r = state._resolver; return !!(r && t.src === r.ip); }
   function askedTxt(h) {
@@ -4646,7 +4687,7 @@
     openThreatFor: function (row) {
       var all = state.all || [], src = E.fwdClient("" + row[2]), nt = normTrail(row[8]), tor = E.torVisit(row[8], row[9], src), i, t, alt = null;
       for (i = 0; i < all.length; i++) {
-        t = all[i]; if (normTrail(t.trail) !== nt && !(tor && t.trail === E.TOR)) continue;
+        t = all[i]; if (E.trailsOf(t).indexOf(nt) < 0 && !(tor && t.trail === E.TOR)) continue;
         if (t.src === src) { openDrawer(t); return true; }   // a CDN row's threat is its client's
         if (!alt && t.kind) alt = t;
       }

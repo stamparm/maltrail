@@ -197,6 +197,9 @@ fn tcp_outcome(st: &mut WorkerState, ep: Endpoints, flags: u8, sec: u64) {
         }
     }
     if syn_ack {
+        if !ep.src.is_local() && !st.shared.held.is_empty() {
+            st.shared.held.sees(ep.dst);
+        }
         contacted(st, ep, "");
     }
 }
@@ -226,7 +229,8 @@ fn contacted(st: &mut WorkerState, ep: Endpoints, suffix: &str) {
 
 /// A DNS response to a held query for a listed name: NXDOMAIN and the other failures are the answer; a
 /// sinkhole address says the name was taken down; any other addresses are held again, for the client to
-/// contact one ("connected 1.2.3.4:443") or not ("resolved 1.2.3.4, no connection").
+/// contact one ("connected 1.2.3.4:443") or not ("resolved 1.2.3.4, no connection"). A client whose
+/// connections never pass this sensor may have: "resolved 1.2.3.4".
 fn dns_outcome(st: &mut WorkerState, dns_data: &[u8], ep: Endpoints, name_end: usize, flags_low: u8, sec: u64) {
     use crate::state::{addr_list, Await};
     if st.shared.held.is_empty() {

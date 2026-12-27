@@ -677,7 +677,7 @@ fn compile_filter(filter: &str, interfaces: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-pub const HIDDEN_ANSWERS: &str = "hides the answers of servers (SYN-ACK), so 'connected' reads as 'no connection'. 'sudo maltrail reset CAPTURE_FILTER' fixes it";
+pub const HIDDEN_ANSWERS: &str = "hides the answers of servers (SYN-ACK), so a connection that was made is never marked 'connected'. 'sudo maltrail reset CAPTURE_FILTER' fixes it";
 
 /// Does the filter keep a server's SYN-ACK from the sensor? The one shipped up to 3.7 did on most ports,
 /// and an upgrade leaves the operator's maltrail.conf as it is.

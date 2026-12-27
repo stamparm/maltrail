@@ -91,7 +91,9 @@ The sensor shares its files with the Maltrail server, so the formats below are a
   The client says that name itself, so it helps to judge a hit and never changes its severity. A listed name's DNS query (UDP) waits up to 3
   seconds for the answer - `(NXDOMAIN)`, `(SERVFAIL)`, `(sinkholed 6.6.6.6)` - and, given addresses, up
   to 10 more for the client to reach one: `evil.com (connected 93.184.216.34:443)` or
-  `(resolved 93.184.216.34, no connection)`. Facts, never a severity; the threat stays one threat.
+  `(resolved 93.184.216.34, no connection)`. A mirror port often shows a Wi-Fi device asking the DNS server and none of
+  its connections. `no connection` is only said of a client that a server on the internet was seen answering while a
+  lookup waited, any other one gets `(resolved 93.184.216.34)`. Facts, never a severity; the threat stays one threat.
   Condensed events are written without them. A sensor that stops in the middle of a wait writes the event
   without a verdict.
 * The first answer of each kind a threat gets in a day (UTC) is always written, also when the event itself

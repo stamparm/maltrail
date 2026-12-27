@@ -89,7 +89,8 @@
     if (n > 11 && trail.substr(n - 11, 7) === " (HTTP " && /^\d{3}$/.test(c = trail.substr(n - 4, 3))) return c;
     m = OUTCOME_RE.exec(trail);
     // REFUSED is a DNS server that will not answer, refused a reset
-    return !m ? "" : m[1] === "resolved" ? BLOCKED_RE.test(trail) ? "blocked" : "no-connection" : m[1] === "REFUSED" ? "dns-refused" : m[1].toLowerCase().replace(" ", "-");
+    // "resolved" alone: that host's connections do not pass the sensor, so whether it made one is not known
+    return !m ? "" : m[1] === "resolved" ? BLOCKED_RE.test(trail) ? "blocked" : /, no connection\)$/.test(trail) ? "no-connection" : "resolved" : m[1] === "REFUSED" ? "dns-refused" : m[1].toLowerCase().replace(" ", "-");
   }
   // A name, URL or user agent is read from what a client says once its TCP connection stands, so such a hit is
   // itself the proof that the other side was there (TLS SNI, HTTP Host). Not over UDP, nor a DNS question (:53).
@@ -116,6 +117,32 @@
   // A throttle summary line ends its info with " (+N more)" when it held more than it could carry;
   // the detection is the same, so grouping ignores the suffix (it used to open a second threat).
   function infoKey(info) { return ("" + info).replace(/ \(\+\d+ more\)$/, ""); }
+  // One malware on one device is one threat, whatever name it tries: an Android app asked for int.vaicore.site,
+  // int.akisinn.info, int.dewrain.site... one every half an hour, and each was a row and an alert of its own. Only
+  // where the info names what it is. "domain", "ipinfo" or "generic" are lists of things that have nothing in
+  // common. Mirrored by core/verdict.py:is_family.
+  var FAMILY_RE = /(?:\(malware\)|\bpua \(suspicious\))$/, MIXED_RE = /\b(?:generic|fakeapp|fakeav|unknown)\b/;
+  var _famCache = Object.create(null), _famCacheN = 0;
+  function isFamily(type, ikey, heur, src, nt) {
+    if (type === "IP" && ikey.indexOf(TOR) === 0) return nt !== src;   // a device of ours and the Tor exits it went to, a torrent met 14 a day
+    if (heur || type !== "DNS") return false;
+    var c = _famCache[ikey]; if (c !== undefined) return c;
+    if (_famCacheN > 20000) { _famCache = Object.create(null); _famCacheN = 0; }
+    _famCacheN++; return (_famCache[ikey] = FAMILY_RE.test(ikey) && !MIXED_RE.test(ikey));
+  }
+  // One finding of one attacker is one threat, whichever of our sites it was tried on: a scan for "/.git/head" was a row
+  // and an alert per site, and five names of web shells were five. Mirrored by core/verdict.py:is_sweep.
+  var LOCAL_RE = /^(?:(?:10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|22[4-9]\.|23\d\.|255\.)[\d.]+|::1|(?:f[cd]|fe80:).*|-?)$/i;
+  function isSweep(type, src) { return type === "URL" && !LOCAL_RE.test(src); }
+  // The trails in a threat, normalized. ponytail: of the rows it keeps (500), as every list in the drawer
+  function trailsOf(t) {
+    if (t.kind !== "family" && t.kind !== "sweep" && t.kind !== "dga") return [normTrail(t.trail)];
+    if (t._trailsN !== t.events.length) {
+      var s = new Set([normTrail(t.trail)]); t.events.forEach(function (r) { s.add(normTrail(r[8])); });
+      t._trails = Array.from(s); t._trailsN = t.events.length;
+    }
+    return t._trails;
+  }
   // Denoise: a LOW threat whose only verdict is a bad-IP list hit ("known attacker", "mass scanner") on
   // the address that came AT the sensor is the internet's background, the same on every install. The
   // listed address must be the SOURCE (trail === src): a local host reaching OUT to it is a threat of
@@ -303,6 +330,8 @@
       if (dnsx) { ttext = ikey + "~>" + nt; kind = "dnsx"; }
       else if (isFlood) { ttext = FLOOD_PREFIX + "~>" + fk; kind = "flood"; }
       else if (dga) { ttext = src + "~>" + ikey; kind = "dga"; }
+      else if (isFamily(type, ikey, heur, src, nt)) { ttext = src + "~>" + ikey; kind = "family"; }
+      else if (isSweep(type, src)) { ttext = src + "~>" + ikey; kind = "sweep"; }
       else if (heur) { ttext = src + "~>" + nt + ikey; }
       else { ttext = src + "~>" + nt; }
       var t = threats.get(ttext);
@@ -345,10 +374,11 @@
   // what agg._touched then refers to.
   // A trail just became a flood: the threats its sources had until now are folded into the one a re-aggregate
   // would show. Left standing, a day read in chunks showed 5,592 threats or 1,092 depending on where they were cut.
-  // A DGA threat holds several trails of its source and cannot be split without the rows, so it stays.
+  // A threat of several trails (DGA, family, sweep) cannot be split without the rows, so it stays.
   function foldFlood(agg, fk, srcs, nt, ikey, heur, gone, touched) {
     var parts = [], key = FLOOD_PREFIX + "~>" + fk, i, h, p, t;
-    srcs.forEach(function (src) { p = agg._byKey.get(src + "~>" + (fk === TOR ? src : nt + (heur ? ikey : ""))); if (p && !p.kind) parts.push(p); });
+    srcs.forEach(function (src) { p = agg._byKey.get(src + "~>" + (fk === TOR ? src : nt + (heur ? ikey : ""))) || agg._byKey.get(src + "~>" + ikey);
+      if (p && (!p.kind || (p.kind === "family" || p.kind === "sweep") && trailsOf(p).join() === nt)) parts.push(p); });
     if (!parts.length) return;
     p = parts[0];
     t = Object.assign({}, p, { key: key, kind: "flood", trail: fk === TOR ? TOR : p.trail, uidc: threatUID(key, "flood"), count: 0, hours: new Array(24).fill(0), facts: "", _hay: null, _riskT: undefined, _riskN: -1, events: [],
@@ -405,6 +435,8 @@
       if (dnsx) { ttext = ikey + "~>" + nt; kind = "dnsx"; }
       else if (isFlood) { ttext = FLOOD_PREFIX + "~>" + fk; kind = "flood"; }
       else if (dga) { ttext = src + "~>" + ikey; kind = "dga"; }
+      else if (isFamily(type, ikey, heur, src, nt)) { ttext = src + "~>" + ikey; kind = "family"; }
+      else if (isSweep(type, src)) { ttext = src + "~>" + ikey; kind = "sweep"; }
       else if (heur) { ttext = src + "~>" + nt + ikey; }
       else { ttext = src + "~>" + nt; }
       var t = threats.get(ttext);
@@ -443,7 +475,7 @@
 
   root.MT_ENGINE = {
     murmur3: murmur3, padz: padz, threatUID: threatUID, hourOf: hourOf,
-    newSet: newSet, accum: accum, setList: setList, fwdClient: fwdClient, charTrim: charTrim, normTrail: normTrail, infoKey: infoKey, isNoise: isNoise, rowWeight: rowWeight, floodKey: floodKey,
+    newSet: newSet, accum: accum, setList: setList, fwdClient: fwdClient, charTrim: charTrim, normTrail: normTrail, trailsOf: trailsOf, factOf: factOf, infoKey: infoKey, isNoise: isNoise, rowWeight: rowWeight, floodKey: floodKey,
     SEVERITY_FALLBACK: SEVERITY_FALLBACK, setSeverity: setSeverity, severityOf: severityOf,
     EVENT_FIELDS: EVENT_FIELDS, jsonEventRow: jsonEventRow, parseEvents: parseEvents, aggregate: aggregate, aggregateRows: aggregateRows, mergeRows: mergeRows,
     DGA_INFIX: DGA_INFIX, DNS_EXH_INFIX: DNS_EXH_INFIX, HEUR_INFIX: HEUR_INFIX, FLOOD_PREFIX: FLOOD_PREFIX, FLOOD_THRESH: FLOOD_THRESH, TOR: TOR, torVisit: torVisit,

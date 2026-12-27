@@ -36,6 +36,7 @@ from core.settings import MAX_ALERT_QUEUE
 from core.settings import ALERT_SEVERITY_ORDER
 from core.settings import MAX_ALERT_THROTTLE_KEYS
 from core.settings import UNICODE_ENCODING
+from core.verdict import another_got_through
 from core.verdict import threat_key
 
 # Outbound notification for events worth waking someone up for.
@@ -154,7 +155,7 @@ def throttled(event, now=None, channel=""):
         return False
 
     now = time.time() if now is None else now
-    key = (str(event.get("time", ""))[:10], (channel and channel + "\x01") + threat_key(event))
+    key = (str(event.get("time", ""))[:10], (channel and channel + "\x01") + threat_key(event) + ("\x01through" if another_got_through(event) else ""))
 
     with _throttle_lock:
         last = _throttle.get(key)
@@ -203,7 +204,7 @@ def message(event, threat=None):
         title = "%s %s %s: %s" % (src, "contacted" if threat and "connected" in threat.facts else _ACTS.get(event["type"], "contacted"), _shorter(what), info)
     return {
         "kind": "threat", "title": title, "severity": event["severity"], "link": link(event),
-        "text": "%s\nMute this alert: %s/settings#mute=%s" % (verdict.sentence(threat) + "\n" if threat else "", _dashboard(), urllib.parse.quote("%s;%s" % (threat.src, verdict.subject(event, threat.norm)) if threat else "%s;%s" % (src, trail), safe="")),
+        "text": "%s\nMute this alert: %s/settings#mute=%s" % (verdict.sentence(threat) + "\n" if threat else "", _dashboard(), urllib.parse.quote("%s;%s" % (threat.src, verdict.subject(event, verdict.normalized(trail))) if threat else "%s;%s" % (src, trail), safe="")),
         "fields": [("Trail", trail), ("Found by", "%s %s" % (info, event["reference"])), ("From", "%s:%s" % (src, event["src_port"]) if event["src_port"] not in ("-", "") else src),
                    ("To", "%s:%s" % (event["dst_ip"], event["dst_port"]) if event["dst_port"] not in ("-", "") else event["dst_ip"]),
                    ("Seen", "%s by %s" % (event["time"].split(".")[0], event["sensor"])), ("Threat", threat_uid(event))],
@@ -390,9 +391,10 @@ def process(line):
         return False
     threat, sent = _threat_of(event), False
     from core import community  # it imports this module
-    if threat and community.is_false_alarm(threat.norm, event["reference"]):
+    norm = verdict.normalized(event["trail"])       # not threat.norm: a family has several names
+    if threat and community.is_false_alarm(norm, event["reference"]):
         return False
-    if channels.muted(config.ALERT_MUTED, threat.src if threat else event["src_ip"], verdict.subject(event, threat.norm) if threat else event["trail"]):
+    if channels.muted(config.ALERT_MUTED, threat.src if threat else event["src_ip"], verdict.subject(event, norm) if threat else event["trail"]):
         return False
     waiting = False
     for channel in channels.active():
@@ -433,7 +435,7 @@ def summary(date, day):
     """A message about one day, from its threats (verdict.Day)."""
 
     from core import community
-    threats = [_ for _ in day.threats.values() if not verdict.is_noise(_) and not community.is_false_alarm(_.norm, _.ref)] if day else []
+    threats = [_ for _ in day.threats.values() if not verdict.is_noise(_) and not all(community.is_false_alarm(name, _.ref) for name in _.names)] if day else []
     tor = [_ for _ in day.threats.values() if verdict.is_tor_visit(_)] if day else []
     threats += tor[:1] if len(tor) >= verdict.TOR_THRESH else []    # one, as the dashboard counts them
     ranks = [(threat, severity_of(threat.info, threat.ref)) for threat in threats]
@@ -451,8 +453,9 @@ def summary(date, day):
     lines = []
     for (severity, src, info), group in sorted(groups.items(), key=lambda _: (-ALERT_SEVERITY_ORDER.index(_[0][0]), -len(_[1])))[:10]:
         first = next((_ for _ in group if verdict.landed(_)), group[0])     # if one of them got through, that one
+        names = sum(len(_.names) for _ in group)
         lines.append("%s: %s %s %s%s. %s" % (severity, src, "reached" if verdict.from_outside(first) else "contacted" if verdict.landed(first) else "asked for" if first.type == "DNS" else "tried",
-                                         _shorter("%s (%s)" % (verdict.full_name(first.trail) if first.type == "DNS" else first.trail, info), 160), " and %d more" % (len(group) - 1) if len(group) > 1 else "", verdict.sentence(first).split(". ")[0]))
+                                         _shorter("%s (%s)" % (verdict.full_name(first.trail) if first.type == "DNS" else first.trail, info), 160), " and %d more" % (names - 1) if names > 1 else "", verdict.sentence(first).split(". ")[0]))
     if len(groups) > 10:
         lines.append("and %d more" % (len(groups) - 10))
     lines += ["Silent sensor: %s" % _ for _ in silent]
@@ -466,7 +469,7 @@ def summary(date, day):
 
 def _novel_on(date, threat):
     from core import httpd
-    return httpd.seen_key(threat.trail, threat.info) not in httpd.seen_before(date)
+    return any(httpd.seen_key(_, threat.info) not in httpd.seen_before(date) for _ in threat.names.values())
 
 
 def check_summaries(now=None):
