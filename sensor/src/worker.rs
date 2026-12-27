@@ -107,6 +107,9 @@ pub fn run_all(handles: Vec<(Handle, String)>, ctx: WorkerContext) -> Result<Wor
     let sink = EventSink::new(ctx.output.clone());
     let view = TrailView::new(ctx.store.clone());
     let mut st = WorkerState::new(ctx.id, ctx.cfg.clone(), ctx.whitelist.clone(), view, sink);
+    if !ctx.cfg.is_offline_replay() {
+        st.beacon = crate::heuristics::beacon::BeaconTracker::live();
+    }
     st.shared = ctx.shared.clone();
 
     let mut since_housekeeping = 0u64;

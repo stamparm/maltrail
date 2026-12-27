@@ -23,6 +23,7 @@ what nobody has to act on:
 - somebody from outside who scanned you or tried an attack and got nothing (`HTTP 404`, a redirect, a refusal),
 - a device that asked for its own public address (`ipinfo`), or for a name with an unusual ending such as `.xyz`,
 - known false alarms of the community, and rows that only repeat another one.
+- a detection test of an earlier day.
 
 An attack your server answered with `HTTP 200` or with an error stays, and so does one whose answer the sensor did not
 see, and every threat rated high. The line above the table says how many are hidden, and a click shows them. All of it

@@ -1879,6 +1879,14 @@ console.log(JSON.stringify(out));
                                ("192.168.0.9", "known attacker"): False, ("45.148.10.9", "potential port scanning (suspicious)"): False,
                                ("45.148.10.10", "cobaltstrike (malware)"): False})
 
+    def test_a_detection_test_is_noise_only_after_its_day(self):
+        script = 'var E = {infoKey: String}; ' + re.search(r"function oldTest.*", _read(MAIN_JS)).group(0) + """
+            var t = {info: "detection test", last: "2026-12-27 10:20:30"}, bad = {info: "emotet (malware)", last: t.last};
+            console.log(JSON.stringify([oldTest(t, "2026-12-27"), oldTest(t, "2026-12-28"), oldTest(bad, "2026-12-28")]));"""
+        import subprocess
+        self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [False, True, False])
+        self.assertRegex(_read(MAIN_JS), r"function isNoise\(t\) \{[^\n]*oldTest\(t, todayStr\(\)\)")
+
     def test_a_named_beacon_is_the_same_threat(self):
         # #19667: the sensor writes the name a client resolved into the beacon's trail as context,
         # '93.184.216.34:443 (name)' - the same timer with and without it must stay one threat

@@ -264,7 +264,9 @@
     var l = E.trailsOf(t); if (/custom|heuristic/.test(t.ref) || !l.every(function (x) { return Object.prototype.hasOwnProperty.call(_falseAlarms, x); })) return null;
     return _falseAlarms[l[0]] || "Seen on many networks";
   }
-  function isNoise(t) { return E.isNoise(t) || E.isBackground(t, state._mine || new Set()) || falseAlarm(t) !== null || !!(state._echo || {})[t.uidc]; }
+  // a detection test ("Test detection", maltrail test) is there to be seen, but on its own day
+  function oldTest(t, today) { return E.infoKey(t.info) === "detection test" && ("" + t.last).slice(0, 10) < today; }
+  function isNoise(t) { return E.isNoise(t) || E.isBackground(t, state._mine || new Set()) || oldTest(t, todayStr()) || falseAlarm(t) !== null || !!(state._echo || {})[t.uidc]; }
   function loadFalseAlarms() {
     fetch("/false_alarms", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) { if (!d || JSON.stringify(d) === JSON.stringify(_falseAlarms)) return; _falseAlarms = d; if (state.agg) searchAgain(); }).catch(function () { });

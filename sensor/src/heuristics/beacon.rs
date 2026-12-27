@@ -33,6 +33,15 @@ pub const MIN_INTERVALS: usize = 8;
 /// Coefficient of variation (stdev/mean) at or below which the gaps count as periodic.
 pub const MAX_CV: f64 = 0.2;
 
+/// How long the rhythm has to go on before it is told. An open page that reloads itself (every 30 s, for five minutes)
+/// and nine connections of a script were most of 165 events in 58 days; an implant is there all day, and is found with
+/// any jitter that `MAX_CV` allows. Not for a capture file, which seldom has that many hours.
+pub const MIN_SPAN_SECS: u64 = 4 * 3600;
+
+/// A rhythm once found goes on up to this CV. Chance alone takes 16 gaps with 30% jitter past `MAX_CV` now and then,
+/// and each time the hours would start over.
+const KEEP_CV: f64 = 0.35;
+
 /// Gaps outside this range are not implant timers: below ~5 s is retransmission/backoff noise,
 /// above 6 h is longer than any dwell this sensor can plausibly confirm within its state budget.
 pub const MIN_INTERVAL_SECS: u64 = 5;
@@ -60,11 +69,13 @@ struct Flow {
     len: usize,
     head: usize,
     alerted: bool,
+    /// When the rhythm began, 0 without one.
+    steady: u64,
 }
 
 impl Flow {
     fn new(sec: u64) -> Flow {
-        Flow { last_sec: sec, gaps: [0; KEPT_INTERVALS], len: 0, head: 0, alerted: false }
+        Flow { last_sec: sec, gaps: [0; KEPT_INTERVALS], len: 0, head: 0, alerted: false, steady: 0 }
     }
 
     fn push_gap(&mut self, gap: u64) {
@@ -103,9 +114,16 @@ pub struct BeaconTracker {
     /// `state_saturations` metric like the other heuristics'.
     saturations: u64,
     pruned_hour: Option<u64>,
+    /// 0 for a capture file
+    min_span: u64,
 }
 
 impl BeaconTracker {
+    /// For live traffic, where a rhythm has to last (`MIN_SPAN_SECS`).
+    pub fn live() -> BeaconTracker {
+        BeaconTracker { min_span: MIN_SPAN_SECS, ..Default::default() }
+    }
+
     /// Record one connection attempt; `true` exactly when THIS packet completes the verdict.
     ///
     /// Gap handling: below `MIN_INTERVAL_SECS` the attempt is treated as part of the same burst
@@ -124,6 +142,7 @@ impl BeaconTracker {
                 if gap > MAX_INTERVAL_SECS {
                     flow.len = 0;
                     flow.head = 0;
+                    flow.steady = 0;
                     return false;
                 }
                 if gap < MIN_INTERVAL_SECS {
@@ -133,7 +152,14 @@ impl BeaconTracker {
                 if flow.alerted || flow.len < MIN_INTERVALS {
                     return false;
                 }
-                if flow.cv() > MAX_CV {
+                if flow.cv() > if flow.steady > 0 { KEEP_CV } else { MAX_CV } {
+                    flow.steady = 0;
+                    return false;
+                }
+                if flow.steady == 0 {
+                    flow.steady = sec - flow.gaps[..flow.len].iter().map(|&g| g as u64).sum::<u64>().min(sec - 1);
+                }
+                if sec - flow.steady < self.min_span {
                     return false;
                 }
                 flow.alerted = true;
@@ -207,6 +233,33 @@ mod tests {
             }
         }
         assert_eq!(fired, 1, "one alert at the eighth regular gap, never again");
+    }
+
+    #[test]
+    fn live_a_rhythm_has_to_last_for_hours() {
+        // jitter: a fixed pattern of +-30% around the interval
+        let run = |every: u64, jitter: bool, hours: u64| {
+            let (mut b, mut sec, mut i) = (BeaconTracker::live(), 1_000_000u64, 0usize);
+            let start = sec;
+            while sec - start < hours * 3600 {
+                if b.observe(Ip::V4(1), Ip::V4(2), 443, sec) {
+                    return Some((sec - start) / 60);
+                }
+                let percent = if jitter { [70, 127, 95, 118, 78, 104, 130, 84, 110, 87][i % 10] } else { 100 };
+                sec += every * percent / 100;
+                i += 1;
+            }
+            None
+        };
+        assert_eq!(run(30, false, 3), None, "a page that was open for three hours");
+        for (every, jitter) in [(30, false), (30, true), (300, false), (300, true), (3600, false)] {
+            let after = run(every, jitter, 24).unwrap_or_else(|| panic!("missed: every {every} s, jitter {jitter}"));
+            assert!((240..=540).contains(&after), "every {every} s: after {after} min");
+        }
+        // two visits of three hours with a pause between them are no six hours
+        let mut b = BeaconTracker::live();
+        let visits = (0..360).map(|i| 30 * i).chain((0..360).map(|i| 5 * 3600 + 30 * i));
+        assert!(!visits.into_iter().any(|sec| b.observe(Ip::V4(1), Ip::V4(2), 443, 1000 + sec)));
     }
 
     #[test]

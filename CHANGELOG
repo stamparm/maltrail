@@ -42,6 +42,9 @@
     the daily summary follow the same rule.
 [!] A device with a torrent client is no longer reported for port scanning. Inside your network, and for a scan that also
     tries a port below 1024, nothing changes.
+[=] 'potential periodic beaconing' takes a steady rhythm of four hours now, not nine connections. A page that reloads itself
+    was one after four minutes. Malware that calls home all day is still found, also when it varies the time by 30%.
+[=] Dashboard: denoise hides a detection test once its day is over.
 [!] A web request that a client's TCP sent again is one event, not two. The second one never had an answer. A summary of a
     conversation no longer says that a device contacted itself.
 [=] The documentation is new: a short README with three steps to a working installation, and a page for each topic.
