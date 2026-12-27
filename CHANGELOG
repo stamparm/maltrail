@@ -28,7 +28,9 @@
     anything about your network. An opened threat then says how many other networks saw the same, and what turned out
     to be a false alarm is not alerted on any more within half an hour, long before the list of trails is fixed.
     https://community.sekuripy.hr/maltrail/ shows what Maltrail runs on, and which hardware copes with how much traffic.
-    'maltrail community' shows exactly what is sent, docs/community.md says the rest.
+    New malware is found together: the report also has what is not on a list yet, such as example.cc for the trail .cc, the
+    servers attackers fetch their malware from, and who attacks. ENABLE_COMMUNITY_FINDS turns that off for more anonymity.
+    Whoever joined with a release candidate sends this too after the update. 'maltrail community' shows exactly what is sent, docs/community.md says the rest.
 [+] A connection to a listed address says which name was asked for: '1.2.3.4:443 (connected, asked for www.example.com)'.
     Addresses at cloud providers change hands, and the name shows at once whether it is still the bad guy.
 [+] An opened threat and Retro-hunt list every device that contacted the name or the address, with the first and

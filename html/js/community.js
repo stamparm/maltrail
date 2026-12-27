@@ -32,8 +32,8 @@
     var c = el("section", "comm-ask"), row = el("div", "comm-actions"), yes = el("button", "btn-primary", "Yes, count me in"), no = el("button", "btn-ghost", "No thanks"), what = el("button", "linkbtn", "See exactly what is shared"), err = el("div", "modal-err");
     c.id = "community_ask"; c.setAttribute("aria-label", "Maltrail community");
     c.appendChild(el("div", "modal-h", "Help make Maltrail better for everybody?"));
-    c.appendChild(el("p", null, "Once a day your server would tell us which of Maltrail's public trails were hit, and what it runs on. That shows us false alarms, what is spreading and which hardware copes with how much traffic. In return you see how many other networks saw the same threat."));
-    c.appendChild(el("p", null, "Never your own trails, your local addresses or what people visit."));
+    c.appendChild(el("p", null, "Once a day your server would tell us which of Maltrail's public trails were hit, what looks bad but is not on a list yet, and what it runs on. That shows us new malware, false alarms and which hardware copes with how much traffic. In return you see how many other networks saw the same threat."));
+    c.appendChild(el("p", null, "What is not on a list yet: whole names under suspicious endings like .cc, attackers, the servers of their malware and suspicious connections. The settings can turn that part off. Never your own trails, your local addresses or the rest of your traffic."));
     function answer(value) {
       yes.disabled = no.disabled = true; err.textContent = "";
       call("save", { changes: { ENABLE_COMMUNITY: value } }).then(function () { c.remove(); if (done) done(value === "true"); })

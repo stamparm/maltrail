@@ -40,6 +40,20 @@ One report a day about the day before, usually a few kilobytes. For each trail o
 | `connected` | was a connection made, `null` when that was not seen |
 | `false_alarm` | did somebody mark the threat as a false positive in the dashboard |
 
+**What is not on a list yet** goes with it as `finds`. This is how new malware is found: one network cannot tell, many that see
+the same can.
+
+| `how` | What it is |
+| --- | --- |
+| `name` | the whole name that was contacted, for example `mirror.example.cc` for the trail `.cc`. For a listed address, the name the connection was for |
+| `server` | where an attack on you wanted to fetch its malware from, for example `5.6.7.8:43963` |
+| `attack` | the outside address that tried to break in |
+| `beacon`, `download`, `generated` | names and addresses outside that a device contacted at regular intervals, downloaded a program from, or whose name looks made by a machine |
+
+Each has the number of events, devices and attackers, and which listed malware the same device contacted (`beside`).
+Web addresses are cut at the `?`, because what follows can be private. For more anonymity turn this part off with
+`sudo maltrail set ENABLE_COMMUNITY_FINDS false`. Then only trails of the public lists are sent.
+
 It also says what your Maltrail runs on:
 
 | Field | Meaning |
@@ -57,10 +71,9 @@ is deleted too.
 ## What is never sent
 
 - trails of your own lists and of feeds you added yourself
-- names and addresses found by heuristics, because they may be yours
 - addresses of your network, names of devices, sensors and users
 - times of day
-- anything about traffic that did not match a public trail
+- the rest of your traffic, so nobody learns what people visit
 
 If your trails come from your own `UPDATE_SERVER` or `STATIC_TRAILS_URL`, only hits of the public feeds are reported.
 Maltrail cannot know what else is on that list.
@@ -73,7 +86,7 @@ address range, so that nobody can pose as many networks. Single reports are dele
 Anybody can send anything to such a server, so it does not believe much:
 
 - a network counts after it has reported on three different days, and all networks of one address range count as one
-- names that are not on Maltrail's list are dropped, and a network that sends many of them does not count until a person has looked at it
+- trails that are not on Maltrail's list are dropped, and a network that sends many of them does not count until a person has looked at it
 - a sender who plays games is ignored, and is not told so
 - reports, new networks, new names and the size of the database all have a limit
 - **no trail is ever added, removed or called a false alarm by reports alone**. A person looks at each
