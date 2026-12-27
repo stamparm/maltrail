@@ -1170,10 +1170,19 @@ class Store(object):
         return {}
 
 
-STYLE = "body{font:16px/1.6 system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#1d2733;background:#fff}h1{font-size:26px}h2{font-size:19px;margin-top:34px}a{color:#0b72c4}h3{font-size:15px;margin:0 0 8px}.q{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:26px 34px;margin-top:22px}.a{display:grid;grid-template-columns:1fr auto;font-size:14px;margin-bottom:7px}.a i{grid-column:1/3;height:5px;border-radius:3px;background:#8883;overflow:hidden}.a u{display:block;height:100%;background:#0b72c4}.a b{font-weight:500}.wide{overflow-x:auto}table{border-collapse:collapse;font-size:14px;width:100%}td,th{text-align:right;padding:6px 10px;border-bottom:1px solid #8883}td:first-child,th:first-child{text-align:left;padding-left:0}code{background:#8882;padding:1px 5px;border-radius:4px}@media(prefers-color-scheme:dark){body{background:#10161f;color:#d6dee8}a{color:#5db4ff}.a u{background:#38bdf8}}"
+def asset(name):
+    """A file of the pages: next to this one in the container, or in html/images of Maltrail."""
 
-FRONT = """<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>The Maltrail community</title><style>%s</style>
-<h1>The Maltrail community</h1>
+    path = os.path.join(HERE, name)
+    with open(path if os.path.exists(path) else os.path.join(HERE, "..", "html", "images", name), "rb") as f:
+        return f.read()
+
+
+LOGO = "data:image/png;base64," + base64.b64encode(asset("mlogo.png")).decode()      # in the page: the public side serves no files
+STYLE = "body{font:16px/1.6 system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#1d2733;background:#fff}h1{font-size:26px;display:flex;align-items:center;gap:12px}h1 img{width:52px}h2{font-size:19px;margin-top:34px}a{color:#0b72c4}h3{font-size:15px;margin:0 0 8px}.q{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:26px 34px;margin-top:22px}.a{display:grid;grid-template-columns:1fr auto;font-size:14px;margin-bottom:7px}.a i{grid-column:1/3;height:5px;border-radius:3px;background:#8883;overflow:hidden}.a u{display:block;height:100%;background:#0b72c4}.a b{font-weight:500}.wide{overflow-x:auto}table{border-collapse:collapse;font-size:14px;width:100%}td,th{text-align:right;padding:6px 10px;border-bottom:1px solid #8883}td:first-child,th:first-child{text-align:left;padding-left:0}code{background:#8882;padding:1px 5px;border-radius:4px}@media(prefers-color-scheme:dark){body{background:#10161f;color:#d6dee8}a{color:#5db4ff}.a u{background:#38bdf8}}"
+
+FRONT = """<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>The Maltrail community</title><link rel=icon href='%s'><style>%s</style>
+<h1><img src='%s' alt=''>The Maltrail community</h1>
 <p><a href="https://github.com/stamparm/maltrail">Maltrail</a> finds malicious traffic in your network. Servers whose admins said yes report here once a day which of Maltrail's public trails were hit.</p>
 %s
 <h2>What for</h2>
@@ -1203,7 +1212,7 @@ def front(active, published, setups):
                 "<tr><td>%s<td>%s<td>%s<td>%s<td>%d%%</tr>" % (name, format(count, ","), format(typical, ","), "-" if most is None else format(most, ","), round(fine)) for name, count, typical, most, fine in speed)
         text += "<div class=q>%s</div>" % "".join("<section><h3>%s</h3>%s</section>" % (title, "".join(
             "<div class=a><span>%s</span><b>%s%%</b><i><u style='width:%.1f%%'></u></i></div>" % (name, format(percent, ".1f"), percent) for name, percent in answers)) for title, answers in questions if answers)
-    return (FRONT % (STYLE, text, KEEP)).encode("utf8")
+    return (FRONT % (LOGO, STYLE, LOGO, text, KEEP)).encode("utf8")
 
 _at_work = threading.BoundedSemaphore(MAX_AT_WORK)
 
@@ -1224,7 +1233,7 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 15
     store = None
     server_version, sys_version = "maltrail-community", ""
-    POLICY = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
     def log_message(self, *_):      # who sent something is not written down
         pass
@@ -1347,9 +1356,7 @@ class Review(Handler):
             query = dict(parse_qsl(query))
             if path in self.FILES:
                 name, kind = self.FILES[path]
-                path = os.path.join(HERE, name)
-                with open(path if os.path.exists(path) else os.path.join(HERE, "..", "html", "images", name), "rb") as f:
-                    return self.answer(200, f.read(), kind)
+                return self.answer(200, asset(name), kind)
             try:
                 if path == "/api/overview":
                     return self.answer(200, self.store.overview())
