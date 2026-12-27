@@ -357,6 +357,11 @@ impl ScanState {
                 }
                 if insert_and_crossed(bucket, port, threshold) {
                     self.ready_port.push((src, dst));
+                } else if port < 1024
+                    && bucket.items.len() == threshold + 1
+                    && !bucket.items.ordered().iter().any(|p| **p < 1024)
+                {
+                    bucket.items.insert(port); // the first service of a scan that began with high ports
                 }
             }
             Entry::Vacant(v) => {
@@ -493,6 +498,13 @@ impl ScanState {
             .collect();
         out.sort_by_key(|(src, dst, _)| (*src, *dst));
         out
+    }
+
+    /// Was a port of a service among them? A torrent client dials ten ports of one address as well (many peers
+    /// behind one NAT), all of them high ones. Ports past the threshold are not kept, so past it only `track_port`
+    /// can tell, and does.
+    pub fn tried_a_service(&self, src: Ip, dst: Ip) -> bool {
+        self.port_scan.get(&(src, dst)).is_some_and(|b| b.items.ordered().iter().any(|p| **p < 1024))
     }
 
     pub fn infection_candidates(&mut self, _threshold: usize) -> Vec<(Ip, u16, InfectionDetail)> {

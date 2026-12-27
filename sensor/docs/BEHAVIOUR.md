@@ -154,7 +154,7 @@ rows on a 362k-row store, and ~2x the file per flush at the 2M-row cap.
 | HTTP responses | sinkhole banners, seized-domain `<title>`s, suspicious content types |
 | User agents | `data/ua.txt` patterns, minus `WHITELIST_UA_REGEX` |
 | TLS fingerprints | SHA-1 of the server certificate, JA3 and JA4 of the ClientHello, against trail keys of those shapes (`CHECK_TLS_FINGERPRINTS`) |
-| `port_scanning` | SYN and the NULL/FIN/XMAS stealth flags to many ports of one host within `SCAN_WINDOW` |
+| `port_scanning` | SYN and the NULL/FIN/XMAS stealth flags to many ports of one host within `SCAN_WINDOW`. From the own network to the internet only when a port below 1024 is among them, as torrent clients dial many high ports of one address |
 | `udp_scanning` | UDP to many ports of one host |
 | `infection` | one local source reaching `POTENTIAL_INFECTION_PORTS` on many hosts |
 | `web_scanning` | many distinct paths (without their queries) from one source, except internal-to-internal |

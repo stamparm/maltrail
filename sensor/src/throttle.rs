@@ -376,6 +376,21 @@ impl Throttle {
         };
         let answer = !self.keys.contains_key(&src_key) && self.keys.get(&dst_key).is_some_and(|s| s.peer == src);
         let (key, peer) = if answer { (dst_key, src) } else { (src_key, dst) };
+        // The way back is held as the way there: with both in one line a device had contacted itself
+        let turned;
+        let event = match &event.dst_ip {
+            Field::Text(host) if answer => {
+                turned = Event {
+                    src_ip: host.clone(),
+                    src_port: event.dst_port.clone(),
+                    dst_ip: Field::Text(event.src_ip.clone()),
+                    dst_port: event.src_port.clone(),
+                    ..event.clone()
+                };
+                &turned
+            }
+            _ => event,
+        };
 
         if let Some(state) = self.keys.get_mut(&key) {
             state.peer = peer;
@@ -675,6 +690,9 @@ mod tests {
             .filter(|e| t.admit(e).0 == Decision::Write)
             .count();
         assert_eq!(written, 3);
+        let summary = &t.flush_all()[0];
+        assert_eq!((summary.src_ip.as_str(), &summary.dst_ip), ("10.0.0.5", &Field::Text("66.66.66.66".to_string())));
+        assert_eq!(summary.count, 17);
     }
 
     #[test]

@@ -278,7 +278,7 @@ fn a_scan_in_the_last_second_of_a_capture_is_reported() {
     // scan in the final second of a replay used to cross its threshold and never be reported.
     let fixture = Fixture::new("tail");
     let tail = fixture.dir.join("tail.pcap");
-    write_pcap(&tail, &(0..THRESHOLD + 5).map(|i| (1_700_000_000, syn(3000 + i))).collect::<Vec<_>>());
+    write_pcap(&tail, &(0..THRESHOLD + 5).map(|i| (1_700_000_000, syn(1015 + i))).collect::<Vec<_>>());
     let events = fixture.replay(&[tail]);
     assert!(
         events.iter().any(|l| l.contains("port scanning")),

@@ -144,6 +144,11 @@ fn hold_answer(
         // A split request's whole-message events join what its segments already hold: queued
         // apart, they took the NEXT response's status ("(HTTP 200)" for a request answered 404).
         let merge = st.dedup == Dedup::FilterMerge;
+        if let (false, crate::state::Await::Http(seq)) = (merge, &awaits) {
+            if st.shared.held.resent(&conn, *seq, sec, &events) {
+                return;
+            }
+        }
         if st.dedup == Dedup::Record {
             st.dedup = Dedup::RecordHeld;
         }
@@ -1013,6 +1018,10 @@ fn heuristics_sweep(st: &mut WorkerState, sec: u64, usec: u32) {
             if st.whitelist.check_whitelisted_ip(src) {
                 continue;
             }
+            // a torrent client of ours, dialling its peers
+            if st.surely_ours(src) && !st.surely_ours(dst) && !st.scan.tried_a_service(src, dst) {
+                continue;
+            }
             let trail = src.render().as_str().to_string();
             emit_ep(
                 st,
@@ -1203,6 +1212,9 @@ fn tcp(st: &mut WorkerState, packet_bytes: &[u8], ip_data: &[u8], header: &packe
     // A message split across segments is examined again once whole (protocols/stream.rs). The
     // segment itself goes through the same path as always; while it does, `emit` notes what it
     // fired, so the whole-message pass adds only what the split hid.
+    if !payload.is_empty() {
+        st.tcp_at = (packet::tcp_seq(ip_data, header.header_len), packet::tcp_ack(ip_data, header.header_len));
+    }
     let stream = stream_flow(st, ep, payload, dns, sec);
     if stream.is_some() {
         st.stream_fired.clear();
@@ -1339,7 +1351,7 @@ fn http_payload(st: &mut WorkerState, packet_bytes: &[u8], payload: &[u8], ep: E
         // the other half, so they wait for it (http_response) - see `emit`.
         let conn = (ep.src, ep.src_port, ep.dst, ep.dst_port);
         st.client_request = Some(ep);
-        hold_answer(st, conn, sec, crate::state::HTTP_HOLD_SECS, crate::state::Await::Http, |st| {
+        hold_answer(st, conn, sec, crate::state::HTTP_HOLD_SECS, crate::state::Await::Http(st.tcp_at.0), |st| {
             let mut rest: &str = &tcp_data;
             while let Some(next) = stream::next_request(rest.as_bytes()) {
                 http_request(st, packet_bytes, &rest[..next], ep, sec, usec);
@@ -1504,7 +1516,8 @@ fn http_response(st: &mut WorkerState, tcp_data: &str, ep: Endpoints, sec: u64, 
     let code = http_status(tcp_data);
     if !code.is_some_and(is_interim) {
         let conn = (ep.dst, ep.dst_port, ep.src, ep.src_port);
-        for (_, held) in st.shared.held.take(&conn, false, |a| matches!(a, crate::state::Await::Http)) {
+        for (_, held) in st.shared.held.take(&conn, false, |a| matches!(a, crate::state::Await::Http(_))) {
+            st.shared.held.answers(conn, st.tcp_at.1, sec);
             write_annotated(st, held, code.map(|c| format!("HTTP {c}")).as_deref());
         }
     }

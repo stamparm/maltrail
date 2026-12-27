@@ -925,6 +925,36 @@ fn a_flagged_request_carries_the_servers_status_code() {
 }
 
 #[test]
+fn a_request_sent_again_is_not_another_one() {
+    // TCP sends a segment again when its acknowledgement is late, also after the answer has passed: that was a
+    // second attack in the log, "how it ended was not seen"
+    let request = |seq: u32, path: &str| {
+        let body = http_get(path, Some("trav.example"), "curl/8");
+        ipv4(6, "10.0.0.5", "203.0.113.12", &tcp_seq(50000, 80, 0x18, seq, &body))
+    };
+    let response = |ack: u32| {
+        let mut segment = tcp(80, 50000, 0x18, b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+        segment[8..12].copy_from_slice(&ack.to_be_bytes());
+        ipv4(6, "203.0.113.12", "10.0.0.5", &segment)
+    };
+    let trails = |packets: &[(Vec<u8>, u64)]| {
+        let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+        packets.iter().for_each(|(packet, sec)| h.feed_ip(packet, *sec));
+        h.events().into_iter().map(|e| e.trail).collect::<Vec<_>>()
+    };
+    let (one, end) = ("/a?file=../../../../etc/passwd", 1000 + 200);
+    let answered = "trav.example(/a?file=../../../../etc/passwd) (HTTP 404)";
+    assert_eq!(trails(&[(request(1000, one), 1), (response(end), 1), (request(1000, one), 2)]), [answered]);
+    assert_eq!(trails(&[(request(1000, one), 1), (request(1000, one), 1), (response(end), 1)]), [answered]);
+    // the controls: the next request of the connection, and a new connection from the same port
+    assert_eq!(
+        trails(&[(request(1000, one), 1), (response(end), 1), (request(end, one), 2), (response(end + 200), 2)]).len(),
+        2
+    );
+    assert_eq!(trails(&[(request(1000, one), 1), (response(end), 1), (request(900_000, one), 2)]).len(), 2);
+}
+
+#[test]
 fn pipelined_requests_each_get_their_own_status() {
     let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
     for path in ["/a?file=../../../../etc/passwd", "/b?file=../../../../etc/shadow"] {
@@ -1096,6 +1126,27 @@ fn slow_port_scan_is_detected_once_per_window() {
     let scans: Vec<_> = h.events().into_iter().filter(|e| e.info.contains("potential port scanning")).collect();
     assert_eq!(scans.len(), 1, "once per (scanner, target) per window: {scans:?}");
     assert_eq!(scans[0].trail, "203.0.113.9");
+}
+
+#[test]
+fn a_torrent_client_is_not_a_port_scanner() {
+    // many peers behind one address, all on high ports. The controls: a service among them (also after the
+    // threshold), a scan inside the network, and one that comes from outside
+    let scans = |src: &str, dst: &str, ports: &[u16]| {
+        let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+        for (i, port) in ports.iter().enumerate() {
+            let packet = eth(&ipv4(6, src, dst, &tcp(40000 + i as u16, *port, 0x02, b"")), 0x0800, None);
+            h.feed(&packet, i as u64, 0, 14);
+        }
+        h.feed(&eth(&ipv4(17, src, "192.0.2.2", &udp(1, 2, &[0u8; 8])), 0x0800, None), 40, 0, 14);
+        h.events().into_iter().filter(|e| e.info.contains("potential port scanning")).count()
+    };
+    let high: Vec<u16> = (0..20).map(|i| 20000 + 137 * i).collect();
+    let late: Vec<u16> = high.iter().copied().chain([22]).collect();
+    assert_eq!(scans("192.168.1.5", "203.0.113.9", &high), 0);
+    assert_eq!(scans("192.168.1.5", "203.0.113.9", &late), 1);
+    assert_eq!(scans("192.168.1.5", "192.168.1.9", &high), 1);
+    assert_eq!(scans("203.0.113.9", "192.168.1.5", &high), 1);
 }
 
 #[test]

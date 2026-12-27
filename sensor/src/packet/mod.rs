@@ -212,6 +212,11 @@ pub fn tcp_seq(ip_data: &[u8], header_len: usize) -> u32 {
     ip_data.get(header_len + 4..header_len + 8).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(0)
 }
 
+/// The acknowledgement number, likewise.
+pub fn tcp_ack(ip_data: &[u8], header_len: usize) -> u32 {
+    tcp_seq(ip_data, header_len + 4)
+}
+
 impl TcpHeader {
     /// `h_size = iph_length + (tcph_length << 2)`; the payload is whatever follows, which
     /// may legitimately be empty.

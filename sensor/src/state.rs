@@ -27,8 +27,8 @@ pub type Conn = (Ip, u16, Ip, u16);
 /// What a held event waits for, and so what the answer adds to its trail (process.rs:outcome).
 #[derive(Debug, Clone)]
 pub enum Await {
-    /// A flagged HTTP request: the server's status line, "(HTTP 404)".
-    Http,
+    /// A flagged HTTP request, with its TCP sequence number: the server's status line, "(HTTP 404)".
+    Http(u32),
     /// A listed domain's DNS query: the resolver's answer, "(NXDOMAIN)" - or, with addresses, `Connect`.
     Answer,
     /// The client contacting one of the addresses its lookup returned, "(connected 1.2.3.4:443)". Held under
@@ -46,7 +46,7 @@ impl Await {
     /// connections of that client do reach this sensor (`Held::sees`), so the missing one was not made.
     pub fn timed_out(&self, over: bool, seen: bool) -> Option<String> {
         match self {
-            Await::Http | Await::Answer => None,
+            Await::Http(_) | Await::Answer => None,
             Await::Syn => over.then(|| "no answer".to_string()),
             Await::Hello => Some("connected".to_string()),
             Await::Connect(addrs) => {
@@ -115,6 +115,8 @@ pub struct Held {
     /// asking the DNS server and none of its connections, which go straight to the router: a phone's lookup
     /// said "no connection" whatever the phone did next.
     seen: std::sync::Mutex<LruMap<Ip, ()>>,
+    /// How far a server had read when it answered a flagged request (its acknowledgement number), and until when that holds.
+    answered: std::sync::Mutex<LruMap<Conn, (u32, u64)>>,
 }
 
 impl Default for Held {
@@ -123,6 +125,7 @@ impl Default for Held {
             waiting: Default::default(),
             held: Default::default(),
             seen: std::sync::Mutex::new(LruMap::new(HELD_MAX)),
+            answered: std::sync::Mutex::new(LruMap::new(HELD_MAX)),
         }
     }
 }
@@ -151,7 +154,9 @@ impl Held {
         let queue = held.entry(conn).or_default();
         // `merge`: these belong with the newest entry, the same request's (see process.rs:hold_answer).
         if merge {
-            if let Some(newest) = queue.back_mut().filter(|e| matches!((&e.1, &awaits), (Await::Http, Await::Http))) {
+            if let Some(newest) =
+                queue.back_mut().filter(|e| matches!((&e.1, &awaits), (Await::Http(_), Await::Http(_))))
+            {
                 newest.2.append(&mut events);
                 return None;
             }
@@ -159,6 +164,27 @@ impl Held {
         queue.push_back((until, awaits, events));
         self.waiting.store(held.len(), std::sync::atomic::Ordering::Release);
         None
+    }
+
+    /// The server answered a flagged request, and had read up to `ack`.
+    pub fn answers(&self, conn: Conn, ack: u32, sec: u64) {
+        lock(&self.answered).insert(conn, (ack, sec + RESENT_SECS));
+    }
+
+    /// Is it a request the client only sent again, as TCP does when an acknowledgement is late? The server reads
+    /// it once, so it was one more attack in the log, and one nobody answered.
+    pub fn resent(&self, conn: &Conn, seq: u32, sec: u64, events: &[crate::event::Event]) -> bool {
+        let same = |e: &(u64, Await, Vec<crate::event::Event>)| {
+            matches!(e.1, Await::Http(at) if at == seq)
+                && e.2.iter().map(|e| &e.trail).eq(events.iter().map(|e| &e.trail))
+        };
+        if lock(&self.held).get(conn).is_some_and(|queue| queue.iter().any(same)) {
+            return true;
+        }
+        lock(&self.answered).get(conn).is_some_and(|(ack, until)| {
+            // a connection is at most this far into itself: an earlier one of the same ports is no measure
+            sec <= *until && (1..=0xffff).contains(&ack.wrapping_sub(seq))
+        })
     }
 
     /// `client` got an answer from the internet: its connections pass this sensor. Remembered for the
@@ -241,6 +267,8 @@ impl Held {
 
 /// How long a flagged request's events wait for the response (seconds of the packet/flush clock).
 pub const HTTP_HOLD_SECS: u64 = 2;
+/// How long after the answer a request can still be sent again.
+const RESENT_SECS: u64 = 10;
 
 /// How long a listed name's query waits for the DNS answer, and then for the client to contact an address
 /// it returned; how long a SYN to a listed address waits for its SYN-ACK or RST (SYN retries at 1 s, 3 s).
@@ -393,6 +421,8 @@ pub struct WorkerState {
     /// Set only while a client's request or ClientHello is examined: its endpoints, so `emit` can tell a
     /// malware indicator an outsider sent IN (dropped) from one leaving (process.rs:inbound_malware).
     pub client_request: Option<crate::process::Endpoints>,
+    /// Sequence and acknowledgement number of the TCP segment being examined.
+    pub tcp_at: (u32, u32),
     /// TCP messages split across segments, examined again once whole (protocols/stream.rs).
     pub streams: crate::protocols::stream::Streams,
     pub dedup: crate::protocols::stream::Dedup,
@@ -454,6 +484,7 @@ impl WorkerState {
             shared: Arc::default(),
             pending: None,
             client_request: None,
+            tcp_at: (0, 0),
             streams: Default::default(),
             dedup: crate::protocols::stream::Dedup::Off,
             stream_fired: Vec::new(),
@@ -510,7 +541,7 @@ impl WorkerState {
         self.surely_ours(ip) || self.in_learned_network(ip)
     }
 
-    fn surely_ours(&self, ip: Ip) -> bool {
+    pub fn surely_ours(&self, ip: Ip) -> bool {
         ip.is_local() || self.shared.own.contains(&ip)
     }
 
