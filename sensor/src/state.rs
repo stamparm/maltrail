@@ -36,6 +36,8 @@ pub enum Await {
     Connect(Box<[Ip]>),
     /// The SYN to a listed address: its SYN-ACK "(connected)" or RST "(refused)".
     Syn,
+    /// Connected; the server name in the client's TLS greeting, "(connected, asked for pubsub.example.tv)".
+    Hello,
 }
 
 impl Await {
@@ -45,6 +47,7 @@ impl Await {
         match self {
             Await::Http | Await::Answer => None,
             Await::Syn => over.then(|| "no answer".to_string()),
+            Await::Hello => Some("connected".to_string()),
             Await::Connect(addrs) => {
                 Some(format!("resolved {}{}", addr_list(addrs), if over { ", no connection" } else { "" }))
             }
@@ -222,6 +225,9 @@ pub const ANSWER_WAIT_SECS: u64 = 3;
 pub const CONNECT_WAIT_SECS: u64 = 10;
 pub const SYN_WAIT_SECS: u64 = 3;
 
+/// How long a connection to a listed address waits for the client's TLS ClientHello, and the name in it.
+pub const HELLO_WAIT_SECS: u64 = 2;
+
 /// Connections held at once. Past it the events are written at once, unannotated - never dropped, never
 /// delayed further.
 pub const HELD_MAX: usize = 4096;
@@ -240,11 +246,11 @@ impl Default for Outcomes {
 }
 
 impl Outcomes {
-    /// Records the answer `note` to `event`: true for the first of its kind today. The addresses in it make
-    /// no other kind.
+    /// Records the answer `note` to `event`: true for the first of its kind today. The addresses and names in
+    /// it make no other kind.
     pub fn is_new(&self, event: &crate::event::Event, note: &str) -> bool {
         use std::hash::{Hash, Hasher};
-        let kind = if note.starts_with("HTTP ") { note } else { note.split(' ').next().unwrap_or(note) };
+        let kind = if note.starts_with("HTTP ") { note } else { note.split([' ', ',']).next().unwrap_or(note) };
         let mut h = crate::fasthash::FxHasher::default();
         (crate::throttle::threat(event), event.sec / 86_400, kind).hash(&mut h);
         let mut outcomes = lock(&self.0);

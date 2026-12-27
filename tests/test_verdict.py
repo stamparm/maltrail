@@ -30,8 +30,8 @@ NODE = shutil.which("node") or shutil.which("nodejs")
 JS_DIR = os.path.join(ROOT, "html", "js")
 
 FUNCTIONS = ("isPubIP", "isPrivIP", "fromOutside", "spoke", "landed", "verdictOf", "hostText", "answerKey", "facts", "httpCodes", "outcomes",
-             "isResolver", "dnsResolver", "evSec", "askedBy", "whoAsked", "readableTrail", "aliasOf")
-VARS = ("HTTP_CODE_RE", "OUTCOME_TRAIL_RE", "OUTCOMES", "ASK_WAIT_SECS", "_answers", "IP_ALIASES")
+             "isResolver", "dnsResolver", "evSec", "askedBy", "askedFor", "whoAsked", "readableTrail", "aliasOf")
+VARS = ("HTTP_CODE_RE", "OUTCOME_TRAIL_RE", "ASKED_RE", "OUTCOMES", "ASK_WAIT_SECS", "_answers", "IP_ALIASES")
 
 DRIVER = r"""
 var input = %s, E = self.MT_ENGINE, _dataVer = 0;
@@ -144,6 +144,7 @@ CASES = [
     row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "m.example (resolved %s, no connection)" % WEB),
     row("10.0.0.7", "9.9.9.9", "53", "UDP", "DNS", "m2.example (resolved 0.0.0.0, no connection)"),
     row("10.0.0.5", WEB, "443", "TCP", "IP", "203.0.113.10 (connected)"),
+    row("10.0.0.5", WEB, "443", "TCP", "IPORT", "203.0.113.10:443 (connected, asked for www.example.com)"),
     row("10.0.0.5", WEB + ",203.0.113.11", "443", "TCP", "IP", "203.0.113.11 (refused)"),
     row("10.0.0.5", WEB, "443", "TCP", "IP", "203.0.113.12 (no answer)"),
     row("10.0.0.5", WEB, "443", "TCP", "IP", "203.0.113.13"),
@@ -238,6 +239,7 @@ class VerdictParity(unittest.TestCase):
         said = [_[2] for lines in (CASES, RESOLVER) for _ in python(lines)[-1].values()]
         self.assertEqual([], sorted(_ for _ in wanted if not any(s.startswith(_) for s in said)))
         self.assertTrue(any(" connected to it. " in _ for _ in said))
+        self.assertTrue(any(" and asked it for www.example.com." in _ for _ in said))
         ended = dict((repr(key), _[0]) for key, _ in python(CASES)[-1].items())
         self.assertEqual([_ for key, _ in ended.items() if "c2.example" in key or "~>445" in key], [None, None], sorted(ended))
         answers = set(_[0] for _ in python(CASES)[-1].values())

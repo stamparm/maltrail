@@ -1353,7 +1353,7 @@
     if (hit) return ["bad", hit.src + " connected to it", "Your DNS resolver looked the name up, and that host opened " + hostText(hit.dst, hit.dport) + " " + hit.dt.toFixed(2) + " s later under the same name."];
     if (o.indexOf("connected") > -1) {
       t.events.some(function (r) { var m = / \(connected ([^)]+)\)$/.exec(r[8]); if (m) at = m[1]; return !!m; });
-      return ["bad", "The connection was made", who + " reached " + (at || (t.type !== "DNS" && setList(t.dstS)[0]) || "it") + "."];
+      return ["bad", "The connection was made", who + " reached " + (at || (t.type !== "DNS" && setList(t.dstS)[0]) || "it") + (askedFor(t) ? " and asked it for " + askedFor(t) : "") + "."];
     }
     if (!codes.length && spoke(t)) {
       t.events.some(function (r) { if (r[6] === "TCP" && r[5] !== "53" && r[3] !== "53") at = hostText(r[4], r[5]); return !!at; });
@@ -2550,9 +2550,11 @@
     return segs.map(function (g) { return g[1] ? '<span class="tr-x">' + esc(g[0]) + '</span>' : esc(g[0]); }).join("");
   }
   var OUTCOME_TRAIL_RE = / \((?:connected|refused|no answer|NXDOMAIN|SERVFAIL|REFUSED|sinkholed|resolved)\b[^()]*\)$/;   // engine.js:OUTCOME_RE
+  var ASKED_RE = / \(connected, asked for ([^()]+)\)$/;   // the server name in the client's TLS greeting (process.rs:asked_for)
+  function askedFor(t) { var m = null; t.events.some(function (r) { return (m = ASKED_RE.exec(r[8])); }); return m ? m[1] : ""; }
   function trailShown(t, ftrail) {
     // parsed from t.trail, never ftrail: ftrail has the literal \( turned into a real bracket
-    var strip = function (x) { return ("" + x).replace(HTTP_CODE_RE, "").replace(OUTCOME_TRAIL_RE, ""); };   // both are chips of their own
+    var strip = function (x) { return ("" + x).replace(HTTP_CODE_RE, "").replace(ASKED_RE, " ($1)").replace(OUTCOME_TRAIL_RE, ""); };   // both are chips of their own
     var segs = trailSegs(strip(t.trail), t.ref, t.type), shown = readableTrail(strip(t.trail)), seen = {}, n = 0, more = [];
     for (var i = 0; i < t.events.length; i++) {
       var r = readableTrail(strip(t.events[i][8]));

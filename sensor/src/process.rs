@@ -178,15 +178,39 @@ fn write_annotated(st: &mut WorkerState, events: Vec<Event>, note: Option<&str>)
 
 /// A SYN-ACK or RST from a server: the answer to a held SYN to a listed address, and - a SYN-ACK - the
 /// client of a held lookup reaching an address it was given.
-fn tcp_outcome(st: &mut WorkerState, ep: Endpoints, flags: u8) {
+///
+/// A connected one waits a moment longer for the name the client asks for (`asked_for`). A shared host's
+/// address says little: a "metasploit" at a cloud provider was Plex, and only the name told.
+fn tcp_outcome(st: &mut WorkerState, ep: Endpoints, flags: u8, sec: u64) {
     use crate::state::Await;
     let syn_ack = flags & 0x12 == 0x12;
     let conn = (ep.dst, ep.dst_port, ep.src, ep.src_port);
     for (_, events) in st.shared.held.take(&conn, true, |a| matches!(a, Await::Syn)) {
-        write_annotated(st, events, Some(if syn_ack { "connected" } else { "refused" }));
+        if !syn_ack {
+            write_annotated(st, events, Some("refused"));
+        } else if !st.cfg.check_tls_sni {
+            write_annotated(st, events, Some("connected"));
+        } else if let Some(events) =
+            st.shared.held.hold(conn, sec + crate::state::HELLO_WAIT_SECS, Await::Hello, events, false)
+        {
+            write_annotated(st, events, Some("connected"));
+        }
     }
     if syn_ack {
         contacted(st, ep, "");
+    }
+}
+
+/// The client of a held connection to a listed address named the server it wants. Its own words, so a note
+/// and never a verdict: malware can say any name.
+fn asked_for(st: &mut WorkerState, sni: &str, ep: Endpoints) {
+    let conn = (ep.src, ep.src_port, ep.dst, ep.dst_port);
+    for (_, events) in st.shared.held.take(&conn, true, |a| matches!(a, crate::state::Await::Hello)) {
+        let note = match settings::is_valid_dns_name(sni) {
+            true => format!("connected, asked for {}", sni.to_ascii_lowercase()),
+            false => "connected".to_string(),
+        };
+        write_annotated(st, events, Some(&note));
     }
 }
 
@@ -316,6 +340,9 @@ fn remember_name(st: &mut WorkerState, query: &str, sec: u64, ep: Endpoints) {
 fn sni_domain(st: &mut WorkerState, sni: &str, sec: u64, usec: u32, ep: Endpoints, proto: &str) {
     if st.wants_name(sni) {
         st.shared.names.remember(ep.src, sni, [ep.dst]);
+    }
+    if proto == PROTO::TCP && !st.shared.held.is_empty() {
+        asked_for(st, sni, ep);
     }
     check_domain(st, sni, sec, usec, ep, proto);
 }
@@ -1136,7 +1163,7 @@ fn tcp(st: &mut WorkerState, packet_bytes: &[u8], ip_data: &[u8], header: &packe
 
     // A server answering: a held SYN or lookup learns whether it connected (`Held`, gated on its atomic)
     if tcph.flags & 0x12 == 0x12 || tcph.flags & 0x04 != 0 {
-        tcp_outcome(st, ep, tcph.flags);
+        tcp_outcome(st, ep, tcph.flags, sec);
     }
 
     // SYN set, ACK/FIN/RST/PSH/URG clear. ECE and CWR are ignored: an ECN-setup SYN (RFC 3168)

@@ -38,6 +38,7 @@ _LOCAL6_RE = re.compile(r"\A(?:::1\Z|f[cd]|fe80:)", re.I)
 _HTTP_RE = re.compile(r" \(HTTP ([0-9]{3})\)\Z")
 _OUTCOME_RE = re.compile(r" \((connected|refused|no answer|NXDOMAIN|SERVFAIL|REFUSED|sinkholed|resolved)\b[^()]*\)\Z", re.A)
 _CONNECTED_RE = re.compile(r" \(connected ([^)]+)\)\Z")
+_ASKED_RE = re.compile(r" \(connected, asked for ([^()]+)\)\Z")     # main.js:ASKED_RE
 _BLOCKED_RE = re.compile(r" \(resolved (?:0\.0\.0\.0|::)[ ,)]")
 _NOTE_RE = re.compile(r" \([^()]*\)\Z")
 _TIME_RE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2}(?:\.[0-9]+)?)")
@@ -157,7 +158,7 @@ class Threat(object):
     """What the answers below need, not the events: its size does not grow with them."""
 
     __slots__ = ("day", "key", "src", "trail", "norm", "info", "ref", "type", "low", "medium", "facts",
-                 "dst", "spoke", "unseen", "tcp_to", "connected_to", "asks", "lans", "hit")
+                 "dst", "spoke", "unseen", "tcp_to", "connected_to", "asked_for", "asks", "lans", "hit")
 
     def __init__(self, day, key, event):
         self.day, self.key = day, key
@@ -173,6 +174,7 @@ class Threat(object):
         self.unseen = False         # one of those has no answer on record
         self.tcp_to = ""            # where the first of those went
         self.connected_to = ""      # "(connected 1.2.3.4:443)"
+        self.asked_for = ""         # "(connected, asked for www.example.com)"
         self.asks = False           # a lookup on port 53 by a local host: a resolver, maybe
         self.lans = set()           # local hosts it went to: the resolver, when it asks
         self.hit = None             # (delay, src, dst, dport): who connected after this lookup
@@ -207,6 +209,9 @@ class Day(object):
         fact = _fact(trail)
         if fact:
             threat.facts.add(fact)
+            if fact == "connected" and not threat.asked_for:
+                match = _ASKED_RE.search(trail)
+                threat.asked_for = match.group(1) if match else ""
             if fact == "connected" and not threat.connected_to:
                 match = _CONNECTED_RE.search(trail)
                 threat.connected_to = match.group(1) if match else ""
@@ -363,7 +368,7 @@ def _verdict(threat, names):
         delay = decimal.Decimal(delay).quantize(decimal.Decimal("0.01"), decimal.ROUND_HALF_UP)
         return "%s connected to it" % src, "Your DNS resolver looked the name up, and that host opened %s %s s later under the same name." % (_host(dst, dport), delay)
     if "connected" in facts:
-        return "The connection was made", "%s reached %s." % (who, threat.connected_to or (threat.type != "DNS" and threat.dst) or "it")
+        return "The connection was made", "%s reached %s%s." % (who, threat.connected_to or (threat.type != "DNS" and threat.dst) or "it", " and asked it for %s" % threat.asked_for if threat.asked_for else "")
     if not codes and _spoke(threat):
         return "The connection was made", "%s opened %s and %s" % (who, threat.tcp_to, "named it there." if threat.type == "DNS" else "sent this.")
     if codes:

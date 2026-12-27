@@ -35,7 +35,8 @@ The types:
 | `JA3`, `JA4` | the way a program starts TLS. It stays the same when malware moves to another server |
 | `CERT` | the certificate of a server. It can be read only up to TLS 1.2 |
 
-After the trail there can be what came of it, for example `evil.example (NXDOMAIN)` or `198.51.100.7 (connected)`. Many
+After the trail there can be what came of it, for example `evil.example (NXDOMAIN)` or `198.51.100.7 (connected)`. With
+TLS it also has the name the client asked for: `198.51.100.7:443 (connected, asked for www.example.com)`. Many
 equal events in a short time become one line that says how many there were.
 
 `sudo maltrail set LOCAL_LOG_FORMAT json` writes one JSON object per line. The dashboard reads both.

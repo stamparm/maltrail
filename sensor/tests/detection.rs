@@ -262,6 +262,30 @@ fn a_syn_to_a_listed_address_says_whether_it_connected() {
     assert_eq!(outcome(None), ["66.66.66.66 (no answer)"]);
 }
 
+/// The address is listed, the name the client asks it for tells what it is today. Written as soon as the
+/// greeting is there, after two seconds without one, and never with a name that is no name.
+#[test]
+fn a_connection_to_a_listed_address_says_which_name_was_asked_for() {
+    let hello = |sni: &str| maltrail_sensor::protocols::tls::build_client_hello(sni, true);
+    let run = |first: &[u8], port: u16| {
+        let mut h = trails(&[("66.66.66.66", MALWARE.0, MALWARE.1)]);
+        h.feed_ip(&ipv4(6, "10.0.0.5", "66.66.66.66", &tcp(50000, port, 0x02, b"")), 1);
+        h.feed_ip(&ipv4(6, "66.66.66.66", "10.0.0.5", &tcp(port, 50000, 0x12, b"")), 1);
+        assert!(h.raw_events().is_empty());
+        h.feed_ip(&ipv4(6, "10.0.0.5", "66.66.66.66", &tcp(50000, port, 0x18, first)), 1);
+        maltrail_sensor::process::release_held(&mut h.state, 2, false);
+        let at_once = h.raw_events().len();
+        maltrail_sensor::process::release_held(&mut h.state, 3, false);
+        (at_once, h.raw_events().into_iter().map(|e| e.trail).collect::<Vec<_>>())
+    };
+    let named = vec!["66.66.66.66 (connected, asked for pubsub.example.tv)".to_string()];
+    assert_eq!(run(&hello("PubSub.example.tv"), 443), (1, named.clone()));
+    assert_eq!(run(&hello("pubsub.example.tv"), 4444), (1, named));
+    let plain = vec!["66.66.66.66 (connected)".to_string()];
+    assert_eq!(run(b"SSH-2.0-x\r\n", 22), (0, plain.clone()));
+    assert_eq!(run(&hello("a.b) (malware\""), 443).1, plain);
+}
+
 /// A response from 192.0.2.53 to 10.0.0.5:40000 for `name`, with `rcode` and A records `addrs`.
 fn answer(name: &str, rcode: u8, addrs: &[[u8; 4]]) -> Vec<u8> {
     let mut dns = vec![0, 1, 0x81, 0x80 | rcode, 0, 1, 0, addrs.len() as u8, 0, 0, 0, 0];
@@ -2614,6 +2638,7 @@ fn throttled_events_do_not_fill_the_held_table() {
     }
     h.feed_ip(&ipv4(6, "10.0.0.5", "77.77.77.77", &tcp(40000, 4444, 0x02, &[])), 1000);
     h.feed_ip(&ipv4(6, "77.77.77.77", "10.0.0.5", &tcp(4444, 40000, 0x12, &[])), 1000);
+    maltrail_sensor::process::release_held(&mut h.state, 1002, false);
     assert_eq!(h.raw_events().last().map(|e| e.trail.clone()).as_deref(), Some("77.77.77.77 (connected)"));
     assert_eq!(h.state.shared.held.len(), maltrail_sensor::state::HELD_MAX / 2);
 
