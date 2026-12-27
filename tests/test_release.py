@@ -159,7 +159,7 @@ class UpdateTest(Base):
                 os.makedirs(os.path.join(self.tree, "sensor", "target", "release"))
                 path = "sensor/target/release/maltrail-sensor"
                 self.put(path, "#!/bin/sh\necho 'Maltrail (sensor) #v3.7 {x}'\n")
-                os.chmod(os.path.join(self.tree, path), 0o755)
+                os.chmod(os.path.join(self.tree, path), 0o755)  # nosec B103
             GitHub.installer = INSTALLER % {"tree": self.tree, "work": work}
             wrong = self.update()[1]
             self.assertIn(words, wrong)
