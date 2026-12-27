@@ -13,6 +13,7 @@ name install.sh (or the build of the container image) left in REF_FILE. The newe
 
 import calendar
 import os
+import plistlib
 import random
 import re
 import shutil
@@ -36,6 +37,7 @@ LOCAL = "/usr/pkg" if sys.platform.startswith("netbsd") else "/usr/local"
 RECORD = LOCAL + "/share/maltrail/installed-prefix"     # as in install.sh, which removes what is named here too
 COMMAND = LOCAL + "/bin/maltrail"
 SYSTEMD_DIR = "/etc/systemd/system"
+LAUNCHD_DIR = "/Library/LaunchDaemons"
 CRON_DIRS = ("/usr/local/etc/cron.d", "/etc/cron.d") if sys.platform.startswith("freebsd") else ("/etc/cron.d",)
 IMAGE = "ghcr.io/stamparm/maltrail:latest"
 MIN_AGE_DAYS = 2            # for updates nobody watches: what is wrong with a release shows in its first days
@@ -369,6 +371,7 @@ def update(check=False, unattended=False):
 # ---- maltrail update auto ----
 
 UNIT = "maltrail-update"
+JOB = "io.maltrail.update"      # of macOS, which reads no /etc/cron.d
 SERVICE = """\
 # written by 'maltrail update auto on'
 [Unit]
@@ -400,7 +403,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 
 def _auto_files():
-    return [_ for _ in [os.path.join(SYSTEMD_DIR, UNIT + ".timer")] + [os.path.join(_, UNIT) for _ in CRON_DIRS] if os.path.isfile(_)]
+    return [_ for _ in [os.path.join(SYSTEMD_DIR, UNIT + ".timer"), os.path.join(LAUNCHD_DIR, JOB + ".plist")] + [os.path.join(_, UNIT) for _ in CRON_DIRS] if os.path.isfile(_)]
 
 
 def _write(path, text):
@@ -428,6 +431,8 @@ def auto(want=None):
     if not want:
         if systemd and present:
             subprocess.call(["systemctl", "disable", "--now", "--quiet", UNIT + ".timer"])       # nosec B603 B607
+        if sys.platform == "darwin" and present:
+            subprocess.call(["launchctl", "bootout", "system/" + JOB])       # nosec B603 B607
         for path in present + [os.path.join(SYSTEMD_DIR, UNIT + ".service")]:
             if os.path.isfile(path):
                 os.remove(path)
@@ -444,6 +449,15 @@ def auto(want=None):
             if subprocess.call(["systemctl"] + arguments):       # nosec B603 B607
                 raise ValueError("systemctl %s failed, automatic updates are NOT on" % arguments[0])
         where = "with: journalctl -u %s" % UNIT
+    elif sys.platform == "darwin":
+        path, output = os.path.join(LAUNCHD_DIR, JOB + ".plist"), "/var/log/%s.log" % UNIT
+        _write(path, plistlib.dumps({"Label": JOB, "ProgramArguments": [COMMAND, "update", "--unattended"], "StartCalendarInterval": {"Hour": hour, "Minute": minute}, "StandardOutPath": output, "StandardErrorPath": output,
+                                     "EnvironmentVariables": {"PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"}}).decode("utf8"))
+        subprocess.call(["launchctl", "bootout", "system/" + JOB], stderr=subprocess.DEVNULL)       # nosec B603 B607 - it was on already
+        if subprocess.call(["launchctl", "bootstrap", "system", path]):       # nosec B603 B607
+            os.remove(path)
+            raise ValueError("launchctl failed, automatic updates are NOT on")
+        where = "in %s" % output
     else:
         folder = next((_ for _ in CRON_DIRS if os.path.isdir(_)), None)
         if not folder or not (shutil.which("cron") or shutil.which("crond")):

@@ -1188,7 +1188,8 @@ do_uninstall() {
     fi
     # what 'maltrail update auto on' made. --unit-dir is for services that are somewhere else, this never is
     if have_systemd && [ -f /etc/systemd/system/maltrail-update.timer ]; then run systemctl disable --now maltrail-update.timer 2>/dev/null || true; fi
-    run rm -f /etc/systemd/system/maltrail-update.timer /etc/systemd/system/maltrail-update.service /etc/cron.d/maltrail-update /usr/local/etc/cron.d/maltrail-update
+    if [ "$OS" = Darwin ] && [ -f /Library/LaunchDaemons/io.maltrail.update.plist ]; then run launchctl bootout system/io.maltrail.update 2>/dev/null || true; fi
+    run rm -f /Library/LaunchDaemons/io.maltrail.update.plist /etc/systemd/system/maltrail-update.timer /etc/systemd/system/maltrail-update.service /etc/cron.d/maltrail-update /usr/local/etc/cron.d/maltrail-update
     unlink_for_sudo
     run rm -f "$SENSOR_LINK" "$COMMAND_LINK"
     # Never delete a tree this script did not create. A checkout it merely adopted, or any

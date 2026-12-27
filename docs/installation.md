@@ -98,7 +98,7 @@ sudo maltrail update auto on
 ```
 
 It then looks every day at a random time, and updates to releases that are at least two days old. It uses a systemd timer,
-or cron where there is no systemd. `sudo maltrail update auto off` stops it, and so does removing Maltrail.
+a launchd job on macOS, or cron. `sudo maltrail update auto off` stops it, and so does removing Maltrail.
 
 Not every copy can update itself. In these cases `maltrail update` shows the right commands and changes nothing:
 

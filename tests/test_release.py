@@ -6,6 +6,7 @@ import contextlib
 import http.server
 import io
 import os
+import plistlib
 import shutil
 import sys
 import tempfile
@@ -293,6 +294,21 @@ class AutoTest(Base):
                 self.assertRegex(f.read(), r"(?m)^OnCalendar=\*-\*-\* \d\d:\d\d:00$")
             self.auto(False)
         self.assertFalse([_ for _ in os.listdir(self.tree) if _.startswith("maltrail-update")])
+
+    def test_macos(self):
+        asked, isdir = [], os.path.isdir
+        with mock.patch.object(release, "CRON_DIRS", ()), mock.patch.object(release, "SYSTEMD_DIR", self.tree), mock.patch.object(release, "LAUNCHD_DIR", self.tree), mock.patch.object(release.sys, "platform", "darwin"), \
+                mock.patch.object(release.os.path, "isdir", lambda _: _ != "/run/systemd/system" and isdir(_)), mock.patch.object(release.subprocess, "call", lambda _, **__: asked.append(_[1]) or 0):
+            self.assertIn("are on", self.auto(True))
+            self.assertIn("are on", self.auto())
+            with open(os.path.join(self.tree, "io.maltrail.update.plist"), "rb") as f:
+                job = plistlib.loads(f.read())
+            self.assertEqual((job["ProgramArguments"][1:], sorted(job["StartCalendarInterval"])), (["update", "--unattended"], ["Hour", "Minute"]))
+            self.assertIn("are off", self.auto(False))
+            self.assertEqual(asked, ["bootout", "bootstrap", "bootout"])
+            with mock.patch.object(release.subprocess, "call", lambda _, **__: 5):
+                self.assertRaisesRegex(ValueError, "NOT on", self.auto, True)
+            self.assertIn("are off", self.auto())       # nothing is left that says otherwise
 
     def test_not_for_a_copy_that_cannot_update_itself(self):
         self.put("record", "/opt/something/else\n")
