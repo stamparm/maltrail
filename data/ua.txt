@@ -3127,6 +3127,20 @@ CryTunnel
 
 \bINDEX:[A-Za-z0-9+\/]{16,}={0,2}
 
+# Reference: https://blackpointcyber.com/blog/chatpanel-rat-modular-javascript-discord-lure/
+
+\bchatpanel(.*)?\b
+
+# Reference: https://www.vulncheck.com/blog/hunting-for-artex
+
+ArtexFleet-Recon(.*)?
+ArtexProbe(.*)?
+stryx-verify(.*)?
+artx-security(.*)?
+scopeweaver(.*)?
+\bBRTEX(.*)?\b
+zzz-nonexistent
+
 # Misc
 
 information_schema
