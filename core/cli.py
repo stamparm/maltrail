@@ -621,7 +621,7 @@ def community(arguments):
     state = shared.status()
     print("this server is in the community: it reports once a day to %s" % state["url"] if state["on"] else "this server is not in the community, nothing is sent. Join with: sudo maltrail community on")
     if state["at"]:
-        print("last report: %s, sent %s. %d %s part" % (state["date"], time.strftime("%Y-%m-%d %H:%M", time.localtime(state["at"])), state["networks"], "network takes" if state["networks"] == 1 else "networks take"))
+        print("last report: %s, sent %s%s" % (state["date"], time.strftime("%Y-%m-%d %H:%M", time.localtime(state["at"])), "" if state["networks"] is None else ". %d %s part" % (state["networks"], "network takes" if state["networks"] == 1 else "networks take")))
     if state["on"] and state["false_alarms"]:
         print("known false alarms, not alerted on: %d" % state["false_alarms"])
     from core import log

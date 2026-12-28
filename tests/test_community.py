@@ -499,7 +499,7 @@ class ServerTest(Base):
         self.addCleanup(bad.shutdown)
         config.COMMUNITY_URL = "http://127.0.0.1:%d" % bad.server_address[1]
         packed = {"Content-Encoding": "gzip"}
-        for code, headers, content in ((302, {"Location": "/reboot"}, b""), (200, {}, b'{"networks": Infinity, "seen": {}}'), (200, {}, b"[" * 5000), (200, {}, b'{"networks": 1, "seen": [' + b"[]," * 200000 + b"0]}"),
+        for code, headers, content in ((302, {"Location": "/reboot"}, b""), (200, {}, b'"Infinity"'), (200, {}, b"[" * 5000), (200, {}, b'{"networks": 1, "seen": [' + b"[]," * 200000 + b"0]}"),
                                        (200, packed, gzip.compress(b" " * 20 * 1024 * 1024))):
             answers["/v1/report"] = answers["/v1/false-alarms"] = (code, headers, content)
             community._failed.update(at=0, why=None)
@@ -685,7 +685,7 @@ class ServerTest(Base):
     def test_hostile_reports_by_hand(self):
         good = {"kind": "look", "trail": "new.example"}
         self.assertEqual(self.post(good, path="/v1/tell", address="5.5.1.1")[0], 200)
-        for number, change in enumerate(({"kind": "x"}, {"trail": 5}, {"trail": "nas.lan"}, {"trail": "192.168.0.1"}, {"kind": "false"}, {"events": -1}, {"trail": "x" * 600}, {"events": 1e99})):
+        for number, change in enumerate(({"trail": 5}, {"trail": "nas.lan"}, {"trail": "192.168.0.1"}, {"kind": "false"}, {"trail": "x" * 600}, {"trail": "a\nb"})):
             self.assertEqual(self.post(dict(good, **change), path="/v1/tell", address="5.5.2.1")[0], 400, change)
         for content in (b"", b"[]", b"null", b"[" * 5000):
             self.assertEqual(self.post(content, path="/v1/tell", address="5.5.3.1")[0], 400)
@@ -725,6 +725,212 @@ class ServerTest(Base):
         self.store.compare()                                 # everybody has the new list by then
         self.assertEqual(json.loads(self.store.false_alarms[0].decode("ascii")), {"false_alarms": {}})
 
+    # reports by hand, as they were sent
+    TOLD = {"kind": "look", "trail": "evil.example", "name": "cdn.evil.example", "type": "DNS", "list": "static", "info": "some malware", "events": 5, "devices": 1, "note": "a printer", "version": "4.0"}
+
+    @staticmethod
+    def mutated(value):
+        """(what was done, the same with one thing changed) for every place in it, and everything a later version could put there"""
+
+        def walk(part, path):
+            for key in list(part) if isinstance(part, dict) else range(len(part)):
+                yield part, key, path + (key,)
+                if isinstance(part[key], (dict, list)):
+                    for _ in walk(part[key], path + (key,)):
+                        yield _
+
+        text = json.dumps(value)
+        for path in [_[2] for _ in walk(value, ())]:
+            changes = [("is " + json.dumps(_)[:30], lambda part, key, new=_: part.__setitem__(key, new)) for _ in (None, "", "new words", "x" * 5000, "5", 0, -1, 1.5, 10 ** 30, float("nan"), True, False, [], {}, [[]], [{}], {"value": 5}, ["a", 1, None, {"b": []}])]
+            changes += [("is gone", lambda part, key: part.pop(key)), ("is in a list", lambda part, key: part.__setitem__(key, [part[key]])), ("is in an object", lambda part, key: part.__setitem__(key, {"is": part[key], "since": 1}))]
+            if isinstance(path[-1], str):
+                changes += [("has another name", lambda part, key: part.__setitem__("new_" + key, part.pop(key))), ("has a neighbour", lambda part, key: part.update({"\u202e<b>'new": {"a": [part[key]]}}))]
+            for what, change in changes:
+                copy = part = json.loads(text)
+                for step in path[:-1]:
+                    part = part[step]
+                change(part, path[-1])
+                yield "%s %s" % (".".join(map(str, path)), what), copy
+        for number in range(1, 40):         # and a good many of these at the same time
+            copy = json.loads(text)
+            for at in (3, 5, 7):
+                part, key, _ = (lambda every: every[number * at % len(every)])(list(walk(copy, ())))
+                part[key] = [None, {"x": 1}, "y", [2], -3][number * at % 5]
+            yield "several, %d" % number, copy
+
+    FULL = {"version": "4.0", "date": DATE, "setup": {"os": "debian 13", "cores": 4, "lost": 0.5, "container": False, "alerts": ["email"]},
+            "trails": [{"trail": "evil.example", "type": "DNS", "list": "static", "events": 5, "devices": 2, "inbound": False, "connected": None, "false_alarm": False}, {"trail": "other.example", "type": "DNS", "list": "static", "events": 7, "devices": 3, "inbound": False, "connected": True, "false_alarm": True}],
+            "finds": [{"how": "name", "what": "cdn.evil.example", "trail": "evil.example", "info": "some malware", "infected": 0, "events": 5, "devices": 1, "sources": 0, "beside": ["other.example"]}, {"how": "server", "what": "5.6.7.8:80", "trail": "", "info": "", "infected": 0, "events": 1, "devices": 0, "sources": 1, "beside": []}]}
+
+    def test_whatever_a_later_report_looks_like(self):
+        """Every part of it gone, renamed, of another type or with something new next to it: it is taken, the rest of it counts, and what was not understood is kept"""
+
+        count = 0
+        views = ["/api/overview", "/api/findings", "/api/network?id=1", "/api/trail?id=1", "/api/sparks?ids=1,2"] + ["/api/rows?view=" + _ for _ in ("networks", "every", "threats", "maybe", "fresh", "few", "sent&id=1")]
+        for what, report in self.mutated(self.FULL):
+            if report.get("date") != DATE:
+                self.assertRaises(server.Refused, self.store.take, b"12345678", json.dumps(dict(report, id="%032x" % 1)).encode("utf8"))
+                continue
+            count += 1
+            self.store.counted.clear()
+            self.assertEqual(set(self.store.take(b"12345678", json.dumps(dict(report, id="%032x" % 1)).encode("utf8"))), {"networks", "seen", "few"}, what)
+            hits = dict((_[0], _[1:]) for _ in self.store.db.execute("SELECT t.trail, h.events, h.devices, h.inbound, h.connected, h.marked FROM hits h JOIN trails t ON t.id = h.trail"))
+            before = report.get("trails") if isinstance(report.get("trails"), list) else []
+            for good, expected in ((self.FULL["trails"][0], (5, 2, 0, None, 0)), (self.FULL["trails"][1], (7, 3, 0, 1, 1))):
+                if good in before:          # untouched: it has to be there, whatever happened around it
+                    self.assertEqual(hits.get(good["trail"]), expected, what)
+            if not what.startswith("several"):
+                self.assertTrue(len(hits) == 2 or what.startswith("trails"), what)
+            strange, kept = self.store.db.execute("SELECT strange FROM networks").fetchone()[0], self.store.db.execute("SELECT report FROM later").fetchall()
+            self.assertEqual((bool(strange), "<" in strange, "\u202e" in strange), (bool(kept), False, False), what)
+            if "has " in what and not what.startswith("trails.0 "):
+                self.assertTrue(strange, what)
+            if kept:
+                again = json.loads(gzip.decompress(kept[0][0]).decode("utf8"))
+                self.assertEqual(json.dumps(again, sort_keys=True), json.dumps(dict(report, id=None), sort_keys=True), what)          # all of it, but whose it is
+            if count % 25 == 0 or what.startswith(("setup", "trails.0.inbound")) and count % 3 == 0:
+                self.grow_old()
+                for path in views:
+                    code, answer = self.page(path)
+                    self.assertTrue(code == 200 or path.startswith("/api/rows") and code == 400 and "sent" in path, (what, path, answer))
+        self.assertGreater(count, 900)
+
+    def test_what_was_not_understood_is_read_later(self):
+        """An update of the server teaches it a new word. What had it before is not lost"""
+
+        report = json.loads(json.dumps(self.FULL))
+        report["trails"][0]["hits"] = {"total": report["trails"][0].pop("events")}
+        report["finds"].append({"how": "fingerprint", "what": "t13d1516h2", "events": 3})
+        self.assertEqual(self.post(dict(report, id="%032x" % 1), address="5.6.7.1")[0], 200)
+        events = "SELECT h.events FROM hits h JOIN trails t ON t.id = h.trail WHERE t.trail = 'evil.example'"
+        self.assertEqual(self.store.db.execute(events).fetchone(), (1,))           # for now it claims nothing
+        self.grow_old()
+        self.assertEqual(self.page("/api/overview")[1]["strange"], [["finds.how.fingerprint, trails.hits", 1, "4.0"]])
+        self.assertEqual(self.page("/api/network?id=1")[1]["strange"], "finds.how.fingerprint, trails.hits")
+        self.assertEqual(self.store.read_again(), 0)                               # still the same server
+        checked = server.checked
+
+        def newer(content, kept=False):
+            content = json.loads(content.decode("utf8"))
+            for entry in content["trails"]:
+                if "hits" in entry:
+                    entry["events"] = entry.pop("hits")["total"]
+            return checked(json.dumps(content).encode("utf8"), kept)
+        with mock.patch.object(server, "READER", "a later one"), mock.patch.object(server, "checked", newer), mock.patch.dict(server.HOWS, fingerprint=r"\w+"), mock.patch.object(server, "is_public", lambda _: True):
+            self.assertEqual(self.store.read_again(), 1)
+        self.assertEqual(self.store.db.execute(events).fetchone(), (5,))
+        self.assertEqual(self.store.db.execute("SELECT what, events FROM finds WHERE how = 'fingerprint'").fetchall(), [("t13d1516h2", 3)])
+        self.assertEqual((self.store.db.execute("SELECT strange, days FROM networks").fetchall(), self.store.db.execute("SELECT COUNT(*) FROM later").fetchone()), ([("", 3)], (0,)))
+
+    def test_what_is_kept_has_an_end(self):
+        report = dict(self.FULL, more="".join(chr(65 + _ % 57) for _ in os.urandom(3000)))
+        with mock.patch.object(server, "MAX_LATER", 12000):
+            for number in range(1, 9):
+                self.assertEqual(self.post(dict(report, id="%032x" % number), address="5.6.%d.1" % number)[0], 200)
+                if number == 1:
+                    self.grow_old()
+        size, = self.store.db.execute("SELECT SUM(LENGTH(report)) FROM later").fetchone()
+        self.assertTrue(3000 < size <= 12000, size)
+        self.assertIn((1,), self.store.db.execute("SELECT network FROM later").fetchall())      # who counts goes last
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM hits").fetchone(), (16,))
+        self.store.leave(None, json.dumps({"id": "%032x" % 1}).encode("ascii"))
+        self.assertNotIn((1,), self.store.db.execute("SELECT network FROM later").fetchall())
+        with self.store.db:
+            self.store.db.execute("UPDATE later SET day = ?", (server._day(server.KEEP_LATER + 1),))
+        self.store.trim()
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM later").fetchone(), (0,))
+
+    def test_whatever_a_later_report_by_hand_looks_like(self):
+        for what, content in self.mutated(self.TOLD):
+            self.store.counted.clear()
+            if content.get("trail") != "evil.example" or content.get("kind") == "false":
+                continue
+            self.assertEqual(self.store.tell(b"12345678", json.dumps(content).encode("utf8"))["answer"], "open", what)
+            row, = self.rows("told") if "note" in what or "several" in what else [None]
+            if "neighbour" in what or "another name" in what:
+                self.assertIn("not understood", self.store.db.execute("SELECT note FROM tips").fetchone()[0], what)
+        self.store.tell(b"12345678", json.dumps(dict(self.TOLD, kind="add this", severity="high")).encode("utf8"))
+        self.assertEqual(self.rows("told")[0]["notes"], "a printer [not understood: kind.add?this, severity]")
+        self.store.decide("evil.example", "fine")
+        for what, content in self.mutated({"trails": [{"trail": "evil.example", "list": "static"}, {"trail": "other.example", "list": "static"}]}):
+            if isinstance(content.get("trails"), list) and {"trail": "evil.example", "list": "static"} in content["trails"]:
+                self.assertEqual(self.store.told(None, json.dumps(content).encode("utf8"))["answers"].get("evil.example"), {"answer": "fine", "reason": ""}, what)
+
+    def test_whatever_a_later_server_answers(self):
+        """Most servers out there are never updated, and this one will be. It must not stop them, whatever it says one day"""
+
+        said = {}
+        self.addCleanup(setattr, community, "_ask", community._ask)
+        community._ask = lambda path, content=None, headers=(): (json.dumps(said[path]), {"code": 200, "headers": {"etag": "x"}})
+        good = {"networks": 9, "seen": {"evil.example": 5}, "few": ["9.8.7.6"]}
+        for what, answer in self.mutated(good):
+            said["/v1/report"] = answer
+            present = community.send(DATE)                  # it has arrived: never an error, never sent again
+            self.assertEqual((present["date"], community.state()["date"]), (DATE, DATE), what)
+            self.assertLessEqual(set(present["seen"]), {"evil.example", "9.8.7.6"}, what)
+            if answer.get("seen") == good["seen"]:
+                self.assertEqual(present["seen"]["evil.example"], 5, what)
+            community.status()
+            community.seen("evil.example")
+            self._cli("community")
+        for what, answer in self.mutated({"false_alarms": {"evil.example": "why", "other.example": "why not"}}):
+            said["/v1/false-alarms"] = answer
+            community.fetch_false_alarms()
+            self.assertEqual(community.state()["date"], DATE)           # nothing of its own is lost
+            self.assertFalse(community.is_false_alarm("innocent.example", "(static)"), what)
+            if isinstance(answer.get("false_alarms"), dict) and answer["false_alarms"].get("evil.example") == "why":
+                self.assertTrue(community.is_false_alarm("evil.example", "(static)"), what)
+        for what, answer in self.mutated({"answer": "open", "reason": ""}):
+            said["/v1/tell"] = answer
+            community.tell(dict(self.TOLD, trail="evil.example"))
+            self._cli("report")
+            with mock.patch.object(community, "MAX_TOLD_DAY", 10 ** 6):
+                for second, after in list(self.mutated({"answers": {"evil.example": {"answer": "fine", "reason": "ours"}, "x.example": {"answer": "real"}}}))[::7]:
+                    said["/v1/told"] = after
+                    community.follow()
+                    self.assertEqual(set(community._told()), {"evil.example"}, second)
+        # a word nobody knows here is shown, and asked about until there is a last one
+        said["/v1/tell"], said["/v1/told"] = {"answer": "in work", "reason": "we asked them"}, {"answers": {"evil.example": {"answer": "fine", "reason": "ours"}}}
+        community.tell(dict(self.TOLD))
+        self.assertIn("in work (we asked them)", self._cli("report"))
+        community.follow()
+        self.assertEqual(community._told()["evil.example"]["answer"], "fine")
+
+    def _cli(self, command):
+        from core import cli
+        with mock.patch("sys.stdout", io.StringIO()) as out, mock.patch.object(cli, "_configured", lambda: None):
+            cli.COMMANDS[command]([])
+        return out.getvalue()
+
+    def test_whatever_a_later_version_left_in_the_files(self):
+        """Going back to an older version, or a file that was damaged"""
+
+        now = int(time.time())
+        good = {"id": "ab" * 16, "date": DATE, "at": now, "networks": 9, "seen": {"evil.example": 5}, "false_alarms": {"other.example": "why"}, "tag": '"x"', "later": {"a": 1}}
+        with mock.patch.object(community, "_ask", lambda *_, **__: ("{}", {"code": 200, "headers": {}})):
+            for what, content in self.mutated(good):
+                for name, content in ((community.STATE_FILE, content), (community.TOLD_FILE, content)):
+                    with open(os.path.join(self.dir, name), "w") as f:
+                        json.dump(content, f)
+                community._failed.update(at=0, why=None)
+                community._asked["at"] = community._followed["at"] = 0
+                community.status()
+                community.seen("evil.example")
+                community.is_false_alarm("evil.example", "(static)")
+                community.told(dict(self.EVENT))
+                community.step(now)
+                self.assertEqual(community.status()["problem"], None, what)
+                self._cli("community")
+                self._cli("report")
+            for what, entry in self.mutated({"answer": "open", "reason": "", "kind": "false", "list": "static", "at": now, "later": 1}):
+                with open(os.path.join(self.dir, community.TOLD_FILE), "w") as f:
+                    json.dump({"evil.example": entry, "x.example": {"answer": "fine", "reason": "", "kind": "false", "list": "static", "at": now}}, f)
+                community._followed["at"] = 0
+                community.follow()
+                community._keep_told(lambda present: None)
+                self.assertIn("x.example", community._told(), what)
+                self._cli("report")
+
     def test_every_version_is_understood(self):
         for number, (version, report) in enumerate(sorted(self.SENT.items())):
             code, answer = self.post(dict(report, id="%032x" % number), address="5.7.%d.1" % number)
@@ -749,6 +955,8 @@ class ServerTest(Base):
         self.addCleanup(setattr, community, "report", report)
         community.report = lambda date: dict(self.SENT["4.0-rc5"], trails=[self.entry(), self.entry("other.example")])
         self.assertEqual({name: value for name, value in community.send(DATE).items() if name in ("networks", "seen")}, {"networks": 12, "seen": {"evil.example": 5}})
+        self.store.take = lambda *_: {"members": 12}
+        self.assertEqual(community.send(DATE)["networks"], 12)          # not said any more: the last one known
         self.store.take = lambda *_: {"networks": 12}
         self.assertEqual(community.send(DATE)["seen"], {})
 
@@ -782,15 +990,19 @@ class ServerTest(Base):
 
     def test_hostile_reports(self):
         entry = self.entry()
-        bad = [b"", b"[]", b"{}", b"null", b"[" * 100000, b"\xff\xfe", b"9" * 100000, self.network(1, id="x"), self.network(1, id=5), self.network(1, date="2020-01-01"), self.network(1, date="9999-01-01"), self.network(1, trails={})]
+        bad = [b"", b"[]", b"{}", b"null", b"[" * 100000, b"\xff\xfe", b"9" * 100000, self.network(1, id="x"), self.network(1, id=5), self.network(1, date="2020-01-01"), self.network(1, date="9999-01-01"), self.network(1, date={}), {"date": DATE, "trails": []}]
         for number, content in enumerate(bad):
             self.assertEqual(self.post(content, address="5.6.%d.1" % number)[0], 400, repr(content)[:200])
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM networks").fetchone(), (0,))
         # one trail that cannot be read is left out, and the others are taken
-        for number, more in enumerate(({"trail": ""}, {"trail": "x" * 513}, {"trail": "a\nb"}, {"trail": "\ud800"}, {"trail": 5}, {"events": -1}, {"events": 1e400}, {"events": True}, {"events": 10 ** 13}, {"devices": "5"},
-                                       {"inbound": 7}, {"inbound": [1]}, {"connected": "yes"}, {"false_alarm": "x"})):
+        for more in ({"trail": ""}, {"trail": "x" * 513}, {"trail": "a\nb"}, {"trail": "\ud800"}, {"trail": 5}):
             self.assertEqual(self.post(self.network(1, self.entry("other.example"), self.entry(**more)), address="5.6.77.1")[0], 200, more)
             self.assertEqual(self.store.db.execute("SELECT t.trail FROM hits h JOIN trails t ON t.id = h.trail").fetchall(), [("other.example",)], more)
+        # and what is said about one claims nothing when it cannot be
+        for more, expected in (({"events": -1}, (1, 1, 0, 1, 0)), ({"events": 1e400}, (1, 1, 0, 1, 0)), ({"events": float("nan")}, (1, 1, 0, 1, 0)), ({"events": True}, (1, 1, 0, 1, 0)), ({"events": 10 ** 13}, (1, 1, 0, 1, 0)), ({"devices": "x"}, (5, 1, 0, 1, 0)),
+                               ({"inbound": 7}, (5, 1, None, 1, 0)), ({"inbound": [1]}, (5, 1, None, 1, 0)), ({"connected": "yes"}, (5, 1, 0, None, 0)), ({"false_alarm": "x"}, (5, 1, 0, 1, 0))):
+            self.assertEqual(self.post(self.network(1, self.entry(**more)), address="5.6.77.1")[0], 200, more)
+            self.assertEqual(self.store.db.execute("SELECT events, devices, inbound, connected, marked FROM hits").fetchall(), [expected], more)
         self.assertEqual(self.post(self.network(1, 1, None, [], "x", version="<b>"), address="5.6.77.1")[0], 200)
         self.assertEqual(self.store.db.execute("SELECT version, trails, held FROM networks").fetchall(), [("?", 0, 0)])
         self.assertEqual(self.post(self.network(1, *[self.entry("t%d.example" % _, list="openphish.com") for _ in range(server.MAX_TRAILS + 50)]), address="5.6.78.1")[0], 200)
@@ -799,8 +1011,8 @@ class ServerTest(Base):
         with self.store.lock, self.store.db:
             self.store.db.execute("DELETE FROM trails")
         self.assertEqual(self.post(b"not gzip", pack=False)[0], 400)
-        self.assertEqual(self.post(b" " * (3 * 1024 * 1024))[0], 413)       # small when packed
-        self.assertEqual(self.post(os.urandom(600 * 1024), pack=False)[0], 413)
+        self.assertEqual(self.post(b" " * (server.MAX_UNPACKED + 1))[0], 413)       # small when packed
+        self.assertEqual(self.post(os.urandom(server.MAX_BODY + 1), pack=False)[0], 413)
         self.assertEqual(self.post(self.network(1), path="/v1/other")[0], 404)
         for content in (b"{}", b"[]", b'{"id": 5}', b'{"id": "\\ud800"}'):
             self.assertEqual(self.post(content, path="/v1/leave")[0], 400)

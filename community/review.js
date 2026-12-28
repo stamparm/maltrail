@@ -405,7 +405,7 @@
     var h = el("h1", {}, r.name); flags(Object.assign({}, r, { note: "" })).forEach(function (t) { h.appendChild(t); }); h.appendChild(act);
     r.sent.forEach(function (d) { d.outside = d.trails - d.inside; });
     return el("section", { "class": "wrap facts" }, h, el.apply(null, ["p", { "class": "lead" }].concat(saw(r))),
-      list([["Country", country(r.country)], ["Runs on", [runs(r), "Maltrail " + r.version].filter(Boolean).join(", ")], ["Names", !r.says_names && "its version does not say which names were asked for under trails like .cc"], ["Sensors", r.sensors && n(r.sensors)], ["Traffic", r.packets !== null && r.packets !== undefined && n(r.packets) + " packets/s" + (r.lost !== null && r.lost !== undefined ? ", " + r.lost + "% lost" : "")],
+      list([["Country", country(r.country)], ["Runs on", [runs(r), "Maltrail " + r.version].filter(Boolean).join(", ")], ["Not understood", r.strange], ["Names", !r.says_names && "its version does not say which names were asked for under trails like .cc"], ["Sensors", r.sensors && n(r.sensors)], ["Traffic", r.packets !== null && r.packets !== undefined && n(r.packets) + " packets/s" + (r.lost !== null && r.lost !== undefined ? ", " + r.lost + "% lost" : "")],
         ["Reports", "on " + many(r.days, "day") + ", from " + date(r.first) + " to " + date(r.last)], ["Last report", many(r.trails, "trail") + (r.unknown ? ", " + n(r.unknown) + " of them on no list of ours, and dropped" : ", all on our lists")], ["Ignored because", r.ignored && r.note]]),
       chart("Trails per day, grey: attackers from outside", r.sent, [["a", "inside"], ["b", "outside"]]));
   }
@@ -499,6 +499,7 @@
     if (o.full) all.push(note("bad", "The database is full.", "New networks are turned away until old days are cleaned up."));
     if (!o.published) all.push(note("warn", "The list of trails is not here yet.", "Reports are turned away until it is, and the servers send them again later."));
     else if (Date.now() / 1000 - o.published_at > 3 * 86400) all.push(note("warn", "The list of trails is old.", "The last update that worked was on " + when(o.published_at) + "."));
+    if (o.strange && o.strange.length) all.push(note("warn", "Some reports say more than this server understands.", "Not understood: " + o.strange.map(function (x) { return x[0] + " (" + many(x[1], "contributor") + ", Maltrail " + x[2] + ")"; }).join(", ") + ". Everything else in them counts. These reports are kept for 30 days, and are read again after an update of this server."));
     if (o.held_back) all.push(note("warn", many(o.held_back, "trail") + " left our list at once.", "That looks like a damaged list, so members still get alerts about them. Call them false alarms by hand if they were removed on purpose."));
     if (!o.active && at.section === "decide" && !/^(told|fresh|maybe)$/.test(at.view)) all.push(note("good", "Not yet.", "A contributor counts after reports on " + o.trust_days + " different days, so that nobody can play games. The first one gets there about " + date(starts()) + "."));
     put.apply(null, all);

@@ -48,7 +48,7 @@
   function answer(told) {
     var why = told.reason ? ": " + told.reason : "";
     return { gone: "It was corrected. The trail is off the list and goes with your next trail update.", "false": "It is a known false alarm" + why + ".", real: "Somebody looked at it, and it stays on the list" + why + ".",
-      add: "Known. It is going on the list.", fine: "Somebody looked at it and found it harmless" + why + "." }[told.answer] || "Nobody has looked at it yet.";
+      add: "Known. It is going on the list.", fine: "Somebody looked at it and found it harmless" + why + "." }[told.answer] || (told.answer === "open" ? "Nobody has looked at it yet." : "The answer is \"" + told.answer + "\"" + why + ".");
   }
 
   // Report one threat by hand. `threat`: the fields of core/httpd.py:_report. `done(told)` after it was sent

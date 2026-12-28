@@ -105,6 +105,7 @@ Maltrail cannot know what else is on that list.
 
 The address a report comes from is not stored. Its country is, so that we see where Maltrail is used, and a keyed hash of its
 address range, so that nobody can pose as many networks. Single reports are deleted after 90 days, then only totals stay. Reports by hand are deleted after 90 days too.
+When a report has something in it that the server does not know yet, it is kept as it came, without the id, for up to 30 days.
 
 Anybody can send anything to such a server, so it does not believe much:
 
@@ -113,6 +114,24 @@ Anybody can send anything to such a server, so it does not believe much:
 - a sender who plays games is ignored, and is not told so
 - reports, new networks, new names and the size of the database all have a limit
 - **no trail is ever added, removed or called a false alarm by reports alone**. A person looks at each
+
+## Old and new versions
+
+Most servers are not updated often, so both sides work with older and newer ones.
+
+- **A report is never refused because it looks different.** The server takes every part it can read. A part that is missing or
+  has a new form counts for as little as possible, and the rest of the report counts as always.
+- **What the server cannot read is not lost.** The report is kept and the maintainers' page names what was not understood. After an
+  update the server reads it again.
+- **A server that is newer does not disturb an older Maltrail.** Its answers can say more or less than today. What is not understood
+  is left out, and a report that arrived is not sent again.
+- An updated server uses the database of the old one, and an older server still runs with it if you have to go back.
+
+Whoever changes the format has a few things to keep. A report always has `id` (32 hexadecimal digits), `date` and gzip around it, and a report
+by hand always has `trail`. A field keeps its name and meaning. Something new gets a new name next to the old one. The server
+always answers a report with a JSON object, and `networks` stays a number in it, because 4.0-rc5 and rc6 need it. A format that cannot do this gets an address of
+its own, `/v2/report`, and `/v1` stays. [The tests](../tests/test_community.py) change every part of a report and of each
+answer in all these ways, more than a thousand of them, and hold a report of the versions out there.
 
 ## Your own community server
 

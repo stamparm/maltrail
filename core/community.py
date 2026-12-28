@@ -61,6 +61,7 @@ FALSE_ALARMS_PERIOD = 1800  # how often they are asked for
 RETIRED = "no longer on Maltrail's list"        # the reason community/server.py gives for what was taken off it, compared word for word
 MAX_FALSE_ALARMS = 5000     # of a longer list the first ones
 MAX_REPLY = 3 * 1024 * 1024 # bytes. A server gone bad must not take this one along
+MAX_NESTED = 40000          # objects and lists in it
 MAX_FOLLOWED = 50000        # trails of a day kept in memory while its log is read
 MAX_DEVICES = 1000
 MAX_NOTE = 500
@@ -68,6 +69,7 @@ MAX_TOLD = 100              # reports by hand that are remembered, the latest
 MAX_TOLD_DAY = 30           # as many as community/server.py takes
 TOLD_PERIOD = 6 * 3600      # how often it is asked what came of them
 TOLD_KEEP = 60 * 86400
+ANSWERS = frozenset(("gone", "false", "real", "add", "fine"))      # the last word on a report by hand. Anything else can still change
 
 # The references of trails anybody can download: Maltrail's own (static) and those of feeds/ (tests/test_community.py
 # compares). Not read from feeds/, where an admin may have put a feed of his own.
@@ -210,13 +212,39 @@ def _path():
 
 def state():
     """{"id": ..., "date": last day reported, "at": when, "networks": how many take part, "seen": {trail: other networks},
-    "false_alarms": {trail: why}, "tag": of that list}"""
+    "false_alarms": {trail: why}, "tag": of that list}
 
+    Another version may have written it. What has another form here is as good as missing, what is unknown stays in the file."""
+
+    retval = _load(_path())
+    for name, good in (("id", lambda _: re.match(r"[0-9a-f]{32}\Z", _)), ("date", lambda _: re.match(r"\d{4}-\d\d-\d\d\Z", _)), ("tag", lambda _: isinstance(_, str)), ("at", _is_time), ("networks", _is_count),
+                       ("seen", lambda _: isinstance(_, dict)), ("false_alarms", lambda _: isinstance(_, dict))):
+        try:
+            if name in retval and not good(retval[name]):
+                del retval[name]
+        except TypeError:
+            del retval[name]
+    if "seen" in retval:
+        retval["seen"] = dict(_ for _ in retval["seen"].items() if _is_count(_[1]))
+    if "false_alarms" in retval:
+        retval["false_alarms"] = dict((trail, why if isinstance(why, str) else "") for trail, why in retval["false_alarms"].items())
+    return retval
+
+
+def _is_count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10 ** 12
+
+
+def _is_time(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 10 ** 10
+
+
+def _load(path):
     try:
-        with open(_path(), encoding="utf8") as f:
+        with open(path, encoding="utf8") as f:
             retval = json.load(f)
         return retval if isinstance(retval, dict) else {}
-    except (IOError, OSError, ValueError):
+    except (IOError, OSError, ValueError, RecursionError):
         return {}
 
 
@@ -342,7 +370,7 @@ def _ask(path, content=None, headers=()):
         content = gzip.compress(json.dumps(content).encode("utf8"))
         headers.update({"Content-Type": "application/json", "Content-Encoding": "gzip"})
     text = common.retrieve_content((config.COMMUNITY_URL or DEFAULT_URL).rstrip("/") + path, data=content, headers=headers, response=response, limit=MAX_REPLY, follow=False)
-    if text.count("[") + text.count("{") > 2 * MAX_TRAILS:      # each becomes many times its size in memory
+    if text.count("[") + text.count("{") > MAX_NESTED:      # each becomes many times its size in memory
         text = ""
     return text, response
 
@@ -405,14 +433,18 @@ def send(date):
     text, response = _ask("/v1/report", dict(content, id=ident))
     try:
         answer = json.loads(text)
-        others = answer.get("seen")
-        networks, seen = int(answer["networks"]), dict((trail, count) for trail, count in others.items() if trail in sent and isinstance(count, int)) if isinstance(others, dict) else {}
-        few = answer.get("few")         # on less than three others: how many is not said
-        seen.update((trail, 0) for trail in (few if isinstance(few, list) else ()) if isinstance(trail, str) and trail in sent and trail not in seen)
     except BAD_REPLY:
+        answer = None
+    if response.get("code") != 200 or not isinstance(answer, dict):
         raise ValueError(common.last_retrieve_error or "HTTP %s, not the answer of a community server" % response.get("code"))
+    # It has arrived. The rest is news, and a server years newer may tell it in another way: that is no reason to send it again
+    others, few, networks = answer.get("seen"), answer.get("few"), answer.get("networks")
+    seen = dict((trail, count) for trail, count in others.items() if trail in sent and _is_count(count)) if isinstance(others, dict) else {}
+    seen.update((trail, 0) for trail in (few if isinstance(few, list) else ()) if isinstance(trail, str) and trail in sent and trail not in seen)      # on less than three others: how many is not said
     with _lock:
-        present = dict(state(), id=ident, date=date, at=int(time.time()), networks=networks, seen=seen)
+        present = dict(state(), id=ident, date=date, at=int(time.time()), seen=seen)
+        if _is_count(networks):
+            present["networks"] = networks
         if config.ENABLE_COMMUNITY:
             _save(present)
     return present
@@ -487,9 +519,9 @@ def step(now=None):
         _asked["at"] = now
         fetch_false_alarms()
     present, date = state(), yesterday(now)
-    if present.get("date") and present["date"] >= date or now - _failed["at"] < RETRY_PERIOD and now >= _failed["at"]:
+    if date <= present.get("date", "") <= time.strftime("%Y-%m-%d", time.localtime(now)) or now - _failed["at"] < RETRY_PERIOD and now >= _failed["at"]:
         return False
-    if present.get("date"):         # the first one goes at once, so that one sees that it works
+    if present.get("date") and present.get("id"):         # the first one goes at once, so that one sees that it works
         clock = time.localtime(now)
         if clock.tm_hour * 3600 + clock.tm_min * 60 < int(present["id"][:8], 16) % SPREAD:
             return False
@@ -572,12 +604,9 @@ def about(name):
 
 
 def _told():
-    try:
-        with open(os.path.join(config.LOG_DIR, TOLD_FILE), encoding="utf8") as f:
-            retval = json.load(f)
-        return retval if isinstance(retval, dict) else {}
-    except (IOError, OSError, ValueError):
-        return {}
+    """{trail: {"answer", "reason", "kind", "list", "at"}}"""
+
+    return dict((trail, dict(_, **_answered(_))) for trail, _ in _load(os.path.join(config.LOG_DIR, TOLD_FILE)).items() if isinstance(_, dict) and _is_time(_.get("at")))
 
 
 def _keep_told(change):
@@ -592,7 +621,10 @@ def _keep_told(change):
 
 
 def _answered(answer):
-    return {"answer": answer["answer"][:20], "reason": answer["reason"][:200] if isinstance(answer.get("reason"), str) else ""}
+    """What a server says of a report by hand. A word that is not known here is kept: it can be shown"""
+
+    word, reason = answer.get("answer"), answer.get("reason")
+    return {"answer": word[:20] if isinstance(word, str) and re.match(r"[\w -]+\Z", word) else "open", "reason": reason[:200] if isinstance(reason, str) and reason.isprintable() else ""}
 
 
 def tell(content):
@@ -603,10 +635,13 @@ def tell(content):
         raise ValueError("%d reports a day are enough, please go on tomorrow" % MAX_TOLD_DAY)
     text, response = _ask("/v1/tell", content)
     try:
-        retval = dict(_answered(json.loads(text)), kind=content["kind"], list=content["list"], at=now)
+        answer = json.loads(text)
     except BAD_REPLY:
+        answer = None
+    if response.get("code") != 200 or not isinstance(answer, dict):
         raise ValueError({400: "the community server knows no such trail, name or address", 404: "this community server does not take reports by hand", 429: "too many reports for today, please go on tomorrow"}.get(response.get("code"))
                          or common.last_retrieve_error or "HTTP %s, not the answer of a community server" % response.get("code"))
+    retval = dict(_answered(answer), kind=content["kind"], list=content["list"], at=now)
     _keep_told(lambda present: present.update({content["trail"]: retval}))
     return retval
 
@@ -624,11 +659,11 @@ def follow(now=None):
     """Ask what came of the reports nobody has looked at yet."""
 
     now = time.time() if now is None else now
-    waiting = [{"trail": trail, "list": _.get("list")} for trail, _ in _told().items() if _.get("answer") == "open" and now - _["at"] < TOLD_KEEP]
+    waiting = [{"trail": trail, "list": _.get("list")} for trail, _ in _told().items() if _["answer"] not in ANSWERS and now - _["at"] < TOLD_KEEP]
     if not waiting:
         return
     try:
-        answers = dict((trail, _answered(_)) for trail, _ in json.loads(_ask("/v1/told", {"trails": waiting})[0])["answers"].items())
+        answers = dict((trail, _answered(_)) for trail, _ in json.loads(_ask("/v1/told", {"trails": waiting})[0])["answers"].items() if isinstance(_, dict))
     except BAD_REPLY:
         return                  # next time
 
