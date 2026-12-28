@@ -108,7 +108,7 @@ impl NxCounters {
 }
 
 /// Malware that makes up its server's name each day (a DGA) asks for dozens that nobody registered. In a day of a home
-/// network no device had more than 8 failed domains in an hour, and 6% of the names it used look random.
+/// network no device had more than 8 failed domains in an hour, and 9% of the names it used look random.
 #[derive(Default)]
 pub struct FailedNames {
     clients: crate::fasthash::FastMap<crate::addr::Ip, Failed>,
@@ -165,7 +165,8 @@ fn own_label(query: &str) -> Option<&str> {
     known.then_some(label)
 }
 
-/// Four consonants in a row, or letters and digits mixed three times.
+/// Four consonants in a row, letters and digits mixed three times, or by the thresholds for a single name: some
+/// generators put a vowel after every second letter.
 fn looks_random(label: &str) -> bool {
     if label.len() < 7 || label.contains('-') {
         return false;
@@ -177,7 +178,10 @@ fn looks_random(label: &str) -> bool {
         mixed += last.is_some_and(|digit| digit != b.is_ascii_digit()) as usize;
         last = Some(b.is_ascii_digit());
     }
-    longest >= 4 || mixed >= 3
+    longest >= 4
+        || mixed >= 3
+        || label_entropy(label) > settings::SUSPICIOUS_DOMAIN_ENTROPY_THRESHOLD
+        || consonant_count(label) > settings::SUSPICIOUS_DOMAIN_CONSONANT_THRESHOLD
 }
 
 /// Is a question for this name, which does not exist, worth remembering? Not what devices look for in every network:
@@ -289,6 +293,15 @@ mod tests {
         assert_eq!(run(&random), 1, "once");
         assert_eq!(run(&random[..9]), 0);
         assert_eq!(run(&[random[0]; 20]), 0, "one name again and again is no list of names");
+        let vowels = [
+            "igroxcujjujpupvax.com",
+            "ogcejpulnurvoqwip.com",
+            "ithinfomlojguqmixv.com",
+            "ukzackitrupbiwqu.com",
+            "esbeqputjinkuzvaxg.com",
+            "umribwosroclirwis.com",
+        ];
+        assert!(vowels.iter().all(|name| looks_random(own_label(name).unwrap())));
         let words = [
             "lanta-net.ru",
             "example.com",

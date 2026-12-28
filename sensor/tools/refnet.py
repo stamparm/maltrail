@@ -229,7 +229,7 @@ def _plant_more(packets, truth, rnd, addresses, domains, minutes, extra_trails):
         sport = rnd.randint(30000, 60000)
         packets.append((when + i * 2, G.eth(G.ipv4(bot, RESOLVER, 17, G.udp(sport, 53, G.dns_query(name))))))
         packets.append((when + i * 2 + 0.01, G.eth(G.ipv4(RESOLVER, bot, 17, G.udp(53, sport, G.dns_nxdomain(name))))))
-    truth.append({"host": bot, "trail": None, "info": "no such domain", "kind": "DGA", "explains": ".com", "via": "dst"})
+    truth.append({"host": bot, "trail": None, "info": "potential dga domains", "kind": "DGA", "explains": ".com"})
     for i in range(30):
         host, sport = pick(), rnd.randint(30000, 60000)
         name = rnd.choice(("wpad.corp.example", "_ldap._tcp.dc._msdcs.corp.example", "isatap.corp.example"))
