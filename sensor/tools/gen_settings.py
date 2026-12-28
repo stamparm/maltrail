@@ -139,6 +139,8 @@ def main(out_path=None):
         "",
         "/// POTENTIAL_INFECTION_PORTS",
         "pub const POTENTIAL_INFECTION_PORTS: &[u16] = &[%s];" % ", ".join(str(_) for _ in S.POTENTIAL_INFECTION_PORTS),
+        "/// SWEEP_PORTS",
+        "pub const SWEEP_PORTS: &[u16] = &[%s];" % ", ".join(str(_) for _ in S.SWEEP_PORTS),
         "",
         "/// TCP flag bytes of stealth scans (NULL / bare-FIN / XMAS)",
         "pub const STEALTH_FLAGS: &[u8] = &[0x00, 0x01, 0x29];",

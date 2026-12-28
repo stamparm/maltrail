@@ -177,6 +177,9 @@ console.log(JSON.stringify(out));
         for info in self.verdicts:
             if info.endswith("(malware)"):
                 continue        # a corroborated heuristic (sinkhole response) is not a guess
+            if info == "potential malware infection (suspicious)":
+                self.assertEqual(severity_of(info, "(heuristic)"), "high")
+                continue        # two different signs of one device within a day (sensor/src/heuristics/device.rs)
             self.assertIn(severity_of(info, "(heuristic)"), ("low", "medium"),
                           "%r is ranked as high as a feed hit" % info)
 

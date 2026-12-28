@@ -1350,6 +1350,7 @@
     var codes = httpCodes(t), o = outcomes(t), src = t.src, who = aliasOf(src) || src, res = isResolver(t), hit = (state._askedBy || {})[t.uidc], at = "";
     var ask = res ? " Which device asked is in the resolver's query log (Pi-hole: Query Log, search the name)." : "";
     if (src === "-") return ["unk", "Seen here before it was listed", "Network memory has the day, not which device it was. Retro-hunt searches the logs of that day."];
+    if (/^potential malware infection/.test(t.info)) return ["bad", who + " looks infected", "These signs came from it within a day. Each alone can be harmless, together they rarely are. Take it off the network until you know what it runs."];
     if (fromOutside(t)) {
       if (codes.length) {
         var l = landed(t), c = codes.join(", ");

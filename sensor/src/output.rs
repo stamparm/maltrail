@@ -241,6 +241,11 @@ impl EventSink {
         }
     }
 
+    /// Would the settings keep this event out of the log?
+    pub fn ignores(&self, event: &Event) -> bool {
+        self.cfg.ignore.ignore_event(event) || self.cfg.whitelist.check_whitelisted(&event.src_ip)
+    }
+
     /// Everything `log_event` decides (ignore rules, whitelist, condensing, throttle), without the write:
     /// `Admit::Write` when the event is to be written - by `write_admitted`, later and possibly by another
     /// worker.

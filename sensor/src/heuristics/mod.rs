@@ -1,6 +1,7 @@
 //! Heuristic detectors and their bounded state.
 
 pub mod beacon;
+pub mod device;
 pub mod dns_exhaustion;
 pub mod dns_tunneling;
 pub mod homograph;
@@ -11,7 +12,7 @@ pub mod scan;
 use crate::addr::Ip;
 
 /// The heuristics an operator can mute individually via `DISABLED_HEURISTICS`.
-pub const HEURISTIC_NAMES: [&str; 9] = [
+pub const HEURISTIC_NAMES: [&str; 11] = [
     "port_scanning",
     "udp_scanning",
     "infection",
@@ -21,6 +22,8 @@ pub const HEURISTIC_NAMES: [&str; 9] = [
     "dns_tunneling",
     "icmp_tunneling",
     "idn_homograph",
+    "random_domains",
+    "infected_device",
 ];
 
 /// Removed heuristics: still accepted in `DISABLED_HEURISTICS`, so an old config raises no warning.

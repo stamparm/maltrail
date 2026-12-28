@@ -136,6 +136,8 @@ CONSONANTS = "bcdfghjklmnpqrstvwxyz"
 BAD_TRAIL_PREFIXES = ("127.", "192.168.", "localhost")
 LOCALHOST_IP = {4: "127.0.0.1", 6: "::1"}
 POTENTIAL_INFECTION_PORTS = (135, 139, 445, 1433, 3389, 6379, 6892, 6893, 6901)
+# The same, but only towards the internet: what a hacked camera, router or TV box looks for (Mirai and its copies)
+SWEEP_PORTS = (22, 23, 81, 2323, 5555, 5900, 7547, 8080, 8443, 8728, 37215, 52869, 60001)
 # Last labels that are NOT public namespace, so a query for one is local noise rather than a lookup.
 # "dev" and "int" were removed: both are delegated, publicly-registrable TLDs. .dev has been on
 # sale since March 2019 (Google Registry, whole TLD HSTS-preloaded), and the local-development

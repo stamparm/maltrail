@@ -3027,3 +3027,119 @@ fn a_length_of_zero_is_not_an_empty_packet() {
         assert_eq!(h.trails(), ["evil.com"]);
     }
 }
+
+/// Mirai and its copies: a hacked camera knocks at one port of everybody.
+#[test]
+fn a_device_that_sweeps_the_internet_for_one_port_is_infected() {
+    let run = |port: u16, network: &str| {
+        let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+        for i in 0..40u16 {
+            h.feed_ip(&ipv4(6, "192.168.0.77", &format!("{network}.{i}"), &tcp(53000 + i, port, 0x02, b"")), 1);
+        }
+        h.feed_ip(&ipv4(17, "192.168.0.77", "192.0.2.3", &udp(1, 2, b"flush")), 3);
+        h.events().iter().filter(|e| e.info == "potential infection (suspicious)").count()
+    };
+    for port in [22, 23, 2323, 5555, 7547, 8080] {
+        assert_eq!(run(port, "31.45.61"), 1, "port {port}");
+        assert_eq!(run(port, "192.168.7"), 0, "port {port}: inside, that is the admin");
+    }
+    assert_eq!(run(443, "31.45.61"), 0, "a browser");
+    assert_eq!(run(445, "192.168.7"), 1, "a Windows worm goes for the neighbours");
+}
+
+fn failed(client: &str, server: &str, name: &str) -> Vec<u8> {
+    ipv4(17, server, client, &udp(53, 40000, &dns_query(name, 1, 1, 0x8183)))
+}
+
+const RANDOM_NAMES: [&str; 11] = [
+    "xkqwzlvb.com",
+    "pqmnmpdcnl.net",
+    "jbhqkobykwk.net",
+    "fwoffgpzltm.org",
+    "jlqcqzwfgl.info",
+    "ztrkpwqmx.biz",
+    "qhvbnmzz.com",
+    "wrtplkjh.net",
+    "vbnmtrwq.com",
+    "kkqjzxcv.com",
+    "mnbvcxzl.com",
+];
+
+#[test]
+fn a_device_that_makes_up_names_is_reported_and_its_dns_server_is_not() {
+    let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+    for (i, name) in RANDOM_NAMES.iter().enumerate() {
+        // the device asks the Pi-hole, the Pi-hole asks the internet
+        h.feed_ip(&failed("192.168.0.77", "192.168.0.100", name), 100 + 7 * i as u64);
+        h.feed_ip(&failed("192.168.0.100", "9.9.9.9", name), 100 + 7 * i as u64);
+    }
+    let dga: Vec<_> = h.events().into_iter().filter(|e| e.info.contains("dga")).collect();
+    assert_eq!(dga.len(), 1, "{dga:?}");
+    assert_eq!((dga[0].src_ip.as_str(), dga[0].dst_ip.as_str()), ("192.168.0.77", "192.168.0.100"));
+    assert_eq!(dga[0].trail, "kkqjzxcv.com (one of 10 names that do not exist)");
+}
+
+#[test]
+fn a_name_that_is_gone_and_asked_for_on_a_timer_is_a_beacon() {
+    let run = |name: &str, every: &[u64]| {
+        let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+        let mut sec = 1000;
+        for i in 0..20 {
+            h.feed_ip(&failed("192.168.0.77", "192.168.0.100", name), sec);
+            sec += every[i % every.len()];
+        }
+        h.events().into_iter().filter(|e| e.info.contains("beaconing")).map(|e| e.trail).collect::<Vec<_>>()
+    };
+    assert_eq!(run("gate.example-c2.com", &[600]), ["gate.example-c2.com (NXDOMAIN)"]);
+    assert!(run("gate.example-c2.com", &[600, 30, 4000, 90]).is_empty(), "a person");
+    assert!(run("wpad.example.com", &[600]).is_empty());
+    assert!(run("_dns.resolver.arpa", &[600]).is_empty());
+}
+
+#[test]
+fn two_signs_of_one_device_are_one_loud_verdict() {
+    let verdicts = |h: &mut Harness| {
+        h.events().into_iter().filter(|e| e.info == "potential malware infection (suspicious)").collect::<Vec<_>>()
+    };
+    let beacon = |h: &mut Harness, src: &str, from: u64| {
+        for i in 0..12u16 {
+            let syn = ipv4(6, src, "203.0.113.9", &tcp(50000 + i, 443, 0x02, b""));
+            h.feed_ip(&syn, from + 60 * i as u64);
+        }
+    };
+    let sweep = |h: &mut Harness, src: &str, at: u64| {
+        for i in 0..40u16 {
+            h.feed_ip(&ipv4(6, src, &format!("31.45.61.{i}"), &tcp(53000 + i, 23, 0x02, b"")), at);
+        }
+        h.feed_ip(&ipv4(17, src, "192.0.2.3", &udp(1, 2, b"flush")), at + 2);
+    };
+    let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+    beacon(&mut h, "192.168.0.77", 1000);
+    sweep(&mut h, "192.168.0.78", 3000);
+    assert!(verdicts(&mut h).is_empty(), "one sign each");
+    sweep(&mut h, "192.168.0.77", 4000);
+    let got = verdicts(&mut h);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].trail, "192.168.0.77 (beacon to 203.0.113.9:443, port 23 on many hosts)");
+    assert_eq!(got[0].trail_type, "IP");
+
+    // names alone never do: a DNS server asks for everybody
+    let mut h = Harness::with_options(&[("bad.example", "emotet (malware)", "(static)")], HarnessOptions::heuristics());
+    h.feed_ip(&ipv4(17, "192.168.0.77", "9.9.9.9", &udp(40000, 53, &dns_query("bad.example", 1, 1, 0x0100))), 10);
+    for (i, name) in RANDOM_NAMES.iter().enumerate() {
+        h.feed_ip(&failed("192.168.0.77", "9.9.9.9", name), 100 + 7 * i as u64);
+    }
+    let has = |h: &mut Harness, info: &str| h.events().iter().any(|e| e.info.contains(info));
+    assert!(has(&mut h, "emotet") && has(&mut h, "dga"));
+    assert!(verdicts(&mut h).is_empty());
+    sweep(&mut h, "192.168.0.77", 4000);
+    let got = verdicts(&mut h);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].trail.contains("emotet: bad.example, random names such as "), "{}", got[0].trail);
+
+    // attacks that come in are no sign of a device of ours
+    let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+    sweep(&mut h, "198.51.100.7", 10);
+    beacon(&mut h, "198.51.100.7", 100);
+    assert!(verdicts(&mut h).is_empty());
+}

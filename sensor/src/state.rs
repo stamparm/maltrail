@@ -78,6 +78,8 @@ pub struct Shared {
     pub dns_exhaustion: std::sync::Mutex<DnsExhaustion>,
     /// Per name, from every resolver; and consults `dns_exhaustion`, which the queries fill.
     pub nxdomain: std::sync::Mutex<NxCounters>,
+    /// The signs of each device of ours: a beacon is seen by its own worker, a failed name by the resolver's.
+    pub devices: std::sync::Mutex<crate::heuristics::device::Devices>,
 }
 
 impl Default for Shared {
@@ -90,6 +92,7 @@ impl Default for Shared {
             udp_sent: (0..crate::heuristics::scan::UDP_SENT_SLOTS).map(|_| Default::default()).collect(),
             dns_exhaustion: Default::default(),
             nxdomain: Default::default(),
+            devices: Default::default(),
         }
     }
 }
@@ -411,6 +414,11 @@ pub struct WorkerState {
     pub dns_tunneling: DnsTunneling,
     /// Periodic-beacon detection (heuristics/beacon.rs).
     pub beacon: crate::heuristics::beacon::BeaconTracker,
+    /// The same rhythm in questions for a name that does not exist: malware whose server is gone.
+    pub dead_names: crate::heuristics::beacon::BeaconTracker,
+    pub failed_names: crate::heuristics::nxdomain::FailedNames,
+    /// The last DNS server of ours that answered, already in `Shared::devices`.
+    pub last_resolver: Option<Ip>,
     /// ClientHellos split across TCP segments or QUIC Initials (protocols/hello.rs).
     pub hello: crate::protocols::hello::Assembler,
     /// What all workers share. See `Shared`.
@@ -480,6 +488,9 @@ impl WorkerState {
             scan: ScanState::default(),
             dns_tunneling: DnsTunneling::default(),
             beacon: Default::default(),
+            dead_names: Default::default(),
+            failed_names: Default::default(),
+            last_resolver: None,
             hello: Default::default(),
             shared: Arc::default(),
             pending: None,

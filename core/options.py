@@ -52,7 +52,7 @@ DEPRECATED = {
 # were edited, so that whoever read those files at its start reads them again.
 INTERNAL = ("LISTS_REVISION",)
 
-HEURISTICS = ("port_scanning", "udp_scanning", "infection", "web_scanning", "dns_exhaustion", "beaconing", "dns_tunneling", "icmp_tunneling", "idn_homograph")
+HEURISTICS = ("port_scanning", "udp_scanning", "infection", "web_scanning", "dns_exhaustion", "beaconing", "dns_tunneling", "icmp_tunneling", "idn_homograph", "random_domains", "infected_device")
 
 
 class Option(object):
@@ -211,7 +211,7 @@ OPTIONS = (
       default="true", sensor=True),
     _("DISABLED_HEURISTICS", "detection", "list", "Disabled behaviour checks",
       "Turn off the checks that cause too many false alarms in your network.",
-      unset="none", choices=HEURISTICS, sensor=True, words=("Port scans", "UDP scans", "Infected devices that scan others", "Web scans", "DNS floods", "Beaconing", "DNS tunnels", "ICMP tunnels", "Lookalike domains")),
+      unset="none", choices=HEURISTICS, sensor=True, words=("Port scans", "UDP scans", "Infected devices that scan others", "Web scans", "DNS floods", "Beaconing", "DNS tunnels", "ICMP tunnels", "Lookalike domains", "Random domains", "Devices that look infected")),
     _("SCAN_WINDOW", "detection", "int", "Time window for scan detection",
       "Connection attempts from one source are counted together during this time. A longer window finds slower scans.",
       unset="30", low=1, high=3600, unit="seconds", sensor=True),
@@ -325,7 +325,7 @@ OPTIONS = (
       unset="not set", sensor=True, example="logstash.example.com:5000"),
     _("REMOTE_SEVERITY_REGEX", "forwarding", "regex", "Severity rules",
       "A regular expression with the groups 'high', 'medium' and 'low' that decides the severity of an event.",
-      default="(?P<high>(remote )?custom\\)|malwaredomainlist|malware(?! (distribution|site))|adversary|ransomware)|(?P<medium>potential malware site|malware distribution|c2 cert|iot-malware|potential infection)|(?P<low>mass scanner|reputation|attacker|spammer|compromised|crawler|scanning|^(ipinfo|domain) \\(suspicious\\)|detection test|\\(suspicious\\) \\(heuristic\\))", sensor=True, advanced=True),
+      default="(?P<high>(remote )?custom\\)|malwaredomainlist|malware(?! (distribution|site))|adversary|ransomware)|(?P<medium>potential malware site|malware distribution|c2 cert|iot-malware|potential infection|potential dga)|(?P<low>mass scanner|reputation|attacker|spammer|compromised|crawler|scanning|^(ipinfo|domain) \\(suspicious\\)|detection test|\\(suspicious\\) \\(heuristic\\))", sensor=True, advanced=True),
     _("FAIL2BAN_ALLOWLIST", "blocking", "networks", "Who can read /fail2ban",
       "IP addresses and networks that can download this list. If it is empty, nobody can.",
       default="127.0.0.1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16", live=True, example="127.0.0.1, 192.168.0.0/16"),
@@ -371,7 +371,7 @@ FORMER_DEFAULTS = {
     "CHECK_HOST_DOMAINS": ("fcbcf165908dd18a",),
     "DISABLED_FEEDS": ("f88ce5cefbb147de",),
     "FAIL2BAN_REGEX": ("f4d09b89d847879c", "f846c535280eee13",),
-    "REMOTE_SEVERITY_REGEX": ("63cb578a1a8d8272", "65877d956185f247", "e505b748669b1924", "77c60159c5d4a9da", "b96bdd913b6f5a29",),
+    "REMOTE_SEVERITY_REGEX": ("63cb578a1a8d8272", "65877d956185f247", "e505b748669b1924", "77c60159c5d4a9da", "b96bdd913b6f5a29", "93381099b3feb9a9",),
     "PROCESS_COUNT": ("6b86b273ff34fce1", "b17ef6d19c7a5b1e",),
     "STATIC_TRAILS_URL": ("53d8e6b143ff374b",),
 }

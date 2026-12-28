@@ -327,6 +327,30 @@ impl MetaStore {
         )
     }
 
+    /// How many other devices opened a connection to `ip`, and since when `but` does. None: not known.
+    pub fn others(&self, ip: Ip, but: Ip) -> Option<(usize, Option<i64>)> {
+        if !self.enabled || !self.db_path.exists() {
+            return None;
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let con = Connection::open_with_flags(&self.db_path, flags).ok()?;
+        let _ = con.busy_timeout(std::time::Duration::from_millis(20)); // a worker waits here: no answer is fine
+        let sql = "SELECT host, MIN(first_seen) FROM (SELECT host, first_seen FROM contacts WHERE observable = ?1 \
+                   UNION ALL SELECT host, first_seen FROM contacts_delta WHERE observable = ?1) GROUP BY host LIMIT 1000";
+        let mut query = con.prepare(sql).ok()?;
+        let rows = query.query_map([pack_ip(ip).as_slice()], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?)));
+        let (own, mut others, mut first) = (pack_ip(but), 0, None);
+        for row in rows.ok()? {
+            let (host, since) = row.ok()?;
+            if host.as_slice() == own.as_slice() {
+                first = Some(since);
+            } else {
+                others += 1;
+            }
+        }
+        Some((others, first))
+    }
+
     #[inline]
     pub fn is_enabled(&self) -> bool {
         self.enabled
@@ -1462,6 +1486,24 @@ mod tests {
         assert_eq!(read.peer.as_deref(), Some("192.168.0.1"));
         write(&db, &[], &[], &StrMap::default(), &none, &Contacts::default(), true).unwrap();
         assert_eq!(lookup(&db, "a.com").unwrap(), read, "a fold changes nothing a reader sees");
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn who_else_went_to_an_address() {
+        let db = scratch_db("others");
+        let (me, server) = (v4(192, 168, 0, 5), v4(203, 0, 113, 9));
+        let mut store = MetaStore::new(db.clone(), 100, 60);
+        assert_eq!(store.others(server, me), None, "no memory yet: not known");
+        store.observe_open(me, server, 1000);
+        store.observe_open(v4(192, 168, 0, 6), v4(198, 51, 100, 1), 1000);
+        store.flush();
+        assert_eq!(store.others(server, me), Some((0, Some(1000))));
+        store.observe_open(v4(192, 168, 0, 6), server, 2000);
+        store.observe_open(me, server, 3000);
+        store.flush();
+        assert_eq!(store.others(server, me), Some((1, Some(1000))));
+        assert_eq!(MetaStore::disabled().others(server, me), None);
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
     }
 

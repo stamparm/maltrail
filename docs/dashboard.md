@@ -13,16 +13,30 @@ addresses send to the same server. The colour says how bad it is:
 
 | Severity | What it means |
 | --- | --- |
-| high | a device contacted known malware, or something on your own lists |
-| medium | places that spread malware, exploit kits, devices that look infected |
+| high | a device contacted known malware or something on your own lists, or gave two different signs of an infection |
+| medium | places that spread malware, exploit kits, a device that gave one strong sign of an infection |
 | low | scanners and other known bad addresses knocking at yours, and suspicious behaviour that is on no list |
+
+`potential malware infection` is the row to look at first. It means that one device of yours did two different things
+that malware does, and the row says which:
+
+| Sign | What it is |
+| --- | --- |
+| beacon | it calls the same address on a timer for hours, and no other device does |
+| port on many hosts | it looks for other victims, as hacked cameras and routers do |
+| attack | it sends exploits to servers on the internet |
+| random names | it asks for many names that do not exist, as malware does that makes up the name of its server |
+| tunnel | it hides data in DNS or ping |
+| listed malware | it contacted something on the lists |
+
+Each sign has a row of its own, too. Alone it is often an app, or somebody testing.
 
 Most of what reaches a server on the internet is strangers trying doors. **denoise** is on from the start and hides
 what nobody has to act on:
 
 - somebody from outside who scanned you or tried an attack and got nothing (`HTTP 404`, a redirect, a refusal),
 - a device that asked for its own public address (`ipinfo`), or for a name with an unusual ending such as `.xyz`,
-- known false alarms of the community, and rows that only repeat another one.
+- known false alarms of the community, and rows that only repeat another one,
 - a detection test of an earlier day.
 
 An attack your server answered with `HTTP 200` or with an error stays, and so does one whose answer the sensor did not

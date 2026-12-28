@@ -424,6 +424,12 @@ def is_background(threat):
     return threat.type in _KNOCKS or "heuristic" in threat.ref
 
 
+def is_infected(info):
+    """The sensor's verdict on a device that gave two different signs (sensor/src/heuristics/device.rs)."""
+
+    return info.startswith("potential malware infection")
+
+
 def is_tor_visit(threat):
     """A Tor exit that came to us, rated as the feed rates it. engine.js folds TOR_THRESH of a day into one threat."""
 
@@ -445,6 +451,8 @@ def _verdict(threat, names):
 
     if threat.src == "-":
         return "Seen here before it was listed", "Network memory has the day, not which device it was. Retro-hunt searches the logs of that day."
+    if is_infected(threat.info):
+        return "%s looks infected" % who, "These signs came from it within a day. Each alone can be harmless, together they rarely are. Take it off the network until you know what it runs."
     if from_outside(threat):
         if codes:
             through = landed(threat)

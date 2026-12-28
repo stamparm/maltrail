@@ -44,6 +44,15 @@
     tries a port below 1024, nothing changes.
 [=] 'potential periodic beaconing' takes a steady rhythm of four hours now, not nine connections. A page that reloads itself
     was one after four minutes. Malware that calls home all day is still found, also when it varies the time by 30%.
+[+] Maltrail says when a device looks infected: 'potential malware infection', rated high. It takes two different signs of the
+    same device within a day, such as beaconing to an address nobody else uses and a sweep for open telnet ports. One
+    weak sign alone stays a low row. In 58 days of a home network the only device that had two was one running attack tools.
+[+] A device that looks for other victims on the internet is found by telnet, SSH, Android and router ports too. That is what
+    hacked cameras and routers do, and until now only the ports of Windows worms counted.
+[+] A device that asks for many random names that do not exist is reported ('potential dga domains'), and so is one that asks for
+    the same missing name all day. The old check left out every device with a private address.
+[+] A beacon says whether other devices of the network go to the same address: '(only this device, since 2026-12-26)'. One
+    that goes on for days is told every day.
 [=] Dashboard: denoise hides a detection test once its day is over.
 [!] A web request that a client's TCP sent again is one event, not two. The second one never had an answer. A summary of a
     conversation no longer says that a device contacted itself.

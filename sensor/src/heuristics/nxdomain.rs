@@ -107,6 +107,90 @@ impl NxCounters {
     }
 }
 
+/// Malware that makes up its server's name each day (a DGA) asks for dozens that nobody registered. In a day of a home
+/// network no device had more than 8 failed domains in an hour, and 6% of the names it used look random.
+#[derive(Default)]
+pub struct FailedNames {
+    clients: crate::fasthash::FastMap<crate::addr::Ip, Failed>,
+    pruned_hour: Option<u64>,
+}
+
+#[derive(Default)]
+struct Failed {
+    hour: u64,
+    domains: StrSet<String>,
+    random: usize,
+    told: bool,
+}
+
+/// Failed domains of one client in an hour, at least half of them random.
+const FAILED_DOMAINS: usize = 10;
+
+impl FailedNames {
+    /// `query` does not exist. The number of such domains, once when it is reached.
+    pub fn observe(&mut self, client: crate::addr::Ip, query: &str, sec: u64) -> Option<usize> {
+        let label = own_label(query)?;
+        let hour = sec / 3600;
+        if self.pruned_hour != Some(hour) {
+            self.pruned_hour = Some(hour);
+            self.clients.retain(|_, f| f.hour == hour);
+        }
+        if self.clients.len() >= super::HEURISTIC_MAX_KEYS && !self.clients.contains_key(&client) {
+            return None;
+        }
+        let failed = self.clients.entry(client).or_default();
+        failed.hour = hour;
+        if failed.told || !failed.domains.insert(query.to_string()) {
+            return None;
+        }
+        failed.random += looks_random(label) as usize;
+        if failed.domains.len() < FAILED_DOMAINS || failed.random * 2 < failed.domains.len() {
+            // bounded: a crawler with thousands of dead names is no DGA by then
+            failed.told = failed.domains.len() >= 1000;
+            return None;
+        }
+        failed.told = true;
+        Some(failed.domains.len())
+    }
+}
+
+/// The label somebody registered, when the question is for that domain itself: "x" of "x.com", "www.x.com", "x.co.uk".
+fn own_label(query: &str) -> Option<&str> {
+    let query = query.strip_prefix("www.").unwrap_or(query);
+    let (label, rest) = query.split_once('.')?;
+    let known = match rest.split_once('.') {
+        None => !rest.is_empty(),
+        Some((second, tld)) => second.len() <= 3 && tld.len() == 2,
+    };
+    known.then_some(label)
+}
+
+/// Four consonants in a row, or letters and digits mixed three times.
+fn looks_random(label: &str) -> bool {
+    if label.len() < 7 || label.contains('-') {
+        return false;
+    }
+    let (mut run, mut longest, mut mixed, mut last) = (0, 0, 0, None);
+    for b in label.bytes() {
+        run = if b.is_ascii_alphabetic() && !b"aeiouy".contains(&b) { run + 1 } else { 0 };
+        longest = longest.max(run);
+        mixed += last.is_some_and(|digit| digit != b.is_ascii_digit()) as usize;
+        last = Some(b.is_ascii_digit());
+    }
+    longest >= 4 || mixed >= 3
+}
+
+/// Is a question for this name, which does not exist, worth remembering? Not what devices look for in every network:
+/// "wpad", service records, names of the inside.
+pub fn could_be_registered(query: &str) -> bool {
+    let last = query.rsplit('.').next().unwrap_or(query);
+    query.contains('.')
+        && last.bytes().any(|b| b.is_ascii_alphabetic())
+        && last != "arpa"
+        && !query.starts_with("wpad.")
+        && !query.split('.').any(|label| label.starts_with('_'))
+}
+
 /// Shannon entropy of a label (base 2, over the distinct characters). Reference: https://github.com/exp0se/dga_detector
 pub fn label_entropy(part: &str) -> f64 {
     if part.is_empty() {
@@ -179,6 +263,57 @@ mod tests {
         assert!(trail.starts_with('('), "{trail}");
         assert!(trail.ends_with(").evil.com"), "{trail}");
         assert!(trail.contains("h1,"), "{trail}");
+    }
+
+    #[test]
+    fn many_random_names_are_a_dga() {
+        let client = crate::addr::Ip::V4(1);
+        let run = |names: &[&str]| {
+            let mut f = FailedNames::default();
+            names.iter().filter(|n| f.observe(client, n, 10).is_some()).count()
+        };
+        let random = [
+            "xkqwzlvb.com",
+            "pqmnmpdcnl.net",
+            "jbhqkobykwk.net",
+            "fwoffgpzltm.org",
+            "jlqcqzwfgl.info",
+            "a1b2c3d4e5.com",
+            "ztrkpwqmx.biz",
+            "qhvbnmzz.com",
+            "wrtplkjh.co.uk",
+            "www.vbnmtrwq.com",
+            "kkqjzxcv.com",
+            "mnbvcxzl.com",
+        ];
+        assert_eq!(run(&random), 1, "once");
+        assert_eq!(run(&random[..9]), 0);
+        assert_eq!(run(&[random[0]; 20]), 0, "one name again and again is no list of names");
+        let words = [
+            "lanta-net.ru",
+            "example.com",
+            "oldshop.net",
+            "familyblog.org",
+            "camera.info",
+            "weather.com",
+            "gardening.com",
+            "holiday.net",
+            "recipes.org",
+            "printer.com",
+            "coffee.com",
+            "bicycle.com",
+        ];
+        assert_eq!(run(&words), 0);
+        let below: Vec<String> = random.iter().map(|n| format!("{n}.ads.example.com")).collect();
+        assert_eq!(run(&below.iter().map(String::as_str).collect::<Vec<_>>()), 0, "names below one domain");
+    }
+
+    #[test]
+    fn names_of_the_inside_are_not_remembered() {
+        for name in ["wpad.example.com", "_dns.resolver.arpa", "printer", "123.456", "_ldap._tcp.example.com"] {
+            assert!(!could_be_registered(name), "{name}");
+        }
+        assert!(could_be_registered("gate.example.com") && could_be_registered("a.xn--p1ai"));
     }
 
     #[test]

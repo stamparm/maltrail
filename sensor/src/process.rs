@@ -6,13 +6,15 @@
 //! where they look odd — see `docs/BEHAVIOUR.md`.
 
 use std::borrow::Cow;
+use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 
 use crate::addr::Ip;
 use crate::event::{proto as PROTO, trail_type as TRAIL, Event, Field};
 use crate::fasthash::{name_key, SeededHasher};
+use crate::heuristics::device;
 use crate::heuristics::dns_exhaustion::Outcome;
-use crate::heuristics::nxdomain::{consonant_count, label_entropy, NxAlert};
+use crate::heuristics::nxdomain::{consonant_count, could_be_registered, label_entropy, NxAlert};
 use crate::heuristics::scan::{InfectionDetail, PathDetail, PortDetail};
 use crate::packet::{self, tunnel, Drop};
 use crate::protocols::stream::{self, Dedup, Kind};
@@ -82,11 +84,51 @@ fn emit(
                 if let crate::output::Admit::Throttled(answers) = admitted {
                     event.throttled = Some(answers);
                 }
-                pending.push(event);
+                pending.push(event.clone());
             }
         }
         None => st.sink.log_event(&event, false, false),
     }
+    device_sign(st, &event);
+}
+
+/// Adds up what a device of ours does (heuristics/device.rs), and tells when it looks infected.
+fn device_sign(st: &mut WorkerState, event: &Event) {
+    if !st.cfg.use_heuristics || !st.heuristic_enabled("infected_device") {
+        return;
+    }
+    let Some(src) = crate::addr::parse_canonical_ip(&event.src_ip).filter(|ip| st.surely_ours(*ip)) else { return };
+    let outside = crate::addr::parse_canonical_ip(&event.dst_ip.as_plain()).is_some_and(|ip| !st.surely_ours(ip));
+    let Some((kind, connected, what)) = crate::heuristics::device::sign(event, &event.trail.as_plain(), outside) else {
+        return;
+    };
+    // what somebody muted is no sign either
+    if st.sink.ignores(event) {
+        return;
+    }
+    let told = crate::state::lock(&st.shared.devices).observe(
+        src,
+        kind,
+        connected,
+        &event.dst_ip.as_plain(),
+        &what,
+        event.sec,
+    );
+    let Some(signs) = told else { return };
+    // not one of the events that wait for the answer to a request
+    let (pending, dedup) = (st.pending.take(), std::mem::replace(&mut st.dedup, Dedup::Off));
+    let verdict = Event {
+        trail_type: TRAIL::IP,
+        trail: Field::Text(format!("{} ({signs})", event.src_ip)),
+        info: "potential malware infection (suspicious)".to_string(),
+        reference: "(heuristic)".to_string(),
+        throttled: None,
+        count: 1,
+        ..event.clone()
+    };
+    st.metrics.events += 1;
+    st.sink.log_event(&verdict, false, false);
+    (st.pending, st.dedup) = (pending, dedup);
 }
 
 /// A listed MALWARE indicator in a request or ClientHello an outsider sent to one of our servers: an
@@ -1135,6 +1177,7 @@ fn heuristics_sweep(st: &mut WorkerState, sec: u64, usec: u32) {
 
     // Hourly prune of beacon flows gone quiet; the call is a no-op except on the hour change.
     st.beacon.maybe_prune(sec);
+    st.dead_names.maybe_prune(sec);
 
     // SLIDING WINDOW: state is cleared only at the window boundary, so a scan spread over
     // up to SCAN_WINDOW seconds still accumulates.
@@ -1449,7 +1492,10 @@ fn syn(st: &mut WorkerState, ep: Endpoints, sec: u64, usec: u32) {
             ep.dst_port,
             PortDetail { sec, usec, src_port: ep.src_port, dst_port: ep.dst_port },
         );
-        if settings::POTENTIAL_INFECTION_PORTS.contains(&ep.dst_port) {
+        // Inside, an admin's tool logs in to every device; on the internet, only a worm does.
+        if settings::POTENTIAL_INFECTION_PORTS.contains(&ep.dst_port)
+            || settings::SWEEP_PORTS.contains(&ep.dst_port) && !st.surely_ours(ep.dst)
+        {
             st.scan.track_infection(
                 ep.src,
                 ep.dst_port,
@@ -1492,6 +1538,21 @@ fn syn(st: &mut WorkerState, ep: Endpoints, sec: u64, usec: u32) {
         let mut trail = ep.dst.addr_port(ep.dst_port).as_str().to_string();
         if let Some(name) = name {
             trail = format!("{trail} ({name})");
+        }
+        // An app has its timer on every device that runs it, an implant is where it was put.
+        match st.meta.others(ep.dst, ep.src) {
+            Some((0, first)) => {
+                trail.push_str(" (only this device");
+                if let Some(day) = first.and_then(|sec| u64::try_from(sec).ok()) {
+                    trail.push_str(", since ");
+                    trail.push_str(&crate::event::local_time_string(day, 0).as_str()[..10]);
+                }
+                trail.push(')');
+            }
+            Some((n, _)) => {
+                let _ = write!(trail, "{}{n} other device{})", device::OTHERS, if n == 1 { "" } else { "s" });
+            }
+            None => {}
         }
         emit_ep(
             st,
@@ -2642,6 +2703,10 @@ fn dns_name(
 
     let response = flags_high & 0x80 != 0;
     if response {
+        if st.last_resolver != Some(ep.src) && ep.src_port == 53 && st.surely_ours(ep.src) {
+            st.last_resolver = Some(ep.src);
+            crate::state::lock(&st.shared.devices).is_resolver(ep.src);
+        }
         dns_outcome(st, dns_data, ep, name_end, flags_low, sec);
     }
 
@@ -2761,6 +2826,13 @@ fn dns_name(
             !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u32>().map(|v| v < 256).unwrap_or(false)
         });
 
+    // The client asked, the server only answered.
+    let client = Endpoints { src: ep.dst, src_port: ep.dst_port, dst: ep.src, dst_port: ep.src_port };
+    let address = matches!(dns::question_type_class(dns_data, name_end), Some((1 | 28 | 65, 1)));
+    if !dnsbl_lookup && address && st.surely_ours(client.src) && could_be_registered(query) {
+        failed_name(st, query, client, proto, sec, usec);
+    }
+
     if !dnsbl_lookup {
         if !ep.dst.is_local() {
             let wildcard = if query.matches('.').count() > 1 {
@@ -2781,7 +2853,7 @@ fn dns_name(
                             st,
                             sec,
                             usec,
-                            ep,
+                            client,
                             proto,
                             TRAIL::DNS,
                             Field::Text(trail),
@@ -2795,7 +2867,7 @@ fn dns_name(
                         st,
                         sec,
                         usec,
-                        ep,
+                        client,
                         proto,
                         TRAIL::DNS,
                         Field::Text(trail),
@@ -2831,7 +2903,7 @@ fn dns_name(
             };
 
             if let Some(info) = result {
-                emit_ep(st, sec, usec, ep, proto, TRAIL::DNS, Field::Text(trail), &info, "(heuristic)");
+                emit_ep(st, sec, usec, client, proto, TRAIL::DNS, Field::Text(trail), &info, "(heuristic)");
             }
         }
     }
@@ -2900,6 +2972,39 @@ fn other_proto(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader, 
             &info,
             &reference,
         );
+    }
+}
+
+/// A device of ours asked for a name that does not exist.
+fn failed_name(st: &mut WorkerState, query: &str, client: Endpoints, proto: &str, sec: u64, usec: u32) {
+    // a DNS server passes on what others ask, and they are seen
+    if crate::state::lock(&st.shared.devices).resolves(client.src) {
+        return;
+    }
+    if st.heuristic_enabled("random_domains") {
+        if let Some(n) = st.failed_names.observe(client.src, query, sec) {
+            let trail = Field::Text(format!("{query} (one of {n} names that do not exist)"));
+            emit_ep(
+                st,
+                sec,
+                usec,
+                client,
+                proto,
+                TRAIL::DNS,
+                trail,
+                "potential dga domains (suspicious)",
+                "(heuristic)",
+            );
+        }
+    }
+    if st.heuristic_enabled("beaconing") {
+        let mut h = SeededHasher::default();
+        query.hash(&mut h);
+        if st.dead_names.observe(client.src, Ip::V6(h.finish() as u128), 53, sec) {
+            let trail = Field::Text(format!("{query} (NXDOMAIN)"));
+            let info = "potential periodic beaconing (suspicious)";
+            emit_ep(st, sec, usec, client, proto, TRAIL::DNS, trail, info, "(heuristic)");
+        }
     }
 }
 

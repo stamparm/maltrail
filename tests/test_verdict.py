@@ -123,6 +123,7 @@ CASES = [
     row(OUT, IN, "80", "TCP", "URL", "c2.example(/1) (HTTP 403)", "c2 scan (suspicious)", "(heuristic)"),
     row(OUT, IN, "80", "TCP", "URL", "c2.example(/upload/view.php)", "c2 scan (suspicious)", "(heuristic)"),        # the one nobody saw the answer to
     row("10.0.0.5", "10.0.0.1", "445", "TCP", "PORT", "445", "potential infection (suspicious)", "(heuristic)"),    # a SYN, not a connection
+    row("10.0.0.6", OUT, "23", "TCP", "IP", "10.0.0.6 (beacon to 203.0.113.9:443, port 23 on many hosts)", "potential malware infection (suspicious)", "(heuristic)"),
     row(OUT, IN, "80", "TCP", "URL", "d.example(/1) (HTTP 302)", "d scan (suspicious)", "(heuristic)"),
     row(OUT, IN, "80", "TCP", "URL", "d2.example(/1) (HTTP 404)", "d2 scan (suspicious)", "(heuristic)"),
     row(OUT, IN, "80", "TCP", "URL", "e.example(/1)", "e scan (suspicious)", "(heuristic)"),

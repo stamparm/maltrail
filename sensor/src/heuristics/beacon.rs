@@ -57,6 +57,9 @@ const SWARM_GAPS: usize = 2;
 /// An hourly tick drops flows whose last SYN is older than this.
 pub const STALE_AFTER_SECS: u64 = 24 * 3600;
 
+/// A beacon that goes on is told again after this long.
+const TELL_AGAIN_SECS: u64 = 24 * 3600;
+
 /// How many recent gaps are kept. More history would only sharpen the estimate past the point
 /// where the CV bound already separates timers from humans.
 const KEPT_INTERVALS: usize = MIN_INTERVALS * 2;
@@ -68,14 +71,15 @@ struct Flow {
     gaps: [u16; KEPT_INTERVALS],
     len: usize,
     head: usize,
-    alerted: bool,
+    /// When it was told, 0 if not yet. Once a day: a beacon that went on was in the log of its first day only.
+    alerted: u64,
     /// When the rhythm began, 0 without one.
     steady: u64,
 }
 
 impl Flow {
     fn new(sec: u64) -> Flow {
-        Flow { last_sec: sec, gaps: [0; KEPT_INTERVALS], len: 0, head: 0, alerted: false, steady: 0 }
+        Flow { last_sec: sec, gaps: [0; KEPT_INTERVALS], len: 0, head: 0, alerted: 0, steady: 0 }
     }
 
     fn push_gap(&mut self, gap: u64) {
@@ -149,7 +153,7 @@ impl BeaconTracker {
                     return false;
                 }
                 flow.push_gap(gap);
-                if flow.alerted || flow.len < MIN_INTERVALS {
+                if flow.alerted > 0 && sec - flow.alerted < TELL_AGAIN_SECS || flow.len < MIN_INTERVALS {
                     return false;
                 }
                 if flow.cv() > if flow.steady > 0 { KEEP_CV } else { MAX_CV } {
@@ -162,7 +166,7 @@ impl BeaconTracker {
                 if sec - flow.steady < self.min_span {
                     return false;
                 }
-                flow.alerted = true;
+                flow.alerted = sec;
                 !self.is_swarm(src, sec)
             }
             Entry::Vacant(v) => {

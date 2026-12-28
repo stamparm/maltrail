@@ -156,13 +156,15 @@ rows on a 362k-row store, and ~2x the file per flush at the 2M-row cap.
 | TLS fingerprints | SHA-1 of the server certificate, JA3 and JA4 of the ClientHello, against trail keys of those shapes (`CHECK_TLS_FINGERPRINTS`) |
 | `port_scanning` | SYN and the NULL/FIN/XMAS stealth flags to many ports of one host within `SCAN_WINDOW`. From the own network to the internet only when a port below 1024 is among them, as torrent clients dial many high ports of one address |
 | `udp_scanning` | UDP to many ports of one host |
-| `infection` | one local source reaching `POTENTIAL_INFECTION_PORTS` on many hosts |
+| `infection` | one local source reaching one of `POTENTIAL_INFECTION_PORTS` on many hosts, or one of `SWEEP_PORTS` (telnet, SSH, Android debugging, router administration) on many hosts of the internet, as a hacked camera or router does |
 | `web_scanning` | many distinct paths (without their queries) from one source, except internal-to-internal |
 | `dns_exhaustion` | many subdomains of one domain in a minute |
 | `dns_tunneling` | sustained high-entropy queries to one zone that is not a known reputation or DNSBL service |
 | excessive NXDOMAIN | many NXDOMAIN answers for one domain within an hour |
 | `idn_homograph` | an `xn--` name whose Cyrillic, Greek or Armenian lookalike letters spell a whitelisted domain it is not |
-| `beaconing` | TCP SYNs from one source to one public destination port at timer-like intervals for four hours or longer (in a capture file: nine connections are enough). An implant does that all day, a page that reloads itself does not. The trail names what the source resolved or sent as SNI for that address, e.g. `203.0.113.7:443 (cdn.example.com)`. Not for a whitelisted name, nor for a source with timers to eight or more destinations on ports from 1024 up (a BitTorrent client) |
+| `beaconing` | TCP SYNs from one source to one public destination port at timer-like intervals for four hours or longer (in a capture file: nine connections are enough). An implant does that all day, a page that reloads itself does not. The trail names what the source resolved or sent as SNI for that address, e.g. `203.0.113.7:443 (cdn.example.com)`. Not for a whitelisted name, nor for a source with timers to eight or more destinations on ports from 1024 up (a BitTorrent client) Network memory adds whether other devices go to the same address: `(only this device, since 2026-12-26)` or `(also 3 other devices)`. A name that does not exist and is asked for with the same rhythm is reported too, with type `DNS`: malware whose server is gone. It is told again after a day, if it still goes on |
+| `random_domains` | a device of the own network that asks for ten or more domains within an hour that do not exist, at least half of them random letters: malware that makes up the name of its server (DGA). A DNS server that asks for others is not reported |
+| `infected_device` | two different signs from one device within 24 hours: contact with listed malware, beaconing (not when other devices go to the same address), a sweep, an exploit sent to the internet, a tunnel, failed names. At least one of them has to be a connection, and they have to go to different addresses. Rated high. The event has the signs in its trail |
 | `icmp_tunneling` | echo requests to a public address carrying ever-changing payloads unlike any ping tool's |
 
 Heuristics are switched off as a group with `USE_HEURISTICS false`, or by name with

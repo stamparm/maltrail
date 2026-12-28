@@ -109,6 +109,7 @@ pub fn run_all(handles: Vec<(Handle, String)>, ctx: WorkerContext) -> Result<Wor
     let mut st = WorkerState::new(ctx.id, ctx.cfg.clone(), ctx.whitelist.clone(), view, sink);
     if !ctx.cfg.is_offline_replay() {
         st.beacon = crate::heuristics::beacon::BeaconTracker::live();
+        st.dead_names = crate::heuristics::beacon::BeaconTracker::live();
     }
     st.shared = ctx.shared.clone();
 
@@ -441,8 +442,11 @@ fn publish(slot: &MetricsSlot, st: &mut WorkerState) {
     } else {
         0
     };
-    st.metrics.state_saturations =
-        shared + st.beacon.saturations() + st.sink.condense_saturations + st.meta.saturations;
+    st.metrics.state_saturations = shared
+        + st.beacon.saturations()
+        + st.dead_names.saturations()
+        + st.sink.condense_saturations
+        + st.meta.saturations;
     st.metrics.meta_flushed = st.meta.flushed();
     st.metrics.meta_flush_errors = st.meta.flush_errors();
     slot.publish(&st.metrics);

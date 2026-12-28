@@ -72,7 +72,7 @@ This page is written by `python3 core/options.py > docs/settings.md`, do not edi
 | Setting | What it does | Default |
 | --- | --- | --- |
 | `USE_HEURISTICS` | **Detect suspicious behaviour.** Also reports activity that is on no list, such as port scans, tunnels and regular contact with an unknown server. | `true` |
-| `DISABLED_HEURISTICS` | **Disabled behaviour checks.** Turn off the checks that cause too many false alarms in your network. Values: `port_scanning` (Port scans), `udp_scanning` (UDP scans), `infection` (Infected devices that scan others), `web_scanning` (Web scans), `dns_exhaustion` (DNS floods), `beaconing`, `dns_tunneling` (DNS tunnels), `icmp_tunneling` (ICMP tunnels), `idn_homograph` (Lookalike domains). | none |
+| `DISABLED_HEURISTICS` | **Disabled behaviour checks.** Turn off the checks that cause too many false alarms in your network. Values: `port_scanning` (Port scans), `udp_scanning` (UDP scans), `infection` (Infected devices that scan others), `web_scanning` (Web scans), `dns_exhaustion` (DNS floods), `beaconing`, `dns_tunneling` (DNS tunnels), `icmp_tunneling` (ICMP tunnels), `idn_homograph` (Lookalike domains), `random_domains`, `infected_device` (Devices that look infected). | none |
 | `SCAN_WINDOW` | **Time window for scan detection.** Connection attempts from one source are counted together during this time. A longer window finds slower scans. | 30 seconds |
 | `CHECK_HOST_DOMAINS` | **Check domains in web requests.** Compares the Host header of unencrypted HTTP requests with the trails. | `true` |
 | `CHECK_TLS_SNI` | **Check domains in encrypted connections.** Compares the server name in TLS and QUIC connections with the trails. When DNS is encrypted, this is the only place where a domain is visible. | true |
