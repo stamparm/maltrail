@@ -513,19 +513,26 @@ def subject(event):
     ('evil.example', 'abuse.ch', 'cdn.evil.example')
     >>> subject({"trail": "(btmaq).com", "reference": "(heuristic)", "src_ip": "192.168.0.2", "dst_ip": "192.168.0.1"})
     ('btmaq.com', 'heuristic', '')
-    >>> subject({"trail": "(/index.php?x=../../etc/passwd)", "reference": "(heuristic)", "src_ip": "5.6.7.8", "dst_ip": "192.168.0.3"})
+    >>> subject({"trail": "www.mine.example.org(/index.php?x=../../etc/passwd)", "reference": "(heuristic)", "src_ip": "5.6.7.8", "dst_ip": "192.168.0.3"})
     ('5.6.7.8', 'heuristic', '')
+    >>> subject({"trail": "5.6.7.8:443 (code.example.org) (only this device, since 2026-12-23)", "reference": "(heuristic)"})
+    ('5.6.7.8:443', 'heuristic', 'code.example.org')
     """
 
     trail, reference = event.get("trail") or "", event.get("reference") or ""
+    # Somebody from outside: the name and address in the trail are those of the user's own server, and nobody else's business
+    visitor = next((_ for _ in (event.get("src_ip") or "").split(",")[:1] if _is_outside(_, cdn=True)), None)
     norm = verdict.normalized(trail)
     if detection.NAME in trail:
         raise ValueError("this is Maltrail's own test")
     if "heuristic" in reference:
         name = whole(trail, "") or norm
-        for what in (name, norm) + (() if event.get("type") == "DNS" else (event.get("dst_ip") or "", event.get("src_ip") or "")):       # the other end of DNS is only a resolver
+        if re.search("tunnel|exhaustion", event.get("info") or ""):     # what is in front may be the data that is smuggled out
+            name = norm = trail.rpartition(").")[2].split(" ")[0]
+        for what in (name, norm) if event.get("type") == "DNS" else (visitor,) if visitor else (name, norm, event.get("dst_ip") or ""):       # the other end of DNS is only a resolver
             if _is_outside(what, cdn=True):
-                return what.lower(), "heuristic", ""
+                called = re.search(r" \(([\w.-]+)\)", trail) if re.match(r"[\d.]+(:\d+)?\Z", what) else None        # what the device called this address
+                return what.lower(), "heuristic", called.group(1).lower() if called and _is_outside(called.group(1), cdn=True) and not re.match(r"[\d.]+\Z", called.group(1)) else ""
         raise ValueError("this is only about your own network, there is nothing in it that others know")
     if not reference and _is_outside(trail, cdn=True):
         return trail, "", ""        # on no list, see about()
@@ -533,7 +540,7 @@ def subject(event):
         raise ValueError("this trail is on a list of your own, only you can correct it")
     if not norm or norm == "*" or len(norm) > MAX_TRAIL:
         raise ValueError("this is not one trail of a list")
-    return norm, re.split(r"[\s(+,)]+", reference.strip("( "))[0], whole(trail, norm) or ""
+    return norm, re.split(r"[\s(+,)]+", reference.strip("( "))[0], whole(trail, norm) or "" if not visitor else ""
 
 
 def tip(kind, event, note="", events=0, devices=0):

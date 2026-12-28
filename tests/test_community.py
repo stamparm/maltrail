@@ -670,6 +670,13 @@ class ServerTest(Base):
     def test_what_is_not_reported_by_hand(self):
         for change in ({"reference": "(custom)"}, {"reference": "my-feed.example"}, {"reference": "(heuristic)", "trail": "nas.lan"}, {"reference": "(heuristic)", "trail": "192.168.77.5", "type": "DNS", "dst_ip": "9.9.9.9"}, {"trail": detection.NAME}):
             self.assertRaises(ValueError, community.tip, "false", dict(self.EVENT, **change))
+        # an attack on the user's own web server: who it came from, never whose server it was
+        for change in ({"trail": "www.mine.example.org(/x.php?a=../../etc/passwd) (HTTP 404)", "reference": "(heuristic)", "type": "URL"}, {"trail": "188.1.2.3(/.git/config)", "reference": "(heuristic)", "type": "URL"},
+                       {"trail": "(www.mine.example.org)/evil.php (HTTP 301)", "type": "URL"}, {"trail": "(mine).evil.example (HTTP 200)", "type": "DNS"}):
+            content = community.tip("look", dict(self.EVENT, src_ip="5.6.7.8", dst_ip="192.168.77.3", **change))
+            self.assertNotRegex(json.dumps(content), r"mine|188\.1|192\.168")
+        content = community.tip("look", dict(self.EVENT, trail="(c2VjcmV0).tunnel.example (NXDOMAIN)", info="potential dns tunneling (suspicious)", reference="(heuristic)"))
+        self.assertEqual((content["trail"], content["name"]), ("tunnel.example", ""))
         for name in ("nas.local", "192.168.0.1", "own.example"):
             self.assertRaises(ValueError, community.tip, "look", community.about(name))
         self.assertRaises(ValueError, community.tip, "false", community.about("new.example"))

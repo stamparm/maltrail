@@ -83,6 +83,7 @@ MAX_UNLISTED = 50000        # names and addresses of feeds that are new to us, p
 MAX_UNLISTED_PLACE = 2000
 MAX_UNLISTED_PLACE_NEWCOMER = 300
 MAX_SIZE = int(os.environ.get("COMMUNITY_MAX_MB") or 2048) * 1024 * 1024
+NOTIFY_URL = os.environ.get("COMMUNITY_NOTIFY_URL")       # see notify()
 MAX_FALSE_ALARMS = 500      # as many as core/community.py of 4.0-rc5 takes
 MAX_GONE = 10               # trails that may leave the list at once, or a tenth of those reported: more is a damaged list, not a correction
 MAX_TOLD_PLACE = 30         # reported by hand, per day
@@ -1519,7 +1520,7 @@ class Server(ThreadingMixIn, HTTPServer):
         print("%s: %s" % sys.exc_info()[:2], file=sys.stderr, flush=True)
 
 
-def notify(store, last=None, url=os.environ.get("COMMUNITY_NOTIFY_URL")):
+def notify(store, last=None, url=NOTIFY_URL):
     """Somebody waits for an answer: tells it (ntfy, or whatever takes a text), without a name. At most once an hour, and
     not again for the same ones. `last`: (when, how many)"""
 
