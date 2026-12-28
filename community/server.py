@@ -14,6 +14,7 @@ Anybody can send anything, so:
 - a network counts after reports on TRUST_DAYS different days, and all networks of one address range count once
 - a network that mostly sends names nobody has listed does not count until a person has looked at it
 - nothing happens to a trail by reports alone. A person decides, on the page
+- what somebody reports by hand (/v1/tell) is a question to that person and counts for nothing else
 - every kind of growth has a limit, and the oldest days go first when the database reaches MAX_SIZE
 
 What is kept: the report, under a hash of its random id, and a keyed hash of the sender's address range (/24, or
@@ -83,11 +84,15 @@ MAX_UNLISTED_PLACE = 2000
 MAX_UNLISTED_PLACE_NEWCOMER = 300
 MAX_SIZE = int(os.environ.get("COMMUNITY_MAX_MB") or 2048) * 1024 * 1024
 MAX_FALSE_ALARMS = 500      # as many as core/community.py of 4.0-rc5 takes
+MAX_GONE = 10               # trails that may leave the list at once, or a tenth of those reported: more is a damaged list, not a correction
+MAX_TOLD_PLACE = 30         # reported by hand, per day
+MAX_TOLD = 3000             # and from all places together
+MAX_NOTE = 500
 MAX_LISTED = 100000         # rows of the page that can be paged to. Beyond that one has to search
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS networks (id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT UNIQUE, place BLOB, first TEXT, last TEXT, date TEXT, days INTEGER, version TEXT, trails INTEGER, unknown INTEGER, ignored INTEGER DEFAULT 0, note TEXT, setup TEXT, held INTEGER DEFAULT 0, country TEXT DEFAULT '', finds INTEGER DEFAULT 0);
-CREATE TABLE IF NOT EXISTS trails (id INTEGER PRIMARY KEY AUTOINCREMENT, trail TEXT UNIQUE, type TEXT, list TEXT, first TEXT);
+CREATE TABLE IF NOT EXISTS trails (id INTEGER PRIMARY KEY AUTOINCREMENT, trail TEXT UNIQUE, type TEXT, list TEXT, first TEXT, gone TEXT);
 CREATE TABLE IF NOT EXISTS hits (day TEXT, network INTEGER, trail INTEGER, events INTEGER, devices INTEGER, inbound INTEGER, connected INTEGER, marked INTEGER, PRIMARY KEY (day, network, trail)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS hits_trail ON hits (trail, day);
 CREATE TABLE IF NOT EXISTS finds (day TEXT, network INTEGER, how TEXT, what TEXT, trail TEXT, info TEXT, events INTEGER, devices INTEGER, sources INTEGER, beside TEXT, infected INTEGER DEFAULT 0, PRIMARY KEY (day, network, how, what)) WITHOUT ROWID;
@@ -100,6 +105,7 @@ CREATE TABLE IF NOT EXISTS seen (trail INTEGER PRIMARY KEY, %s);
 CREATE TABLE IF NOT EXISTS threats (trails INTEGER, %s);
 CREATE TABLE IF NOT EXISTS decisions (trail TEXT PRIMARY KEY, kind TEXT, reason TEXT, at INTEGER, gone TEXT);
 CREATE TABLE IF NOT EXISTS journal (at INTEGER, what TEXT);
+CREATE TABLE IF NOT EXISTS tips (place BLOB, trail TEXT, at INTEGER, day TEXT, country TEXT DEFAULT '', kind TEXT, name TEXT, type TEXT, list TEXT, info TEXT, note TEXT, version TEXT, events INTEGER, devices INTEGER, PRIMARY KEY (place, trail));
 """
 SUMMARY = "trail INTEGER PRIMARY KEY, inside INTEGER, outside INTEGER, week INTEGER, before INTEGER, events INTEGER, devices INTEGER, connected INTEGER, marked INTEGER, sort INTEGER"
 # What is not on the list, over all networks. worth: how much it deserves a look, see worth()
@@ -276,6 +282,20 @@ def checked(content):
         return ident, _word(version, r"[\w.+~-]{1,40}\Z"), date, found, checked_setup(report.get("setup")), finds if isinstance(report.get("finds"), list) else None
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise Refused(400, "this is not a report")
+
+
+def told(content):
+    """What somebody reports by hand, as (kind, trail, name, type, list, info, note, version, events, devices)"""
+
+    try:
+        entry = json.loads(content.decode("utf8"))
+        kind, trail, name, source = entry["kind"], _name(entry["trail"]), entry.get("name"), _word(entry.get("list") or "", r"[\w.-]{1,40}\Z")
+        if kind not in ("false", "look"):
+            raise ValueError
+        return (kind, trail, name if name and belongs(name, trail) else "", _word(entry.get("type"), r"[\w/+-]{1,20}\Z"), "" if source == "?" else source, re.sub(r"[^\w .,()+/-]", "", str(entry.get("info") or ""))[:120],
+                "".join(_ if _.isprintable() else " " for _ in str(entry.get("note") or ""))[:MAX_NOTE].strip(), _word(entry.get("version"), r"[\w.+~-]{1,40}\Z"), _number(entry.get("events"), 0), _number(entry.get("devices"), 0))
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise Refused(400, "this is not understood")
 
 
 def belongs(name, trail):
@@ -590,6 +610,7 @@ class Store(object):
         self.false_alarms = (b"{}", '"none"')
         self.front = front(0, 0, [])
         self.full = False
+        self.compare()
         self._publish()
 
     def _upgrade(self):
@@ -719,6 +740,43 @@ class Store(object):
                     few.append(trail)
             return {"networks": max(self.active, 1), "seen": seen, "few": few}
 
+    def tell(self, place, content, address=""):
+        """Somebody says that a trail is wrong, or asks to have it looked at. The answer says what is known already."""
+
+        if self.published.hashes is None:
+            raise Refused(503, "the list of trails is not here yet, try again later")
+        entry = told(content)
+        kind, trail, _, form, source = entry[:5]
+        if not (trail in self.published or source and plausible(trail, form) or not source and is_public(trail)) or kind == "false" and not source:
+            raise Refused(400, "only what is on the public lists, or a public name or address")
+        answer = self._answer(trail, source)
+        with self.lock, self.db:
+            if self.full:
+                raise Refused(503, "no room at the moment")
+            self._count(("tips", place), MAX_TOLD_PLACE, text="too many for today, thank you")
+            self._count("tips", MAX_TOLD, text="too many for today, thank you")
+            if not self.db.execute("SELECT 1 FROM networks WHERE place = ? AND ignored = ?", (place, IGNORED_PLACE)).fetchone():       # it is not told that it is ignored
+                self.db.execute("INSERT OR REPLACE INTO tips (place, trail, at, day, country, kind, name, type, list, info, note, version, events, devices) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                (place, trail, int(time.time()), _day(), self.countries.of(address), kind) + entry[2:])
+        return answer
+
+    def told(self, _, content, address=""):
+        """What came of it: {trail: answer} for those that were looked at"""
+
+        try:
+            asked = [(_name(_["trail"]), str(_.get("list") or "")) for _ in json.loads(content.decode("utf8"))["trails"][:100]]
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            raise Refused(400, "this is not understood")
+        answers = dict((trail, self._answer(trail, source)) for trail, source in asked)
+        return {"answers": dict((trail, answer) for trail, answer in answers.items() if answer["answer"] != "open")}
+
+    def _answer(self, trail, source):
+        with self.lock:
+            row = self.db.execute("SELECT kind, reason FROM decisions WHERE trail = ?", (trail,)).fetchone()
+        if row:
+            return {"answer": row[0], "reason": row[1] or ""}
+        return {"answer": "gone" if source == "static" and self.published.hashes is not None and trail not in self.published else "open", "reason": ""}
+
     def leave(self, _, content, address=""):
         """Forget a network and all it ever reported."""
 
@@ -790,6 +848,7 @@ class Store(object):
         with self.lock, self.db:
             self.db.execute("DELETE FROM networks WHERE id IN (%s)" % gone)  # nosec B608
             self.db.execute("DELETE FROM trails WHERE NOT EXISTS (SELECT 1 FROM hits WHERE trail = trails.id) AND id NOT IN (SELECT trail FROM totals)")
+            self.db.execute("DELETE FROM tips WHERE day < ?", (_day(KEEP),))
             self.db.execute("DELETE FROM journal WHERE rowid <= (SELECT MAX(rowid) FROM journal) - 1000")
             if self.published.hashes is not None:       # on the list now
                 for trail, in self.db.execute("SELECT trail FROM decisions WHERE kind = 'add'").fetchall():
@@ -889,11 +948,28 @@ class Store(object):
         infos = ", ".join(sorted(set(re.sub(r" \([^)]*\)", "", _).strip() for _ in (info or "").split(",")) - {""})[:3])
         return (how, what, trail, infos, networks, days, events, devices, sources, ",".join(beside)) + rest + (0 if trail in cleared else worth(how, networks, days, events / float(max(1, days * networks * max(1, devices))), sources, len(beside), rest[-1]), self._known(what) or next(filter(None, map(self._known, infos.split(", "))), "") if how == "server" else self._known(what))
 
+    def compare(self):
+        """Which of the trails that were hit has left the list since the last look? Members get no alerts about those, so
+        many at once are held back ("-"): once half a list arrived, that would silence what is real."""
+
+        if self.published.hashes is None:
+            return
+        with self.lock, self.db:
+            rows = self.db.execute("SELECT id, trail, gone FROM trails WHERE list = 'static'").fetchall()
+            left = [_[0] for _ in rows if not _[2] and _[1] not in self.published]
+            many = len(left) > max(MAX_GONE, sum(not _[2] for _ in rows) // 10)
+            if many:
+                print("%d trails that were hit left the list at once. That looks like a damaged list, so nobody is told" % len(left), file=sys.stderr, flush=True)
+                self._note("%d trails left the list at once, held back" % len(left))
+            self.db.executemany("UPDATE trails SET gone = ? WHERE id = ?", [("-" if many else _day(), _) for _ in left])
+            self.db.executemany("UPDATE trails SET gone = NULL WHERE id = ?", [(_[0],) for _ in rows if _[2] and _[1] in self.published])
+        self._publish()
+
     def _publish(self):
         with self.lock:
             found = self.db.execute("SELECT trail, reason FROM decisions WHERE kind = 'false' ORDER BY trail").fetchall()
             if self.published.hashes is not None:       # what a person took off the list: members do not wait for their next update of the trails
-                gone = [_[0] for _ in self.db.execute("SELECT trail FROM trails WHERE list = 'static' ORDER BY id DESC") if _[0] not in self.published]
+                gone = [_[0] for _ in self.db.execute("SELECT trail FROM trails WHERE gone >= ? ORDER BY gone DESC, id DESC", (_day(WINDOW),)) if _[0] not in self.published]
                 found = [(_, RETIRED) for _ in gone[:max(0, MAX_FALSE_ALARMS - len(found))]] + found        # a reason somebody wrote wins
         content = json.dumps({"false_alarms": dict(found)}, sort_keys=True).encode("ascii")
         self.false_alarms = (content, '"%s"' % hashlib.sha256(content).hexdigest()[:16])
@@ -917,6 +993,10 @@ class Store(object):
                   "every": {"trail": "t.trail", "what": "s.info", "networks": "s.networks", "events": "s.asked + s.came", "last": "s.last"}}
     FOUND = "found f LEFT JOIN decisions d ON d.trail = f.what"
     FINDS = {"fresh": "d.kind IS NULL AND f.known = '' AND f.worth >= 40", "maybe": "d.kind IS NULL AND f.known = '' AND f.worth < 40"}
+    # what people reported by hand and nobody has answered. One line for each trail
+    TOLD = ("(SELECT trail, MAX(name) AS name, MAX(type) AS type, MAX(list) AS list, MAX(info) AS info, COUNT(*) AS people, COUNT(*) AS networks, SUM(kind = 'false') AS wrong, SUM(events) AS events, MAX(devices) AS devices, GROUP_CONCAT(NULLIF(note, ''), char(10)) AS notes, MIN(at) AS at, "
+            "',' || IFNULL(GROUP_CONCAT(DISTINCT NULLIF(country, '')), '') || ',' AS countries FROM tips GROUP BY trail) p LEFT JOIN decisions d ON d.trail = p.trail LEFT JOIN trails t ON t.trail = p.trail")
+    TOLD_OPEN = "d.kind IS NULL AND NOT (p.list = 'static' AND reason(p.trail) = '')"
     FIND_SORTS = {"what": "f.what", "networks": "f.networks", "events": "f.events", "first": "f.first"}
     SORTS = {"trail": "t.trail", "inside": "s.inside", "outside": "s.outside", "week": "s.week", "before": "s.before", "events": "s.events", "devices": "s.devices", "connected": "s.connected", "marked": "s.marked", "list": "t.list", "type": "t.type"}
     PAGE = 50
@@ -1029,6 +1109,8 @@ class Store(object):
                                    "seen s JOIN trails t ON t.id = s.trail LEFT JOIN summary x ON x.trail = s.trail LEFT JOIN decisions d ON d.trail = t.trail", "%s AND %s" % (where, found("t.trail", "s.info")), sorted_by(self.LOOK_SORTS[view], self.LOOKS[view]), arguments + [like] * 2, page, size)
             if view in self.FINDS:
                 return self._paged(db, "f.*, d.kind", self.FOUND, "%s AND %s" % (self.FINDS[view], found("f.what", "f.info", "f.beside", "f.trail")), sorted_by(self.FIND_SORTS, "f.worth DESC, f.networks DESC, f.events DESC, f.what"), (like,) * 4, page, size)
+            if view == "told":
+                return self._paged(db, "p.*, d.kind, t.id", self.TOLD, "%s AND %s" % (self.TOLD_OPEN, found("p.trail", "p.info", "p.notes", "p.name")), sorted_by({"what": "p.trail", "networks": "p.people", "at": "p.at"}, "p.people DESC, p.at, p.trail"), (like,) * 4, page, size)
             if view in self.NETWORKS:
                 return self._paged(db, "n.id, substr(n.hash, 1, 10) AS name, n.first, n.last, n.days, n.version, n.trails, n.unknown, n.ignored, n.held, n.note, n.setup, n.country, n.finds AS says_names, %s" % neighbours, "networks n", "%s AND %s" % (self.NETWORKS[view], found("n.hash", "IFNULL(n.setup, '')", "IFNULL(n.note, '')", within)),
                                    sorted_by(self.NETWORK_SORTS, "n.ignored > 0, n.held = 1, n.first DESC, n.id DESC"), (like,) * 3, page, size)
@@ -1106,6 +1188,7 @@ class Store(object):
                     "held": one("SELECT COUNT(*) FROM networks WHERE ignored = 0 AND held = 1"),
                     "ignored": one("SELECT COUNT(*) FROM networks WHERE ignored > 0"), "today": one("SELECT COUNT(*) FROM networks WHERE last = ? AND ignored = 0", _day()), "trails": one("SELECT COUNT(*) FROM seen"), "threats": one("SELECT COUNT(*) FROM threats"),
                     "kinds": dict(db.execute("SELECT kind, COUNT(*) FROM seen GROUP BY kind").fetchall()),
+                    "told": one("SELECT COUNT(*) FROM %s WHERE %s" % (self.TOLD, self.TOLD_OPEN)), "held_back": one("SELECT COUNT(*) FROM trails WHERE gone = '-'"),  # nosec B608
                     "look": dict(db.execute("SELECT s.sort, COUNT(*) FROM summary s JOIN trails t ON t.id = s.trail LEFT JOIN decisions d ON d.trail = t.trail WHERE d.kind IS NULL AND s.inside > 0 GROUP BY s.sort").fetchall()),
                     "reported": one("SELECT COUNT(*) FROM trails"), "contributors": self._contributors(db),
                     "joined": [tuple(_) for _ in db.execute("SELECT MAX(first, ?), COUNT(*) FROM networks WHERE ignored = 0 AND held <> 1 GROUP BY 1 ORDER BY 1", (_day(WINDOW),))],
@@ -1322,7 +1405,7 @@ class Public(Handler):
 
     def do_POST(self):
         def function():
-            action = {"/v1/report": self.store.take, "/v1/leave": self.store.leave}.get(self.path)
+            action = {"/v1/report": self.store.take, "/v1/leave": self.store.leave, "/v1/tell": self.store.tell, "/v1/told": self.store.told}.get(self.path)
             content = self.body(MAX_BODY)
             if action is None:
                 raise Refused(404, "there is nothing here")
@@ -1436,10 +1519,25 @@ class Server(ThreadingMixIn, HTTPServer):
         print("%s: %s" % sys.exc_info()[:2], file=sys.stderr, flush=True)
 
 
+def notify(store, last=None, url=os.environ.get("COMMUNITY_NOTIFY_URL")):
+    """Somebody waits for an answer: tells it (ntfy, or whatever takes a text), without a name. At most once an hour, and
+    not again for the same ones. `last`: (when, how many)"""
+
+    count = store.overview()["told"]
+    if not url or last and (count <= last[1] or time.time() - last[0] < 3600):
+        return last and (last[0], min(last[1], count))
+    if count:
+        text = "%d %s by hand %s for an answer" % (count, "report" if count == 1 else "reports", "waits" if count == 1 else "wait")
+        with urllib.request.urlopen(urllib.request.Request(url, text.encode("ascii"), {"Title": "Maltrail community"}), timeout=10):  # nosec B310
+            pass
+    return time.time(), count
+
+
 def keep(store):
     """Counts, cleans up and looks for a new list of trails, forever."""
 
     listed = trimmed = 0
+    told = None
     while True:
         started = time.time()
         try:
@@ -1455,11 +1553,15 @@ def keep(store):
             if started - listed > 3000:         # 65 bytes when it is still the same
                 listed = started
                 if store.published.update():
-                    store._publish()
+                    store.compare()
                     print("published trails: %d" % len(store.published.hashes), flush=True)
                 store.published.update_sources()
         except Exception as ex:
             print("%s: %s" % (type(ex).__name__, ex), file=sys.stderr, flush=True)
+        try:
+            told = notify(store, told)
+        except Exception as ex:
+            print("no notification: %s" % ex, file=sys.stderr, flush=True)
         time.sleep(max(REFRESH, 10 * (time.time() - started)))
 
 

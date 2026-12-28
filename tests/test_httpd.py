@@ -2619,7 +2619,7 @@ class TestFail2banReadsTheFieldsCorrectly(unittest.TestCase):
 
     ATTACKER = "203.0.113.66"
 
-    def _serve(self, log_line, false_alarms=None, path="/fail2ban"):
+    def _serve(self, log_line, false_alarms=None, path="/fail2ban", more="", ask=None):
         tmp = tempfile.mkdtemp(prefix="mt_f2b_")
         try:
             logdir = os.path.join(tmp, "logs"); os.makedirs(logdir)
@@ -2640,7 +2640,7 @@ class TestFail2banReadsTheFieldsCorrectly(unittest.TestCase):
                         json.dump({"id": "0" * 32, "false_alarms": false_alarms, "tag": "x"}, g)
                 f.write("USE_SERVER_UPDATE_TRAILS false\nMONITOR_INTERFACE any\nCAPTURE_BUFFER 10MB\n")
                 f.write("LOG_DIR %s\nTRAILS_FILE %s\nUPDATE_PERIOD 86400\nSENSOR_NAME probe\n"
-                        "DISABLE_CHECK_SUDO true\n" % (logdir, trails))
+                        "DISABLE_CHECK_SUDO true\n%s" % (logdir, trails, more))
             proc = subprocess.Popen([sys.executable, "server.py", "-c", cfg], cwd=REPO,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
@@ -2648,12 +2648,34 @@ class TestFail2banReadsTheFieldsCorrectly(unittest.TestCase):
                     try:
                         socket.create_connection(("127.0.0.1", port), timeout=0.5).close(); break
                     except OSError: time.sleep(0.25)
+                if ask:
+                    return ask(port)
                 _, _, body = _http(port, "GET", path)
                 return body.decode("utf-8", "replace").strip()
             finally:
                 _stop_server(proc)
         finally:
             import shutil; shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_a_report_by_hand(self):
+        """The dialog shows what would be sent, and nothing leaves without `send` or for another web site"""
+
+        def ask(port):
+            def post(method="POST", more=None, **fields):
+                fields = dict({"kind": "false", "raw": "(cdn).evil.example", "ref": "(static)", "type": "DNS", "info": "m (dummy)", "src": "192.168.0.7", "events": "3", "note": "50% off & more+"}, **fields)
+                body = "&".join("%s=%s" % (_, quote(quote(value))) for _, value in fields.items())
+                status, _, body = _http(port, method, "/report", body=body, headers=dict({"Content-Type": "application/x-www-form-urlencoded"}, **(more or {})))
+                return status, json.loads(body.decode("utf8")) if status == 200 else None
+            return [post(), post(ref="(custom)"), post(send="1"), post("GET")[0], post(more={"Sec-Fetch-Site": "cross-site"})[0], post(events="x" * 9)[0]]
+
+        from urllib.parse import quote
+        shown, own, sent, get, foreign, wrong = self._serve("", more="COMMUNITY_URL http://127.0.0.1:9\n", ask=ask)
+        self.assertEqual((shown[0], shown[1]["content"]["trail"], shown[1]["content"]["name"], shown[1]["content"]["events"], shown[1]["content"]["note"]), (200, "evil.example", "cdn.evil.example", 3, "50% off & more+"))
+        self.assertNotIn("192.168.", json.dumps(shown[1]))
+        self.assertIn("list of your own", own[1]["error"])
+        self.assertIn("error", sent[1])                     # it tried, and nobody is there
+        self.assertEqual((get, foreign, wrong), (405, 403, 200))
+        self.assertEqual(self._serve("", more="ENABLE_REPORTS false\n", ask=ask)[2:], [(403, None), 405, 403, 403])
 
     def test_a_known_false_alarm_bans_nobody(self):
         for path in ("/fail2ban", "/blacklist"):

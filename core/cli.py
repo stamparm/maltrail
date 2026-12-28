@@ -89,6 +89,9 @@ Looking back
 The Maltrail community
   maltrail community                     is this server in it, and exactly what it sends
   maltrail community on|off              join or leave
+  maltrail report false NAME [NOTE]      tell the people behind Maltrail that a trail is a false alarm. 'look' instead of
+                                         'false' asks them to have a look, also at what is on no list
+  maltrail report                        what was reported, and what came of it
 
   maltrail test                          is anything detected? Asks for a harmless name and waits for the event
   maltrail doctor                        check the installation
@@ -629,6 +632,33 @@ def community(arguments):
     print(json.dumps(report, indent=1, ensure_ascii=False))
 
 
+ANSWERS = {"open": "thank you. Somebody looks at it. 'maltrail report' says later what came of it", "gone": "already fixed: it is off the list and goes with the next update of the trails", "false": "known: it is a false alarm",
+           "real": "looked at before: it stays on the list", "add": "known: it is going on the list", "fine": "looked at before: it is harmless"}
+
+
+def report(arguments):
+    from core import community as shared
+    _configured()
+    if not arguments:
+        told = sorted(shared._told().items(), key=lambda _: _[1]["at"])
+        for trail, _ in told:
+            print("%s  %-40s %s%s" % (time.strftime("%Y-%m-%d", time.localtime(_["at"])), trail, "nobody has looked at it yet" if _["answer"] == "open" else ANSWERS.get(_["answer"], _["answer"]), " (%s)" % _["reason"] if _["reason"] else ""))
+        if not told:
+            print("nothing was reported yet. 'maltrail report false NAME' says that a trail is a false alarm")
+        return
+    if arguments[0] not in ("false", "look") or len(arguments) < 2:
+        raise Problem("usage: maltrail report [false|look NAME [NOTE]]")
+    if shared.config.ENABLE_REPORTS is False:
+        raise Problem("reports by hand are turned off here (ENABLE_REPORTS)")
+    try:
+        content = shared.tip(arguments[0], shared.about(arguments[1].strip().lower()), " ".join(arguments[2:]))
+        print("sending: %s" % json.dumps(content, ensure_ascii=False))
+        _ = shared.tell(content)
+    except ValueError as ex:
+        raise Problem("%s" % ex)
+    print(ANSWERS.get(_["answer"], _["answer"]) + (" (%s)" % _["reason"] if _["reason"] else ""))
+
+
 def update(arguments):
     from core import release
     if arguments[:1] == ["auto"] and arguments[1:] in ([], ["on"], ["off"]):
@@ -647,7 +677,7 @@ COMMANDS = {
     "settings": settings, "get": get, "set": set_, "reset": reset, "history": history, "undo": undo, "go-back": go_back,
     "restore": restore, "import": import_, "doctor": doctor, "users": users_, "user": user, "setup": setup, "trails": trails,
     "list": list_, "certificate": certificate, "confirm": confirm, "locate": locate, "alerts": alerts, "alert": alert,
-    "url": url, "ping": ping, "who": who, "test": test, "community": community, "update": update,
+    "url": url, "ping": ping, "who": who, "test": test, "community": community, "report": report, "update": update,
 }
 
 

@@ -1334,7 +1334,7 @@ def estimate_event_count(filepath, size):
 # and the endpoint becomes a cheap way to occupy a worker.
 MAX_RANGE_DAYS = 92
 
-ENDPOINTS = ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "contacts", "test", "triage", "reference", "aliases", "names", "false_alarms", "countries", "ripe", "ptr", "sensors", "config")
+ENDPOINTS = ("login", "logout", "whoami", "check_ip", "check", "trails", "ping", "blacklist", "fail2ban", "events", "live", "tail", "counts", "seen", "geo", "hunt", "meta", "contacts", "test", "triage", "reference", "aliases", "names", "false_alarms", "report", "countries", "ripe", "ptr", "sensors", "config")
 
 
 def _readable(path):
@@ -2743,7 +2743,8 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 # see /check). None when there is no opinion - the trail predates the sidecar or
                 # the sidecar was never built - and the UI then says nothing about it.
                 confidence = _confidence_lookup(trail)
-                payload = json.dumps({"reference": ref, "source": src, "confidence": confidence, "community": community.seen(trail)})
+                told = community.told({"trail": params.get("raw") or "", "reference": params.get("ref") or "", "type": params.get("type") or "", "src_ip": params.get("src") or "", "dst_ip": params.get("dst") or ""}) if params.get("raw") else None
+                payload = json.dumps({"reference": ref, "source": src, "confidence": confidence, "community": community.seen(trail), "told": told})
                 return payload
             except Exception:
                 if config.SHOW_DEBUG:
@@ -2776,6 +2777,27 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
 
             return json.dumps(community.false_alarms()).replace("<!", "<\\u0021")
+
+        def _report(self, params):
+            """Somebody reports a threat by hand (core/community.py:tip). Without `send` it only answers what would be sent."""
+
+            session = self.get_session()
+            status = _http_client.UNAUTHORIZED if session is None else _http_client.METHOD_NOT_ALLOWED if self.command != "POST" else _http_client.FORBIDDEN if self._foreign() or config.ENABLE_REPORTS is False else _http_client.OK
+            self.send_response(status)
+            self.send_header(HTTP_HEADER.CONNECTION, "close")
+            if status != _http_client.OK:
+                return None
+            self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
+
+            def number(name):
+                return min(int(params[name]), 10 ** 9) if re.match(r"\d{1,12}\Z", params.get(name) or "", re.A) else 0
+
+            try:
+                content = community.tip(params.get("kind"), {"trail": (params.get("raw") or "")[:4096], "info": params.get("info") or "", "reference": params.get("ref") or "", "type": params.get("type") or "",
+                                                             "src_ip": params.get("src") or "", "dst_ip": params.get("dst") or ""}, params.get("note") or "", number("events"), number("devices"))
+                return json.dumps({"told": community.tell(content)} if params.get("send") else {"content": content})
+            except (ValueError, IOError, OSError) as ex:
+                return json.dumps({"error": "%s" % ex})
 
         def _names(self, params):
             """{address: name} of the devices (IP_ALIASES), those in the user's own networks."""

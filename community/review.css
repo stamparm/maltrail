@@ -68,7 +68,7 @@ td:first-child{box-shadow:inset 3px 0 var(--edge,transparent)}
 a.name:hover{color:var(--accent);text-decoration:underline}
 .n{text-align:right}
 .num{font-family:var(--mono)}
-.sub{color:var(--muted)}
+.sub{color:var(--muted)}.quote{white-space:pre-line;overflow-wrap:anywhere}
 .type{display:inline-block;min-width:34px;text-align:center;border-radius:3px;padding:1px 5px;font:700 10px/15px var(--mono);color:#fff;background:#4a5568}
 .DNS{background:#3366cc}.IP{background:#c02f0e}.URL{background:#b85c00}.IPORT{background:#a61e4d}.HTTP{background:#0c7a13}.UA{background:#990099}.PORT{background:#0b7469}.PATH{background:#5561b5}
 .tag{display:inline-block;border:1px solid var(--line);border-radius:5px;padding:0 6px;font-size:11.5px;line-height:18px;color:var(--muted);margin-right:5px}

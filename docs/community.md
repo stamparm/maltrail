@@ -1,7 +1,7 @@
 # The Maltrail community
 
 One network sees little. Many networks together see what is a false alarm and what is spreading. Your server can take part
-in that. It is **off until an admin says yes**, and the dashboard asks once.
+in that. It is **off until an admin says yes**, and the dashboard asks once. Reporting [one threat by hand](#report-one-threat-by-hand) works without it.
 
 ```bash
 maltrail community                 is this server in it, and exactly what it sends
@@ -23,7 +23,8 @@ it is wrong, every server that takes part knows within half an hour. It sends no
 in the log and on the page (*denoise* sorts them out). Your own trails are never affected.
 
 **What we take off the list stops bothering you at once.** When a trail that was hit in the community is removed because it was wrong or too
-old, your server knows that within about two hours. It does not wait for the next update of the trails.
+old, your server knows that within about two hours. It does not wait for the next update of the trails. If many trails vanish at once, it
+looks like a damaged list and nobody is told, so a mistake of ours does not silence real alerts.
 
 **You see which hardware copes.** <https://community.sekuripy.hr/maltrail/> shows what Maltrail runs on everywhere, in percent, and
 how much traffic each kind of machine handles without losing packets.
@@ -31,7 +32,23 @@ how much traffic each kind of machine handles without losing packets.
 Everybody gets better trails too, with or without taking part, because the same trail is then fixed in the list. That reaches
 every Maltrail within a day.
 
-## What is sent
+## Report one threat by hand
+
+You do not have to take part for this. Right-click a threat and choose *Report to Maltrail*, or use the link in an opened one.
+Say that it is a false alarm, or ask us to have a look at it. A note helps, for example what the device is. When you mark a threat
+as a false positive, the dashboard offers to report it.
+
+The dialog shows exactly what is sent before you press the button: the trail, what Maltrail says about it, how often and on how many
+devices it was seen, your note and the version. Your name and the addresses of your network are not in it.
+
+A person looks at each report. Open the threat again later and it says what came of it. When the trail was wrong, it is corrected
+for everybody.
+
+Threats from your own lists cannot be reported, because only you can correct those. The command line does the same with
+`maltrail report false evil.example "our printer asks for it"`. To turn it off for everybody who uses your dashboard:
+`sudo maltrail set ENABLE_REPORTS false`.
+
+## What is sent once a day
 
 One report a day about the day before, usually a few kilobytes. For each trail of the public lists that was hit:
 
@@ -87,7 +104,7 @@ Maltrail cannot know what else is on that list.
 ## What happens with it
 
 The address a report comes from is not stored. Its country is, so that we see where Maltrail is used, and a keyed hash of its
-address range, so that nobody can pose as many networks. Single reports are deleted after 90 days, then only totals stay.
+address range, so that nobody can pose as many networks. Single reports are deleted after 90 days, then only totals stay. Reports by hand are deleted after 90 days too.
 
 Anybody can send anything to such a server, so it does not believe much:
 
@@ -114,3 +131,4 @@ and takes in a whole request before it passes it on (nginx does, Traefik needs t
 are probably false alarms, which are growing, why each is on the list, and which networks look odd. There you can call a trail a false alarm for all your sites. It asks for
 the password (any user name), and without a password file it stays closed. The server needs internet access to fetch the list of
 trails. `COMMUNITY_MAX_MB` limits the database, 2048 without it.
+Reports by hand wait on that page too. With `COMMUNITY_NOTIFY_URL`, for example a topic of ntfy, it tells you when there are new ones.

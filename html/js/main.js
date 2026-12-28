@@ -1551,6 +1551,26 @@
   function wlTrailable(t) { var nt = normTrail(t.trail); return nt !== "*" && (nt.indexOf(".") > -1 || !/heuristic/i.test(t.ref)); }
   // the filter for one trail. "*" (a list of paths) as a pattern matches every threat, so the paths are asked for as they stand
   function trailTok(t) { var nt = normTrail(t.trail); return "trail:" + (nt === "*" ? '"' + readableTrail(("" + t.trail).replace(HTTP_CODE_RE, "")) + '"' : nt); }
+  // ---- reports by hand: tell the people behind Maltrail (js/community.js, core/community.py:subject) ----
+  function reportable(t) { return !!state._reports && !/custom/i.test(t.ref) && (!/heuristic/i.test(t.ref) || !!threatExtIP(t) || seenAs(t).indexOf(".") > 0); }
+  function eventOf(t) { return { raw: "" + t.trail, info: "" + t.info, ref: "" + t.ref, type: "" + t.type, src: "" + t.src, dst: setList(t.dstS)[0] || "" }; }
+  function tellMaltrail(t, kind) {
+    var c = document.getElementById("tell_card"); if (c) c.remove();
+    MTCommunity.report(Object.assign(eventOf(t), { events: t.count, devices: setList(fromOutside(t) ? t.dstS : t.srcS).length }), kind || "false", function (told) { if (state._drawerT === t) paintTold(told); });
+  }
+  function paintTold(told) {
+    var b = document.getElementById("dwr_report"); if (!b || !told) return;
+    b.innerHTML = '<b>You reported this' + (told.kind === "false" ? " as a false alarm" : "") + ' on ' + esc(new Date(told.at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long" })) + '.</b> ' + esc(MTCommunity.answer(told));
+  }
+  // Marked as a false positive: that helps here only, so offer to have it corrected for everybody
+  function offerReport(t) {
+    var c = document.getElementById("tell_card"); if (c) c.remove();
+    if (!reportable(t) || falseAlarm(t) !== null) return;
+    c = document.createElement("section"); c.id = "tell_card"; c.className = "comm-ask upd-note"; c.setAttribute("role", "status");
+    c.innerHTML = '<div class="modal-h">Marked as a false positive</div><p>That is for your dashboard only. Report it, and it can be corrected for everybody.</p><div class="comm-actions"><button type="button" class="btn-primary">Report to Maltrail…</button><button type="button" class="btn-ghost">No thanks</button></div>';
+    var b = c.querySelectorAll("button"); b[0].onclick = function () { tellMaltrail(t, "false"); }; b[1].onclick = function () { c.remove(); };
+    document.body.appendChild(c); clearTimeout(state._tellCard); state._tellCard = setTimeout(function () { if (!c.contains(document.activeElement)) c.remove(); }, 15000);
+  }
   function openDrawer(t, byKeyboard) {
     state._drawerKbd = !!byKeyboard;   // focus ring on the close button only when opened from the keyboard
     var d = document.getElementById("drawer"), sc = document.getElementById("drawer_scrim"); if (!d || !t) return;
@@ -1626,6 +1646,7 @@
             esc((svc.length ? ":" + svc.slice(0, 2).join(",") + (svc.length > 2 ? "\u2026" : PORT_NAMES[svc[0]] && svc.length === 1 ? " " + PORT_NAMES[svc[0]] : "") + " " : "") + protos.join("/").toLowerCase()) + '</span></div>' +
           end(dsts, role(dsts[0]), "r") + '</div>' +
         (ext.length ? '<div class="dwr-look">Look up ' + ext.map(function (x, i) { return '<button data-x="' + i + '" title="' + esc(x[2] + " \u00b7 " + x[1]) + '">' + x[2] + ' \u2197</button>'; }).join("") + '</div>' : '') +
+        (reportable(t) ? '<div class="dwr-look" id="dwr_report">Something wrong here? <button data-a="tell" title="Tell the people behind Maltrail that this is a false alarm, or ask them to have a look">Report to Maltrail…</button></div>' : '') +
         '<div class="dwr-sec dwr-lanes"><h4>' + hdrIcon("events") + (isRange(currentDate()) ? 'Time of day' : 'The day') + '<span class="h4r">' + esc(hms(t.first)) + (t.first === t.last ? '' : ' \u2192 ' + esc(hms(t.last)) + ' \u00b7 ' + durationStr(t.first, t.last)) + '</span></h4>' + lanesHtml(t) + '</div>' +
         (DEMO ? '' : '<div class="dwr-sec dwr-hist"><h4>' + hdrIcon("history") + 'History</h4><div class="hist" id="dwr_hist"></div><div class="hist" id="dwr_hist2"></div>' +
           '<div class="dwr-netfirst" id="dwr_community"></div><div class="dwr-netfirst" id="dwr_netfirst"></div><div class="dwr-netfirst" id="dwr_attacker"></div></div><div class="dwr-sec" id="dwr_devs" hidden></div>') +
@@ -1657,7 +1678,7 @@
     if (!/heuristic/i.test(t.ref)) _drawerFirstSeen(d, seenAs(t), "dwr_netfirst", seenAs(t));   // "network memory" line from meta.sqlite (first-seen / observation count)
     // inbound (a public source hitting local hosts): the trail is a path on YOUR server, the attacker is what to know about
     if (isPubIP(t.src) && dsts.length && dsts.every(isPrivIP)) _drawerFirstSeen(d, t.src, "dwr_attacker", t.src);
-    _drawerSource(d, _nt);      // on-demand source citation (the trail's static-pile '# Reference:')
+    _drawerSource(d, _nt, t);      // on-demand source citation (the trail's static-pile '# Reference:')
     // clickable header chips: filter the table by this severity / threat-id / type, then close the drawer
     d.querySelectorAll(".dwr-f").forEach(function (el) {
       el.style.cursor = "pointer";
@@ -1668,9 +1689,10 @@
     var _wlt = d.querySelector('[data-a="wlt"]'); if (_wlt) _wlt.onclick = function () { whitelistTrail(t); closeDrawer(); };
     d.querySelector('[data-a="hide"]').onclick = function () { toggleHide(t.uidc); closeDrawer(); };
     d.querySelector('[data-a="copy"]').onclick = function () { copyText(caseText(t), this); };
+    var _te = d.querySelector('[data-a="tell"]'); if (_te) _te.onclick = function () { tellMaltrail(t, state.triage[t.uidc] === "fp" || falseAlarm(t) !== null ? "false" : "look"); };
     d.querySelector('[data-a="ioc"]').onclick = function () { copyText(iocsOf(t).map(defang).join("\n"), this); };
     d.querySelectorAll('[data-st]').forEach(function (b) { b.onclick = function () { var k = b.getAttribute('data-st'); setTriage(t.uidc, state.triage[t.uidc] === k ? null : k);   // stays open: mark it, then on to the next
-      d.querySelectorAll('[data-st]').forEach(function (x) { var on = state.triage[t.uidc] === x.getAttribute('data-st'); x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); }); }; });
+      d.querySelectorAll('[data-st]').forEach(function (x) { var on = state.triage[t.uidc] === x.getAttribute('data-st'); x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); }); if (k === "fp" && state.triage[t.uidc] === k && d.querySelector('[data-a="tell"]')) offerReport(t); }; });
     var _na = d.querySelector('#dwr_note'); if (_na) _na.onblur = function () { setNote(t.uidc, _na.value); };
     drawerTags(d, t);
     var _ta = d.querySelector('#dwr_tagadd');
@@ -1738,8 +1760,9 @@
       "sep",
       ["Investigating", function () { setTriage(t.uidc, "investigating"); }, "tr-investigating", "clock"],
       ["Resolved", function () { setTriage(t.uidc, "resolved"); }, "tr-resolved", "check"],
-      ["False positive", function () { setTriage(t.uidc, "fp"); }, "tr-fp", "ban"],
+      ["False positive", function () { setTriage(t.uidc, "fp"); offerReport(t); }, "tr-fp", "ban"],
       ["Clear status", function () { setTriage(t.uidc, null); }, ""],
+      reportable(t) ? ["Report to Maltrail…", function () { tellMaltrail(t, state.triage[t.uidc] === "fp" ? "false" : "look"); }, "", "ext"] : null,
       "sep",
       ["Whitelist source  " + src, function () { whitelistSrc(src); }, ""],
       wlTrailable(t) ? ["Whitelist trail  " + short(obs) + moreNames(t), function () { whitelistTrail(t); }, ""] : null,
@@ -3820,15 +3843,17 @@
           "." + (isNew ? ' <span class="nf-new">NEW</span>' : "");
       }).catch(function () {});
   }
-  function _drawerSource(d, trail) {
+  function _drawerSource(d, trail, t) {
     // on-demand source citation: the '# Reference:' of the static-trails pile this trail came from (scanned server-side)
     if (DEMO || !trail) return;
     var el = d.querySelector("#dwr_source"); if (!el) return;
-    fetch("/reference" + E.quiet("trail=" + encodeURIComponent(trail)), { credentials: "same-origin" })
+    var ev = reportable(t) ? eventOf(t) : {};
+    fetch("/reference" + E.quiet("trail=" + encodeURIComponent(trail) + Object.keys(ev).map(function (k) { return "&" + k + "=" + encodeURIComponent(ev[k]); }).join("")), { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (m) {
         if (!m || !d.classList.contains("open")) return;
         var others = d.querySelector("#dwr_community");
+        if (state._drawerT === t) paintTold(m.told);
         if (m.community && others) others.innerHTML = "Also seen on " + (m.community.others ? "<b>" + fmtN(m.community.others) + "</b> other networks" : "<b>at least one</b> other network") + " this month <span class=\"tt-dim\">(of " + fmtN(m.community.networks) + " in the Maltrail community)</span>";
         if (!m.reference && !m.source) return;
         var ref = m.reference || "";
@@ -4285,7 +4310,7 @@
 
   function askThings() {    // one card at a time: the question about the community, only an admin and only once, or a new version
     fetch("/config/me", { credentials: "same-origin", cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (m) { if (m && m.ask_community) MTCommunity.ask(); else if (m && m.update) newVersion(m.update); }).catch(function () { });
+      .then(function (m) { state._reports = !!(m && m.reports); if (m && m.ask_community) MTCommunity.ask(); else if (m && m.update) newVersion(m.update); }).catch(function () { });
   }
   // a command to run, copied with a click
   function cmdHtml(c) { return '<button class="cmd" type="button" data-cmd="' + esc(c) + '" title="Copy"><code>' + esc(c) + '</code>' + icon("copy", 13) + '</button>'; }

@@ -47,6 +47,7 @@ from core.settings import VERSION
 
 DEFAULT_URL = "https://community.sekuripy.hr/maltrail"
 STATE_FILE = "community.json"
+TOLD_FILE = "community_reports.json"            # what was reported by hand, and what came of it
 CHECK_PERIOD = 60           # seconds
 RETRY_PERIOD = 3600         # after a failed report
 SPREAD = 6 * 3600           # the reports of a day arrive over this many hours after midnight, not all at once
@@ -62,6 +63,11 @@ MAX_FALSE_ALARMS = 5000     # of a longer list the first ones
 MAX_REPLY = 3 * 1024 * 1024 # bytes. A server gone bad must not take this one along
 MAX_FOLLOWED = 50000        # trails of a day kept in memory while its log is read
 MAX_DEVICES = 1000
+MAX_NOTE = 500
+MAX_TOLD = 100              # reports by hand that are remembered, the latest
+MAX_TOLD_DAY = 30           # as many as community/server.py takes
+TOLD_PERIOD = 6 * 3600      # how often it is asked what came of them
+TOLD_KEEP = 60 * 86400
 
 # The references of trails anybody can download: Maltrail's own (static) and those of feeds/ (tests/test_community.py
 # compares). Not read from feeds/, where an admin may have put a feed of his own.
@@ -74,6 +80,7 @@ BAD_REPLY = (ValueError, TypeError, KeyError, AttributeError, OverflowError, Rec
 _lock = threading.Lock()        # the state file
 _failed = {"at": 0, "why": None}
 _asked = {"at": 0}              # for false alarms
+_followed = {"at": 0}           # for what came of reports by hand
 _wake = threading.Event()
 
 
@@ -109,12 +116,12 @@ def fetched_from(trail):
     return retval
 
 
-def _is_outside(host):
-    """A public address or name, with or without a port"""
+def _is_outside(host, cdn=False):
+    """A public address or name, with or without a port. `cdn`: also an address many names share"""
 
     host = host.rpartition(":")[0] or host if host.count(":") == 1 else host
     try:
-        return ipaddress.ip_address(host).is_global and not common.cdn_ip(host)
+        return ipaddress.ip_address(host).is_global and (cdn or not common.cdn_ip(host))
     except ValueError:
         return bool(re.match(r"(?=.{4,200}\Z)(?:[\w-]{1,63}\.)+[a-z][a-z-]{1,62}\Z", host, re.I)) and not _INTERNAL_RE.search(host.lower())
 
@@ -469,6 +476,9 @@ def step(now=None):
     """One look at whether there is something to do. Returns True when a report was sent."""
 
     now = time.time() if now is None else now
+    if not 0 <= now - _followed["at"] < TOLD_PERIOD:
+        _followed["at"] = now
+        follow(now)
     if not config.ENABLE_COMMUNITY:
         if os.path.exists(_path()) and not 0 <= now - _failed["at"] < RETRY_PERIOD:
             _failed.update(at=0 if leave() else now, why=None)
@@ -491,6 +501,136 @@ def step(now=None):
         return False
     _failed.update(at=0, why=None)
     return True
+
+
+# ---- reports by hand: somebody says that a trail is wrong, or wants it looked at. Also without taking part ----
+
+def subject(event):
+    """What a report about this event is about: the entry of the public list, or for a heuristic whatever public name
+    or address it found. Raises ValueError with the reason when there is nothing to report.
+
+    >>> subject({"trail": "(cdn).evil.example (NXDOMAIN)", "reference": "abuse.ch", "src_ip": "192.168.0.2", "dst_ip": "192.168.0.1"})
+    ('evil.example', 'abuse.ch', 'cdn.evil.example')
+    >>> subject({"trail": "(btmaq).com", "reference": "(heuristic)", "src_ip": "192.168.0.2", "dst_ip": "192.168.0.1"})
+    ('btmaq.com', 'heuristic', '')
+    >>> subject({"trail": "(/index.php?x=../../etc/passwd)", "reference": "(heuristic)", "src_ip": "5.6.7.8", "dst_ip": "192.168.0.3"})
+    ('5.6.7.8', 'heuristic', '')
+    """
+
+    trail, reference = event.get("trail") or "", event.get("reference") or ""
+    norm = verdict.normalized(trail)
+    if detection.NAME in trail:
+        raise ValueError("this is Maltrail's own test")
+    if "heuristic" in reference:
+        name = whole(trail, "") or norm
+        for what in (name, norm) + (() if event.get("type") == "DNS" else (event.get("dst_ip") or "", event.get("src_ip") or "")):       # the other end of DNS is only a resolver
+            if _is_outside(what, cdn=True):
+                return what.lower(), "heuristic", ""
+        raise ValueError("this is only about your own network, there is nothing in it that others know")
+    if not reference and _is_outside(trail, cdn=True):
+        return trail, "", ""        # on no list, see about()
+    if not _is_public(reference):
+        raise ValueError("this trail is on a list of your own, only you can correct it")
+    if not norm or norm == "*" or len(norm) > MAX_TRAIL:
+        raise ValueError("this is not one trail of a list")
+    return norm, re.split(r"[\s(+,)]+", reference.strip("( "))[0], whole(trail, norm) or ""
+
+
+def tip(kind, event, note="", events=0, devices=0):
+    """Everything that is sent, for whoever wants to see it first. `kind`: "false" (a false alarm) or "look" (please have a look)"""
+
+    if kind not in ("false", "look"):
+        raise ValueError("a report says 'false' or 'look'")
+    trail, source, name = subject(event)
+    if kind == "false" and not source:
+        raise ValueError("it is on none of the lists, so there is nothing to correct")
+    return {"kind": kind, "trail": trail, "name": name, "type": event.get("type") or "", "list": source, "info": re.sub(r" \((?:retro|\+\d+ more).*", "", event.get("info") or "")[:120],
+            "events": events, "devices": devices, "note": " ".join(note.split())[:MAX_NOTE], "version": release.current()}
+
+
+def about(name):
+    """The event a report about something typed in would have, with what the list of trails says about it."""
+
+    retval = {"trail": name, "type": "IP" if re.match(r"[\d.]+(:\d+)?\Z|[\da-fA-F:]+\Z", name) else "URL" if "/" in name else "DNS"}
+    try:
+        with open(config.TRAILS_FILE, encoding=UNICODE_ENCODING, errors="replace", newline="") as f:
+            for line in f:
+                if line.split(",", 1)[0].strip('"') == name:
+                    for row in csv.reader([line]):
+                        if len(row) >= 3:
+                            return dict(retval, info=row[1], reference=row[2])
+    except (IOError, OSError):
+        pass
+    return retval
+
+
+def _told():
+    try:
+        with open(os.path.join(config.LOG_DIR, TOLD_FILE), encoding="utf8") as f:
+            retval = json.load(f)
+        return retval if isinstance(retval, dict) else {}
+    except (IOError, OSError, ValueError):
+        return {}
+
+
+def _keep_told(change):
+    with _lock:
+        present = _told()
+        change(present)
+        latest = sorted(present.items(), key=lambda _: -_[1]["at"])[:MAX_TOLD]
+        path = os.path.join(config.LOG_DIR, TOLD_FILE)
+        with open(path + ".tmp", "w", encoding="utf8") as f:
+            json.dump(dict(latest), f)
+        os.replace(path + ".tmp", path)
+
+
+def _answered(answer):
+    return {"answer": answer["answer"][:20], "reason": answer["reason"][:200] if isinstance(answer.get("reason"), str) else ""}
+
+
+def tell(content):
+    """Send what tip() made. Returns what is remembered of it, raises ValueError with the reason when it did not arrive."""
+
+    now = int(time.time())
+    if sum(now - _["at"] < 86400 for _ in _told().values()) >= MAX_TOLD_DAY:
+        raise ValueError("%d reports a day are enough, please go on tomorrow" % MAX_TOLD_DAY)
+    text, response = _ask("/v1/tell", content)
+    try:
+        retval = dict(_answered(json.loads(text)), kind=content["kind"], list=content["list"], at=now)
+    except BAD_REPLY:
+        raise ValueError({400: "the community server knows no such trail, name or address", 404: "this community server does not take reports by hand", 429: "too many reports for today, please go on tomorrow"}.get(response.get("code"))
+                         or common.last_retrieve_error or "HTTP %s, not the answer of a community server" % response.get("code"))
+    _keep_told(lambda present: present.update({content["trail"]: retval}))
+    return retval
+
+
+def told(event):
+    """What was reported about the trail of this event, or None"""
+
+    try:
+        return _told().get(subject(event)[0])
+    except (ValueError, KeyError):
+        return None
+
+
+def follow(now=None):
+    """Ask what came of the reports nobody has looked at yet."""
+
+    now = time.time() if now is None else now
+    waiting = [{"trail": trail, "list": _.get("list")} for trail, _ in _told().items() if _.get("answer") == "open" and now - _["at"] < TOLD_KEEP]
+    if not waiting:
+        return
+    try:
+        answers = dict((trail, _answered(_)) for trail, _ in json.loads(_ask("/v1/told", {"trails": waiting})[0])["answers"].items())
+    except BAD_REPLY:
+        return                  # next time
+
+    def change(present):
+        for trail, answer in answers.items():
+            if trail in present:
+                present[trail].update(answer)
+    if answers:
+        _keep_told(change)
 
 
 def wake():

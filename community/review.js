@@ -34,6 +34,7 @@
   var SECTIONS = {
     overview: { views: { findings: ["", ""] } },
     decide: { views: {
+      told: ["reported by people", "Somebody pressed a button for each of these and waits for an answer. They see your decision, and the reason.", ["tip", "note", "where", "at", "choose"], "Nobody has reported anything that is not answered yet.", function (o) { return o.told; }],
       fresh: ["not on our list yet", "Many networks together see what is new. Add it, or say that it is harmless and it is gone from here.", FOUND, "Nothing new. It fills up as contributors move to 4.0, older versions do not send this.", function (o) { return o["new"]; }],
       maybe: ["seen once", "One network only, and nothing else speaks against it. When more networks see it, it moves up.", FOUND, "Nothing."],
       urgent: ["urgent", "Malware, or a mistake in our list?", DECIDE, "Nothing urgent.", function (o) { return (o.look[1] || 0) + (o.look[2] || 0); }],
@@ -71,6 +72,7 @@
   var KINDS = { malware: ["malware", "Listed as malware, or as something used for attacks"], suspicious: ["suspicious", "Normal software uses these too: address lookups, dynamic DNS, cheap domains"], scanner: ["attackers and scanners", "Addresses that try everybody"], tor: ["Tor", "Tor nodes"], gone: ["no longer listed", "It was on our list when it was reported"] };
   // column: [title, width, sort key, classes, what a mouse and a screen reader are told more]
   var COLUMNS = {
+    tip: ["What", "28%", "what", "wide two"], note: ["What they say", "", "", "says"],
     find: ["What", "26%", "what", "wide two"], evidence: ["Why it is here", "", "events", "says"], choose: ["", "270px", "", "act"],
     threat: ["What it is", "19%", "what", ""], kinds: ["Trails", "74px", "trails", "n", "Different names and addresses"], did: ["What happened", "", "events", "says"], where: ["Where", "150px", "networks", "", "Countries of the networks that reported it"], verdict: ["", "168px", "", "act"], saw: ["What it saw", "", "", "says"],
     pick: ["", "36px", "", "pick"], trail: ["Trail", "22%", "trail", "wide"], type: ["Type", "68px", "type"], why: ["What it is", "19%", "", ""], share: ["Networks", "132px", "inside", "", "Trusted networks where a device contacted it"],
@@ -210,10 +212,11 @@
     var c = r.cell, row = c.closest("tr"); c.textContent = "";
     if (row) row.classList.toggle("done", !!r.kind && at.section !== "decided");
     function add() { for (var i = 0; i < arguments.length; i++) if (arguments[i]) c.appendChild(arguments[i]); }
-    if (r.how && !r.kind) return add(virustotal(r.what), button("add to our list", function () { decide([r], "add"); }, "go", "Add " + r.what + " to our list"), button("harmless", function () { decide([r], "fine"); }, "", r.what + " is harmless"));
+    if (r.people && !r.kind) add(virustotal(r.trail));
+    if ((r.how || r.people && (!r.list || r.list === "heuristic")) && !r.kind) return add(r.how && virustotal(r.what), button("add to our list", function () { decide([r], "add"); }, "go", "Add " + r.what + " to our list"), button("harmless", function () { decide([r], "fine"); }, "", r.what + " is harmless"));
     if (!r.kind) return add(button("keep", function () { decide([r], "real"); }, "", "Keep " + r.trail + " on the list"), button("false alarm", function () { askFalse([r]); }, "bad", "Call " + r.trail + " a false alarm"));
     add(at.section !== "decided" && tag({ "false": "false alarm", add: "to add", fine: "harmless" }[r.kind] || "kept", r.kind === "real" ? "" : "good", r.reason), r.kind === "real" && button("why", function () {
-      ask("Why does " + r.trail + " stay?", (r.reason ? "So far: " + r.reason + ". " : "") + "For whoever looks at it next.", "Save", function (why) { decide([r], "real", why); }, "Why? Only shown on this page", true);
+      ask("Why does " + r.trail + " stay?", (r.reason ? "So far: " + r.reason + ". " : "") + "For whoever looks at it next, and for those who reported it by hand.", "Save", function (why) { decide([r], "real", why); }, "Why? Whoever reported it by hand sees this", true);
     }, "", "Say why " + r.trail + " stays"), button("undo", function () { decide([r], null); }, "", "Undo the decision about " + r.trail));
   }
   function picked() {
@@ -251,7 +254,9 @@
       case "network": return add(el("a", { "class": "name", href: link("network", "", r.id) }, r.name));
       case "find": c.title = r.what; return add(el("span", { "class": "name" }, r.what), el("div", { "class": "sub" }, HOW[r.how] || r.how));
       case "evidence": c.title = evidence(r); return add(evidence(r), beside(r) && el("div", { "class": "hot" }, beside(r)));
-      case "choose": r.trail = r.what; r.cell = c; choices(r); return c;
+      case "tip": c.title = r.trail; return add(r.id ? el("a", { "class": "name", href: link("trail", "", r.id) }, shown(r)) : el("span", { "class": "name" }, shown(r)), el("div", { "class": "sub" }, (r.why || r.list && r.list !== "heuristic" && !r.info ? why(r) : r.info || "on no list") + (r.name ? ", asked for " + r.name : "") + (!r.why && r.list === "heuristic" ? ", found by a heuristic" : "")));
+      case "note": return add(el("b", {}, r.wrong === r.people ? "A false alarm" : r.wrong ? n(r.wrong) + " say a false alarm, " + n(r.people - r.wrong) + " ask for a look" : "Please have a look"), r.events ? ", seen " + times(r.events) + (r.devices > 1 ? " by " + n(r.devices) + " devices" : "") : null, r.notes && el("div", { "class": "sub quote" }, r.notes));
+      case "choose": r.what = r.what || r.trail; r.trail = r.what; r.cell = c; choices(r); return c;
       case "threat": c.title = r.info + (MEANS[r.info] ? ": " + MEANS[r.info] : ""); return add(dot(r.what || r.kind), el("a", { "class": "what", href: r.trail ? filtered({ threat: r.info }) : trails("every", Object.assign({}, at.filters, { threat: r.info })) }, plain(r.info)), more(r.info));
       case "kinds": return number(r.trails);
       case "did": d = sentence(at.section === "network" ? Object.assign({ networks: 1, asked: r.inbound ? 0 : r.events, came: r.inbound ? r.events : 0 }, r, { inside: 1 }) : r, !r.trail); c.title = d; add(d); if (r.names && r.names.length && (r.trail || at.view === "reporters")) add(el("div", { "class": "sub" }, sayNames(r.names, r.trail))); return c;
@@ -479,11 +484,11 @@
     return el("section", { "class": "wrap who" }, tiles, el("div", { "class": "shares" }, share("Countries", c.countries, country, function (x) { return countryName(x); }), share("Hardware", c.hardware, function (x) { return x || "not said"; }, function (x) { return x.split(",")[0]; }), share("Systems", c.systems, function (x) { return x || "not said"; }, function (x) { return x; }), chart("Contributors over time", days, [["a", "networks"]])));
   }
   function cards() {
-    var o = facts, c = o.contributors, here = SECTIONS[at.section].of || at.section, places = c.countries.filter(function (x) { return x[0]; }), wrong = (o.look[1] || 0) + (o.look[2] || 0), decide = wrong + o["new"], done = o["false"] + o.real + o.add;
+    var o = facts, c = o.contributors, here = SECTIONS[at.section].of || at.section, places = c.countries.filter(function (x) { return x[0]; }), wrong = (o.look[1] || 0) + (o.look[2] || 0), decide = wrong + o["new"] + o.told, done = o["false"] + o.real + o.add;
     function card(section, name, number, text, warn, view) { return el("a", { href: link(section, view), "aria-current": here === section ? "page" : null }, el("strong", {}, name), number === null ? null : el("b", {}, n(number)), el("span", {}, text), warn && el("span", { "class": "warn" }, warn)); }
     put("cards", card("overview", "Overview", null, "what the reports say"), card("networks", "Contributors", c.count, places.length === 1 ? "from " + country(places[0][0]) : places.length ? "from " + places.length + " countries" : "", o.held ? n(o.held) + " suspicious" : ""),
       card("trails", "Trails", o.trails, o.threats ? "of " + many(o.threats, "threat") : ""),
-      !o.active && !o["new"] ? card("decide", "To decide", null, "starts about " + date(starts())) : card("decide", "To decide", decide, decide ? [o["new"] && n(o["new"]) + " new", o.look[1] && n(o.look[1]) + " probably false", o.look[2] && n(o.look[2]) + " growing"].filter(Boolean).join(", ") : "nothing urgent"),
+      !o.active && !o["new"] && !o.told ? card("decide", "To decide", null, "starts about " + date(starts())) : card("decide", "To decide", decide, decide ? [o.told && n(o.told) + " reported by people", o["new"] && n(o["new"]) + " new", o.look[1] && n(o.look[1]) + " probably false", o.look[2] && n(o.look[2]) + " growing"].filter(Boolean).join(", ") : "nothing urgent", null, o.told ? "told" : "fresh"),
       card("decided", "Decided", done || null, done ? [o.add && n(o.add) + " to add", n(o["false"]) + " false alarms", n(o.real) + " kept"].filter(Boolean).join(", ") : "nothing yet"));
   }
   function starts() { return daysBack(-Math.max(facts.trust_days - (facts.oldest || 0), 0)); }
@@ -494,7 +499,8 @@
     if (o.full) all.push(note("bad", "The database is full.", "New networks are turned away until old days are cleaned up."));
     if (!o.published) all.push(note("warn", "The list of trails is not here yet.", "Reports are turned away until it is, and the servers send them again later."));
     else if (Date.now() / 1000 - o.published_at > 3 * 86400) all.push(note("warn", "The list of trails is old.", "The last update that worked was on " + when(o.published_at) + "."));
-    if (!o.active && at.section === "decide" && !/^(fresh|maybe)$/.test(at.view)) all.push(note("good", "Not yet.", "A contributor counts after reports on " + o.trust_days + " different days, so that nobody can play games. The first one gets there about " + date(starts()) + "."));
+    if (o.held_back) all.push(note("warn", many(o.held_back, "trail") + " left our list at once.", "That looks like a damaged list, so members still get alerts about them. Call them false alarms by hand if they were removed on purpose."));
+    if (!o.active && at.section === "decide" && !/^(told|fresh|maybe)$/.test(at.view)) all.push(note("good", "Not yet.", "A contributor counts after reports on " + o.trust_days + " different days, so that nobody can play games. The first one gets there about " + date(starts()) + "."));
     put.apply(null, all);
   }
   function overview() {

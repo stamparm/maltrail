@@ -55,6 +55,9 @@ Open a threat to see:
 You can set a status (new, investigating, resolved, false positive), write a note, add tags, or hide the threat. These
 belong to your account and are there in another browser too. Other users do not see them.
 
+Is it wrong? *Report to Maltrail* in an opened threat, or with a right-click, tells us about a false alarm or asks us to have a look.
+It shows exactly what is sent, and later says [what came of it](community.md#report-one-threat-by-hand).
+
 Right-click a row for more. **Whitelist** in that menu hides something only in your own view. It is still logged and you
 still get alerts. To stop reports for everybody see [Never report something](trails.md#never-report-something).
 

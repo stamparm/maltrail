@@ -125,6 +125,7 @@ def me(request, _):
         "version": VERSION, "started": STARTED,
         "unconfirmed": max(0, int(pending["until"] - time.time())) if pending else None,
         "iterations": password.ITERATIONS,
+        "reports": config.ENABLE_REPORTS is not False,
         "ask_community": admin and _unanswered("ENABLE_COMMUNITY"),
         "update": release.notice() if admin or viewing_is_open() else None,
     }

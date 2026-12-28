@@ -103,6 +103,9 @@ Settings, users, own trails and events stay. More in [Installation](installation
 ```bash
 maltrail community                 is this server in it, and exactly what it sends
 maltrail community on              join, 'off' leaves
+maltrail report false evil.example "our printer asks for it"     reports a false alarm by hand
+maltrail report look evil.example  asks us to have a look, also at what is on no list
+maltrail report                    what was reported, and what came of it
 ```
 
 [The Maltrail community](community.md) says what that is.

@@ -35,6 +35,9 @@
     New malware is found together: the report also has what is not on a list yet, such as example.cc for the trail .cc, the
     files attackers fetch their malware from, who attacks, and what a device that looks infected talked to. ENABLE_COMMUNITY_FINDS turns that off for more anonymity.
     Whoever joined with a release candidate sends this too after the update. 'maltrail community' shows exactly what is sent, docs/community.md says the rest.
+[+] 'Report to Maltrail', with a right-click or in an opened threat: tells us about a false alarm, or asks us to have a look, one
+    threat at a time. It shows exactly what is sent, needs no membership of the community, and the threat later says what came of
+    it. On the command line it is 'maltrail report'. ENABLE_REPORTS turns it off.
 [+] A connection to a listed address says which name was asked for: '1.2.3.4:443 (connected, asked for www.example.com)'.
     Addresses at cloud providers change hands, and the name shows at once whether it is still the bad guy.
 [+] An opened threat and Retro-hunt list every device that contacted the name or the address, with the first and

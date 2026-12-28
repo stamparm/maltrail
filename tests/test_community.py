@@ -321,7 +321,7 @@ class ServerTest(Base):
         self.trusted(2, self.entry("other.example"))
         self.assertFalse(community.fetch_false_alarms() and community.false_alarms(), "the control: all of it is on the list")
         self.store.published.load(["9.8.7.6,x,y", "other.example,x,y"])
-        self.store._publish()
+        self.store.compare()
         self.assertTrue(community.fetch_false_alarms())
         self.assertEqual(community.false_alarms(), {"evil.example": community.RETIRED})
         self.assertTrue(community.is_false_alarm("evil.example", "(static)"))
@@ -331,7 +331,7 @@ class ServerTest(Base):
         self.assertEqual(community.false_alarms(), {"evil.example": "a CDN"}, "what a person wrote says more")
         self.store.decide("evil.example", None)
         self.store.published.load(["evil.example,x,y", "9.8.7.6,x,y", "other.example,x,y"])
-        self.store._publish()
+        self.store.compare()
         self.assertTrue(community.fetch_false_alarms())
         self.assertEqual(community.false_alarms(), {}, "it is back on the list")
         with open(os.path.join(ROOT, "html", "js", "main.js"), encoding="utf8") as f:
@@ -617,6 +617,107 @@ class ServerTest(Base):
                                    {"trail": {"name": "other.example"}, "inbound": False}, {"pattern": "new kind"}]},
     }
 
+    # ---- reports by hand ----
+
+    EVENT = {"trail": "(cdn).evil.example (NXDOMAIN)", "info": "some malware", "reference": "(static)", "type": "DNS", "src_ip": "192.168.77.1", "dst_ip": "10.0.0.53"}
+
+    def test_a_report_by_hand(self):
+        config.ENABLE_COMMUNITY = False                     # it needs no membership
+        content = community.tip("false", self.EVENT, "our  printer\n", 7, 2)
+        self.assertEqual(content, {"kind": "false", "trail": "evil.example", "name": "cdn.evil.example", "type": "DNS", "list": "static", "info": "some malware", "events": 7, "devices": 2, "note": "our printer", "version": content["version"]})
+        self.assertEqual(community.tell(content)["answer"], "open")
+        self.assertEqual([(_["trail"], _["people"], _["wrong"], _["notes"], _["name"], _["why"]) for _ in self.rows("told")], [("evil.example", 1, 1, "our printer", "cdn.evil.example", ["x", "y"])])
+        self.assertEqual((self.page("/api/overview")[1]["told"], self.store.db.execute("SELECT COUNT(*) FROM networks").fetchone()[0]), (1, 0))
+        community.follow()
+        self.assertEqual(community.told(self.EVENT)["answer"], "open")
+        self.page("/api/decide", {"trail": "evil.example", "kind": "real", "reason": "it is what it is"})
+        community.follow()
+        self.assertEqual((community.told(self.EVENT)["answer"], community.told(self.EVENT)["reason"]), ("real", "it is what it is"))
+        self.assertEqual(self.rows("told"), [])
+        self.assertIsNone(community.told(dict(self.EVENT, trail="other.example")))
+        self.assertFalse(os.path.exists(community._path()))         # nobody joined by this
+
+    def test_somebody_waits(self):
+        sent, url = [], "http://ntfy.example/x"
+        with mock.patch.object(server.urllib.request, "urlopen", lambda request, timeout: sent.append(request.data) or mock.MagicMock()):
+            last = server.notify(self.store, None, url)
+            self.assertEqual((sent, last[1]), ([], 0))
+            self.store.tell(b"12345678", b'{"kind": "look", "trail": "a.example"}')
+            self.assertEqual(server.notify(self.store, last, url), last)            # not twice within an hour
+            last = server.notify(self.store, (0, 0), url)
+            self.assertEqual((sent, last[1]), ([b"1 report by hand waits for an answer"], 1))
+            self.assertEqual(server.notify(self.store, (0, 1), url), (0, 1))        # nor again about the same one
+            self.store.decide("a.example", "fine")
+            self.assertEqual(server.notify(self.store, (0, 1), url), (0, 0))        # the next one counts again
+            self.assertIsNone(server.notify(self.store, None, None))
+        self.assertEqual(len(sent), 1)
+
+    def test_a_report_about_what_is_gone_already(self):
+        self.assertEqual(community.tell(community.tip("false", dict(self.EVENT, trail="was.example")))["answer"], "gone")
+        self.assertEqual(self.rows("told"), [])
+
+    def test_a_report_about_what_nobody_lists(self):
+        found = community.tip("look", dict(self.EVENT, trail="(btmaq).com", reference="(heuristic)"))
+        self.assertEqual((found["trail"], found["list"]), ("btmaq.com", "heuristic"))
+        community.tell(found)
+        self.assertEqual(community.about("evil.example")["reference"], "(static)")
+        community.tell(community.tip("look", community.about("new.example")))
+        self.assertEqual({(_["trail"], _["list"]) for _ in self.rows("told")}, {("btmaq.com", "heuristic"), ("new.example", "")})
+        self.page("/api/decide", {"trail": "new.example", "kind": "add"})
+        community.follow()
+        self.assertEqual(community.told({"trail": "new.example"})["answer"], "add")
+
+    def test_what_is_not_reported_by_hand(self):
+        for change in ({"reference": "(custom)"}, {"reference": "my-feed.example"}, {"reference": "(heuristic)", "trail": "nas.lan"}, {"reference": "(heuristic)", "trail": "192.168.77.5", "type": "DNS", "dst_ip": "9.9.9.9"}, {"trail": detection.NAME}):
+            self.assertRaises(ValueError, community.tip, "false", dict(self.EVENT, **change))
+        for name in ("nas.local", "192.168.0.1", "own.example"):
+            self.assertRaises(ValueError, community.tip, "look", community.about(name))
+        self.assertRaises(ValueError, community.tip, "false", community.about("new.example"))
+        self.assertRaises(ValueError, community.tip, "x", self.EVENT)
+
+    def test_hostile_reports_by_hand(self):
+        good = {"kind": "look", "trail": "new.example"}
+        self.assertEqual(self.post(good, path="/v1/tell", address="5.5.1.1")[0], 200)
+        for number, change in enumerate(({"kind": "x"}, {"trail": 5}, {"trail": "nas.lan"}, {"trail": "192.168.0.1"}, {"kind": "false"}, {"events": -1}, {"trail": "x" * 600}, {"events": 1e99})):
+            self.assertEqual(self.post(dict(good, **change), path="/v1/tell", address="5.5.2.1")[0], 400, change)
+        for content in (b"", b"[]", b"null", b"[" * 5000):
+            self.assertEqual(self.post(content, path="/v1/tell", address="5.5.3.1")[0], 400)
+            self.assertEqual(self.post(content, path="/v1/told", address="5.5.3.1")[0], 400)
+        self.post(dict(good, note="<b>\x00\u202e" + "n" * 9000, info="<i>", name={"a": 1}, list=["x"], version=5), path="/v1/tell", address="5.5.1.1")
+        row, = self.rows("told")                             # the same again replaces it
+        self.assertEqual((len(row["notes"]) <= server.MAX_NOTE, "\x00" in row["notes"], "\u202e" in row["notes"], row["info"], row["people"]), (True, False, False, "i", 1))
+        codes = [self.post(dict(good, trail="n%d.example" % _), path="/v1/tell", address="5.5.4.1")[0] for _ in range(server.MAX_TOLD_PLACE + 1)]
+        self.assertEqual((codes[-2], codes[-1]), (200, 429))
+        self.assertEqual({_["name"] for _ in self.rows("networks")}, set())
+
+    def test_a_report_the_other_end_does_not_take(self):
+        config.COMMUNITY_URL = self.public + "/older"
+        with self.assertRaisesRegex(ValueError, "does not take reports by hand"):
+            community.tell(community.tip("false", self.EVENT))
+        config.COMMUNITY_URL = "http://127.0.0.1:9"
+        self.assertRaises(ValueError, community.tell, community.tip("false", self.EVENT))
+        self.assertIsNone(community.told(self.EVENT))
+
+    # Half a list arrives: every real malware trail that is missing would be silenced for everybody
+    def test_many_trails_gone_at_once(self):
+        names = ["m%d.example" % _ for _ in range(100)]
+        self.store.published.load(["%s,x,(static)" % _ for _ in names])
+        self.trusted(1, *[self.entry(_) for _ in names])
+        self.store.published.load(["%s,x,(static)" % _ for _ in names[60:]])
+        self.store.compare()
+        self.assertEqual(json.loads(self.store.false_alarms[0].decode("ascii")), {"false_alarms": {}})
+        self.assertEqual(self.page("/api/overview")[1]["held_back"], 60)
+        self.store.published.load(["%s,x,(static)" % _ for _ in names])
+        self.store.compare()
+        self.assertEqual(self.page("/api/overview")[1]["held_back"], 0)
+        self.store.published.load(["%s,x,(static)" % _ for _ in names[5:]])         # what a correction looks like
+        self.store.compare()
+        self.assertEqual(set(json.loads(self.store.false_alarms[0].decode("ascii"))["false_alarms"]), set(names[:5]))
+        with self.store.lock, self.store.db:
+            self.store.db.execute("UPDATE trails SET gone = '2020-01-01' WHERE gone IS NOT NULL")
+        self.store.compare()                                 # everybody has the new list by then
+        self.assertEqual(json.loads(self.store.false_alarms[0].decode("ascii")), {"false_alarms": {}})
+
     def test_every_version_is_understood(self):
         for number, (version, report) in enumerate(sorted(self.SENT.items())):
             code, answer = self.post(dict(report, id="%032x" % number), address="5.7.%d.1" % number)
@@ -739,7 +840,7 @@ class ServerTest(Base):
     def test_the_page_and_the_server_know_the_same_views(self):
         with open(os.path.join(os.path.dirname(server.__file__), "review.js")) as f:
             views = re.findall(r'(?:^\s+|views: \{ ?)"?([a-z-]+)"?: \["', f.read().split("var COLUMNS")[0], re.M)
-        self.assertEqual(set(views), set(server.Store.VIEWS) | set(server.Store.LOOKS) | set(server.Store.NETWORKS) | set(server.Store.PARTS) | set(server.Store.FINDS) | {"add", "fine", "false", "real", "journal", "findings"})
+        self.assertEqual(set(views), set(server.Store.VIEWS) | set(server.Store.LOOKS) | set(server.Store.NETWORKS) | set(server.Store.PARTS) | set(server.Store.FINDS) | {"told", "add", "fine", "false", "real", "journal", "findings"})
 
     def test_what_happened(self):
         """The first page and the filters, with an infected device, a noisy one and somebody who knocks everywhere"""

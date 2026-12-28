@@ -1165,6 +1165,17 @@ body.light .console{--c-bg:#ffffff;--c-bar:#f6f8fb;--c-border:#d5dde8;--c-rule:#
 .comm-actions .linkbtn{flex-basis:100%;text-align:left;background:none;border:0;padding:2px 0 0;font:inherit;color:var(--accent);cursor:pointer}
 .comm-actions .linkbtn:hover{text-decoration:underline}
 .comm-modal{width:640px}
+.comm-report{width:480px}
+.comm-what{font-family:var(--mono);font-size:14px;color:var(--text);overflow-wrap:anywhere;margin:0 0 14px}
+.comm-what span{display:block;font-family:var(--sans);font-size:12.5px;color:var(--muted);margin-top:3px}
+.modal .comm-kind{display:flex;gap:10px;align-items:flex-start;margin:0 0 10px;cursor:pointer}
+.modal .comm-kind input{width:auto;margin:3px 0 0;accent-color:var(--accent)}
+.comm-kind b{display:block;font-weight:600}
+.comm-kind span{color:var(--muted);font-size:12.5px;line-height:1.45}
+.comm-kind b{color:var(--text);font-size:13.5px}
+.comm-report textarea{width:100%;resize:vertical;background:var(--input-bg);border:1px solid var(--line-solid);border-radius:8px;padding:9px 11px;color:var(--text);font:inherit;font-size:13px}
+.comm-report details{margin:12px 0}
+.comm-report summary{cursor:pointer;color:var(--accent);font-size:12.5px;margin-bottom:8px}
 /* a newer Maltrail, and the command for it (js/main.js newVersion, paintSensors) */
 .upd-note{width:340px;padding:16px 18px}
 .upd-note .modal-h{display:flex;align-items:center;font-size:15px}
