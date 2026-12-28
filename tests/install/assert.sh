@@ -445,11 +445,10 @@ STUB
     ! update maltrail update >/tmp/update-broken.log 2>&1 && grep -q 'Nothing was changed' /tmp/update-broken.log &&
         [ "$(git -c safe.directory="$PREFIX" -C "$PREFIX" rev-parse HEAD)" = "$was" ] && echo "A update-broken-download-changes-nothing"
     cp "$gh/repo/install.sh" "$gh/m/raw/99.1/install.sh"
-    # a release whose sensor cannot be had: the program is new, the sensor is not, and that is no success
+    # a release whose sensor cannot be had: the one that is there stays, and so does the program that goes with it
     if [ -x "$SENSOR" ]; then
-        if ! update maltrail update >/tmp/update-half.log 2>&1 && grep -q 'NOT complete: the sensor' /tmp/update-half.log; then echo "A update-says-what-is-missing"; else cat /tmp/update-half.log; fi
-        sh "$SRC"/install.sh "$@" >/dev/null 2>&1; rm "$PREFIX/.release"
-        PATH="$gh/bin:$PATH" systemctl restart maltrail-server.service; sleep 5
+        if ! update maltrail update >/tmp/update-half.log 2>&1 && grep -q 'was not changed and goes on as before' /tmp/update-half.log && grep -q 'did NOT finish' /tmp/update-half.log &&
+            [ "$(git -c safe.directory="$PREFIX" -C "$PREFIX" rev-parse HEAD)" = "$was" ] && [ -x "$SENSOR" ]; then echo "A update-without-a-sensor-changes-nothing"; else cat /tmp/update-half.log; fi
     fi
     if update MALTRAIL_SENSOR_BIN="$gh/sensor" maltrail update >/tmp/update.log 2>&1 && grep -q '^Updated from .* to 99.1: the server runs, the dashboard answers' /tmp/update.log &&
         maltrail ping | grep -q 'version 99.1' && [ "$(maltrail get HEADER_LOGO)" = marker ]; then echo "A update"; else echo "maltrail update:"; cat /tmp/update.log /tmp/server-update.log; fi
