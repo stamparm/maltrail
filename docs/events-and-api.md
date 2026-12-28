@@ -32,7 +32,7 @@ The types:
 | `URL`, `PATH` | a web address, or the part after the host |
 | `HTTP`, `UA` | something else in a web request, or its User-Agent |
 | `PORT` | many ports, as in a scan |
-| `JA3`, `JA4` | the way a program starts TLS. It stays the same when malware moves to another server |
+| `JA3`, `JA4` | the way a program starts TLS. It stays the same when malware moves to another server. Only for fingerprints in your own trails, the downloaded ones have none |
 | `CERT` | the certificate of a server. It can be read only up to TLS 1.2 |
 
 After the trail there can be what came of it, for example `evil.example (NXDOMAIN)` or `198.51.100.7 (connected)`. With

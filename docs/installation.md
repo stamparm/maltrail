@@ -106,7 +106,7 @@ Not every copy can update itself. In these cases `maltrail update` shows the rig
 | Maltrail came | Update it |
 | --- | --- |
 | as a container | see [Docker](../docker/README.md#a-new-version) |
-| as a package of FreeBSD or a plugin of OPNsense | the way the system updates its packages |
+| as a package of FreeBSD or a plugin of OPNsense | the way the system updates its packages. They are far behind at the moment, so on FreeBSD the installer is the better way |
 | as a git checkout | with `git pull`, then run `sudo sh install.sh` in it again if it was installed that way |
 
 Version 3.7 and older do not have the command. Run the installer again and see [Upgrading to 4.0](upgrading.md).

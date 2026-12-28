@@ -450,7 +450,7 @@
   // signature of the active filter inputs — used to re-render the cards/chart only when the filtered SET changes
   function statsFilterSig() {
     return (state.input || "") + "" + (state.sev == null ? "" : state.sev) + "" +
-           (state.filters || []).join("") + "" + (state.showHidden ? "1" : "0") + (state.denoise ? "d" : "") + (state.newOnly ? "n" : "") + (state.landedOnly ? "l" : "") + (state._seen ? state._seenFor : "") + "" +
+           (state.filters || []).join("") + "" + (state.showHidden ? "1" : "0") + (state.showFp ? "f" : "") + (state.denoise ? "d" : "") + (state.newOnly ? "n" : "") + (state.landedOnly ? "l" : "") + (state._seen ? state._seenFor : "") + "" +
            _viewVer + "\u0001" + wlCount() + "" + Object.keys(state.hidden || {}).length;
   }
 
@@ -1346,6 +1346,12 @@
     if (f.indexOf("resolved") > -1) return null;
     return f.length ? false : null;
   }
+  // what to do about it, "" when there is nothing to say. Not in the verdict, whose words are the server's too (core/verdict.py)
+  function adviceOf(t, v) {
+    if (!isPrivIP(t.src) || isResolver(t) || falseAlarm(t) !== null) return "";
+    if (/^potential infection/.test(t.info)) return "It tried many devices on a port that worms spread through. A scanner that you run yourself does the same. If it is not that, take it off the network.";
+    return v[0] === "bad" && t.sev === 3 && !/^potential malware infection/.test(t.info) ? "Find out which program did that. Until you know, take the device off the network." : "";
+  }
   // [tone, headline, one sentence], plain text: the drawer shows it, "copy report" pastes it.
   function verdictOf(t) {
     var codes = httpCodes(t), o = outcomes(t), src = t.src, who = aliasOf(src) || src, res = isResolver(t), hit = (state._askedBy || {})[t.uidc], at = "";
@@ -1565,10 +1571,17 @@
   // Marked as a false positive: that helps here only, so offer to have it corrected for everybody
   function offerReport(t) {
     var c = document.getElementById("tell_card"); if (c) c.remove();
-    if (!reportable(t) || falseAlarm(t) !== null) return;
+    var tell = reportable(t) && falseAlarm(t) === null, names = namesOf(t), mute = state._admin && names.length === 1;
+    if (!tell && !mute) return;
     c = document.createElement("section"); c.id = "tell_card"; c.className = "comm-ask upd-note"; c.setAttribute("role", "status");
-    c.innerHTML = '<div class="modal-h">Marked as a false positive</div><p>That is for your dashboard only. Report it, and it can be corrected for everybody.</p><div class="comm-actions"><button type="button" class="btn-primary">Report to Maltrail…</button><button type="button" class="btn-ghost">No thanks</button></div>';
-    var b = c.querySelectorAll("button"); b[0].onclick = function () { tellMaltrail(t, "false"); }; b[1].onclick = function () { c.remove(); };
+    c.innerHTML = '<div class="modal-h">Marked as a false positive<button class="modal-x" type="button" aria-label="Close" title="Close" data-k="no">' + icon("close", 13) + '</button></div><p>It is out of your list now. The line above the table brings it back.' + (tell ? ' Report it, and it can be corrected for everybody.' : '') + '</p><div class="comm-actions">' +
+      (tell ? '<button type="button" class="btn-primary" data-k="tell">Report to Maltrail…</button>' : '') + (mute ? '<button type="button" class="btn-ghost" data-k="mute">Mute its alerts…</button>' : '') + '</div>';
+    c.querySelectorAll("button").forEach(function (b) { b.onclick = function () {
+      var k = b.getAttribute("data-k"); if (k === "tell") return tellMaltrail(t, "false");
+      c.remove(); if (k === "mute") location.href = "/settings#mute=" + encodeURIComponent(t.src + ";" + names[0]);
+    }; });
+    var foot = document.querySelector("#drawer.open .dwr-foot");      // the open threat lies over the corner of the page
+    if (foot) { foot.insertBefore(c, foot.firstChild); return; }
     document.body.appendChild(c); clearTimeout(state._tellCard); state._tellCard = setTimeout(function () { if (!c.contains(document.activeElement)) c.remove(); }, 15000);
   }
   function openDrawer(t, byKeyboard) {
@@ -1640,7 +1653,7 @@
         attackChipsHTML(t.info) +
         (RETRO_RX.test(t.info) ? '<div class="dwr-retro"><b>RETRO detection.</b> This was first seen on your network on <b>' + esc(RETRO_RX.exec(t.info)[1]) + '</b>, before the trail was listed' + (RETRO_RX.exec(t.info)[2] ? ', under ' + RETRO_RX.exec(t.info)[2] + ' names' : '') + '. The event time is when the trail update found it.' + (t.src === "-" ? '' : ' Every device that contacted it has an event of its own.') + '</div>' : '') +
         (falseAlarm(t) === null ? '' : '<div class="dwr-retro"><b>' + (falseAlarm(t) === RETIRED ? 'No longer on the list.</b> We took this trail off Maltrail\'s list, because it was wrong or too old. You get no alerts about it, and it goes with your next trail update.' : 'Known false alarm.</b> ' + esc(falseAlarm(t)) + '. The Maltrail community looked at this trail. You get no alerts about it, and it is being corrected in the list.') + '</div>') +
-        '<div class="dwr-verdict v-' + v[0] + '"><b>' + esc(v[1]) + '</b><span>' + esc(v[2]) + '</span></div>' +
+        '<div class="dwr-verdict v-' + v[0] + '"><b>' + esc(v[1]) + '</b><span>' + esc(v[2]) + '</span>' + (adviceOf(t, v) ? '<em>' + esc(adviceOf(t, v)) + '</em>' : '') + '</div>' +
         '<div class="dwr-flow">' + end(srcs, role(srcs[0]), "") +
           '<div class="fl-mid' + (back ? ' back' : '') + '"' + (back ? ' title="' + REPLY_TIP + '"' : '') + '><b>' + fmtN(t.count) + '\u00d7</b><i></i><span' + (rk.length ? ' class="risky" title="' + esc(rk.join("; ")) + '"' : '') + '>' +
             esc((svc.length ? ":" + svc.slice(0, 2).join(",") + (svc.length > 2 ? "\u2026" : PORT_NAMES[svc[0]] && svc.length === 1 ? " " + PORT_NAMES[svc[0]] : "") + " " : "") + protos.join("/").toLowerCase()) + '</span></div>' +
@@ -1692,7 +1705,7 @@
     var _te = d.querySelector('[data-a="tell"]'); if (_te) _te.onclick = function () { tellMaltrail(t, state.triage[t.uidc] === "fp" || falseAlarm(t) !== null ? "false" : "look"); };
     d.querySelector('[data-a="ioc"]').onclick = function () { copyText(iocsOf(t).map(defang).join("\n"), this); };
     d.querySelectorAll('[data-st]').forEach(function (b) { b.onclick = function () { var k = b.getAttribute('data-st'); setTriage(t.uidc, state.triage[t.uidc] === k ? null : k);   // stays open: mark it, then on to the next
-      d.querySelectorAll('[data-st]').forEach(function (x) { var on = state.triage[t.uidc] === x.getAttribute('data-st'); x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); }); if (k === "fp" && state.triage[t.uidc] === k && d.querySelector('[data-a="tell"]')) offerReport(t); }; });
+      d.querySelectorAll('[data-st]').forEach(function (x) { var on = state.triage[t.uidc] === x.getAttribute('data-st'); x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); }); if (k === "fp" && state.triage[t.uidc] === k) offerReport(t); }; });
     var _na = d.querySelector('#dwr_note'); if (_na) _na.onblur = function () { setNote(t.uidc, _na.value); };
     drawerTags(d, t);
     var _ta = d.querySelector('#dwr_tagadd');
@@ -2094,15 +2107,17 @@
     // query - is cached WITHOUT the severity buttons, because severity is a single integer compare
     // on a field that never changes after a threat is built. Clicking high/medium/low/all is one of
     // the most-used controls on the page and it was re-running the whole chain over every threat.
-    var bsig = _viewVer + "\u0001" + (state.showHidden ? 1 : 0) + (state.denoise ? "d" : "") + (state.newOnly ? "n" : "") + (state.landedOnly ? "l" : "") + (state._seen ? state._seenFor : "") +
+    var bsig = _viewVer + "\u0001" + (state.showHidden ? 1 : 0) + (state.showFp ? "f" : "") + (state.denoise ? "d" : "") + (state.newOnly ? "n" : "") + (state.landedOnly ? "l" : "") + (state._seen ? state._seenFor : "") +
                "\u0001" + state.input + "\u0001" + state.filters.join("\u0002");
     var base = state._vbList;
     if (state._vbSig !== bsig || !base) {
       var chips = state.filters, q = compileQuery(state.input);
-      var hidden = state.hidden, showH = state.showHidden, dn = state.denoise, noiseN = 0, seen = state._seen, nOnly = state.newOnly, oldN = 0, lOnly = state.landedOnly, missN = 0, hidN = 0, wlN = 0;
+      var hidden = state.hidden, showH = state.showHidden, dn = state.denoise, noiseN = 0, seen = state._seen, nOnly = state.newOnly, oldN = 0, lOnly = state.landedOnly, missN = 0, hidN = 0, wlN = 0, tri = state.triage, fpN = 0,
+          showF = state.showFp || /(^|[\s-])status:/.test(chips.join(" ") + " " + state.input);      // a false positive is put away, unless somebody asks for it
       whoAsked();
       base = state.all.filter(function (t) {
         if (!showH && hidden[t.uidc]) { hidN++; return false; }
+        if (!showF && tri[t.uidc] === "fp" && state.input !== t.uidc) { fpN++; return false; }
         if (isWL(t)) { wlN++; return false; }
         for (var ci = 0; ci < chips.length; ci++) if (!matchToken(t, chips[ci])) return false;
         if (!q(t)) return false;
@@ -2111,7 +2126,7 @@
         if (lOnly && !landed(t)) { missN++; return false; }
         return true;
       });
-      state._noiseN = noiseN; state._oldN = oldN; state._missN = missN; state._hidN = hidN; state._wlN = wlN;
+      state._noiseN = noiseN; state._oldN = oldN; state._missN = missN; state._hidN = hidN; state._wlN = wlN; state._fpN = fpN;
       var vs = { 1: 0, 2: 0, 3: 0 };
       for (var si = 0; si < base.length; si++) vs[base[si].sev]++;
       state._vbSev = vs;   // the severity pills count what the switches and filters leave
@@ -2279,13 +2294,19 @@
       if (state.landedOnly && state._missN) why.push(state._missN + " not known to have got through (landed)");
       if (state._hidN) why.push(state._hidN + " hidden");
       if (state._wlN) why.push(state._wlN + " whitelisted");
+      if (state._fpN) why.push(state._fpN + " false positive" + (state._fpN === 1 ? "" : "s"));
       tb.innerHTML = '<tr><td colspan="11" class="emptystate">' +
-        (active ? 'No threats match the current filter. <a href="#" data-clear="1">Clear the filters</a>'
+        (active ? 'No threats match the current filter' + (why.length ? ', but some that do are hidden: ' + why.join(", ") + '. <a href="#" data-all="1">Show them</a> or <a' : '. <a') + ' href="#" data-clear="1">' + (why.length ? 'clear' : 'Clear') + ' the filters</a>'
                 : why.length ? 'All of this day\'s threats are hidden: ' + why.join(", ") + ' - see the count line above.'
                 : state._building ? 'The trails are being downloaded, so nothing is detected yet. This takes a few minutes.'
+                : state._blind && currentDate() === todayStr() ? esc(state._blind) + ' <a href="#" data-sens="1">See the sensors</a>'
                 : 'No threats recorded for this day.' + (DEMO ? '' : ' <a href="#" data-prev="1">Previous day</a>')) + '</td></tr>';
       var cl = tb.querySelector("[data-clear]");
       if (cl) cl.onclick = function (e) { e.preventDefault(); state.filters = []; state.input = ""; state.sev = null; var f = document.getElementById("filter"); if (f) f.value = ""; state.page = 0; refresh(); };
+      var al = tb.querySelector("[data-all]");
+      if (al) al.onclick = function (e) { e.preventDefault(); state.showHidden = true; state.denoise = state.newOnly = state.landedOnly = false; if (state._fpN) state.showFp = true; refresh(); };
+      var sn = tb.querySelector("[data-sens]");
+      if (sn) sn.onclick = function (e) { e.preventDefault(); openSensors(); };
       var pv = tb.querySelector("[data-prev]");
       if (pv) pv.onclick = function (e) { e.preventDefault(); shiftDay(-1); };
       return;
@@ -2296,7 +2317,7 @@
     whoAsked();
     for (var i = 0; i < n; i++) {
       var t = list[i], tc = TYPE_COLORS[t.type] || "#8A97AD", isH = !!state.hidden[t.uidc];
-      var cls = sevClass(t.sev) + (isH ? " ishidden" : "") + (state.newUids[t.uidc] ? " isnew" : "");
+      var cls = sevClass(t.sev) + (isH || state.triage[t.uidc] === "fp" ? " ishidden" : state.triage[t.uidc] === "resolved" ? " isdone" : "") + (state.newUids[t.uidc] ? " isnew" : "");
       var hue = (murmur3(t.uidc, 7) >>> 0) % 360; var trg = state.triage[t.uidc];                                 // deterministic per-threat color
       // condense only REAL grouping parens; escaped \\( \\) are literal chars (legacy main.js:634) — never condensed
       // escaped \( \) are literal chars (legacy main.js:634); placeholders keep them out of grouping-paren detection
@@ -3134,12 +3155,14 @@
     if (state.newOnly) parts.push(state._seenErr ? 'history not available, nothing hidden by novel \u00b7 <a href="#" data-act="nwretry">retry</a>' : !state._seen ? 'checking history\u2026' : state._oldN ? '<a href="#" data-act="nw" title="Hidden by novel: logged on an earlier day. Click to show them">' + state._oldN + ' seen before</a>' : '');
     if (state.landedOnly && state._missN) parts.push('<a href="#" data-act="ld" title="Hidden by landed: it failed, or how it ended was not seen. Click to show them">' + state._missN + ' did not land</a>');
     parts = parts.filter(Boolean);
+    if (state._fpN || state.showFp) parts.push((state.showFp ? 'false positives' : state._fpN + ' false positive' + (state._fpN === 1 ? '' : 's')) + ' \u00b7 <a href="#" data-act="fp">' + (state.showFp ? "hide" : "show") + '</a>');
     if (!hc && !wc && !parts.length) { hi.style.display = "none"; hi.innerHTML = ""; return; }
     hi.style.display = "";
     if (hc) parts.push(hc + ' hidden · <a href="#" data-act="toggle">' + (state.showHidden ? "hide" : "show") + '</a> · <a href="#" data-act="clear">clear</a>');
     if (wc) parts.push('<a href="#" data-act="wl" title="See and edit the whitelist">' + wc + ' whitelisted</a>');
     hi.innerHTML = '· ' + parts.join(' · ');
     var _tg = hi.querySelector('[data-act="toggle"]'); if (_tg) _tg.onclick = function (e) { e.preventDefault(); state.showHidden = !state.showHidden; refresh(); };
+    var _fp = hi.querySelector('[data-act="fp"]'); if (_fp) _fp.onclick = function (e) { e.preventDefault(); state.showFp = !state.showFp; refresh(); };
     var _cl = hi.querySelector('[data-act="clear"]'); if (_cl) _cl.onclick = function (e) { e.preventDefault(); unhideAll(); };
     var _dn = hi.querySelector('[data-act="dn"]'); if (_dn) _dn.onclick = function (e) { e.preventDefault(); setDenoise(false); };
     var _nw = hi.querySelector('[data-act="nw"]'); if (_nw) _nw.onclick = function (e) { e.preventDefault(); setNovel(false); };
@@ -3486,7 +3509,7 @@
       for (var i = 0; i < nodes.length; i++) if (nodes[i].getClientRects().length) f.push(nodes[i]);
       if (!f.length) return;
       var first = f[0], last = f[f.length - 1], ae = document.activeElement;
-      if (f.indexOf(ae) < 0) { e.preventDefault(); first.focus(); }                       // focus escaped the dialog -> pull back in
+      if (f.indexOf(ae) < 0 && !dlg.contains(ae)) { e.preventDefault(); first.focus(); }   // (Firefox also stops at a box that scrolls) focus escaped the dialog -> pull back in
       else if (e.shiftKey && ae === first) { e.preventDefault(); last.focus(); }
       else if (!e.shiftKey && ae === last) { e.preventDefault(); first.focus(); }
     });
@@ -3604,7 +3627,11 @@
   var _staleSensors = 0;
   function _isStale(d, s) { return typeof s.stale === "boolean" ? s.stale : (d.now || Math.floor(Date.now() / 1000)) - (s.last_seen || 0) > d.stale_after; }
   function markSensors(d) {
-    if (!!d.building !== !!state._building) { state._building = !!d.building; refresh(); }
+    // an empty day of a Maltrail that cannot detect anything must not look like a clean one
+    var up = (d.sensors || []).filter(function (s) { return !_isStale(d, s); }), sick = up.filter(function (s) { return s.problem; })[0];
+    var none = !(d.sensors || []).length, blind = none ? "No sensor has reported yet, so nothing is detected." : !up.length ? "No sensor is running, so nothing is detected."
+              : up.length === 1 && sick ? "The sensor has a problem: " + sick.problem + "." : "";
+    if (!!d.building !== !!state._building || blind !== (state._blind || "")) { state._building = !!d.building; state._blind = blind; refresh(); }
     _staleSensors = (d.sensors || []).filter(function (s) { return _isStale(d, s); }).length;
     var off = _staleSensors, bad = (d.sensors || []).filter(function (s) { return !_isStale(d, s) && s.problem; }).length; _staleSensors += bad;
     var nm = document.getElementById("nav_menu"); if (!nm) return;
@@ -4113,10 +4140,12 @@
       '<span class="dp-title"></span>' +
       '<button class="dp-nav" type="button" data-d="1" aria-label="Later months">' + icon("next", 13) + '</button></div>' +
       '<div class="ch-months"></div>' +
+      '<div class="dp-range"><button type="button" data-n="7">Last 7 days</button><button type="button" data-n="30">Last 30 days</button><span class="dp-shift">or Shift+click a second day</span></div>' +
       '<div class="dp-foot"><span>Fewer</span><span class="ch-legend">' + leg + '</span><span>more events</span></div>';
     document.body.appendChild(pop);
     pop.addEventListener("click", function (e) { e.stopPropagation(); });   // internal clicks never reach the outside-close handler
     pop.querySelectorAll(".dp-nav").forEach(function (b) { b.onclick = function () { shiftMonths(+b.dataset.d); }; });
+    pop.querySelectorAll("[data-n]").forEach(function (b) { b.onclick = function () { var d = new Date(todayStr() + "T12:00"); d.setDate(d.getDate() - b.dataset.n + 1); pickDay(fmtYMD(d) + "_" + todayStr()); }; });
     pop.addEventListener("keydown", function (e) { if (e.key === "Escape") { closeDatePicker(); var a = document.getElementById("date_input"); if (a) a.focus(); } });
     return pop;
   }
@@ -4255,7 +4284,7 @@
     if (DEMO) { var mx = 0; for (var di = 0; di < d.threats.length; di++) { var p = parseTs(d.threats[di].last); if (p > mx) mx = p; } state._demoNow = mx || null; }   // anchor demo "now" to its latest event so relative times demo correctly
     if (!state.streaming) {   // new-threat detection only on a COMPLETE load (not progressive partials)
       var newOnes = markNew(d.threats, currentDate());
-      var newHigh = newOnes.filter(function (t) { return t.sev === 3 && falseAlarm(t) === null; });
+      var newHigh = newOnes.filter(function (t) { return t.sev === 3 && falseAlarm(t) === null && state.triage[t.uidc] !== "fp"; });
       if (state.live && newHigh.length) alertNew(newHigh);
     }
     if (state._hold) state._hold.data = true;
@@ -4310,7 +4339,7 @@
 
   function askThings() {    // one card at a time: the question about the community, only an admin and only once, or a new version
     fetch("/config/me", { credentials: "same-origin", cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (m) { state._reports = !!(m && m.reports); if (m && m.ask_community) MTCommunity.ask(); else if (m && m.update) newVersion(m.update); }).catch(function () { });
+      .then(function (m) { state._reports = !!(m && m.reports); state._admin = !!(m && m.admin); if (m && m.ask_community) MTCommunity.ask(); else if (m && m.update) newVersion(m.update); }).catch(function () { });
   }
   // a command to run, copied with a click
   function cmdHtml(c) { return '<button class="cmd" type="button" data-cmd="' + esc(c) + '" title="Copy"><code>' + esc(c) + '</code>' + icon("copy", 13) + '</button>'; }

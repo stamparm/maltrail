@@ -30,7 +30,7 @@ looks like a damaged list and nobody is told, so a mistake of ours does not sile
 how much traffic each kind of machine handles without losing packets.
 
 Everybody gets better trails too, with or without taking part, because the same trail is then fixed in the list. That reaches
-every Maltrail within a day.
+every up-to-date Maltrail within a day.
 
 ## Report one threat by hand
 

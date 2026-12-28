@@ -3057,7 +3057,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 rejected = []
 
             # Events the receiver received but could not write: lost, while every sensor looks healthy.
-            return json.dumps({"now": int(time.time()), "tz": int(self._tzoffset()), "building": bool(config.USE_SERVER_UPDATE_TRAILS and config.TRAILS_FILE and not os.path.isfile(config.TRAILS_FILE)), "sensors": sensors, "rejected": rejected, "write": _log.write_status(), "stale_after": SENSOR_STALE_AFTER,
+            return json.dumps({"now": int(time.time()), "tz": int(self._tzoffset()), "building": bool(config.TRAILS_FILE and (config.USE_SERVER_UPDATE_TRAILS or sensors) and not os.path.isfile(config.TRAILS_FILE)), "sensors": sensors, "rejected": rejected, "write": _log.write_status(), "stale_after": SENSOR_STALE_AFTER,
                                "skewed": [] if getattr(session, "netfilters", None) is not None else _log.skew_status(), "alert": _alert.delivery_status()})
 
         def _ping(self, params):

@@ -19,8 +19,9 @@ Maltrail watches network traffic and tells you when a device contacts something 
 domain, URL, IP address, `IP:port` pair or User-Agent value from a list of about two million _trails_. It also
 reports suspicious behaviour that is on no list, such as port scans, tunnels and infected devices looking for others.
 
-Everything runs on your own machine, and traffic and events stay there. To show who owns an address, the server looks
-that one address up in DNS and at the public service RIPEstat, which you can turn off.
+It needs no cloud and no account. Your traffic is never sent anywhere, and events leave the machine only for what you set up
+yourself, such as an alert. Trails come from GitHub and from the feeds of other publishers. To show who owns an address,
+the server looks that one address up in DNS and at the public service RIPEstat, which you can turn off.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/dashboard-dark.png"><img src="docs/dashboard-light.png" alt="Maltrail dashboard"></picture>
 
@@ -118,15 +119,29 @@ An event says when, which sensor, who contacted whom, what matched, why it is li
 The dashboard groups them into threats, one for each device and trail. From there you can:
 
 - see **which other devices** contacted the same name or address, and when,
-- search all earlier days with **Retro-hunt**, also for something that was listed only today,
+- search up to a year of earlier days with **Retro-hunt**, also for something that was listed only today,
 - watch events **live**, on a map, or as raw lines,
 - filter, add notes, mark a threat as resolved or a false positive, and export the result.
 
 You get **alerts** by email, Slack, Teams, Telegram, Discord or a webhook. Events also go to a SIEM as CEF over syslog
 or as JSON to Logstash. When a trail is added later, Maltrail tells you which devices had already contacted it.
 
-The sensor is written in Rust. One capture thread inspected 3.6 million packets per second without loss on a desktop
-processor, see [Performance](docs/performance.md).
+The sensor is written in Rust. In a lab test with generated traffic, one capture thread inspected 3.6 million
+packets per second without loss on a desktop processor, see [Performance](docs/performance.md).
+
+## What it is not
+
+Maltrail recognises where a device goes and how it behaves. It does not look inside files or decrypt anything, and it blocks
+nothing by itself, though a firewall can use [what it finds](docs/events-and-api.md). It goes well with other tools:
+
+| You have | What Maltrail adds |
+| --- | --- |
+| Pi-hole, AdGuard Home or another DNS filter | connections made without DNS, attacks from outside, infected devices, and what happened before something was listed |
+| CrowdSec or fail2ban | they protect a server from outside. Maltrail watches what your own devices contact |
+| Suricata, Snort or Zeek | they look deeper, into payloads and protocols, and need more hardware and care. Maltrail runs beside them, or alone where they are too much |
+
+A name inside encrypted DNS is seen only when the device then connects, and with Encrypted Client Hello not even then. The
+address still is.
 
 ## Settings
 
@@ -151,8 +166,8 @@ Turn on HTTPS under Settings, General before the dashboard can be reached from a
 ## Trails
 
 A trail is one indicator, with what it means and where it comes from. Maltrail downloads its own list,
-[stamparm/trails](https://github.com/stamparm/trails) with over 3,000 reviewed files, and combines it with the 28 feeds of
-other publishers that it knows. You can add your own trails, and a whitelist of what is never reported.
+[stamparm/trails](https://github.com/stamparm/trails) with over 3,000 reviewed files, and combines it with feeds of other
+publishers. It knows 28 of them, and most are on from the start. You can add your own trails, and a whitelist of what is never reported.
 
 [Trails](docs/trails.md) explains the sources, your own lists and pinning a version.
 
@@ -225,8 +240,7 @@ MDR offering, or a feed that passes the trails on needs a license for them.
 
 ### Third-party integrations
 
-- [FreeBSD Port](https://www.freshports.org/security/maltrail)
-- [OPNsense Gateway Plugin](https://github.com/opnsense/plugins/pull/1257)
+- [FreeBSD Port](https://www.freshports.org/security/maltrail) and [OPNsense Gateway Plugin](https://github.com/opnsense/plugins/pull/1257) (a much older version)
 - [D4 Project](https://www.d4-project.org/2019/09/25/maltrail-integration.html)
 - [BlackArch Linux](https://github.com/BlackArch/blackarch/blob/master/packages/maltrail/PKGBUILD)
 - [Validin](https://x.com/ValidinLLC/status/1719666086390517762)

@@ -26,7 +26,8 @@
 # See the file 'LICENSE' for copying permission
 set -eu
 
-REPO=${MALTRAIL_REPO:-https://github.com/stamparm/maltrail.git}
+HOME_REPO=https://github.com/stamparm/maltrail.git
+REPO=${MALTRAIL_REPO:-$HOME_REPO}
 RELEASES=${MALTRAIL_RELEASES:-https://github.com/stamparm/maltrail/releases}
 PREFIX=${MALTRAIL_PREFIX:-/opt/maltrail}
 CONF=${MALTRAIL_CONF:-}  # an older version's maltrail.conf; empty: the one its units name, or /etc/maltrail.conf
@@ -59,6 +60,9 @@ PYTHON=""
 GENERATED_PASSWORD=""
 DASHBOARD_LINK=""
 OLD_SENSOR=0
+DOWNLOADED=""       # the folder it was downloaded to
+FRESH=""            # a new tree that is not in its place yet
+CHANGED=0
 PKG=""
 warned=0
 
@@ -66,6 +70,14 @@ say()  { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 info() { printf '    %s\n' "$*"; }
 warn() { warned=$((warned + 1)); printf '\033[1;33m[!]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
+# However it ends. An installer that stops halfway has to say what that means for what is there already.
+finished() {
+    [ -z "$DOWNLOADED" ] || rm -rf "$DOWNLOADED"
+    [ -z "$FRESH" ] || rm -rf "$FRESH"          # half of it may be what filled the disk
+    if [ "$1" = 0 ] || [ "$DRY" = 1 ] || [ "$UNINSTALL" = 1 ] || [ ! -f "$PREFIX/server.py" ]; then return 0; fi
+    if [ "$CHANGED" = 0 ]; then warn "Your Maltrail in $PREFIX was not changed and goes on as before. Run this again later."
+    else warn "This did not finish. Run the same command again to complete it, your settings and events are safe."; fi
+}
 have() { command -v "$1" >/dev/null 2>&1; }
 
 # Every mutating command goes through this, which is what makes --dry-run honest rather than a
@@ -396,13 +408,20 @@ replace_tree() {
     if [ "$1" = 0 ]; then say "replacing $PREFIX, which is no git checkout"
     else say "replacing $PREFIX, which did not belong to root"; fi
     run rm -rf "$fresh"
+    FRESH=$fresh
     clone_tree "$fresh"
     [ "$DRY" = 1 ] && return 0
     [ -f "$fresh/server.py" ] || die "$fresh/server.py missing after checkout"
     carry_over "$tree" "$fresh" "$1"
     if [ -f "$fresh/maltrail.conf.old" ]; then CONF="$PREFIX/maltrail.conf.old"; fi
+    if [ -n "$SENSOR_BIN" ]; then       # now, so that there is no moment without one
+        mkdir -p "$fresh/sensor/target/release"
+        install -m 0755 "$SENSOR_BIN" "$fresh/sensor/target/release/maltrail-sensor"
+    fi
+    CHANGED=1
     mv "$tree" "$kept"
     mv "$fresh" "$tree"
+    FRESH=""
     warn "the old folder is kept as $kept. Remove it when there is nothing of yours in it."
 }
 
@@ -432,6 +451,7 @@ clone_or_update() {
         # Set up by hand, as the README of 3.x said: the settings are an edited maltrail.conf in here.
         # It was "local changes, not updated", and --force threw them away.
         if [ "$CONF" = "$PREFIX/maltrail.conf" ] && [ "$DRY" = 0 ] && conf_edited; then
+            CHANGED=1
             cp -p "$CONF" "$CONF.old"
             info "your maltrail.conf is kept as $CONF.old"
             tree_git checkout --quiet -- maltrail.conf
@@ -451,6 +471,7 @@ clone_or_update() {
         run rm -f "$PREFIX/.git/index.lock"       # left by a run that was killed, it stopped every later one
         run tree_git remote set-url origin "$REPO"
         run tree_git fetch --depth 1 --quiet origin "$REF"
+        CHANGED=1
         # reset, not merge: a half-applied merge is worse than a replaced tree, and operator
         # configuration lives in $CONF precisely so this cannot reach it.
         run tree_git checkout --quiet --force --detach FETCH_HEAD
@@ -546,7 +567,7 @@ fetch() { # url dest
 latest_tag() {
     # Follow the /releases/latest redirect rather than calling the API: no rate limit, no token.
     if have curl; then
-        curl -fsSLI -o /dev/null -w '%{url_effective}' "$RELEASES/latest" 2>/dev/null | sed 's#.*/tag/##'
+        curl -fsSLI -o /dev/null -w '%{url_effective}' "$RELEASES/latest" 2>/dev/null | sed -n 's#.*/tag/##p'
     else
         wget -qS --max-redirect 5 -O /dev/null "$RELEASES/latest" 2>&1 | sed -n 's/.*[Ll]ocation:.*\/tag\///p' | tail -1 | tr -d '\r'
     fi
@@ -560,6 +581,8 @@ latest_tag() {
 resolve_ref() {
     [ -z "$REF" ] || return 0
     tag=$(latest_tag)
+    # a fork may have no release, but if ours cannot be looked up then nothing else will be there either
+    [ -n "$tag" ] || [ "$REPO" != "$HOME_REPO" ] || [ "$DRY" = 1 ] || die "the latest release could not be looked up at $RELEASES. Is the internet reachable from here?"
     if [ -n "$tag" ] && { ! have git || git -C / ls-remote --exit-code --tags "$REPO" "refs/tags/$tag" >/dev/null 2>&1; }; then
         REF=$tag
     else
@@ -586,63 +609,67 @@ sensor_release() {
 }
 SENSOR_RELEASE_WARNED=0
 
-install_sensor_binary() {
-    dest="$PREFIX/sensor/target/release/maltrail-sensor"      # the path the shipped systemd unit uses
-    run mkdir -p "$(dirname "$dest")"
+# Before anything is changed: what cannot be downloaded must not cost a machine the sensor that it has. An upgrade
+# from 3.x replaces the tree, and with GitHub out of reach right then it ended up with none.
+download_sensor() {
+    triple=$(target_triple)
+    if [ -z "$triple" ]; then
+        warn "no prebuilt sensor for $(uname -m); build it with 'cd $PREFIX/sensor && cargo build --release'"
+        return 1
+    fi
+    sensor_release
+    [ -n "$version" ] || { warn "could not work out the latest release; skipping the sensor binary"; return 1; }
 
-    if [ -n "$SENSOR_BIN" ]; then
-        say "installing sensor binary from $SENSOR_BIN"
-        run install -m 0755 "$SENSOR_BIN" "$dest"
-    else
-        triple=$(target_triple)
-        if [ -z "$triple" ]; then
-            warn "no prebuilt sensor for $(uname -m); build it with 'cd $PREFIX/sensor && cargo build --release'"
-            return 1
-        fi
-        sensor_release
-        [ -n "$version" ] || { warn "could not work out the latest release; skipping the sensor binary"; return 1; }
-
+    name="maltrail-sensor-$version-$triple"
+    url="$RELEASES/download/$version/$name.tar.gz"
+    tmp=$(mktemp -d) || return 1
+    DOWNLOADED=$tmp
+    say "downloading sensor $version ($triple)"
+    fetched=0
+    fetch "$url" "$tmp/s.tar.gz" && fetched=1
+    # Releases before 3.6 carry only the ARMv6 build, which every 32-bit Pi runs.
+    if [ "$fetched" = 0 ] && [ "$triple" = armv7-unknown-linux-musleabihf ]; then
+        triple=arm-unknown-linux-musleabihf
         name="maltrail-sensor-$version-$triple"
         url="$RELEASES/download/$version/$name.tar.gz"
-        tmp=$(mktemp -d)
-        say "downloading sensor $version ($triple)"
-        fetched=0
+        say "no ARMv7 build in $version; downloading the ARMv6 one"
         fetch "$url" "$tmp/s.tar.gz" && fetched=1
-        # Releases before 3.6 carry only the ARMv6 build, which every 32-bit Pi runs.
-        if [ "$fetched" = 0 ] && [ "$triple" = armv7-unknown-linux-musleabihf ]; then
-            triple=arm-unknown-linux-musleabihf
-            name="maltrail-sensor-$version-$triple"
-            url="$RELEASES/download/$version/$name.tar.gz"
-            say "no ARMv7 build in $version; downloading the ARMv6 one"
-            fetch "$url" "$tmp/s.tar.gz" && fetched=1
-        fi
-        if [ "$fetched" = 0 ]; then
-            rm -rf "$tmp"
-            warn "no sensor binary at $url; build it with 'cd $PREFIX/sensor && cargo build --release'"
-            return 1
-        fi
-        # A detection engine downloaded over the network gets its checksum verified. A missing
-        # checksum file is a warning, not a silent pass.
-        if fetch "$url.sha256" "$tmp/s.sha256" 2>/dev/null && [ -s "$tmp/s.sha256" ]; then
-            if have sha256sum; then
-                expected=$(cut -d' ' -f1 < "$tmp/s.sha256")
-                actual=$(sha256sum "$tmp/s.tar.gz" | cut -d' ' -f1)
-                [ "$expected" = "$actual" ] || { rm -rf "$tmp"; die "sha256 mismatch for $name.tar.gz (expected $expected, got $actual)"; }
-                info "sha256 verified"
-            else
-                warn "sha256sum not available; checksum not verified"
-            fi
+    fi
+    if [ "$fetched" = 0 ]; then
+        warn "the sensor could not be downloaded from $url"
+        return 1
+    fi
+    # A detection engine downloaded over the network gets its checksum verified. A missing
+    # checksum file is a warning, not a silent pass.
+    if fetch "$url.sha256" "$tmp/s.sha256" 2>/dev/null && [ -s "$tmp/s.sha256" ]; then
+        if have sha256sum; then
+            expected=$(cut -d' ' -f1 < "$tmp/s.sha256")
+            actual=$(sha256sum "$tmp/s.tar.gz" | cut -d' ' -f1)
+            [ "$expected" = "$actual" ] || die "sha256 mismatch for $name.tar.gz (expected $expected, got $actual)"
+            info "sha256 verified"
         else
-            warn "no published checksum for $name.tar.gz; not verified"
+            warn "sha256sum not available; checksum not verified"
         fi
-        # Checked here: 'set -e' does not reach into this function, and without gzip (a minimal
-        # openSUSE) this went on to "Maltrail installed" with no sensor on the disk.
-        if ! { run tar -C "$tmp" -xzf "$tmp/s.tar.gz" && run install -m 0755 "$tmp/$name/maltrail-sensor" "$dest"; }; then
-            rm -rf "$tmp"
-            warn "the sensor could not be unpacked; run this again, or build it with 'cd $PREFIX/sensor && cargo build --release'"
-            return 1
-        fi
-        rm -rf "$tmp"
+    else
+        warn "no published checksum for $name.tar.gz; not verified"
+    fi
+    # Checked here: 'set -e' does not reach into this function, and without gzip (a minimal
+    # openSUSE) this went on to "Maltrail installed" with no sensor on the disk.
+    if ! { run tar -C "$tmp" -xzf "$tmp/s.tar.gz" && { [ "$DRY" = 1 ] || [ -s "$tmp/$name/maltrail-sensor" ]; }; }; then
+        warn "the sensor could not be unpacked; run this again, or build it with 'cd $PREFIX/sensor && cargo build --release'"
+        return 1
+    fi
+    SENSOR_BIN="$tmp/$name/maltrail-sensor"
+}
+
+install_sensor_binary() {
+    [ -n "$SENSOR_BIN" ] || return 1        # download_sensor said why
+    dest="$PREFIX/sensor/target/release/maltrail-sensor"      # the path the shipped systemd unit uses
+    [ -n "$DOWNLOADED" ] || say "installing sensor binary from $SENSOR_BIN"
+    # beside it and then renamed: with a full disk the one that is there stays
+    if ! { run mkdir -p "$(dirname "$dest")" && run install -m 0755 "$SENSOR_BIN" "$dest.new" && run mv -f "$dest.new" "$dest"; }; then
+        rm -f "$dest.new"
+        die "the sensor could not be written to $dest"
     fi
 
     # /usr/local/bin is not guaranteed to exist. NetBSD keeps third-party binaries in
@@ -1283,6 +1310,7 @@ summary() {
 main() {
     parse_args "$@"
     need_root
+    trap 'finished $?' EXIT
     while [ "${PREFIX%/}" != "$PREFIX" ]; do PREFIX=${PREFIX%/}; done      # Tab puts one there
     [ -n "$PREFIX" ] || die "--prefix cannot be /"
     if [ "$UNINSTALL" = 0 ]; then
@@ -1319,7 +1347,13 @@ main() {
     ensure_deps
     detect_python
     [ "$IN_PLACE" = 1 ] || resolve_ref
+    case $roles in *sensor*)
+        if [ -z "$SENSOR_BIN" ] && ! download_sensor && [ -n "$triple" ] && [ "$IN_PLACE" = 0 ] && [ -x "$PREFIX/sensor/target/release/maltrail-sensor" ]; then
+            die "without its sensor there is no upgrade"
+        fi ;;
+    esac
     clone_or_update
+    CHANGED=1
     ensure_user
     ensure_dirs
     install_conf

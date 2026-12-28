@@ -111,6 +111,15 @@ def _unanswered(name):
         return False
 
 
+def _something_seen():
+    """Whoever has just installed it knows too little about Maltrail for the question about the community."""
+
+    try:
+        return any(re.match(r"\d{4}-\d\d-\d\d\.log", _) for _ in os.listdir(config.LOG_DIR))
+    except (IOError, OSError, TypeError):
+        return False
+
+
 def viewing_is_open():
     return config.USE_LOGIN is False or (config.USE_LOGIN is None and not config.USERS)
 
@@ -126,7 +135,7 @@ def me(request, _):
         "unconfirmed": max(0, int(pending["until"] - time.time())) if pending else None,
         "iterations": password.ITERATIONS,
         "reports": config.ENABLE_REPORTS is not False,
-        "ask_community": admin and _unanswered("ENABLE_COMMUNITY"),
+        "ask_community": admin and _unanswered("ENABLE_COMMUNITY") and _something_seen(),
         "update": release.notice() if admin or viewing_is_open() else None,
     }
 

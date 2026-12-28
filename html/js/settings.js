@@ -148,11 +148,11 @@
         setTimeout(function () {        // the button is painted before the key derivation holds the page
           busy(go, api("accept", { code: code, name: user.value.trim(), field: MTAuth.passwordField(a.value, me.iterations) })).then(function () {
             history.replaceState(null, "", "/settings");
-            if (what.kind === "setup" || me.open) start(); else location.href = "/";
+            if (what.kind !== "setup" && me.open) start(); else location.href = "/";
           }, function (x) { err.textContent = x.message; });
         }, 20);
       };
-      show(g); (what.name ? a : user).focus();
+      show(g); (what.name ? a : user).focus(); if (!what.name) user.select();
     }, function (e) {
       show(h("div", { "class": "gate" }, h("h1", null, "This link is not valid"), h("p", null, e.message + "."),
         h("a", { "class": "linkbtn", href: "/settings", onclick: function () { setTimeout(function () { location.reload(); }, 0); } }, "Continue")));

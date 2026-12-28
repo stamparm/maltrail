@@ -8,6 +8,7 @@ import io
 import os
 import plistlib
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -29,6 +30,26 @@ echo "$0 $* $MALTRAIL_USER" > '%(tree)s/ran'
 [ "${MALTRAIL_INSTALL_SOURCE_ONLY:-}" = 1 ] || : main "$@"
 """
 WORKS = """printf 'VERSION = "%%s"\\n' "$2" > '%(tree)s/core/settings.py'; echo "$2" > '%(tree)s/.release'"""
+
+
+class Installer(unittest.TestCase):
+    def test_what_cannot_be_downloaded_changes_nothing(self):
+        # An upgrade from 3.x replaced the tree first, and with GitHub out of reach then the machine was left without a sensor
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        os.makedirs(os.path.join(folder, "sensor", "target", "release"))
+        for name in ("server.py", "sensor/target/release/maltrail-sensor"):
+            with open(os.path.join(folder, name), "w") as f:
+                f.write("old")
+            os.chmod(os.path.join(folder, name), 0o755)     # nosec B103
+        script = '''MALTRAIL_INSTALL_SOURCE_ONLY=1; . ./install.sh
+need_root() { :; }; find_conf() { :; }; detect_pkg() { :; }; ensure_deps() { :; }; detect_python() { :; }; resolve_ref() { REF=9.9; }; target_triple() { echo %s; }
+fetch() { return 1; }; clone_or_update() { echo CLONED; exit 3; }
+main --role %s --prefix %s'''
+        for triple, role, code, cloned in (("x86_64-unknown-linux-gnu", "both", 1, False), ("", "both", 3, True), ("x86_64-unknown-linux-gnu", "server", 3, True)):
+            done = subprocess.run(["sh", "-c", script % (triple or "''", role, folder)], cwd=release.TREE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+            self.assertEqual((done.returncode, "CLONED" in done.stdout), (code, cloned), done.stdout)
+            self.assertIn("was not changed and goes on as before", done.stdout)
 
 
 class GitHub(http.server.BaseHTTPRequestHandler):

@@ -1760,6 +1760,34 @@ class TestThreatGrouping(unittest.TestCase):
         import subprocess
         self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [True, True, None, True, 1, True])
 
+    def test_a_maltrail_that_detects_nothing_is_not_a_clean_day(self):
+        # A fresh install without a sensor said "No threats recorded for this day", as if all were well
+        main = _read(MAIN_JS)
+        def fn(name):
+            i = main.index("\n  function %s(" % name)
+            return main[i:main.index("\n  }\n", i) + 5]
+        script = ("var DEMO = false, state = {}, out, _staleSensors, document = {getElementById: function () { return null; }}; function refresh() {}"
+                  + fn("_isStale") + fn("markSensors") +
+                  "\nfunction say(l) { markSensors({now: 1000, stale_after: 300, sensors: l}); return state._blind; }"
+                  "\nconsole.log(JSON.stringify([say([]), say([{last_seen: 1}]), say([{last_seen: 990, problem: 'no trails are loaded'}]), say([{last_seen: 990, problem: ''}])]));")
+        import subprocess
+        self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")),
+                         ["No sensor has reported yet, so nothing is detected.", "No sensor is running, so nothing is detected.", "The sensor has a problem: no trails are loaded.", ""])
+        self.assertIn("state._blind && currentDate() === todayStr()", fn("renderRows"))
+
+    def test_a_false_positive_leaves_the_list(self):
+        main = _read(MAIN_JS)
+        i = main.index("\n  function viewList(")
+        view = main[i:main.index("\n  }\n", i) + 5]
+        script = ("var _viewVer = 0, E = {}; function compileQuery() { return function () { return true; }; } function matchToken() { return true; } function whoAsked() {}"
+                  "function isWL() { return false; } function isNoise() { return false; } function riskOf(t) { return t.sev; }"
+                  "var state = {all: [{uidc: 'a', sev: 3, count: 1}, {uidc: 'b', sev: 3, count: 1}], filters: [], input: '', hidden: {}, triage: {a: 'fp', b: 'resolved'}, sortKey: 'sev', sortDir: -1};" + view +
+                  "\nfunction ids() { return viewList().map(function (t) { return t.uidc; }).join(); }"
+                  "\nvar r = [ids(), state._fpN, state._vbSev[3]]; state.input = 'status:fp'; r.push(ids()); state.input = 'a'; r.push(ids()); state.input = ''; state.showFp = true; r.push(ids());"
+                  "\nconsole.log(JSON.stringify(r));")
+        import subprocess
+        self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), ["b", 1, 1, "a,b", "a,b", "a,b"])
+
     def test_a_day_change_is_one_repaint(self):
         # With 'novel' on, a day change painted the wiped table, the day unfiltered, then the day filtered.
         # held() keeps the old day until the events, the history and the names are in, HOLD_MS at most for

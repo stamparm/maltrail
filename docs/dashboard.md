@@ -4,6 +4,11 @@
 everything about it. Type in the search field to filter, press `h` to search all earlier days, and press `?` for all
 keys.
 
+Click the date for another day, for the last 7 or 30 days, or Shift+click a second day for any range.
+
+New here? Leave **denoise** on and look at what is high and medium. A row that says `connected` comes first. When it
+turns out to be harmless, mark it as a false positive and it is gone. On most networks only a few rows a day are left.
+
 ## Reading a threat
 
 A device that asks for the same bad name a thousand times is one threat with a thousand events. Malware often tries one
@@ -52,7 +57,9 @@ Open a threat to see:
 - its last 30 days, the events themselves, and other threats of the same device,
 - who owns the address, and links for looking it up elsewhere.
 
-You can set a status (new, investigating, resolved, false positive), write a note, add tags, or hide the threat. These
+You can set a status (new, investigating, resolved, false positive), write a note, add tags, or hide the threat. A false
+positive leaves the list and the numbers. The line above the table brings it back, and so does the search `status:fp`. It is
+still alerted on until an admin mutes that, which the dashboard offers when you mark it. These
 belong to your account and are there in another browser too. Other users do not see them.
 
 Is it wrong? *Report to Maltrail* in an opened threat, or with a right-click, tells us about a false alarm or asks us to have a look.

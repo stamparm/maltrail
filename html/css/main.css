@@ -254,7 +254,7 @@
       grid-template-areas:"sev ev type seen" "trail trail trail trail" "info info info info" "src src src src" "dst dst dst dst"}
     tbody td{padding:0;min-width:0}
     tbody td::before{content:none}
-    tbody td[data-l="severity"]{grid-area:sev} tbody td[data-l="events"]{grid-area:ev}
+    tbody td[data-l="severity"]{grid-area:sev;min-width:max-content} tbody td[data-l="events"]{grid-area:ev}
     tbody td[data-l="type"]{grid-area:type} tbody td[data-l="first seen"]{grid-area:seen;justify-content:flex-end}
     tbody td[data-l="trail"]{grid-area:trail} tbody td[data-l="info"]{grid-area:info}
     tbody td[data-l="source"]{grid-area:src} tbody td[data-l="destination"]{grid-area:dst}
@@ -280,6 +280,8 @@
 tbody tr:hover .rowhide{opacity:1}
 .rowhide:hover{color:var(--sev-high);background:rgba(244,63,94,.12)}
 tbody tr.ishidden{opacity:.42}
+tbody tr.isdone{opacity:.6}
+tbody tr.isdone:hover{opacity:1}
 tbody tr.ishidden .rowhide{opacity:1;color:var(--accent)}
 tbody tr.ishidden .rowhide:hover{color:var(--accent);background:rgba(56,189,248,.12)}
 @media (max-width:999px){ .rowhide{opacity:1} }
@@ -536,6 +538,10 @@ body.light{--ch0:#eaeef3;--ch1:#ffffb2;--ch2:#fecc5c;--ch3:#fd8d3c;--ch4:#f03b20
 .ch-sel{box-shadow:inset 0 0 0 2px var(--text)}
 .dp-foot{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:11px;padding-top:9px;
   border-top:1px solid var(--line);font-size:9px;letter-spacing:.4px;color:var(--faint)}
+.dp-range{display:flex;align-items:center;gap:7px;margin-top:11px;font-size:11px;color:var(--faint);flex-wrap:wrap}
+.dp-range button{border:1px solid var(--line-solid);border-radius:7px;background:var(--surface-2);color:var(--text);font:inherit;padding:4px 9px;cursor:pointer}
+.dp-range button:hover{border-color:var(--accent)}
+@media (hover:none),(max-width:680px){.dp-shift{display:none}}
 .ch-legend{display:flex;align-items:center;gap:3px}
 .ch-legend i{display:block;width:11px;height:11px;border-radius:2px}
 .dp-foot{display:flex;align-items:center;justify-content:center;gap:7px;margin-top:10px;padding-top:9px;
@@ -562,7 +568,7 @@ body.light{--wm-ocean1:#eaf2fc;--wm-ocean2:#d3e3f5;--wm-land:#ffffff;--wm-lbd:#9
 .wm-leg i{display:inline-block;border-radius:50%;background:#f0431f}
 .wm-side{width:212px;background:var(--surface);border:1px solid var(--line-solid);border-radius:var(--r);padding:14px 15px;display:flex;flex-direction:column}
 .wm-side h4{margin:0 0 12px;font-size:12px;color:var(--muted);font-weight:600}
-.wm-list{flex:1 1 auto;min-height:0;overflow-y:auto}   /* lists all mapped countries; scrolls within the panel (map height) when they overflow */
+.wm-list{flex:1 1 0;height:0;min-height:0;overflow-y:auto}   /* lists all mapped countries; scrolls within the panel (map height) when they overflow */
 .wm-row{display:flex;align-items:center;gap:9px;width:100%;margin:0;padding:4.5px 0;border:0;background:none;color:inherit;text-align:left;cursor:pointer;font:12px var(--mono)}
 .wm-row:hover .wm-cc,.wm-row:focus-visible .wm-cc{color:var(--accent)}
 .wm-dotlayer [data-cc]{cursor:pointer}
@@ -571,7 +577,7 @@ body.light{--wm-ocean1:#eaf2fc;--wm-ocean2:#d3e3f5;--wm-land:#ffffff;--wm-lbd:#9
 .wm-bar{height:8px;border-radius:3px;min-width:6px}
 .wm-vn{margin-left:auto;color:var(--muted);font-size:11px}
 .wm-empty{color:var(--faint);font-size:11px;padding:8px 2px}
-@media (max-width:720px){.worldmap{flex-direction:column}.wm-side{width:auto}}
+@media (max-width:720px){.worldmap{flex-direction:column}.wm-side{width:auto}.wm-list{flex:none;height:auto;max-height:210px}}
 
 /* ===== accessibility + load motion (t17 polish) ===== */
 /* visible keyboard focus — a crisp accent ring, only for keyboard nav (not mouse clicks) */
@@ -1020,6 +1026,7 @@ body.light .newpill::before{background:#059669}
 /* what it means, in one line, before any data */
 .dwr-verdict{--v:var(--faint);display:flex;flex-direction:column;gap:2px;padding:10px 13px;margin:0 0 14px;border-left:3px solid var(--v);border-radius:0 8px 8px 0;background:var(--ground)}
 .dwr-verdict b{font-size:14px;color:var(--text)}
+.dwr-verdict em{font-style:normal;color:var(--text);line-height:1.5}
 .dwr-verdict span{color:var(--muted);line-height:1.5}
 .dwr-verdict.v-bad{--v:var(--sev-high)}
 .dwr-verdict.v-bad b{color:var(--sev-high)}
@@ -1159,6 +1166,7 @@ body.light .console{--c-bg:#ffffff;--c-bar:#f6f8fb;--c-border:#d5dde8;--c-rule:#
 /* the question about the Maltrail community, and what a report holds (js/community.js) */
 .comm-ask{position:fixed;right:20px;bottom:20px;z-index:9990;width:400px;max-width:calc(100vw - 40px);background:var(--surface);border:1px solid var(--accent);border-radius:14px;padding:20px 22px;box-shadow:0 18px 50px rgba(0,0,0,.45);font-size:13.5px}
 .comm-ask .modal-h{margin-bottom:8px}
+.dwr-foot .comm-ask{position:static;width:auto;max-width:none;margin:4px 0 10px;padding:12px 14px;box-shadow:none}
 .comm-ask p{margin:0 0 8px;color:var(--muted);line-height:1.5}
 .comm-ask .modal-err{margin:0;min-height:0}
 .comm-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px}

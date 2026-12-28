@@ -27,7 +27,7 @@
 [+] The note about a new version says what is installed and what to run, and comes back two weeks after it was closed.
     Somebody who installed from the repository before a release came out is told of that release too.
 [=] Trails are updated every 12 hours, not once a day. What is added to Maltrail's list or taken off it reaches
-    every installation within a day. Before it could take 30 hours.
+    everybody with version 4.0 within a day. Before it could take 30 hours.
 [+] The Maltrail community, off until an admin says yes: a daily report of the public trails that were hit, without
     anything about your network. An opened threat then says how many other networks saw the same, and what turned out
     to be a false alarm is not alerted on any more within half an hour, long before the list of trails is fixed.
@@ -61,6 +61,10 @@
 [+] A beacon says whether other devices of the network go to the same address: '(only this device, since 2026-12-26)'. One
     that goes on for days is told every day.
 [=] Dashboard: denoise hides a detection test once its day is over.
+[=] Dashboard: a threat marked as a false positive leaves the list and the numbers, and one click mutes its alerts. A resolved one
+    is dimmed. The calendar has 'Last 7 days' and 'Last 30 days'.
+[!] Dashboard: an empty day of a Maltrail that has no sensor or no trails says that nothing is detected. It looked like a clean one.
+[=] install.sh gets the new sensor before it changes anything. When a download fails, what is installed stays as it is and runs on.
 [!] A web request that a client's TCP sent again is one event, not two. The second one never had an answer. A summary of a
     conversation no longer says that a device contacted itself.
 [=] The documentation is new: a short README with three steps to a working installation, and a page for each topic.
