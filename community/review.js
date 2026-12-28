@@ -119,6 +119,7 @@
     if (r.asked) t.push((r.inside > 1 ? verb + " " + times(r.asked) + ", " + (r.devices > 1 ? "by up to " + r.devices + " devices in one network" : "by one device in each network")
       : many(Math.max(1, r.devices), "device") + " " + (verb === "contacted" ? verb + (threat && r.trails > 1 ? " these" : " it") : "looked it up") + " " + times(r.asked)) + (r.connected > 0 ? ", and got through" : ""));
     if (r.came) t.push((threat && r.trails > 1 ? "knocked " : "it knocked ") + times(r.came) + (r.outside > 1 ? " on " + many(r.outside, "network") : ""));
+    if ((r.what || r.kind) === "malware" && r.asked && r.devices >= 10) t.push("so many devices at once often means a false alarm");
     return t.join(", ") || "-";
   }
   function times(x) { return x === 1 ? "once" : x === 2 ? "twice" : n(x) + " times"; }
@@ -134,15 +135,15 @@
     t.push(r.attackers ? many(r.attackers, "address", "addresses") + " knocked from outside." : "Nobody knocked from outside.");
     return t;
   }
-  var HOW = { server: "malware is fetched from here", attack: "attacks", name: "name", beacon: "contacted at regular intervals", download: "a program was downloaded from here", generated: "machine-made name" };
+  var HOW = { server: "malware is fetched from here", attack: "attacks", name: "name", beacon: "contacted at regular intervals", download: "a program was downloaded from here", generated: "machine-made name", tunnel: "data smuggled out through DNS" };
   function evidence(r) {        // why somebody should look at something that is not on our list
     var on = r.networks > 1 ? "on " + n(r.networks) + " networks" : "on one network", days = r.days > 1 ? ", " + r.days + " days" : "";
-    if (r.how === "server") return (r.sources > 1 ? "Up to " + n(r.sources) + " attackers a day" : "An attacker") + " told the victim to fetch a program from it, " + on + days;
+    if (r.how === "server") return (r.sources > 1 ? "Up to " + n(r.sources) + " attackers a day" : "An attacker") + " told the victim to fetch a program from it, " + on + days + (r.info ? ": " + r.info : "");
     if (r.how === "attack") return "Tried " + (r.info || "to break in").replace(/potential /g, "") + ", " + times(r.events) + " " + on + days;
     if (r.how === "name") return "Looked up " + times(r.events) + " " + on + days + (r.trail ? ", under " + (r.trail.indexOf(".") < 0 ? "." : "") + r.trail : "");
     return (HOW[r.how] || r.how).replace(/^./, function (x) { return x.toUpperCase(); }) + ", " + times(r.events) + " " + on + days;
   }
-  function beside(r) { return r.beside ? "The same device also contacted " + r.beside.split(",").slice(0, 3).join(", ") : ""; }
+  function beside(r) { return (r.infected ? many(r.infected, "device") + " that contacted it " + (r.infected > 1 ? "look" : "looks") + " infected. " : "") + (r.beside ? "The same device also contacted " + r.beside.split(",").slice(0, 3).join(", ") : ""); }
   function hosts(r) { return (r.hosts || "").split(",").filter(function (h) { return /^\d+:[0-9a-f]{10}:/.test(h); }).map(function (h) { h = h.split(":"); return { id: +h[0], name: h[1], cc: /^[A-Z]{2}$/.test(h[2]) ? h[2] : "" }; }); }
   function sayNames(names) { return names.map(function (x) { return x.name + (x.known ? " (" + plain(x.known) + ")" : ""); }).join(", "); }        // what it was, under .cc
   function virustotal(name) { return out("VirusTotal", "https://www.virustotal.com/gui/search/" + encodeURIComponent(encodeURIComponent(name))); }
@@ -249,7 +250,7 @@
       case "trail": c.title = r.trail; return add(r.id ? el("a", { "class": "name", href: link("trail", "", r.id) }, shown(r)) : el("span", { "class": "name" }, shown(r)));
       case "network": return add(el("a", { "class": "name", href: link("network", "", r.id) }, r.name));
       case "find": c.title = r.what; return add(el("span", { "class": "name" }, r.what), el("div", { "class": "sub" }, HOW[r.how] || r.how));
-      case "evidence": c.title = evidence(r); return add(evidence(r), r.beside && el("div", { "class": "hot" }, beside(r)));
+      case "evidence": c.title = evidence(r); return add(evidence(r), beside(r) && el("div", { "class": "hot" }, beside(r)));
       case "choose": r.trail = r.what; r.cell = c; choices(r); return c;
       case "threat": c.title = r.info + (MEANS[r.info] ? ": " + MEANS[r.info] : ""); return add(dot(r.what || r.kind), el("a", { "class": "what", href: r.trail ? filtered({ threat: r.info }) : trails("every", Object.assign({}, at.filters, { threat: r.info })) }, plain(r.info)), more(r.info));
       case "kinds": return number(r.trails);
@@ -465,7 +466,7 @@
         return el("li", {}, el("div", {}, el("a", { "class": "who-is", href: link("network", "", r.id) }, country(r.country)), el("span", { "class": "sub" }, " since " + date(r.first) + ", " + (runs(r) || "system not said"))), el.apply(null, ["div", { "class": "sub" }].concat(saw(r))));
       }), all("all " + n(c.count), link("networks"))),
       fresh = box("Not on our list yet", a["new"].length ? "What several networks saw, or what attackers gave away themselves. This is where new trails come from." : "Nothing new. It fills up as contributors move to 4.0, older versions do not send what is not on a list.", a["new"].map(function (x) {
-        return el("li", {}, el("div", { "class": "at" }, flagsOf(x.countries).slice(0, 5).map(flag).join(" ")), el("div", {}, el("span", { "class": "name" }, x.what), " ", virustotal(x.what)), el("div", { "class": "sub" }, evidence(x)), x.beside && el("div", { "class": "hot" }, beside(x)));
+        return el("li", {}, el("div", { "class": "at" }, flagsOf(x.countries).slice(0, 5).map(flag).join(" ")), el("div", {}, el("span", { "class": "name" }, x.what), " ", virustotal(x.what)), el("div", { "class": "sub" }, evidence(x)), beside(x) && el("div", { "class": "hot" }, beside(x)));
       }), a["new"].length ? all("look at all " + n(facts["new"]), link("decide", "fresh")) : null, a["new"].length ? "hot" : "");
     return el("div", { "class": "found" }, said, el("div", {}, fresh, people), el("div", {}, bad, loud));
   }

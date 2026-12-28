@@ -46,11 +46,13 @@ the same can.
 | `how` | What it is |
 | --- | --- |
 | `name` | the whole name that was contacted, for example `mirror.example.cc` for the trail `.cc`. For a listed address, the name the connection was for |
-| `server` | where an attack on you wanted to fetch its malware from, for example `5.6.7.8:43963` |
+| `server` | where an attack on you wanted to fetch its malware from, for example `5.6.7.8:43963`, and the address of the file |
+| `tunnel` | the domain through which a device seems to smuggle data out with DNS. What was in front of it is not sent |
 | `attack` | the outside address that tried to break in |
 | `beacon`, `download`, `generated` | names and addresses outside that a device contacted at regular intervals, downloaded a program from, or whose name looks made by a machine |
 
-Each has the number of events, devices and attackers, and which listed malware the same device contacted (`beside`).
+Each has the number of events, devices and attackers, which listed malware the same device contacted (`beside`), and on how many
+of these devices the sensor says that they look infected (`infected`).
 Web addresses are cut at the `?`, because what follows can be private. For more anonymity turn this part off with
 `sudo maltrail set ENABLE_COMMUNITY_FINDS false`. Then only trails of the public lists are sent.
 

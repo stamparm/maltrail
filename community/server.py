@@ -89,7 +89,7 @@ CREATE TABLE IF NOT EXISTS networks (id INTEGER PRIMARY KEY AUTOINCREMENT, hash 
 CREATE TABLE IF NOT EXISTS trails (id INTEGER PRIMARY KEY AUTOINCREMENT, trail TEXT UNIQUE, type TEXT, list TEXT, first TEXT);
 CREATE TABLE IF NOT EXISTS hits (day TEXT, network INTEGER, trail INTEGER, events INTEGER, devices INTEGER, inbound INTEGER, connected INTEGER, marked INTEGER, PRIMARY KEY (day, network, trail)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS hits_trail ON hits (trail, day);
-CREATE TABLE IF NOT EXISTS finds (day TEXT, network INTEGER, how TEXT, what TEXT, trail TEXT, info TEXT, events INTEGER, devices INTEGER, sources INTEGER, beside TEXT, PRIMARY KEY (day, network, how, what)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS finds (day TEXT, network INTEGER, how TEXT, what TEXT, trail TEXT, info TEXT, events INTEGER, devices INTEGER, sources INTEGER, beside TEXT, infected INTEGER DEFAULT 0, PRIMARY KEY (day, network, how, what)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS found (%s);
 CREATE INDEX IF NOT EXISTS found_trail ON found (trail);
 CREATE TABLE IF NOT EXISTS totals (day TEXT, trail INTEGER, networks INTEGER, events INTEGER, PRIMARY KEY (day, trail)) WITHOUT ROWID;
@@ -102,8 +102,8 @@ CREATE TABLE IF NOT EXISTS journal (at INTEGER, what TEXT);
 """
 SUMMARY = "trail INTEGER PRIMARY KEY, inside INTEGER, outside INTEGER, week INTEGER, before INTEGER, events INTEGER, devices INTEGER, connected INTEGER, marked INTEGER, sort INTEGER"
 # What is not on the list, over all networks. worth: how much it deserves a look, see worth()
-FOUND = "how TEXT, what TEXT, trail TEXT, info TEXT, networks INTEGER, days INTEGER, events INTEGER, devices INTEGER, sources INTEGER, beside TEXT, first TEXT, last TEXT, countries TEXT, hosts TEXT, worth INTEGER, known TEXT"
-HOWS = {"server": r"[\w.-]+(:\d{1,5})?", "name": r"[!-~]+", "beacon": r"[\w.-]+(:\d{1,5})?", "download": r"[\w.-]+(:\d{1,5})?", "generated": r"[\w.-]+", "attack": r"[0-9a-fA-F.:]+"}
+FOUND = "how TEXT, what TEXT, trail TEXT, info TEXT, networks INTEGER, days INTEGER, events INTEGER, devices INTEGER, sources INTEGER, beside TEXT, first TEXT, last TEXT, countries TEXT, hosts TEXT, infected INTEGER, worth INTEGER, known TEXT"
+HOWS = {"server": r"[\w.-]+(:\d{1,5})?", "name": r"[!-~]+", "beacon": r"[\w.-]+(:\d{1,5})?", "download": r"[\w.-]+(:\d{1,5})?", "generated": r"[\w.-]+", "tunnel": r"[\w.-]+", "attack": r"[0-9a-fA-F.:]+"}
 # What was seen, also on networks that do not count yet: "summary" is for decisions, this is for looking. `asked` and
 # `came` are the events of devices inside and of those from outside.
 SEEN = "info TEXT, kind TEXT, networks INTEGER, inside INTEGER, outside INTEGER, asked INTEGER, came INTEGER, devices INTEGER, connected INTEGER, marked INTEGER, last TEXT, countries TEXT, hosts TEXT"
@@ -115,6 +115,7 @@ SEEN_WHERE = "n.ignored = 0 AND n.held <> 1 AND h.day >= ?"
 NOT_IGNORED, IGNORED, IGNORED_PLACE = 0, 1, 2       # the last one: and whoever else comes from there
 NOT_HELD, HELD, LOOKED_AT = 0, 1, 2                 # held: too much of it is not on the list, so it waits for a person
 COUNTS = "ignored = 0 AND held <> %d AND days >= %d" % (HELD, TRUST_DAYS)
+MANY_DEVICES = 10           # so many at once in one network have an app or Windows in common, hardly the same malware
 FALSE, GROWING, FEW, SUSPICIOUS = 1, 2, 3, 4        # what a trail that is hit from inside looks like, in the order of the page
 
 
@@ -142,16 +143,18 @@ def meaning(why, source):
     return info, "suspicious" if info.endswith("(suspicious)") else "malware"
 
 
-def looks(info, inside, marked, week, before, active, active_before):
+def looks(info, inside, marked, week, before, active, active_before, devices=1):
     """
     >>> looks("vidar (malware)", 30, 0, 30, 30, 50, 50), looks("vidar (malware)", 10, 2, 10, 10, 50, 50), looks("vidar (malware)", 12, 0, 12, 3, 50, 50)
     (1, 1, 2)
     >>> looks("vidar (malware)", 12, 0, 12, 3, 50, 10), looks("vidar (malware)", 1, 1, 1, 0, 1, 0), looks("ipinfo (suspicious)", 49, 0, 49, 49, 50, 50)
     (3, 3, 4)
+    >>> looks("apt menupass (malware)", 1, 0, 1, 0, 5, 0, 51), looks("ipinfo (suspicious)", 1, 0, 1, 0, 5, 0, 181)
+    (1, 4)
     """
 
     suspicious = info.endswith("(suspicious)")
-    if marked >= 2 and marked * 10 >= inside or not suspicious and inside >= 5 and inside * 2 >= active:
+    if marked >= 2 and marked * 10 >= inside or not suspicious and (inside >= 5 and inside * 2 >= active or inside and devices >= MANY_DEVICES):
         return FALSE
     if week - before >= 3 and week * active_before >= 2 * max(before, 1) * active:      # shares: the community grows too
         return GROWING
@@ -266,7 +269,7 @@ def checked(content):
             try:
                 how, what, trail = entry["how"], _name(entry["what"]), entry.get("trail") or ""
                 if re.match(HOWS[how] + r"\Z", what, re.A) and (belongs(what, _name(trail)) and trail in found if how == "name" else is_public(what)):
-                    finds[how, what] = (trail, re.sub(r"[^\w .,()+/-]", "", str(entry.get("info") or ""))[:120], _number(entry.get("events"), 1), _number(entry.get("devices"), 0), _number(entry.get("sources"), 0), [_ for _ in entry.get("beside") or () if isinstance(_, str) and _ in found][:3])
+                    finds[how, what] = (trail, re.sub(r"[^\w .,()+/-]", "", str(entry.get("info") or ""))[:120], _number(entry.get("events"), 1), _number(entry.get("devices"), 0), _number(entry.get("sources"), 0), [_ for _ in entry.get("beside") or () if isinstance(_, str) and _ in found][:3], _number(entry.get("infected"), 0))
             except (ValueError, KeyError, TypeError, AttributeError):
                 pass
         return ident, _word(version, r"[\w.+~-]{1,40}\Z"), date, found, checked_setup(report.get("setup")), finds if isinstance(report.get("finds"), list) else None
@@ -301,13 +304,15 @@ def is_public(what):
         return bool(re.match(r"(?=.{4,200}\Z)([\w-]{1,63}\.)+[a-z][a-z0-9-]{1,62}\Z", host, re.A)) and not re.search(r"\.(local|lan|corp|home|internal|intranet|arpa)\Z", host)
 
 
-def worth(how, networks, days, a_day, sources, beside):
+def worth(how, networks, days, a_day, sources, beside, infected=0):
     """How much something that is not on the list deserves a look. From 40 on it is shown first.
 
     >>> worth("server", 1, 1, 1, 3, 0) > worth("attack", 3, 2, 9, 0, 0) > worth("name", 2, 1, 5, 0, 0) >= 40 > worth("attack", 1, 9, 99, 0, 0)
     True
     >>> worth("name", 10, 3, 50, 0, 0) > worth("name", 2, 3, 50, 0, 0), worth("name", 1, 1, 3000, 0, 0) >= 40, worth("name", 1, 1, 5, 0, 0) < 40, worth("beacon", 1, 2, 3, 0, 1) >= 40
     (True, True, True, True)
+    >>> worth("beacon", 1, 1, 1, 0, 0, 1) >= 40, worth("tunnel", 1, 1, 1, 0, 0) >= 40
+    (True, True)
     """
 
     crowd = min(networks, 40)
@@ -315,7 +320,9 @@ def worth(how, networks, days, a_day, sources, beside):
         return 100 + crowd + min(sources, 20)
     if how == "attack":         # one network may have a visitor with odd habits, several have an attacker
         return 50 + crowd if networks > 1 else 5
-    score = 10 + 5 * (how == "generated")
+    score = 10 + 5 * (how == "generated") + 30 * (how == "tunnel")
+    if infected:                # on a device that looks infected, says the sensor there: this may be why
+        score += 40
     if beside:                  # on a device that contacted known malware too
         score += 30
     if networks > 1:
@@ -686,7 +693,7 @@ class Store(object):
                 more = len(listed) - self.db.execute("DELETE FROM hits WHERE day = ? AND network = ?", (date, network)).rowcount
                 self.db.execute("DELETE FROM finds WHERE day = ? AND network = ?", (date, network))
                 self._count(("finds", place), 20 * MAX_FINDS, len(finds or ()), "too much of that from this place")
-                self.db.executemany("INSERT INTO finds VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [(date, network) + key + entry[:5] + (",".join(entry[5]),) for key, entry in (finds or {}).items()])
+                self.db.executemany("INSERT INTO finds (day, network, how, what, trail, info, events, devices, sources, beside, infected) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [(date, network) + key + entry[:5] + (",".join(entry[5]), entry[6]) for key, entry in (finds or {}).items()])
                 self._count(("rows", place), MAX_ROWS_PLACE if trusted else MAX_ROWS_PLACE_NEWCOMER, more)
                 self._count("rows", MAX_ROWS if trusted else MAX_ROWS // 2, more)
             for trail, source in listed.items():
@@ -812,7 +819,7 @@ class Store(object):
             # the latest network of each place: one place, one vote
             setups = [json.loads(_[1]) for _ in db.execute("SELECT MAX(last || printf('%%012d', id)), setup FROM networks WHERE id IN (SELECT id FROM (%s)) AND setup IS NOT NULL GROUP BY place" % trusted, {"month": days["month"]})]  # nosec B608
             rows = db.execute("""SELECT h.trail, (SELECT trail FROM trails WHERE id = h.trail), COUNT(DISTINCT CASE WHEN h.inbound = 0 THEN n.place END), COUNT(DISTINCT CASE WHEN h.inbound = 1 THEN n.place END),
-                COUNT(DISTINCT CASE WHEN h.day >= :week THEN n.place END), COUNT(DISTINCT CASE WHEN h.day < :week AND h.day >= :before THEN n.place END), SUM(h.events), MAX(h.devices),
+                COUNT(DISTINCT CASE WHEN h.day >= :week THEN n.place END), COUNT(DISTINCT CASE WHEN h.day < :week AND h.day >= :before THEN n.place END), SUM(h.events), MAX(CASE WHEN h.inbound = 0 THEN h.devices ELSE 0 END),
                 COUNT(DISTINCT CASE WHEN h.connected = 1 THEN n.place END), COUNT(DISTINCT CASE WHEN h.marked = 1 THEN n.place END)
                 FROM hits h JOIN (%s) n ON n.id = h.network WHERE h.day >= :month GROUP BY h.trail""" % trusted, days)  # nosec B608
             with self.lock, self.db:
@@ -822,7 +829,7 @@ class Store(object):
                 some = []
                 for ident, trail, inside, outside, week, before, events, devices, connected, marked in rows.fetchmany(20000):
                     info = (self.published.why(trail or "") or [""])[0]
-                    some.append((ident, inside, outside, week, before, events, devices, connected, marked, looks(info, inside, marked, week, before, active, active_before)))
+                    some.append((ident, inside, outside, week, before, events, devices, connected, marked, looks(info, inside, marked, week, before, active, active_before, devices)))
                 if not some:
                     break
                 with self.lock, self.db:
@@ -854,11 +861,14 @@ class Store(object):
             with self.lock, self.db:
                 self.db.executemany("INSERT INTO seen_next VALUES (%s)" % ",".join("?" * 14), some)  # nosec B608
         threats = db.execute("SELECT COUNT(DISTINCT h.trail), s.info, s.kind, %s JOIN seen_next s ON s.trail = h.trail WHERE %s GROUP BY s.info, s.kind" % (SEEN_COUNTS, SEEN_WHERE), (_day(WINDOW),)).fetchall()  # nosec B608
-        found = [self._find(*_) for _ in db.execute("SELECT f.how, f.what, MAX(f.trail), GROUP_CONCAT(DISTINCT f.info), COUNT(DISTINCT n.place), COUNT(DISTINCT f.day), SUM(f.events), MAX(f.devices), MAX(f.sources), GROUP_CONCAT(DISTINCT NULLIF(f.beside, '')), MIN(f.day), MAX(f.day), ',' || IFNULL(GROUP_CONCAT(DISTINCT NULLIF(n.country, '')), '') || ',', %s FROM finds f JOIN networks n ON n.id = f.network WHERE %s GROUP BY f.how, f.what" % (HOSTS, SEEN_WHERE.replace("h.", "f.")), (_day(WINDOW),))]  # nosec B608
+        cleared = {_[0] for _ in db.execute("SELECT trail FROM decisions WHERE kind = 'false'")}       # false alarms, and what has left our list: being next to them says nothing
+        cleared.update(_[0] for _ in db.execute("SELECT trail FROM trails WHERE list = 'static'") if _[0] not in self.published)
+        # "long domain" was a rule of sensors before 3.6. It fired on every cloud
+        found = [self._find(cleared, *_) for _ in db.execute("SELECT f.how, f.what, MAX(f.trail), GROUP_CONCAT(DISTINCT f.info), COUNT(DISTINCT n.place), COUNT(DISTINCT f.day), SUM(f.events), MAX(f.devices), MAX(f.sources), GROUP_CONCAT(DISTINCT NULLIF(f.beside, '')), MIN(f.day), MAX(f.day), ',' || IFNULL(GROUP_CONCAT(DISTINCT NULLIF(n.country, '')), '') || ',', %s, MAX(f.infected) FROM finds f JOIN networks n ON n.id = f.network WHERE f.info NOT LIKE 'long domain%%' AND %s GROUP BY f.how, f.what" % (HOSTS, SEEN_WHERE.replace("h.", "f.")), (_day(WINDOW),))]  # nosec B608
         with self.lock, self.db:
             self.db.execute("DROP TABLE IF EXISTS found_next")
             self.db.execute("CREATE TABLE found_next (%s)" % FOUND)
-            self.db.executemany("INSERT INTO found_next VALUES (%s)" % ",".join("?" * 16), found)  # nosec B608
+            self.db.executemany("INSERT INTO found_next VALUES (%s)" % ",".join("?" * 17), found)  # nosec B608
             self.db.executemany("INSERT INTO threats_next VALUES (%s)" % ",".join("?" * 14), threats)  # nosec B608
 
     def _known(self, what):
@@ -867,14 +877,14 @@ class Store(object):
         host = re.split(r"[:/]", what)[0]
         for name in [what, host] + [host.split(".", _)[_] for _ in range(1, host.count("."))]:
             why = self.published.why(name)
-            if why and (name in (what, host) or why[0] not in ("domain (suspicious)", "dynamic domain (suspicious)")):
+            if why and (name in (what, host) or why[0] != "dynamic domain (suspicious)" and ("." in name or why[0] != "domain (suspicious)")):
                 return why[0]
         return ""
 
-    def _find(self, how, what, trail, info, networks, days, events, devices, sources, beside, *rest):
-        beside = sorted(set((beside or "").split(",")) - {""})[:5]
+    def _find(self, cleared, how, what, trail, info, networks, days, events, devices, sources, beside, *rest):
+        beside = sorted(set((beside or "").split(",")) - {""} - cleared)[:5]
         infos = ", ".join(sorted(set(re.sub(r" \([^)]*\)", "", _).strip() for _ in (info or "").split(",")) - {""})[:3])
-        return (how, what, trail, infos, networks, days, events, devices, sources, ",".join(beside)) + rest + (worth(how, networks, days, events / float(max(1, days * networks * max(1, devices))), sources, len(beside)), self._known(what))
+        return (how, what, trail, infos, networks, days, events, devices, sources, ",".join(beside)) + rest + (0 if trail in cleared else worth(how, networks, days, events / float(max(1, days * networks * max(1, devices))), sources, len(beside), rest[-1]), self._known(what) or next(filter(None, map(self._known, infos.split(", "))), "") if how == "server" else self._known(what))
 
     def _publish(self):
         with self.lock:
@@ -1191,7 +1201,7 @@ FRONT = """<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport 
 <li>One that shows up on more networks every day is something that spreads.</li>
 <li>Everybody who takes part sees in the dashboard how many other networks saw the same threat.</li></ul>
 <h2>What is in a report</h2>
-<p>For each trail of the public lists that was hit on the day before: how many events, on how many devices, from outside or from inside, whether a connection was made, and whether somebody marked it as a false positive. Also what Maltrail runs on: system, hardware, number of sensors, traffic, lost packets and where alerts go. And what is not on a list yet but looks bad: the whole names under suspicious domains like .cc, who attacks, the servers attackers fetch malware from, and suspicious traffic to the outside. The version of Maltrail and a random id that tells one network from another go with it.</p>
+<p>For each trail of the public lists that was hit on the day before: how many events, on how many devices, from outside or from inside, whether a connection was made, and whether somebody marked it as a false positive. Also what Maltrail runs on: system, hardware, number of sensors, traffic, lost packets and where alerts go. And what is not on a list yet but looks bad: the whole names under suspicious domains like .cc, who attacks, where attackers fetch malware from, suspicious traffic to the outside, and whether the device behind it looks infected. The version of Maltrail and a random id that tells one network from another go with it.</p>
 <p>Never in it: your own trails, local addresses, names of devices, sensors or users, and times of day.</p>
 <p>The address a report comes from is not stored. Its country is, and a keyed hash of its range, so that nobody can pose as many networks. Single reports are deleted after %d days, then only totals stay. Who leaves is deleted at once.</p>
 <h2>Join or leave</h2>
