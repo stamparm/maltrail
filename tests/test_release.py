@@ -196,7 +196,7 @@ class UpdateTest(Base):
         with mock.patch.object(release.os.path, "exists", lambda _: _ == "/usr/local/bin/maltrail-entrypoint" or exists(_)):
             self.assertIn("docker compose -f docker/docker-compose.yml up -d --build", self.update()[0])
             self.put(".release", VERSION)
-            self.assertIn("docker pull ghcr.io/stamparm/maltrail:latest", self.update()[0])
+            self.assertIn("docker compose pull && docker compose up -d", self.update()[0])
         self.assertIsNone(self.ran())
 
     def test_a_branch_is_not_turned_into_a_release(self):
@@ -248,6 +248,26 @@ class NoticeTest(Base):
         self.assertIsNone(self.me(True))
         self.put(".release", VERSION + "-rc6")
         self.assertEqual(self.me(True)["version"], VERSION)
+
+    def test_what_was_installed_before_the_release_is_told_of_it(self):
+        """From 'master' it carried the version of the release after it, and nobody there would have heard of 4.0"""
+
+        GitHub.newest = VERSION
+        release.look()
+        self.put("CHANGELOG", "\n- Version 0.1 -> %s (unreleased)\n\n[+] x\n" % VERSION)
+        for name in ("master", "0812a3a", None):
+            if name:
+                self.put(".release", name)
+            else:
+                os.remove(os.path.join(self.tree, ".release"))
+            told = self.me(True)
+            self.assertEqual((told["version"], told["now"]), (VERSION, VERSION + "-dev"), name)
+            self.assertEqual(told["command"], release.INSTALL if name else "sudo maltrail update")       # 'maltrail update' leaves a branch alone
+        self.put(".release", VERSION)       # the release itself
+        self.assertIsNone(self.me(True))
+        self.put(".release", "master")
+        self.put("CHANGELOG", "\n- Version 0.1 -> %s (2027-01-01)\n\n[+] x\n" % VERSION)
+        self.assertIsNone(self.me(True))
 
     def test_silent_when_offline(self):
         with mock.patch.object(release, "RELEASES", "http://127.0.0.1:9/m/releases"), contextlib.redirect_stdout(io.StringIO()) as out:

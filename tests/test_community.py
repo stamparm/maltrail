@@ -207,7 +207,8 @@ class ServerTest(Base):
         self.trusted(1)
         self.trusted(2)
         community.send(DATE)
-        self.assertIsNone(community.seen("evil.example"))               # two others: that could tell who
+        self.assertEqual(community.seen("evil.example"), {"others": 0, "networks": 3})        # two others: a number could tell who
+        self.assertIsNone(community.seen("9.8.7.6"))
         self.trusted(3)
         self.trusted(3)                                                 # sent twice, counted once
         community.send(DATE)
@@ -312,6 +313,30 @@ class ServerTest(Base):
         self.assertTrue(community.fetch_false_alarms())
         found = community.false_alarms()
         self.assertEqual((found["good.example"], found["long.example"], found["other.example"], len(found)), ("why", "x" * 200, "", community.MAX_FALSE_ALARMS))
+
+    def test_taken_off_the_list(self):
+        """A CDN's name was an APT in 51 devices' alerts. The list was right an hour later, the alerts a day later"""
+
+        self.trusted(1)
+        self.trusted(2, self.entry("other.example"))
+        self.assertFalse(community.fetch_false_alarms() and community.false_alarms(), "the control: all of it is on the list")
+        self.store.published.load(["9.8.7.6,x,y", "other.example,x,y"])
+        self.store._publish()
+        self.assertTrue(community.fetch_false_alarms())
+        self.assertEqual(community.false_alarms(), {"evil.example": community.RETIRED})
+        self.assertTrue(community.is_false_alarm("evil.example", "(static)"))
+        self.assertFalse(community.is_false_alarm("evil.example", "abuse.ch"), "a feed still has it")
+        self.store.decide("evil.example", "false", "a CDN")
+        self.assertTrue(community.fetch_false_alarms())
+        self.assertEqual(community.false_alarms(), {"evil.example": "a CDN"}, "what a person wrote says more")
+        self.store.decide("evil.example", None)
+        self.store.published.load(["evil.example,x,y", "9.8.7.6,x,y", "other.example,x,y"])
+        self.store._publish()
+        self.assertTrue(community.fetch_false_alarms())
+        self.assertEqual(community.false_alarms(), {}, "it is back on the list")
+        with open(os.path.join(ROOT, "html", "js", "main.js"), encoding="utf8") as f:
+            self.assertIn('RETIRED = "%s"' % community.RETIRED, f.read())
+        self.assertEqual(server.RETIRED, community.RETIRED)
 
     def test_fixed_in_the_list(self):
         for trail in ("evil.example", "gone.example", "long-gone.example"):
@@ -595,7 +620,7 @@ class ServerTest(Base):
     def test_every_version_is_understood(self):
         for number, (version, report) in enumerate(sorted(self.SENT.items())):
             code, answer = self.post(dict(report, id="%032x" % number), address="5.7.%d.1" % number)
-            self.assertEqual((code, set(answer)), (200, {"networks", "seen"}), version)     # 4.0-rc5 reads these two
+            self.assertEqual((code, set(answer)), (200, {"networks", "seen", "few"}), version)     # 4.0-rc5 reads these two
         self.grow_old()
         self.assertEqual({_["trail"]: (_["inside"], _["outside"]) for _ in self.rows("every")}, {"evil.example": (2, 0), "9.8.7.6": (0, 2)})
         self.assertEqual({_["held"] for _ in self.rows("networks")}, {0})

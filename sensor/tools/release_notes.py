@@ -77,6 +77,11 @@ def main():
     if raw is None:
         print("[x] CHANGELOG has no '- Version ... -> %s (...)' entry" % tag.split("-")[0], file=sys.stderr)
         sys.exit(1)
+    if "-" not in tag:      # core/release.py would take the release itself for an earlier state of it
+        with open(CHANGELOG) as f:
+            if re.search(r"(?m)^- Version \S+ -> %s \(unreleased\)" % re.escape(re.sub(r"^v", "", tag)), f.read()):
+                print("[x] CHANGELOG still says '(unreleased)' for %s, put the date there" % tag, file=sys.stderr)
+                sys.exit(1)
     if "--check" in sys.argv:
         print("[i] CHANGELOG has an entry for %s" % tag)
         return

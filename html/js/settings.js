@@ -450,7 +450,7 @@
   function communityState() {
     var c = data.community, at = c.at && new Date(c.at * 1000);
     return h("div", { "class": "pad" }, h("p", { style: "margin:0 0 10px" }, !c.on ? "Nothing is shared at the moment." : c.problem ? "The last report could not be sent: " + c.problem + ". It is tried again every hour." :
-      at ? "The report for " + c.date + " was sent. " + c.networks + (c.networks === 1 ? " network takes part." : " networks take part.") : "The first report goes out within a few minutes."),
+      at ? "The report for " + c.date + " was sent. " + c.networks + (c.networks === 1 ? " network takes part." : " networks take part.") + (c.false_alarms ? " You get no alerts about " + c.false_alarms + " known false alarm" + (c.false_alarms === 1 ? "." : "s.") : "") : "The first report goes out within a few minutes."),
       h("div", { "class": "btns" }, button("See exactly what is shared", MTCommunity.show)));
   }
 

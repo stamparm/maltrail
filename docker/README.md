@@ -137,6 +137,8 @@ docker compose pull
 docker compose up -d
 ```
 
+A compose file that names a version, such as `maltrail:4.0-rc6`, stays on it. Put the new version or `latest` there first.
+
 With `docker run`, get the image, remove the old container and start it again with the same command as before:
 
 ```bash
@@ -158,4 +160,4 @@ A container that Docker calls unhealthy does not do its job. For the server this
 answer, for the sensor that it could not detect anything.
 
 The trails are not in the image, because they would be old after a day. The containers download them at the start and
-then every day.
+then twice a day.

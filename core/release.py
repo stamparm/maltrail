@@ -40,6 +40,7 @@ SYSTEMD_DIR = "/etc/systemd/system"
 LAUNCHD_DIR = "/Library/LaunchDaemons"
 CRON_DIRS = ("/usr/local/etc/cron.d", "/etc/cron.d") if sys.platform.startswith("freebsd") else ("/etc/cron.d",)
 IMAGE = "ghcr.io/stamparm/maltrail:latest"
+INSTALL = "curl -fsSL https://raw.githubusercontent.com/stamparm/maltrail/master/install.sh | sudo sh"
 MIN_AGE_DAYS = 2            # for updates nobody watches: what is wrong with a release shows in its first days
 CHECK_PERIOD = 24 * 3600
 START_TIMEOUT = 90          # seconds for the services to be back
@@ -53,18 +54,18 @@ def key(name):
     """
     What versions are compared by, None for what is no version
 
-    >>> key("4.0-rc6") < key("4.0-rc10") < key("4.0") == key("4.0.0") < key("4.0.1") < key("4.1-rc1") < key("4.10")
+    >>> key("4.0-rc6") < key("4.0-rc10") < key("4.0-dev") < key("4.0") == key("4.0.0") < key("4.0.1") < key("4.1-rc1") < key("4.10")
     True
     >>> key("master"), key("4.1/../x"), key("")
     (None, None, None)
     """
 
-    match = re.match(r"(\d{1,4}(?:\.\d{1,4}){1,3})(?:-rc(\d{1,4}))?\Z", name or "")
+    match = re.match(r"(\d{1,4}(?:\.\d{1,4}){1,3})(?:-(?:rc(\d{1,4})|dev))?\Z", name or "")
     if match:
         numbers = [int(_) for _ in match.group(1).split(".")]
         while numbers and not numbers[-1]:
             numbers.pop()
-        return numbers, int(match.group(2)) if match.group(2) else float("inf")
+        return numbers, int(match.group(2)) if match.group(2) else 10000 if name.endswith("-dev") else float("inf")
 
 
 def ref(tree=TREE):
@@ -77,14 +78,28 @@ def ref(tree=TREE):
         return None
 
 
+def _unreleased(version):
+    """On the way to a release the program carries its VERSION already. The changelog says that it is not out yet."""
+
+    try:
+        with open(os.path.join(TREE, "CHANGELOG"), encoding="utf8", errors="replace") as f:
+            return re.search(r"(?m)^- Version \S+ -> %s \(unreleased\)" % re.escape(version), f.read(8192)) is not None
+    except (IOError, OSError):
+        return False
+
+
 def current(name=None, version=VERSION):
     """
-    >>> current("4.0-rc6", "4.0"), current("4.0", "4.0"), current("master", "4.0"), current("3.9-rc1", "4.0")
-    ('4.0-rc6', '4.0', '4.0', '4.0')
+    What this is. "4.0-dev" for what was taken from the repository before 4.0 came out: it is told of 4.0 too.
+
+    >>> current("4.0-rc6", "4.0"), current("4.0", "4.0"), current("master", "0.9"), current("3.9-rc1", "0.9")
+    ('4.0-rc6', '4.0', '0.9', '0.9')
     """
 
     name = name or ref() or ""
-    return name if name.startswith(version + "-rc") and key(name) else version
+    if name.startswith(version + "-rc") and key(name):
+        return name
+    return version if name == version or not _unreleased(version) else version + "-dev"
 
 
 def follows():
@@ -146,10 +161,12 @@ def how():
 
     what = kind()
     if what == "installer":
-        return "On the server, run:", "sudo maltrail update"
+        if follows():
+            return "This was installed from '%s'. To change to the release, run on the server:" % follows(), INSTALL
+        return "It takes about a minute. On the server, run:", "sudo maltrail update"
     if what == "container":
         if ref():       # only the image that is published knows its release
-            return "Get the new image, then make the containers anew from it. The volumes keep settings and events. With compose: docker compose pull && docker compose up -d", "docker pull %s" % IMAGE
+            return "If your compose file names a version, put the new one there (or %s). Then run next to it:" % IMAGE, "docker compose pull && docker compose up -d"
         return "In the copy of the repository the image was built from, run:", "git pull && docker compose -f docker/docker-compose.yml up -d --build"
     if what == "checkout":
         return "This runs from a git checkout. Get the new version there with git. If install.sh was run in it, run that again:", "cd '%s' && git pull && sudo sh install.sh" % TREE
@@ -197,7 +214,7 @@ def notice():
     if not _wanted() or not name or key(name) <= key(current()):
         return None
     text, command = how()
-    return {"version": name, "text": text, "command": command, "url": notes(name)}
+    return {"version": name, "now": current(), "text": text, "command": command, "url": notes(name)}
 
 
 def older(version):
@@ -205,7 +222,7 @@ def older(version):
 
     if key(version) is None or key(version) >= key(VERSION):
         return None
-    return "sudo maltrail update" if key(version) >= key("4.0") else "curl -fsSL https://raw.githubusercontent.com/stamparm/maltrail/master/install.sh | sudo sh"      # 'maltrail update' came with 4.0
+    return "sudo maltrail update" if key(version) >= key("4.0") else INSTALL      # 'maltrail update' came with 4.0
 
 
 # ---- maltrail update ----

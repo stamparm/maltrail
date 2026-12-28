@@ -6,6 +6,9 @@ Run the installer again. It is the same command as for a new installation:
 curl -fsSL https://raw.githubusercontent.com/stamparm/maltrail/master/install.sh | sudo sh
 ```
 
+It is the same for 3.7 and older, and for every release candidate of 4.0. Those cannot tell you that 4.0 is out. From 4.0 on
+the dashboard does, and `sudo maltrail update` is all it takes.
+
 Your settings, users, passwords, own trails, events and whitelist stay. You log in as before. A machine with only the
 sensor stays one, and an installation in another folder is found.
 

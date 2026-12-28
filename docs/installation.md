@@ -87,7 +87,8 @@ This gets the newest release and restarts what was running. Settings, users, own
 checks that the dashboard and the sensor run with the new version. When something cannot be downloaded, nothing changes.
 Do it on every machine with a sensor too.
 
-`maltrail update check` only looks. The dashboard shows admins when there is a new version. For that the server asks
+`maltrail update check` only looks. The dashboard shows admins when there is a new version and how to get it. Closed, the note
+comes back after two weeks. For that the server asks
 GitHub once a day which release is the newest, and sends nothing about itself. `sudo maltrail set CHECK_NEW_VERSION false`
 turns it off.
 

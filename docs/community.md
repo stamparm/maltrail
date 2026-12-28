@@ -14,18 +14,22 @@ In the dashboard it is under *Settings*, *General*, *Community*.
 ## What you get
 
 An opened threat says on how many other networks the same trail was hit in the last 30 days. A name that nobody else has
-ever seen deserves a closer look than one that is seen everywhere. You see a number only when at least three others
-reported the trail.
+ever seen deserves a closer look than one that is seen everywhere. You see the number when at least three others
+reported the trail. With one or two it only says that there are some.
 
 **False alarms end sooner.** A trail that is hit on a large share of all networks is most likely one. We look at it, and when
 it is wrong, every server that takes part knows within half an hour. It sends no more alerts about it, `/fail2ban` and
 `/blacklist` leave it out, and an opened threat says that it is a known false alarm, and why. Nothing is hidden: the events stay
 in the log and on the page (*denoise* sorts them out). Your own trails are never affected.
 
+**What we take off the list stops bothering you at once.** When a trail that was hit in the community is removed because it was wrong or too
+old, your server knows that within about two hours. It does not wait for the next update of the trails.
+
 **You see which hardware copes.** <https://community.sekuripy.hr/maltrail/> shows what Maltrail runs on everywhere, in percent, and
 how much traffic each kind of machine handles without losing packets.
 
-Everybody gets better trails too, with or without taking part, because the same trail is then fixed in the list.
+Everybody gets better trails too, with or without taking part, because the same trail is then fixed in the list. That reaches
+every Maltrail within a day.
 
 ## What is sent
 

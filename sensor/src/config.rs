@@ -1751,7 +1751,7 @@ HEADER_LOGO 12345678901234567890
         assert_eq!(cfg.monitor_interface, "any");
         assert!(cfg.use_heuristics);
         assert_eq!(cfg.process_count, cpu_count());
-        assert_eq!(cfg.update_period, 86400);
+        assert_eq!(cfg.update_period, 43200);
         // CAPTURE_BUFFER is no longer in the file; its old `10%` is the default, so a stock
         // install keeps the ring it had.
         assert!(cfg.capture_buffer > 0);

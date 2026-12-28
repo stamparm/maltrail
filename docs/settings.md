@@ -54,7 +54,7 @@ This page is written by `python3 core/options.py > docs/settings.md`, do not edi
 | `CUSTOM_TRAILS_DIR` | **Custom trails folder.** A folder with your own trails in *.txt files. Example: `/etc/maltrail/trails` | none |
 | `CUSTOM_TRAILS_URL` | **Custom trails URL.** A list with your own trails that is downloaded at every update. Example: `https://example.com/trails.txt` | none |
 | `USER_WHITELIST` | **Whitelist file.** A text file with IP addresses and domains that are never reported, one per line. Example: `/etc/maltrail/whitelist.txt` | none |
-| `UPDATE_PERIOD` | **Update trails every.** How often new trails are downloaded. | `86400` seconds |
+| `UPDATE_PERIOD` | **Update trails every.** How often new trails are downloaded. | `43200` seconds |
 | `USE_SERVER_UPDATE_TRAILS` | **Provide trails to other sensors.** The server downloads the trails itself, so that sensors on other computers can get them from here. Not needed when a sensor runs on this computer. | `false` |
 | `UPDATE_SERVER` | **Get trails from another Maltrail server.** The trails URL of that server. Leave it empty to download the trails directly. Example: `http://192.168.1.10:8338/trails` | not set |
 | `DISABLE_TRAIL_UPDATES` | **Turn off trail updates.** Trails are never downloaded. Use this only if something else delivers the trails file. | false |

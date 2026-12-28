@@ -43,7 +43,7 @@ sudo maltrail test
 It asks for a harmless name that is on the list and waits until the event arrives. If nothing arrives, it says why.
 **Test detection** in the dashboard's Sensors window does the same.
 
-That is all. The dashboard is at `http://<your machine>:8338`, and the trails update themselves every day.
+That is all. The dashboard is at `http://<your machine>:8338`, and the trails update themselves twice a day.
 
 **Other ways to install:** [Docker](docker/README.md), [Windows](docs/installation.md#windows),
 [only a sensor](docs/installation.md#a-sensor-on-another-machine), [from source](sensor/docs/INSTALL.md).

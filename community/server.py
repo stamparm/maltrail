@@ -64,7 +64,8 @@ MAX_CONNECTIONS = 64
 MAX_WAIT = 30               # seconds for a whole report to arrive
 MAX_AT_WORK = 4             # reports unpacked and read at the same time
 
-MIN_OTHERS = 3              # fewer are not told: with one or two, somebody could tell who
+MIN_OTHERS = 3              # of fewer it is only told that there are some: with a number, somebody could tell who
+RETIRED = "no longer on Maltrail's list"        # as in core/community.py
 TRUST_DAYS = 3
 WINDOW = 30                 # days that count
 KEEP = 90                   # days of single reports, then only the day's totals stay
@@ -687,7 +688,7 @@ class Store(object):
                 held = HELD         # until a person says otherwise: one good report does not help
             trusted = days >= TRUST_DAYS and not ignored and held != HELD
             self.db.execute("UPDATE networks SET place = ?, last = ?, date = MAX(IFNULL(date, ''), ?), days = ?, version = ?, trails = ?, unknown = ?, setup = ?, held = ?, finds = ?, country = IFNULL(NULLIF(?, ''), country) WHERE id = ?", (place, today, date, days, version, len(found), unknown, json.dumps(setup), held, finds is not None, self.countries.of(address), network))
-            seen = {}
+            seen, few = {}, []
             if not ignored:         # it is not told that it is ignored
                 # sent again: it replaces the first one, and only what it adds is counted
                 more = len(listed) - self.db.execute("DELETE FROM hits WHERE day = ? AND network = ?", (date, network)).rowcount
@@ -714,7 +715,9 @@ class Store(object):
                 others = counts[0] - bool(trusted) if counts else 0
                 if others >= MIN_OTHERS:
                     seen[trail] = others
-            return {"networks": max(self.active, 1), "seen": seen}
+                elif others > 0:
+                    few.append(trail)
+            return {"networks": max(self.active, 1), "seen": seen, "few": few}
 
     def leave(self, _, content, address=""):
         """Forget a network and all it ever reported."""
@@ -889,7 +892,10 @@ class Store(object):
     def _publish(self):
         with self.lock:
             found = self.db.execute("SELECT trail, reason FROM decisions WHERE kind = 'false' ORDER BY trail").fetchall()
-        content = json.dumps({"false_alarms": dict(found)}).encode("ascii")
+            if self.published.hashes is not None:       # what a person took off the list: members do not wait for their next update of the trails
+                gone = [_[0] for _ in self.db.execute("SELECT trail FROM trails WHERE list = 'static' ORDER BY id DESC") if _[0] not in self.published]
+                found = [(_, RETIRED) for _ in gone[:max(0, MAX_FALSE_ALARMS - len(found))]] + found        # a reason somebody wrote wins
+        content = json.dumps({"false_alarms": dict(found)}, sort_keys=True).encode("ascii")
         self.false_alarms = (content, '"%s"' % hashlib.sha256(content).hexdigest()[:16])
 
     def networks(self):
@@ -1446,9 +1452,10 @@ def keep(store):
         except Exception as ex:
             print("%s: %s" % (type(ex).__name__, ex), file=sys.stderr, flush=True)
         try:
-            if started - listed > 6 * 3600:
+            if started - listed > 3000:         # 65 bytes when it is still the same
                 listed = started
                 if store.published.update():
+                    store._publish()
                     print("published trails: %d" % len(store.published.hashes), flush=True)
                 store.published.update_sources()
         except Exception as ex:

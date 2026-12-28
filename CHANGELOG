@@ -24,6 +24,10 @@
 [+] 'sudo maltrail update' gets the newest release, keeps everything, and checks that all of it runs again.
     'maltrail update auto on' does it by itself, for releases that are at least two days old. The dashboard says when
     there is a new version (CHECK_NEW_VERSION), and marks sensors that are older than the server.
+[+] The note about a new version says what is installed and what to run, and comes back two weeks after it was closed.
+    Somebody who installed from the repository before a release came out is told of that release too.
+[=] Trails are updated every 12 hours, not once a day. What is added to Maltrail's list or taken off it reaches
+    every installation within a day. Before it could take 30 hours.
 [+] The Maltrail community, off until an admin says yes: a daily report of the public trails that were hit, without
     anything about your network. An opened threat then says how many other networks saw the same, and what turned out
     to be a false alarm is not alerted on any more within half an hour, long before the list of trails is fixed.

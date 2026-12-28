@@ -65,7 +65,8 @@ is corrected for everybody.
 
 ## Updates
 
-New trails are downloaded every day (`UPDATE_PERIOD`). `sudo maltrail trails` says how old they are and
+New trails are downloaded every 12 hours (`UPDATE_PERIOD`). Maltrail's own list comes out up to four times a day, so what
+is added or taken off reaches you within a day. `sudo maltrail trails` says how old they are and
 `sudo maltrail trails update` gets new ones now. The sensor takes them over without a restart.
 
 A download that is damaged or suddenly much smaller is refused, and the earlier trails stay in use. Without a network

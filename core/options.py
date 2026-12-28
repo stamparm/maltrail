@@ -172,7 +172,7 @@ OPTIONS = (
       unset="none", sensor=True, example="/etc/maltrail/whitelist.txt"),
     _("UPDATE_PERIOD", "trails", "int", "Update trails every",
       "How often new trails are downloaded.",
-      default="86400", low=1, unit="seconds", sensor=True),
+      default="43200", low=1, unit="seconds", sensor=True),
     _("USE_SERVER_UPDATE_TRAILS", "trails", "bool", "Provide trails to other sensors",
       "The server downloads the trails itself, so that sensors on other computers can get them from here. Not needed when a sensor runs on this computer.",
       default="false"),
@@ -374,6 +374,7 @@ FORMER_DEFAULTS = {
     "REMOTE_SEVERITY_REGEX": ("63cb578a1a8d8272", "65877d956185f247", "e505b748669b1924", "77c60159c5d4a9da", "b96bdd913b6f5a29", "93381099b3feb9a9",),
     "PROCESS_COUNT": ("6b86b273ff34fce1", "b17ef6d19c7a5b1e",),
     "STATIC_TRAILS_URL": ("53d8e6b143ff374b",),
+    "UPDATE_PERIOD": ("b045dd9c18caa8be",),
 }
 
 # Came with 3.2, each with a default. A maltrail.conf without any of them is older and says nothing about them.

@@ -259,10 +259,11 @@
       .then(function (d) { if (!d) return; _aka = d; (state.all || []).forEach(function (t) { t._hay = null; }); if (state.agg && (state.input || state.filters.length)) searchAgain(); }).catch(function () { });
   }
   // what the Maltrail community found to be a false alarm: {trail: why} (core/community.py)
-  var _falseAlarms = {};
+  var _falseAlarms = {}, RETIRED = "no longer on Maltrail's list";       // the second as in core/community.py
   function falseAlarm(t) {   // all of its names, or it is none
     var l = E.trailsOf(t); if (/custom|heuristic/.test(t.ref) || !l.every(function (x) { return Object.prototype.hasOwnProperty.call(_falseAlarms, x); })) return null;
-    return _falseAlarms[l[0]] || "Seen on many networks";
+    var why = _falseAlarms[l[0]]; if (why === RETIRED && !/static/.test(t.ref)) return null;      // a feed may still have it
+    return why || "Seen on many networks";
   }
   // a detection test ("Test detection", maltrail test) is there to be seen, but on its own day
   function oldTest(t, today) { return E.infoKey(t.info) === "detection test" && ("" + t.last).slice(0, 10) < today; }
@@ -1618,7 +1619,7 @@
         (aka.length ? '<div class="dwr-aka" title="' + esc(aka.join(", ")) + '">also known as ' + esc(aka.slice(0, 8).join(", ")) + (aka.length > 8 ? ' <span class="dwr-ref">+' + (aka.length - 8) + '</span>' : '') + '</div>' : '') +
         attackChipsHTML(t.info) +
         (RETRO_RX.test(t.info) ? '<div class="dwr-retro"><b>RETRO detection.</b> This was first seen on your network on <b>' + esc(RETRO_RX.exec(t.info)[1]) + '</b>, before the trail was listed' + (RETRO_RX.exec(t.info)[2] ? ', under ' + RETRO_RX.exec(t.info)[2] + ' names' : '') + '. The event time is when the trail update found it.' + (t.src === "-" ? '' : ' Every device that contacted it has an event of its own.') + '</div>' : '') +
-        (falseAlarm(t) === null ? '' : '<div class="dwr-retro"><b>Known false alarm.</b> ' + esc(falseAlarm(t)) + '. The Maltrail community looked at this trail. You get no alerts about it, and it is being corrected in the list.</div>') +
+        (falseAlarm(t) === null ? '' : '<div class="dwr-retro"><b>' + (falseAlarm(t) === RETIRED ? 'No longer on the list.</b> We took this trail off Maltrail\'s list, because it was wrong or too old. You get no alerts about it, and it goes with your next trail update.' : 'Known false alarm.</b> ' + esc(falseAlarm(t)) + '. The Maltrail community looked at this trail. You get no alerts about it, and it is being corrected in the list.') + '</div>') +
         '<div class="dwr-verdict v-' + v[0] + '"><b>' + esc(v[1]) + '</b><span>' + esc(v[2]) + '</span></div>' +
         '<div class="dwr-flow">' + end(srcs, role(srcs[0]), "") +
           '<div class="fl-mid' + (back ? ' back' : '') + '"' + (back ? ' title="' + REPLY_TIP + '"' : '') + '><b>' + fmtN(t.count) + '\u00d7</b><i></i><span' + (rk.length ? ' class="risky" title="' + esc(rk.join("; ")) + '"' : '') + '>' +
@@ -3828,7 +3829,7 @@
       .then(function (m) {
         if (!m || !d.classList.contains("open")) return;
         var others = d.querySelector("#dwr_community");
-        if (m.community && others) others.innerHTML = "Also seen on <b>" + fmtN(m.community.others) + "</b> other networks this month <span class=\"tt-dim\">(of " + fmtN(m.community.networks) + " in the Maltrail community)</span>";
+        if (m.community && others) others.innerHTML = "Also seen on " + (m.community.others ? "<b>" + fmtN(m.community.others) + "</b> other networks" : "<b>at least one</b> other network") + " this month <span class=\"tt-dim\">(of " + fmtN(m.community.networks) + " in the Maltrail community)</span>";
         if (!m.reference && !m.source) return;
         var ref = m.reference || "";
         // which maltrail list it came from (prettified filename) - kept for the tooltip, not shouted inline
@@ -4290,12 +4291,12 @@
   function cmdHtml(c) { return '<button class="cmd" type="button" data-cmd="' + esc(c) + '" title="Copy"><code>' + esc(c) + '</code>' + icon("copy", 13) + '</button>'; }
   document.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest(".cmd"); if (b) copyText(b.getAttribute("data-cmd"), b); });
   function newVersion(u) {
-    var seen = ""; try { seen = localStorage.getItem("mt_update_seen") || ""; } catch (e) { }
-    if (seen === u.version) return;      // closed, until the version after it
+    var seen = []; try { seen = (localStorage.getItem("mt_update_seen") || "").split(" "); } catch (e) { }
+    if (seen[0] === u.version && Date.now() - seen[1] < 14 * 864e5) return;      // closed: again in two weeks, or with the version after it
     var c = document.createElement("section"); c.className = "comm-ask upd-note"; c.id = "update_note"; c.setAttribute("aria-label", "New version");
-    c.innerHTML = '<div class="modal-h">Maltrail ' + esc(u.version) + ' is available<button class="modal-x" type="button" aria-label="Close" title="Close, until the next version">' + icon("close", 13) + '</button></div>' +
-      '<p>' + esc(u.text) + '</p>' + (u.command ? cmdHtml(u.command) : '') + '<a href="' + esc(u.url) + '" target="_blank" rel="noopener noreferrer">What is new</a>';
-    c.querySelector(".modal-x").onclick = function () { try { localStorage.setItem("mt_update_seen", u.version); } catch (e) { } c.remove(); };
+    c.innerHTML = '<div class="modal-h">Maltrail ' + esc(u.version) + ' is available<button class="modal-x" type="button" aria-label="Close" title="Close. It comes back in two weeks">' + icon("close", 13) + '</button></div>' +
+      '<p>You have ' + esc(u.now) + '. Settings, users, own trails and events stay as they are.</p><p>' + esc(u.text) + '</p>' + (u.command ? cmdHtml(u.command) : '') + '<a href="' + esc(u.url) + '" target="_blank" rel="noopener noreferrer">What is new</a>';
+    c.querySelector(".modal-x").onclick = function () { try { localStorage.setItem("mt_update_seen", u.version + " " + Date.now()); } catch (e) { } c.remove(); };
     document.body.appendChild(c);
   }
 

@@ -352,7 +352,7 @@ pub const SETTING_DEFAULTS: &[(&str, &str)] = &[
     ("USE_FEED_UPDATES", "true"),
     ("DISABLED_FEEDS", "turris, ciarmy, policeman, myip"),
     ("IP_MINIMUM_FEEDS", "3"),
-    ("UPDATE_PERIOD", "86400"),
+    ("UPDATE_PERIOD", "43200"),
     ("USE_SERVER_UPDATE_TRAILS", "false"),
     ("STATIC_TRAILS_URL", "https://github.com/stamparm/trails/releases/latest/download/trails.csv.gz"),
     ("USE_HEURISTICS", "true"),

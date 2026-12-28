@@ -57,6 +57,7 @@ MAX_NAME = 200
 MAX_NAMES = 10              # of one trail, the busiest
 LEAVE_PERIOD = 7 * 86400    # for so long it is tried to tell the server that this one has left
 FALSE_ALARMS_PERIOD = 1800  # how often they are asked for
+RETIRED = "no longer on Maltrail's list"        # the reason community/server.py gives for what was taken off it, compared word for word
 MAX_FALSE_ALARMS = 5000     # of a longer list the first ones
 MAX_REPLY = 3 * 1024 * 1024 # bytes. A server gone bad must not take this one along
 MAX_FOLLOWED = 50000        # trails of a day kept in memory while its log is read
@@ -374,7 +375,8 @@ def false_alarms_tag():
 def is_false_alarm(trail, reference):
     """`trail` as in verdict.Threat.norm. Never one of the user's own trails, and nothing a heuristic found."""
 
-    return trail in false_alarms() and "custom" not in reference and "heuristic" not in reference
+    why = false_alarms().get(trail)
+    return why is not None and "custom" not in reference and "heuristic" not in reference and (why != RETIRED or "static" in reference)      # a feed may still have it
 
 
 def is_false_event(fields):
@@ -398,6 +400,8 @@ def send(date):
         answer = json.loads(text)
         others = answer.get("seen")
         networks, seen = int(answer["networks"]), dict((trail, count) for trail, count in others.items() if trail in sent and isinstance(count, int)) if isinstance(others, dict) else {}
+        few = answer.get("few")         # on less than three others: how many is not said
+        seen.update((trail, 0) for trail in (few if isinstance(few, list) else ()) if isinstance(trail, str) and trail in sent and trail not in seen)
     except BAD_REPLY:
         raise ValueError(common.last_retrieve_error or "HTTP %s, not the answer of a community server" % response.get("code"))
     with _lock:
@@ -408,13 +412,13 @@ def send(date):
 
 
 def seen(trail):
-    """{"others": how many other networks reported this trail, "networks": how many take part}, or None"""
+    """{"others": how many other networks reported this trail, 0 for "one or two", "networks": how many take part}, or None"""
 
     if not config.ENABLE_COMMUNITY:
         return None
     present = _cached()
     others = present.get("seen", {}).get(trail)
-    return {"others": others, "networks": present.get("networks")} if others else None
+    return {"others": others, "networks": present.get("networks")} if others is not None else None
 
 
 _cache = {"sig": None, "state": {}}
