@@ -4750,3 +4750,13 @@ uxdesign.cc
 vocus.cc
 wallhaven.cc
 wondershare.cc
+
+# container registries and a code host. Monitoring tools ask them for newer images on a timer, all day
+
+codeberg.org
+docker.io
+gcr.io
+ghcr.io
+lscr.io
+quay.io
+registry.k8s.io
