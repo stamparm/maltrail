@@ -133,7 +133,7 @@ SPACED_FINGERPRINT = re.compile(r"\A(?:ja3|ja4|cert):\s", re.I)
 # Any underscore-led label, not a list of known ones: an underscore label is an attribute leaf (RFC 8552), a
 # TXT/SRV/verification record that services query, never a host. The list missed _domainconnect (#19673).
 SERVICE_LABEL = re.compile(r"(?:\A|\.)_[a-z0-9_-]+\.")
-# suspicious/bad_rmmtool.txt lists RMM servers an attacker runs. A university's or a government's own
+# suspicious/rmm_tool.txt lists RMM servers seen in attacks and others that run the same tools. A university's or a government's own
 # ScreenConnect/SimpleHelp is not that - 79 of them arrived in one bulk "every server running X" import
 # (removed 2026-11), and each one flags that institution's IT department talking to its own helpdesk.
 INSTITUTIONAL = re.compile(r"\.(?:edu|gov|mil|gov\.[a-z]{2}|ac\.uk|ac\.za|ac\.jp|edu\.au|ac\.nz)\Z")
@@ -526,7 +526,7 @@ def _classify_key(key, whitelist=None, info="", raw=None, suffixes=None, known_t
     if glued and known_tlds and glued.group(2) in known_tlds:
         return ("warn", "a sandbox's DNS search domain glued onto the real name: nobody queries this, "
                         "write '%s'" % glued.group(1))
-    if info == "bad rmmtool" and INSTITUTIONAL.search(wire):
+    if info == "rmm tool" and INSTITUTIONAL.search(wire):
         return ("warn", "an institution's own RMM server, not an attacker's: it flags their IT staff at work")
     if HOSTS_PASTE.match(wire):
         return ("warn", "looks like a hosts-file line pasted without its separator ('0.0.0.0 www.x' -> '0.0.0.0www.x'): "

@@ -1045,10 +1045,10 @@ class CrossFileTest(unittest.TestCase):
         self.assertEqual(C.classify("_x.evil.co.uk", suffixes={"uk", "co.uk"})[0], "warn")   # exists, as a service label
         self.assertIsNone(C.classify("evil_x.icu"))
 
-    def test_an_institutional_rmm_server_warns_only_in_bad_rmmtool(self):
-        self.assertEqual(C.classify("help.example.ac.uk", info="bad rmmtool")[0], "warn")
+    def test_an_institutional_rmm_server_warns_only_in_rmm_tool(self):
+        self.assertEqual(C.classify("help.example.ac.uk", info="rmm tool")[0], "warn")
         self.assertIsNone(C.classify("help.example.ac.uk", info="generic"))
-        self.assertIsNone(C.classify("nezha.edu.kg", info="bad rmmtool"))
+        self.assertIsNone(C.classify("nezha.edu.kg", info="rmm tool"))
 
 
 if __name__ == "__main__":
