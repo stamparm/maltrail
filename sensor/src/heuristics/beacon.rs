@@ -125,7 +125,14 @@ pub struct BeaconTracker {
 impl BeaconTracker {
     /// For live traffic, where a rhythm has to last (`MIN_SPAN_SECS`).
     pub fn live() -> BeaconTracker {
-        BeaconTracker { min_span: MIN_SPAN_SECS, ..Default::default() }
+        let mut tracker = BeaconTracker::default();
+        tracker.set_live();
+        tracker
+    }
+
+    /// Switch a tracker to the live threshold (when it starts in a shared table).
+    pub fn set_live(&mut self) {
+        self.min_span = MIN_SPAN_SECS;
     }
 
     /// Record one connection attempt; `true` exactly when THIS packet completes the verdict.

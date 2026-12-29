@@ -225,6 +225,58 @@ fn a_scanners_held_requests_share_one_throttle_budget() {
     let _ = control; // the throttle is per worker whether or not the tables are shared
 }
 
+/// A client's failed-name (DGA) counter must be one subject even when its DNS answers come from
+/// resolvers on different workers.
+#[test]
+fn failed_names_through_several_resolvers_are_one_count() {
+    let names = [
+        "xkqwzlvb.com",
+        "pqmnmpdcnl.net",
+        "jbhqkobykwk.net",
+        "fwoffgpzltm.org",
+        "jlqcqzwfgl.info",
+        "ztrkpwqmx.biz",
+        "qhvbnmzz.com",
+        "wrtplkjh.net",
+        "vbnmtrwq.com",
+        "kkqjzxcv.com",
+    ];
+    let (one, many, control) = across_workers("potential dga domains", |hs| {
+        let resolvers = ["192.168.0.100", "192.168.0.101"];
+        for (i, name) in names.iter().enumerate() {
+            let answer = dns_query(name, 1, 1, 0x8183);
+            feed(
+                hs,
+                &ipv4(17, resolvers[i % resolvers.len()], "192.168.0.77", &udp(53, 40000 + i as u16, &answer)),
+                100 + 7 * i as u64,
+            );
+        }
+    });
+    assert_eq!(one, 1);
+    assert_eq!(many, [1, 1, 1], "DGA alerts at 2/4/8 workers");
+    assert_eq!(control, 0, "per-worker tables: the test proves nothing");
+}
+
+/// A dead name asked for on a timer is one beacon even when the answers come from resolvers on
+/// different workers.
+#[test]
+fn an_nxdomain_beacon_through_several_resolvers_is_one_count() {
+    let (one, many, control) = across_workers("periodic beaconing", |hs| {
+        let resolvers = ["192.168.0.100", "192.168.0.101"];
+        for i in 0..16u64 {
+            let answer = dns_query("gate.example-c2.com", 1, 1, 0x8183);
+            feed(
+                hs,
+                &ipv4(17, resolvers[i as usize % resolvers.len()], "192.168.0.77", &udp(53, 40000, &answer)),
+                1000 + 600 * i,
+            );
+        }
+    });
+    assert_eq!(one, 1);
+    assert_eq!(many, [1, 1, 1], "NXDOMAIN beacon alerts at 2/4/8 workers");
+    assert_eq!(control, 0, "per-worker tables: the test proves nothing");
+}
+
 /// A lookup of a listed name, its answer and the connection after it each land on another worker: the
 /// client's query on the client's, the answer on the resolver's, the SYN-ACK on the server's.
 #[test]

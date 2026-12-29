@@ -1177,7 +1177,7 @@ fn heuristics_sweep(st: &mut WorkerState, sec: u64, usec: u32) {
 
     // Hourly prune of beacon flows gone quiet; the call is a no-op except on the hour change.
     st.beacon.maybe_prune(sec);
-    st.dead_names.maybe_prune(sec);
+    crate::state::lock(&st.shared.dead_names).maybe_prune(sec);
 
     // SLIDING WINDOW: state is cleared only at the window boundary, so a scan spread over
     // up to SCAN_WINDOW seconds still accumulates.
@@ -2982,7 +2982,8 @@ fn failed_name(st: &mut WorkerState, query: &str, client: Endpoints, proto: &str
         return;
     }
     if st.heuristic_enabled("random_domains") {
-        if let Some(n) = st.failed_names.observe(client.src, query, sec) {
+        let n = crate::state::lock(&st.shared.failed_names).observe(client.src, query, sec);
+        if let Some(n) = n {
             let trail = Field::Text(format!("{query} (one of {n} names that do not exist)"));
             emit_ep(
                 st,
@@ -3000,7 +3001,8 @@ fn failed_name(st: &mut WorkerState, query: &str, client: Endpoints, proto: &str
     if st.heuristic_enabled("beaconing") {
         let mut h = SeededHasher::default();
         query.hash(&mut h);
-        if st.dead_names.observe(client.src, Ip::V6(h.finish() as u128), 53, sec) {
+        let fired = crate::state::lock(&st.shared.dead_names).observe(client.src, Ip::V6(h.finish() as u128), 53, sec);
+        if fired {
             let trail = Field::Text(format!("{query} (NXDOMAIN)"));
             let info = "potential periodic beaconing (suspicious)";
             emit_ep(st, sec, usec, client, proto, TRAIL::DNS, trail, info, "(heuristic)");

@@ -107,11 +107,11 @@ pub fn run_all(handles: Vec<(Handle, String)>, ctx: WorkerContext) -> Result<Wor
     let sink = EventSink::new(ctx.output.clone());
     let view = TrailView::new(ctx.store.clone());
     let mut st = WorkerState::new(ctx.id, ctx.cfg.clone(), ctx.whitelist.clone(), view, sink);
+    st.shared = ctx.shared.clone();
     if !ctx.cfg.is_offline_replay() {
         st.beacon = crate::heuristics::beacon::BeaconTracker::live();
-        st.dead_names = crate::heuristics::beacon::BeaconTracker::live();
+        crate::state::lock(&st.shared.dead_names).set_live();
     }
-    st.shared = ctx.shared.clone();
 
     let mut since_housekeeping = 0u64;
     let mut scratch: Vec<u8> = Vec::new();
@@ -439,14 +439,12 @@ fn publish(slot: &MetricsSlot, st: &mut WorkerState) {
     let shared = if st.id == 0 {
         crate::state::lock(&st.shared.nxdomain).saturations()
             + crate::state::lock(&st.shared.dns_exhaustion).saturations()
+            + crate::state::lock(&st.shared.dead_names).saturations()
     } else {
         0
     };
-    st.metrics.state_saturations = shared
-        + st.beacon.saturations()
-        + st.dead_names.saturations()
-        + st.sink.condense_saturations
-        + st.meta.saturations;
+    st.metrics.state_saturations =
+        shared + st.beacon.saturations() + st.sink.condense_saturations + st.meta.saturations;
     st.metrics.meta_flushed = st.meta.flushed();
     st.metrics.meta_flush_errors = st.meta.flush_errors();
     slot.publish(&st.metrics);
