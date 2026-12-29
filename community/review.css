@@ -29,7 +29,7 @@ button.bad:hover:not(:disabled){border-color:var(--high);color:var(--high)}
 #theme{width:34px;height:34px;padding:0;display:grid;place-items:center}
 #theme i{width:14px;height:14px;border:1.5px solid;border-radius:50%;background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
 #cards{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;padding:14px 16px 0}
-#cards a{display:flex;align-items:center;flex-wrap:wrap;gap:0 9px;min-height:50px;padding:8px 14px;background:var(--surface);border:1px solid var(--line);border-radius:10px;color:var(--muted);text-decoration:none}
+#cards a{display:flex;align-items:baseline;align-content:center;flex-wrap:wrap;gap:0 9px;min-height:50px;padding:8px 14px;background:var(--surface);border:1px solid var(--line);border-radius:10px;color:var(--muted);text-decoration:none}
 #cards a:hover{border-color:var(--accent)}
 #cards a[aria-current]{border-color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
 #cards strong{font-size:13px;color:var(--text);font-weight:600}
