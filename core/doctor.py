@@ -222,7 +222,12 @@ def check_ssl_pem():
     hint = "openssl req -new -x509 -keyout %s -out %s -days 365 -nodes -subj '/O=Maltrail CA/C=EU'" % (pem or "server.pem", pem or "server.pem")
     if not pem or not os.path.isfile(pem):
         return [(FAIL, "HTTPS is on, but there is no certificate at 'SSL_PEM' ('%s')\n[?] (hint: 'maltrail certificate' makes one, or: %s)" % (pem, hint))]
-    if uses_published_key(pem):
+    if not uses_published_key(pem):
+        from core.webconfig import certificate_problem
+        problem = certificate_problem(pem)
+        if problem:
+            return [(FAIL, "HTTPS is on, but the certificate '%s' %s\n[?] (hint: 'maltrail certificate' makes one, or: %s)" % (pem, problem, hint))]
+    else:
         return [(FAIL, "the certificate '%s' is the example Maltrail once came with. Everybody has its key, so it protects nothing\n[?] (hint: 'maltrail certificate' makes your own, or: %s)" % (pem, hint))]
     return [(OK, "'%s' is there" % pem)]
 

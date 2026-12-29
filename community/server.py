@@ -1626,7 +1626,7 @@ class Review(Handler):
 
     def do_POST(self):
         def function():
-            content = self.body(10000)
+            content = self.body(100 * (MAX_TRAIL + 4) + 1024)        # a whole page of long names at once
             if not self.enter():
                 return
             # a page elsewhere cannot send this type without asking first, and it is not answered then

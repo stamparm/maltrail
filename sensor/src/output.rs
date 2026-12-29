@@ -243,7 +243,14 @@ impl EventSink {
 
     /// Would the settings keep this event out of the log?
     pub fn ignores(&self, event: &Event) -> bool {
-        self.cfg.ignore.ignore_event(event) || self.cfg.whitelist.check_whitelisted(&event.src_ip)
+        self.cfg.ignore.ignore_event(event) || self.whitelisted(event)
+    }
+
+    /// DNS requests/responses can't be whitelisted based on src_ip/dst_ip.
+    fn whitelisted(&self, event: &Event) -> bool {
+        event.trail_type != crate::event::trail_type::DNS
+            && (self.cfg.whitelist.check_whitelisted(&event.src_ip)
+                || (self.cfg.whitelist.check_whitelisted(&event.dst_ip.as_plain()) && !self.names_a_bad_site(event)))
     }
 
     /// Everything `log_event` decides (ignore rules, whitelist, condensing, throttle), without the write:
@@ -276,10 +283,7 @@ impl EventSink {
             return Admit::Drop;
         }
 
-        // DNS requests/responses can't be whitelisted based on src_ip/dst_ip.
-        let whitelisted = self.cfg.whitelist.check_whitelisted(&event.src_ip)
-            || (self.cfg.whitelist.check_whitelisted(&event.dst_ip.as_plain()) && !self.names_a_bad_site(event));
-        if whitelisted && event.trail_type != crate::event::trail_type::DNS {
+        if self.whitelisted(event) {
             return Admit::Drop;
         }
 

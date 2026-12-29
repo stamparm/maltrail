@@ -80,6 +80,15 @@ class DoctorChecks(unittest.TestCase):
         os.makedirs(settings.config.LOG_DIR)
         self.assertEqual([], doctor.check_log_dir())
 
+    def test_a_broken_certificate_is_not_fine(self):
+        path = os.path.join(self.dir, "server.pem")
+        with open(path, "w") as f:
+            f.write("not a pem")
+        settings.config.USE_SSL, settings.config.SSL_PEM = True, path
+        (level, text), = doctor.check_ssl_pem()
+        self.assertEqual(doctor.FAIL, level)
+        self.assertIn("does not contain a valid certificate", text)
+
     # --- trails freshness ------------------------------------------------------------
 
     def test_stale_trails_warn_with_age(self):

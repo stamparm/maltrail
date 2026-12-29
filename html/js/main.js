@@ -2117,10 +2117,10 @@
       whoAsked();
       base = state.all.filter(function (t) {
         if (!showH && hidden[t.uidc]) { hidN++; return false; }
-        if (!showF && tri[t.uidc] === "fp" && state.input !== t.uidc) { fpN++; return false; }
         if (isWL(t)) { wlN++; return false; }
         for (var ci = 0; ci < chips.length; ci++) if (!matchToken(t, chips[ci])) return false;
         if (!q(t)) return false;
+        if (!showF && tri[t.uidc] === "fp" && state.input !== t.uidc) { fpN++; return false; }      // after the search: "3 hidden" are three that it found
         if (isNoise(t)) { noiseN++; if (dn && state.input !== t.uidc) return false; }   // counted either way: the pill says how many it hides, or would
         if (seen && (t.trail === E.TOR ? setList(t.srcS) : E.trailsOf(t)).every(function (x) { return seen.has(x + "\u0001" + infoKey(t.info)); })) { oldN++; if (nOnly) return false; }   // logged on an earlier day (/seen)
         if (lOnly && !landed(t)) { missN++; return false; }
@@ -3628,9 +3628,9 @@
   function _isStale(d, s) { return typeof s.stale === "boolean" ? s.stale : (d.now || Math.floor(Date.now() / 1000)) - (s.last_seen || 0) > d.stale_after; }
   function markSensors(d) {
     // an empty day of a Maltrail that cannot detect anything must not look like a clean one
-    var up = (d.sensors || []).filter(function (s) { return !_isStale(d, s); }), sick = up.filter(function (s) { return s.problem; })[0];
+    var up = (d.sensors || []).filter(function (s) { return !_isStale(d, s); }), sick = up.filter(function (s) { return s.problem; });
     var none = !(d.sensors || []).length, blind = none ? "No sensor has reported yet, so nothing is detected." : !up.length ? "No sensor is running, so nothing is detected."
-              : up.length === 1 && sick ? "The sensor has a problem: " + sick.problem + "." : "";
+              : sick.length === up.length ? (up.length === 1 ? "The sensor has a problem: " : "All sensors have a problem: ") + sick[0].problem + "." : "";
     if (!!d.building !== !!state._building || blind !== (state._blind || "")) { state._building = !!d.building; state._blind = blind; refresh(); }
     _staleSensors = (d.sensors || []).filter(function (s) { return _isStale(d, s); }).length;
     var off = _staleSensors, bad = (d.sensors || []).filter(function (s) { return !_isStale(d, s) && s.problem; }).length; _staleSensors += bad;
@@ -4550,7 +4550,7 @@
     if (m.op === "delta") { var t0 = _now(); applyDelta(m); if (L) L.delta(m, t0); }
     else if (m.op === "ack") { if (L) L.ack(m); }
     else if (m.op === "done") { if (L) L.done(m); }
-    else if (m.op === "merged") { if (!L) render(state._wagg); }   // a live merge; during a load the paced paints cover it
+    else if (m.op === "merged") { if (state._tick === m.seq) state._tick = null; if (!L) render(state._wagg); }   // a live merge; during a load the paced paints cover it
   }
   // The page's copy of a worker-built day: the engine's aggregate minus its merge-only maps
   // (_trailSrcs, _flood), and with srcCounts / trailCounts holding only the top entries (topN).
@@ -4622,7 +4622,7 @@
     if (w) {
       if (full) state._wagg = workerAgg();
       w.postMessage({ op: "text", seq: seq, text: text });
-      return;
+      return true;      // still to come: a tick before "merged" is back would throw it away, and its events with it
     }
     if (!full && state.agg && state.agg._worker) { loadEvents(currentDate()); return; }   // the worker that built this day is gone, and the page's copy cannot be merged into (mergeRows would replace the day with these lines)
     var rows = parseEvents(text);
@@ -4642,7 +4642,7 @@
     if (state._liveBytes == null || state._liveBytes < 0 || state._liveDate !== date || !mergeable()) { loadEvents(date); return; }
     // The last question is not answered yet: asked again its answer was thrown away, every time, and the page stood still.
     if (state._tick === state._loadSeq && Date.now() - state._tickAt < 60000) return;
-    var start = state._liveBytes, seq = state._tick = ++state._loadSeq; state._tickAt = Date.now();
+    var start = state._liveBytes, seq = state._tick = ++state._loadSeq, waits = false; state._tickAt = Date.now();
     fetch("/events?date=" + encodeURIComponent(date), { credentials: "same-origin", headers: { "Range": "bytes=" + start + "-" + LIVE_MAX_END } })
       .then(function (r) {
         setConnected(r.status < 500);
@@ -4653,7 +4653,7 @@
           return r.text().then(function (t) {
             if (seq !== state._loadSeq) return;
             state._liveBytes = byteLenFull(t, r); state._liveDate = date;
-            mergeText(t, true, seq);
+            waits = mergeText(t, true, seq);
           });
         }
         if (r.status !== 206) return;
@@ -4664,7 +4664,7 @@
             for (i = u8.length - 1; i >= 0; i--) { if (u8[i] === 10) { nl = i; break; } }   // last '\n' in the raw delta
             if (nl >= 0) {                                                              // consume ONLY complete lines
               state._liveBytes = start + nl + 1; state._liveDate = date;                // advance past complete lines only; a partial tail is re-fetched next tick (no dropped/split event)
-              mergeText(new TextDecoder().decode(ab.slice(0, nl + 1)), false, seq);     // O(new rows) merge — no full re-parse/re-aggregate
+              waits = mergeText(new TextDecoder().decode(ab.slice(0, nl + 1)), false, seq);     // O(new rows) merge — no full re-parse/re-aggregate
             }
             // else: only a partial line appended so far => consume nothing, retry from `start` next tick
           }
@@ -4672,7 +4672,7 @@
         });
       })
       .catch(function () { setConnected(false); /* transient live poll failure: keep showing current data, try again next tick */ })
-      .then(function () { if (state._tick === seq) state._tick = null; });
+      .then(function () { if (!waits && state._tick === seq) state._tick = null; });
   }
   // persist view preferences (page size) across reloads
   function savePrefs() { lsSet('mt_prefs', { limit: state.limit }); }

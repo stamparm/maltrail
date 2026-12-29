@@ -549,11 +549,14 @@ def subject(event):
     ('5.6.7.8', 'heuristic', '')
     >>> subject({"trail": "5.6.7.8:443 (code.example.org) (only this device, since 2026-12-23)", "reference": "(heuristic)"})
     ('5.6.7.8:443', 'heuristic', 'code.example.org')
+    >>> [subject({"trail": "www.mine.example.org(/.env)", "reference": "(heuristic)", "src_ip": _, "dst_ip": "192.168.0.3"})[0] for _ in ("172.71.247.142,5.6.7.8", "172.71.247.142,10.0.0.1")]
+    ['5.6.7.8', '172.71.247.142']
     """
 
     trail, reference = event.get("trail") or "", event.get("reference") or ""
     # Somebody from outside: the name and address in the trail are those of the user's own server, and nobody else's business
-    visitor = next((_ for _ in (event.get("src_ip") or "").split(",")[:1] if _is_outside(_, cdn=True)), None)
+    source = event.get("src_ip") or ""        # "edge,client" through a CDN: it is about the client, and never about our server
+    visitor = next((_ for _ in (verdict._fwd_client(source), source.split(",")[0]) if _is_outside(_, cdn=True)), None)
     norm = verdict.normalized(trail)
     if detection.NAME in trail:
         raise ValueError("this is Maltrail's own test")

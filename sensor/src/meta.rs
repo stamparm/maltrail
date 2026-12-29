@@ -348,7 +348,8 @@ impl MetaStore {
                 others += 1;
             }
         }
-        Some((others, first))
+        // no word of this address at all, not even from the one who asks: that is not "only this device"
+        (others > 0 || first.is_some()).then_some((others, first))
     }
 
     #[inline]
@@ -1499,6 +1500,7 @@ mod tests {
         store.observe_open(v4(192, 168, 0, 6), v4(198, 51, 100, 1), 1000);
         store.flush();
         assert_eq!(store.others(server, me), Some((0, Some(1000))));
+        assert_eq!(store.others(v4(203, 0, 113, 10), me), None, "a memory without that address knows nothing about it");
         store.observe_open(v4(192, 168, 0, 6), server, 2000);
         store.observe_open(me, server, 3000);
         store.flush();

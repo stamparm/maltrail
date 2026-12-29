@@ -1769,10 +1769,10 @@ class TestThreatGrouping(unittest.TestCase):
         script = ("var DEMO = false, state = {}, out, _staleSensors, document = {getElementById: function () { return null; }}; function refresh() {}"
                   + fn("_isStale") + fn("markSensors") +
                   "\nfunction say(l) { markSensors({now: 1000, stale_after: 300, sensors: l}); return state._blind; }"
-                  "\nconsole.log(JSON.stringify([say([]), say([{last_seen: 1}]), say([{last_seen: 990, problem: 'no trails are loaded'}]), say([{last_seen: 990, problem: ''}])]));")
+                  "\nconsole.log(JSON.stringify([say([]), say([{last_seen: 1}]), say([{last_seen: 990, problem: 'no trails are loaded'}]), say([{last_seen: 990, problem: ''}]), say([{last_seen: 990, problem: 'full disk'}, {last_seen: 990, problem: 'no trails'}]), say([{last_seen: 990, problem: 'full disk'}, {last_seen: 990}])]));")
         import subprocess
         self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")),
-                         ["No sensor has reported yet, so nothing is detected.", "No sensor is running, so nothing is detected.", "The sensor has a problem: no trails are loaded.", ""])
+                         ["No sensor has reported yet, so nothing is detected.", "No sensor is running, so nothing is detected.", "The sensor has a problem: no trails are loaded.", "", "All sensors have a problem: full disk.", ""])
         self.assertIn("state._blind && currentDate() === todayStr()", fn("renderRows"))
 
     def test_a_false_positive_leaves_the_list(self):
@@ -2163,6 +2163,22 @@ function loadEvents(d, again) { log.push("load " + d + (again ? " again" : ""));
         self.assertEqual(self._run('for (var i = 0; i < 4; i++) retryLoad(DAY, 1); timers[0][0](); state._loadSeq = 2; timers[1][0](); '
                                    'console.log(JSON.stringify([log, timers.map(function (t) { return t[1]; })]));'),
                          [["load 2026-12-21 again"], [5000, 10000, 20000, 30000]], "a superseded load must not come back")
+
+    def test_the_next_tick_waits_for_the_worker(self):
+        # asked again before the worker had merged, its answer was thrown away, and those events never showed
+        main = _read(MAIN_JS)
+        tick, said = (re.search(r"  function %s\(\w+\) \{.*?\n  \}" % name, main, re.S).group(0) for name in ("liveTick", "onWorkerMessage"))
+        script = """var state = {_liveBytes: 5, _liveDate: "d", _loadSeq: 1}, asked = 0, painted = 0, LIVE_MAX_END = 9, DEMO = false, log = [];
+function mergeable() { return true; } function setConnected() {} function loadEvents() { log.push("reload"); } function render() { painted++; } function _now() { return 0; } function applyDelta() {}
+function mergeText() { return worker; }
+function fetch() { asked++; return Promise.resolve({status: 206, arrayBuffer: function () { return Promise.resolve(new TextEncoder().encode("line\\n").buffer); }}); }
+""" + tick + "\n" + said + """
+var worker = true;
+liveTick("d");
+setTimeout(function () { liveTick("d"); log.push(asked); onWorkerMessage({data: {op: "merged", seq: 2}}); liveTick("d"); log.push(asked, painted);
+  setTimeout(function () { onWorkerMessage({data: {op: "merged", seq: 3}}); worker = undefined; liveTick("d"); setTimeout(function () { liveTick("d"); log.push(asked); console.log(JSON.stringify(log)); }, 20); }, 20); }, 20);"""
+        import shutil, subprocess
+        self.assertEqual(json.loads(subprocess.check_output([shutil.which("node") or shutil.which("nodejs"), "-e", script]).decode("utf8")), [1, 2, 1, 4])
 
     def test_an_error_answer_never_replaces_the_table(self):
         tick = re.search(r"  function liveTick\(date\) \{.*?\n  \}", _read(MAIN_JS), re.S).group(0)

@@ -2743,7 +2743,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                 # see /check). None when there is no opinion - the trail predates the sidecar or
                 # the sidecar was never built - and the UI then says nothing about it.
                 confidence = _confidence_lookup(trail)
-                told = community.told({"trail": params.get("raw") or "", "reference": params.get("ref") or "", "type": params.get("type") or "", "src_ip": params.get("src") or "", "dst_ip": params.get("dst") or ""}) if params.get("raw") else None
+                told = community.told({"trail": params.get("raw") or "", "info": params.get("info") or "", "reference": params.get("ref") or "", "type": params.get("type") or "", "src_ip": params.get("src") or "", "dst_ip": params.get("dst") or ""}) if params.get("raw") else None
                 payload = json.dumps({"reference": ref, "source": src, "confidence": confidence, "community": community.seen(trail), "told": told})
                 return payload
             except Exception:

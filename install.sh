@@ -420,7 +420,10 @@ replace_tree() {
     fi
     CHANGED=1
     mv "$tree" "$kept"
-    mv "$fresh" "$tree"
+    if ! mv "$fresh" "$tree"; then
+        mv "$kept" "$tree"
+        die "could not put the new version at $tree, so the old one is back"
+    fi
     FRESH=""
     warn "the old folder is kept as $kept. Remove it when there is nothing of yours in it."
 }
@@ -564,6 +567,10 @@ fetch() { # url dest
     else run wget -qO "$2" "$1"; fi
 }
 
+sha256_of() { # nothing where no tool can tell. macOS and the BSDs have no sha256sum
+    if have sha256sum; then sha256sum "$1"; elif have shasum; then shasum -a 256 "$1"; elif have sha256; then sha256 -q "$1"; fi | cut -d' ' -f1
+}
+
 latest_tag() {
     # Follow the /releases/latest redirect rather than calling the API: no rate limit, no token.
     if have curl; then
@@ -642,13 +649,13 @@ download_sensor() {
     # A detection engine downloaded over the network gets its checksum verified. A missing
     # checksum file is a warning, not a silent pass.
     if fetch "$url.sha256" "$tmp/s.sha256" 2>/dev/null && [ -s "$tmp/s.sha256" ]; then
-        if have sha256sum; then
+        actual=$(sha256_of "$tmp/s.tar.gz")
+        if [ -n "$actual" ]; then
             expected=$(cut -d' ' -f1 < "$tmp/s.sha256")
-            actual=$(sha256sum "$tmp/s.tar.gz" | cut -d' ' -f1)
             [ "$expected" = "$actual" ] || die "sha256 mismatch for $name.tar.gz (expected $expected, got $actual)"
             info "sha256 verified"
         else
-            warn "sha256sum not available; checksum not verified"
+            warn "no tool for sha256 here; checksum not verified"
         fi
     else
         warn "no published checksum for $name.tar.gz; not verified"
@@ -911,9 +918,8 @@ seed_trail_cache() {
     # trails-bootstrap.csv.gz -> trails-bootstrap.csv.sha256, the same convention the runtime
     # fetch uses.
     sha_url="${url%.gz}.sha256"
-    if fetch "$sha_url" "$tmp/t.sha256" 2>/dev/null && [ -s "$tmp/t.sha256" ] && have sha256sum; then
+    if fetch "$sha_url" "$tmp/t.sha256" 2>/dev/null && [ -s "$tmp/t.sha256" ] && actual=$(sha256_of "$tmp/t.csv") && [ -n "$actual" ]; then
         expected=$(cut -d' ' -f1 < "$tmp/t.sha256")
-        actual=$(sha256sum "$tmp/t.csv" | cut -d' ' -f1)
         if [ "$expected" != "$actual" ]; then
             rm -rf "$tmp"
             warn "trail bootstrap checksum mismatch; discarding it (the first update will fetch the set)"
@@ -1313,6 +1319,7 @@ main() {
     trap 'finished $?' EXIT
     while [ "${PREFIX%/}" != "$PREFIX" ]; do PREFIX=${PREFIX%/}; done      # Tab puts one there
     [ -n "$PREFIX" ] || die "--prefix cannot be /"
+    case $PREFIX in /*) ;; *) PREFIX=$PWD/$PREFIX ;; esac       # the services start elsewhere
     if [ "$UNINSTALL" = 0 ]; then
         detect_in_place
         # an upgrade without the --prefix of the installation made a second copy

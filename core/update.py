@@ -431,7 +431,7 @@ def fetch_static_trails(offline=False):
     def _cached_sha():
         try:
             with open(stamp, "r") as f:
-                return f.read().strip()
+                return f.read().split(" ")[0].strip()       # install.sh wrote "<digest>  <name>"
         except (OSError, IOError):
             return None
 

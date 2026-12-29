@@ -119,7 +119,8 @@ pub fn sign(event: &crate::event::Event, trail: &str, outside: bool) -> Option<(
     if event.reference != "(heuristic)" {
         let question = event.trail_type == crate::event::trail_type::DNS && event.dst_port.as_plain() == "53";
         // its own address on a list says what others saw
-        return (info.contains("malware") && !trail.starts_with(event.src_ip.as_str()))
+        let own = what.trim_start_matches('[').strip_prefix(event.src_ip.as_str());
+        return (info.contains("malware") && !own.is_some_and(|rest| rest.is_empty() || rest.starts_with([':', ']'])))
             .then(|| (Kind::Listed, !question, format!("{}: {what}", info.split(" (").next().unwrap_or(info))));
     }
     let says = |text: &str| info.contains(text);
@@ -195,6 +196,33 @@ mod tests {
         assert_eq!(d.observe(Ip::V4(1), Kind::Listed, true, "203.0.113.9", "listed", 10), None);
         assert_eq!(d.observe(Ip::V4(1), Kind::Attack, true, "203.0.113.9", "attack", 10), None);
         assert!(d.observe(Ip::V4(1), Kind::Sweep, true, "198.51.100.1", "sweep", 11).is_some());
+    }
+
+    #[test]
+    fn only_its_own_address_is_no_sign() {
+        use crate::event::{trail_type, Event};
+        for (src, trail, is_sign) in [
+            ("10.0.0.1", "10.0.0.1", false),
+            ("10.0.0.1", "10.0.0.1:443 (www.example.com)", false),
+            ("2001:db8::1", "[2001:db8::1]:443", false),
+            ("10.0.0.1", "10.0.0.10", true),
+            ("10.0.0.1", "10.0.0.1.evil.example", true),
+        ] {
+            let e = Event::new(
+                1,
+                0,
+                src,
+                1u16,
+                "203.0.113.9",
+                443u16,
+                "TCP",
+                trail_type::IP,
+                trail,
+                "x (malware)",
+                "(static)",
+            );
+            assert_eq!(sign(&e, trail, true).is_some(), is_sign, "{src} {trail}");
+        }
     }
 
     #[test]

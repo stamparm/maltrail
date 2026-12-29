@@ -3137,6 +3137,19 @@ fn two_signs_of_one_device_are_one_loud_verdict() {
     assert_eq!(got.len(), 1, "{got:?}");
     assert!(got[0].trail.contains("emotet: bad.example, random names such as "), "{}", got[0].trail);
 
+    // nor is what the whitelist keeps out of the log
+    let list = std::env::temp_dir().join(format!("mt-sign-whitelist-{}", std::process::id()));
+    for (entry, count) in [("203.0.113.50", 0), ("203.0.113.51", 1)] {
+        std::fs::write(&list, format!("{entry}\n")).unwrap();
+        let mut options = HarnessOptions::heuristics();
+        options.extra.push(format!("USER_WHITELIST {}", list.display()));
+        let mut h = Harness::with_options(&[("203.0.113.50:8443", "emotet (malware)", "(static)")], options);
+        h.feed_ip(&ipv4(6, "192.168.0.77", "203.0.113.50", &tcp(50000, 8443, 0x02, b"")), 10);
+        sweep(&mut h, "192.168.0.77", 4000);
+        assert_eq!(verdicts(&mut h).len(), count, "{entry} whitelisted");
+    }
+    let _ = std::fs::remove_file(&list);
+
     // attacks that come in are no sign of a device of ours
     let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
     sweep(&mut h, "198.51.100.7", 10);

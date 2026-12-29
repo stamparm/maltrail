@@ -134,7 +134,7 @@ def get_event_log_handle(sec, flags=os.O_APPEND | os.O_CREAT | os.O_WRONLY, reus
             except OSError as ex:
                 if ex.errno != errno.ENOENT:
                     raise
-                os.makedirs(config.LOG_DIR)     # it was deleted: every event was lost until a restart
+                os.makedirs(config.LOG_DIR, exist_ok=True)     # it was deleted: every event was lost until a restart
                 handle = _open_event_log(_, flags)
             if getattr(_thread_data, "event_log_handle", None) is not None:
                 try:

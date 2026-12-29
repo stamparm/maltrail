@@ -51,6 +51,33 @@ main --role %s --prefix %s'''
             self.assertEqual((done.returncode, "CLONED" in done.stdout), (code, cloned), done.stdout)
             self.assertIn("was not changed and goes on as before", done.stdout)
 
+    def test_a_folder_that_cannot_be_swapped_comes_back(self):
+        folder = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        os.mkdir(os.path.join(folder, "m"))
+        with open(os.path.join(folder, "m", "server.py"), "w") as f:
+            f.write("old")
+        script = '''cd %s; MALTRAIL_INSTALL_SOURCE_ONLY=1; . %s/install.sh
+PREFIX=%s/m; DRY=0; REF=9.9; CONF=""; carry_over() { :; }
+clone_tree() { mkdir "$1"; echo new > "$1/server.py"; }; mv() { case $1 in *.new) return 1 ;; esac; command mv "$@"; }
+replace_tree 0''' % (folder, release.TREE, folder)
+        done = subprocess.run(["sh", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("the old one is back", done.stdout)
+        with open(os.path.join(folder, "m", "server.py")) as f:
+            self.assertEqual(f.read(), "old")
+
+    def test_a_checksum_is_told_by_whatever_tool_there_is(self):
+        digest = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"       # hello
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        with open(os.path.join(folder, "f"), "w") as f:
+            f.write("hello")
+        for tool in [_ for _ in ("sha256sum", "shasum") if shutil.which(_)] + ["none"]:
+            script = 'MALTRAIL_INSTALL_SOURCE_ONLY=1; . ./install.sh; have() { [ "$1" = %s ]; }; sha256_of %s/f' % (tool, folder)
+            done = subprocess.run(["sh", "-c", script], cwd=release.TREE, stdout=subprocess.PIPE, universal_newlines=True)
+            self.assertEqual((done.returncode, done.stdout.strip()), (0, "" if tool == "none" else digest), tool)
+
 
 class GitHub(http.server.BaseHTTPRequestHandler):
     newest, installer, days, seen = NEWER, "", 5, []
