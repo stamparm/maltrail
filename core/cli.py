@@ -633,7 +633,7 @@ def community(arguments):
 
 
 ANSWERS = {"open": "thank you. Somebody looks at it. 'maltrail report' says later what came of it", "gone": "already fixed: it is off the list and goes with the next update of the trails", "false": "known: it is a false alarm",
-           "real": "looked at before: it stays on the list", "add": "known: it is going on the list", "fine": "looked at before: it is harmless"}
+           "real": "looked at before: it stays on the list", "add": "known: it is going on the list", "fine": "looked at before: it is harmless", "skip": "looked at before, and nobody could tell. It is looked at again when more networks see it"}
 
 
 def report(arguments):

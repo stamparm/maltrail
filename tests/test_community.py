@@ -178,6 +178,12 @@ class ServerTest(Base):
         code, text = self.ask(self.review + path, content, **headers)
         return code, json.loads(text) if text[:1] == "{" else text
 
+    def counted(self):
+        """What counts already, from networks with enough days"""
+
+        with self.store.lock:
+            return [dict(zip(("trail", "inside", "marked", "sort"), _)) for _ in self.store.db.execute("SELECT t.trail, s.inside, s.marked, s.sort FROM summary s JOIN trails t ON t.id = s.trail WHERE s.inside > 0 AND t.trail NOT IN (SELECT trail FROM decisions) ORDER BY t.trail")]
+
     def rows(self, view, more=""):
         code, answer = self.page("/api/rows?view=%s%s" % (view, more))
         self.assertEqual(code, 200)
@@ -350,7 +356,7 @@ class ServerTest(Base):
     def test_trust(self):
         self.post(self.network(1), address="5.5.1.1")
         self.store.refresh()
-        self.assertEqual((self.rows("few"), len(self.rows("every"))), ([], 1))
+        self.assertEqual((self.counted(), len(self.rows("every"))), ([], 1))
         for back in range(0, 4):                            # four days in one minute are one day
             self.assertEqual(self.post(self.network(1, date=server._day(back)), address="5.5.1.1")[0], 200)
         self.assertEqual(self.store.db.execute("SELECT days FROM networks").fetchone(), (1,))
@@ -360,7 +366,7 @@ class ServerTest(Base):
             self.post(self.network(1), address="5.5.1.1")
             self.assertEqual(self.store.db.execute("SELECT days FROM networks").fetchone(), (days,))
         self.store.refresh()
-        self.assertEqual([(_["trail"], _["inside"]) for _ in self.rows("few")], [("evil.example", 1)])
+        self.assertEqual([(_["trail"], _["inside"]) for _ in self.counted()], [("evil.example", 1)])
 
     def test_who_contributes(self):
         of = self.store.countries.of
@@ -378,7 +384,7 @@ class ServerTest(Base):
         for number in range(1, 9):
             self.post(self.network(number), address="5.5.5.%d" % number)
         self.trusted(9)
-        self.assertEqual([_["inside"] for _ in self.rows("few")], [2])
+        self.assertEqual([_["inside"] for _ in self.counted()], [2])
         self.assertEqual((server.place_of("5.5.5.9"), server.place_of("::ffff:5.5.5.9"), server.place_of("2001:db8:1:2::3"), server.place_of("x")), ("5.5.5.0/24", "5.5.5.0/24", "2001:db8:1::/48", "?"))
 
     def test_too_many_new_networks(self):
@@ -535,13 +541,13 @@ class ServerTest(Base):
 
     def test_leaving_removes_what_it_reported_at_once(self):
         self.trusted(1)
-        self.assertEqual([_["inside"] for _ in self.rows("few")], [1])
+        self.assertEqual([_["inside"] for _ in self.counted()], [1])
         self.assertEqual(self.post({"kind": "look", "trail": "evil.example"}, address="5.5.1.1", path="/v1/tell")[0], 200)
         self.assertEqual([_["trail"] for _ in self.rows("told")], ["evil.example"])
         self.assertEqual(self.post({"id": "%032x" % 1}, address="5.5.1.1", path="/v1/leave")[0], 200)
         self.assertEqual(self.rows("told"), [])
         self.store.refresh()            # the counts follow within minutes
-        self.assertEqual(self.rows("few"), [])
+        self.assertEqual(self.counted(), [])
         overview = self.page("/api/overview")[1]
         self.assertEqual((overview["networks"], overview["trails"], overview["told"]), (0, 0, 0))
 
@@ -572,23 +578,23 @@ class ServerTest(Base):
         ids = dict((_["name"], _["id"]) for _ in self.rows("networks"))
         first = [value for name, value in ids.items() if server.hashlib.sha256(b"%032x" % 1).hexdigest().startswith(name)][0]
         self.assertEqual(self.page("/api/ignore", {"network": first, "ignored": True, "note": "liar"})[0], 200)
-        self.assertEqual([_["inside"] for _ in self.rows("few")], [2])
+        self.assertEqual([_["inside"] for _ in self.counted()], [2])
         self.assertEqual(self.post(self.network(1), address="5.5.1.1")[0], 200)                 # it is not told
         self.post({"id": "%032x" % 1}, address="5.5.1.1", path="/v1/leave")                     # and leaving does not wash it clean
         self.store.refresh()
-        self.assertEqual([_["inside"] for _ in self.rows("few")], [2])
+        self.assertEqual([_["inside"] for _ in self.counted()], [2])
         self.assertEqual([_["note"] for _ in self.rows("networks") if _["ignored"]], ["liar"])
         self.page("/api/ignore", {"network": first, "ignored": True, "note": "liar", "place": True})
         self.post(self.network(77), address="5.5.1.200")                                        # a new id from there
         self.post(self.network(78), address="5.5.9.200")
         self.grow_old()
-        self.assertEqual([_["inside"] for _ in self.rows("few")], [3])
+        self.assertEqual([_["inside"] for _ in self.counted()], [3])
         self.page("/api/ignore", {"network": first, "ignored": False})
         self.assertEqual([_ for _ in self.rows("networks") if _["ignored"]], [])
         second = [_["id"] for _ in self.rows("networks") if _["id"] != first and _["neighbours"] == 1][0]
         for ignored, inside in ((True, 2), (False, 3)):                                         # a wrong click costs nothing
             self.page("/api/ignore", {"network": second, "ignored": ignored})
-            self.assertEqual([_["inside"] for _ in self.rows("few")], [inside])
+            self.assertEqual([_["inside"] for _ in self.counted()], [inside])
 
     def test_two_counts_at_once(self):
         """A click on the page counts everything anew, also while the server does so by itself."""
@@ -616,11 +622,11 @@ class ServerTest(Base):
         self.trusted(1)
         for number in (2, 3):
             self.trusted(number, self.entry(false_alarm=True), *rubbish)
-        self.assertEqual([(_["inside"], _["marked"]) for _ in self.rows("few")], [(1, 0)])
+        self.assertEqual([(_["inside"], _["marked"]) for _ in self.counted()], [(1, 0)])
         self.trusted(2)                                                                         # one good report does not help
-        self.assertEqual([_["inside"] for _ in self.rows("few")], [1])
+        self.assertEqual([_["inside"] for _ in self.counted()], [1])
         overview = self.page("/api/overview")[1]
-        self.assertEqual((overview["held"], overview["active"], overview["look"]), (2, 1, {"3": 1}))
+        self.assertEqual((overview["held"], overview["active"]), (2, 1))
         held = [_ for _ in self.rows("networks") if _["held"] == server.HELD]
         self.assertEqual(self.rows("networks")[-2:], held)                                      # after those who help
         code, answer = self.page("/api/network?id=%d" % held[0]["id"])
@@ -634,10 +640,10 @@ class ServerTest(Base):
         self.page("/api/ignore", {"network": held[0]["id"], "ignored": False})
         self.trusted(2, self.entry(), *rubbish)                                                 # looked at is looked at
         self.trusted(3, self.entry(), *rubbish)
-        self.assertEqual([_["inside"] for _ in self.rows("few")], [2])
+        self.assertEqual([_["inside"] for _ in self.counted()], [2])
         self.assertIn("looked at, it is trusted, by me", self.rows("journal")[0]["what"])
         self.page("/api/ignore", {"network": held[0]["id"], "ignored": False, "hold": True})
-        self.assertEqual([_["inside"] for _ in self.rows("few")], [1])                          # and back
+        self.assertEqual([_["inside"] for _ in self.counted()], [1])                          # and back
 
     # What versions out there send, word by word. Never change or remove one of these: those servers are not updated because we would like it.
     SENT = {
@@ -799,7 +805,7 @@ class ServerTest(Base):
         """Every part of it gone, renamed, of another type or with something new next to it: it is taken, the rest of it counts, and what was not understood is kept"""
 
         count = 0
-        views = ["/api/overview", "/api/findings", "/api/network?id=1", "/api/trail?id=1", "/api/sparks?ids=1,2"] + ["/api/rows?view=" + _ for _ in ("networks", "every", "threats", "maybe", "fresh", "few", "sent&id=1")]
+        views = ["/api/overview", "/api/findings", "/api/network?id=1", "/api/trail?id=1", "/api/sparks?ids=1,2"] + ["/api/rows?view=" + _ for _ in ("networks", "every", "threats", "maybe", "fresh", "inside", "sent&id=1")]
         for what, report in self.mutated(self.FULL):
             if report.get("date") != DATE:
                 self.assertRaises(server.Refused, self.store.take, b"12345678", json.dumps(dict(report, id="%032x" % 1)).encode("utf8"))
@@ -1036,7 +1042,7 @@ class ServerTest(Base):
         store = server.Store(folder)
         self.assertEqual((store.published.hashes, store.published.why("evil.example")), (None, None))
         store.refresh()
-        self.assertEqual((store.rows("few")["rows"], [_["held"] for _ in store.rows("networks")["rows"]]), ([], [0]))
+        self.assertEqual((store.rows("inside")["rows"], [_["held"] for _ in store.rows("networks")["rows"]]), ([], [0]))
 
     def test_hostile_reports(self):
         entry = self.entry()
@@ -1109,7 +1115,7 @@ class ServerTest(Base):
     def test_the_page_and_the_server_know_the_same_views(self):
         with open(os.path.join(os.path.dirname(server.__file__), "review.js")) as f:
             views = re.findall(r'(?:^\s+|views: \{ ?)"?([a-z-]+)"?: \["', f.read().split("var COLUMNS")[0], re.M)
-        self.assertEqual(set(views), set(server.Store.VIEWS) | set(server.Store.LOOKS) | set(server.Store.NETWORKS) | set(server.Store.PARTS) | set(server.Store.FINDS) | {"told", "add", "fine", "false", "real", "journal", "findings"})
+        self.assertEqual(set(views), set(server.Store.LOOKS) | set(server.Store.NETWORKS) | set(server.Store.PARTS) | set(server.Store.FINDS) | {"told", "inside", "add", "fine", "skip", "false", "real", "journal", "findings"})
 
     def test_what_happened(self):
         """The first page and the filters, with an infected device, a noisy one and somebody who knocks everywhere"""
@@ -1214,10 +1220,15 @@ class ServerTest(Base):
             if isinstance(wrong, list) and wrong:
                 self.assertEqual({tuple(_) for _ in self.store.db.execute("SELECT how, what, beside FROM finds WHERE network = 3")}, {("name", "ok.cc", ""), ("attack", "8.8.4.1", "")})
                 self.store.refresh()
-                self.assertIn("8.8.4.1", what("fresh"))     # two networks, so it is no accident
-                self.assertEqual(what("maybe"), {"8.8.4.2", "pubsub.plex.tv", "ok.cc"})
+                self.assertEqual(what("maybe"), {"8.8.4.1", "8.8.4.2", "pubsub.plex.tv", "ok.cc"})     # an attacker on two networks is still a bare address
+        self.store.db.execute("UPDATE finds SET beside = 'bad.example' WHERE how = 'name' AND network = 3")
+        self.store.refresh()
+        self.assertIn("ok.cc", what("fresh"))
         self.assertEqual(self.post(self.network(3, self.entry("cc"), finds=[dict(one, what="n%d.cc" % _) for _ in range(2000)]), address="5.5.3.1")[0], 200)
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM finds WHERE network = 3").fetchone()[0], server.MAX_FINDS)
+        self.store.db.execute("UPDATE finds SET beside = 'bad.example,evil.example' WHERE network = 3")
+        self.store.refresh()
+        self.assertFalse([_ for _ in what("fresh") if re.match(r"n\d", _)])                            # somebody who browses all day
 
         self.assertEqual(self.page("/api/decide", {"trail": "5.6.7.8:43963", "kind": "add", "reason": "malware server"})[0], 200)
         self.assertEqual(self.page("/api/decide", {"trail": ["new.cc", "www.new.cc", "new.cc/login"], "kind": "fine", "reason": "a shop"})[0], 200)
@@ -1231,6 +1242,36 @@ class ServerTest(Base):
         self.post({"id": "%032x" % 1}, path="/v1/leave")
         self.assertEqual({_[0] for _ in self.store.db.execute("SELECT DISTINCT network FROM finds")}, {3})
 
+    def test_the_queue_and_what_is_ignored(self):
+        """Malware from inside waits from the first day on. What is ignored is gone until many more networks see it, or somebody reports it"""
+
+        self.store.published.load(["evil.example,vidar (malware),(static)", "cc,domain (suspicious),(static)", "9.8.7.6,mass scanner (suspicious),(static)"])
+        name = {"how": "name", "what": "new.cc", "trail": "cc", "events": 5}
+        waiting = lambda: ([_["trail"] for _ in self.rows("inside")], [_["what"] for _ in self.rows("fresh")])
+
+        def report(number):
+            self.assertEqual(self.post(self.network(number, self.entry(), self.entry("cc"), self.entry("9.8.7.6", type="IP"), finds=[name]), address="5.5.%d.1" % number)[0], 200)
+            self.store.refresh()
+        report(1)
+        self.assertEqual(waiting(), (["evil.example"], []))         # nobody has to decide about .cc, or about a name one network saw
+        report(2)
+        self.assertEqual(waiting(), (["evil.example"], ["new.cc"]))
+        self.assertEqual(self.page("/api/overview")[1]["inside"], 1)
+        self.assertEqual(self.page("/api/decide", {"trail": ["evil.example", "new.cc"], "kind": "skip"})[0], 200)
+        self.assertEqual((waiting(), len(self.rows("skip")), self.page("/api/overview")[1]["skip"]), (([], []), 2, 2))
+        self.assertNotIn("evil.example", self.ask(self.public + "/v1/false-alarms")[1])
+        report(3)
+        self.assertEqual(waiting(), ([], []))
+        report(4)                                                   # twice as many
+        self.assertEqual((waiting(), self.rows("skip")), ((["evil.example"], ["new.cc"]), []))
+        self.store.decide(["evil.example", "new.cc"], "skip")
+        self.assertEqual(self.post({"kind": "look", "trail": "evil.example"}, address="5.5.9.1", path="/v1/tell")[1]["answer"], "skip")
+        self.assertEqual((waiting(), [_["trail"] for _ in self.rows("told")]), ((["evil.example"], []), ["evil.example"]))
+        self.store.decide("evil.example", "real")
+        report(5)
+        report(6)
+        self.assertEqual(waiting()[0], [])                          # looked at is looked at
+
     def test_every_feed_has_its_kind(self):
         for path in glob.glob(os.path.join(ROOT, "feeds", "*.py")):
             with open(path, encoding="utf8") as f:
@@ -1240,8 +1281,8 @@ class ServerTest(Base):
 
     def test_the_page_asks(self):
         self.trusted(1, *([self.entry()] + [self.entry("a%d_x.example" % _, list="openphish.com", events=_, inbound=_ % 2 == 1) for _ in range(1, 121)]))
-        for view in list(server.Store.VIEWS) + list(server.Store.LOOKS) + list(server.Store.NETWORKS) + list(server.Store.PARTS) + list(server.Store.FINDS) + ["add", "fine", "false", "real", "journal"]:
-            for column in list(server.Store.SORTS) + list(server.Store.PART_SORTS) + ["-what", "-networks", "trails", "-first", "days", "x;DROP TABLE hits"]:
+        for view in ["inside", "skip"] + list(server.Store.LOOKS) + list(server.Store.NETWORKS) + list(server.Store.PARTS) + list(server.Store.FINDS) + ["add", "fine", "false", "real", "journal"]:
+            for column in list(server.Store.PART_SORTS) + ["-what", "-networks", "trails", "-first", "days", "x;DROP TABLE hits"]:
                 self.rows(view, "&sort=" + urllib.parse.quote(column))
         self.assertEqual([len(self.rows("every", "&page=%d" % _)) for _ in (0, 1, 2, 3, 10 ** 9)], [50, 50, 21, 21, 21])
         self.assertEqual([_["asked"] + _["came"] for _ in self.rows("every", "&sort=-events")][:2], [120, 119])

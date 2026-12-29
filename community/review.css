@@ -77,6 +77,7 @@ a.name:hover{color:var(--accent);text-decoration:underline}
 .meter i{display:block;height:100%;background:var(--accent)}
 svg.spark{display:block;width:93px;height:20px;fill:var(--accent)}
 .act{text-align:right;overflow:visible}
+#bar:has(#picked:not(:empty)) .about{display:none}      /* so that the table does not move when one is ticked */
 .act button{padding:2px 9px;margin-left:6px;font-size:12px;background:var(--surface)}
 input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--accent);vertical-align:-2px;cursor:pointer}
 .empty{padding:44px 20px;text-align:center;color:var(--muted)}
@@ -162,14 +163,14 @@ main{padding:10px 12px 30px}
 thead{position:absolute;clip-path:inset(50%)}
 table,tbody{display:block}
 tr{display:flex;flex-wrap:wrap;align-items:center;gap:3px 12px;padding:9px 12px;border-bottom:1px solid var(--line);box-shadow:inset 3px 0 var(--edge,transparent)}
-td,td.says{display:block;height:auto;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}
+td,td.says,td.two{display:block;height:auto;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}
 td:first-child{box-shadow:none}
 tbody tr:hover td{background:none}
 td.wide{flex-basis:100%}
 td.pick{order:-1}td.pick+td.wide{flex-basis:calc(100% - 30px)}
 td[data-l]::before{content:attr(data-l) " ";color:var(--muted)}
 .act{flex-basis:100%;text-align:left}
-.act button{margin:3px 8px 3px 0;padding:7px 12px}
+.act button{margin:3px 8px 3px 0;padding:7px 12px}.act a{margin-right:10px}
 .facts{grid-template-columns:minmax(0,1fr);padding:12px 14px}.facts h1{grid-column:auto}.facts h1 .act{margin-left:0}
 .pager{flex-wrap:wrap}
 .found{grid-template-columns:minmax(0,1fr)}.found>.lead,.facts .lead{grid-column:auto}
