@@ -652,6 +652,28 @@ class TestEventLogWriteFailure(unittest.TestCase):
         self.assertTrue(self._logged(sec, b"folder"), "LOG_DIR was not made again")
 
 
+class TestReceiverSpawn(unittest.TestCase):
+    def test_a_failed_spawn_leaves_the_port_free_for_the_next_try(self):
+        from unittest import mock
+        port = _free_udp_port()
+        saved = list(L._receivers)
+        try:
+            with mock.patch.object(L.subprocess, "Popen", side_effect=OSError("spawn failed")):
+                self.assertRaises(OSError, L.start_logd, address="127.0.0.1", port=port, join=False)
+            probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                probe.bind(("127.0.0.1", port))     # EADDRINUSE while the failed attempt's socket is still held
+            finally:
+                probe.close()
+        finally:
+            for server in L._receivers[len(saved):]:
+                try:
+                    server.server_close()
+                except Exception:
+                    pass
+            del L._receivers[len(saved):]
+
+
 class TestSensorStatusFile(unittest.TestCase):
     """LOG_DIR/sensors.json: a restart must remember which sensors should be reporting, and a bad
     file must cost the memory, never the server."""

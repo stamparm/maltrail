@@ -89,7 +89,7 @@ It also says what your Maltrail runs on:
 | `python` | the version of Python |
 
 The version of Maltrail, the date and a random id go with it. The id only tells one network from another. When you leave, the server is told to delete everything you reported, and the id
-is deleted too.
+is deleted too. Reports by hand go with it, unless another network in the same address range is a member.
 
 ## What is never sent
 

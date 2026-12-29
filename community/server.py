@@ -936,11 +936,13 @@ class Store(object):
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             raise Refused(400, "the id is wrong")
         with self.lock, self.db:
-            row = self.db.execute("SELECT id, ignored FROM networks WHERE hash = ?", (digest,)).fetchone()
+            row = self.db.execute("SELECT id, ignored, place FROM networks WHERE hash = ?", (digest,)).fetchone()
             if row:
                 self._forget(row[0])
                 if not row[1]:      # who is ignored stays so
                     self.db.execute("DELETE FROM networks WHERE id = ?", row[:1])
+                    if not self.db.execute("SELECT 1 FROM networks WHERE place = ?", row[2:]).fetchone():      # its reports by hand, unless they may be a neighbour's
+                        self.db.execute("DELETE FROM tips WHERE place = ?", row[2:])
         return {}
 
     def _forget(self, network):
@@ -987,7 +989,9 @@ class Store(object):
             if self._used() < 0.9:
                 break
             with self.lock, self.db:
-                self.db.execute("DELETE FROM totals WHERE day <= (SELECT MIN(day) FROM totals)")
+                deleted = self.db.execute("DELETE FROM totals WHERE day = (SELECT MIN(day) FROM totals)").rowcount
+            if deleted:
+                continue
             day = self._oldest()
             if day is None or day >= _day(1):
                 break
@@ -1075,7 +1079,8 @@ class Store(object):
                 self.db.executemany("INSERT INTO seen_next VALUES (%s)" % ",".join("?" * 14), some)  # nosec B608
         threats = db.execute("SELECT COUNT(DISTINCT h.trail), s.info, s.kind, %s JOIN seen_next s ON s.trail = h.trail WHERE %s GROUP BY s.info, s.kind" % (SEEN_COUNTS, SEEN_WHERE), (_day(WINDOW),)).fetchall()  # nosec B608
         cleared = {_[0] for _ in db.execute("SELECT trail FROM decisions WHERE kind = 'false'")}       # false alarms, and what has left our list: being next to them says nothing
-        cleared.update(_[0] for _ in db.execute("SELECT trail FROM trails WHERE list = 'static'") if _[0] not in self.published)
+        if self.published.hashes is not None:       # without the list nobody knows what has left it
+            cleared.update(_[0] for _ in db.execute("SELECT trail FROM trails WHERE list = 'static'") if _[0] not in self.published)
         # "long domain" was a rule of sensors before 3.6. It fired on every cloud
         found = [self._find(cleared, *_) for _ in db.execute("SELECT f.how, f.what, MAX(f.trail), GROUP_CONCAT(DISTINCT f.info), COUNT(DISTINCT n.place), COUNT(DISTINCT f.day), SUM(f.events), MAX(f.devices), MAX(f.sources), GROUP_CONCAT(DISTINCT NULLIF(f.beside, '')), MIN(f.day), MAX(f.day), ',' || IFNULL(GROUP_CONCAT(DISTINCT NULLIF(n.country, '')), '') || ',', %s, MAX(f.infected) FROM finds f JOIN networks n ON n.id = f.network WHERE f.info NOT LIKE 'long domain%%' AND %s GROUP BY f.how, f.what" % (HOSTS, SEEN_WHERE.replace("h.", "f.")), (_day(WINDOW),))]  # nosec B608
         with self.lock, self.db:

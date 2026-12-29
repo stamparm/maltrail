@@ -968,7 +968,12 @@ def _start_receiver_process(server):
                 except Exception as ex:
                     log_error("unable to restart the event receiver process (%s), trying again" % ex, single=True)
 
-    process = spawn()
+    try:
+        process = spawn()
+    except Exception:
+        _receivers.remove(server)
+        server.server_close()       # or every later try says that the port is in use
+        raise
     thread = threading.Thread(target=supervise, args=(process,))
     thread.daemon = True
     thread.start()

@@ -533,6 +533,39 @@ class ServerTest(Base):
         self.assertTrue(self.store.full)
         self.assertEqual((self.post(self.network(3), address="5.5.3.1")[0], self.post(self.network(1), address="5.5.1.1")[0]), (503, 200))
 
+    def test_leaving_removes_what_it_reported_at_once(self):
+        self.trusted(1)
+        self.assertEqual([_["inside"] for _ in self.rows("few")], [1])
+        self.assertEqual(self.post({"kind": "look", "trail": "evil.example"}, address="5.5.1.1", path="/v1/tell")[0], 200)
+        self.assertEqual([_["trail"] for _ in self.rows("told")], ["evil.example"])
+        self.assertEqual(self.post({"id": "%032x" % 1}, address="5.5.1.1", path="/v1/leave")[0], 200)
+        self.assertEqual(self.rows("told"), [])
+        self.store.refresh()            # the counts follow within minutes
+        self.assertEqual(self.rows("few"), [])
+        overview = self.page("/api/overview")[1]
+        self.assertEqual((overview["networks"], overview["trails"], overview["told"]), (0, 0, 0))
+
+    def test_leaving_keeps_the_reports_by_hand_of_a_neighbour(self):
+        self.trusted(1)
+        self.assertEqual(self.post(self.network(2), address="5.5.1.2")[0], 200)
+        self.assertEqual(self.post({"kind": "look", "trail": "evil.example"}, address="5.5.1.2", path="/v1/tell")[0], 200)
+        self.assertEqual(self.post({"id": "%032x" % 1}, address="5.5.1.1", path="/v1/leave")[0], 200)
+        self.assertEqual(len(self.rows("told")), 1)
+        self.assertEqual(self.post({"id": "%032x" % 2}, address="5.5.1.2", path="/v1/leave")[0], 200)
+        self.assertEqual(self.rows("told"), [])
+
+    def test_trim_frees_old_totals_when_only_recent_hits_remain(self):
+        self.addCleanup(setattr, server, "MAX_SIZE", server.MAX_SIZE)
+        self.trusted(1)
+        with self.store.lock, self.store.db:
+            self.store.db.executemany("INSERT OR REPLACE INTO totals VALUES (?, ?, ?, ?)",
+                                      [(server._day(back), trail, 1, 1) for back in range(2, 70) for trail in range(1, 20)])
+        server.MAX_SIZE = self.store.size() * 9 // 10
+        self.assertTrue(self.store._used() >= 0.9)
+        self.store.trim()
+        self.assertLess(self.store.size(), server.MAX_SIZE * 0.9)
+        self.assertFalse(self.store.full)
+
     def test_ignored(self):
         for number in (1, 2, 3):
             self.trusted(number)
@@ -972,6 +1005,23 @@ class ServerTest(Base):
         store.trim()
         store.refresh()
         self.assertEqual([_["trail"] for _ in store.rows("false")["rows"]], ["evil.example"])
+
+    def test_a_missing_published_list_does_not_stop_the_page_counting(self):
+        for name, published in (("missing", None), ("damaged", b"0" * 64 + b"\n" + b"x" * 80)):
+            folder = os.path.join(self.dir, name)
+            os.mkdir(folder)
+            db = sqlite3.connect(os.path.join(folder, "community.sqlite"))
+            db.executescript(server.SCHEMA % (server.FOUND, server.SUMMARY, server.SEEN, server.SEEN))
+            db.execute("INSERT INTO trails (trail, type, list, first) VALUES ('evil.example','DNS','static',?)", (DATE,))
+            db.commit()
+            db.close()
+            if published is not None:
+                with open(os.path.join(folder, "published.bin"), "wb") as f:
+                    f.write(published)
+            store = server.Store(folder)
+            store.refresh()
+            self.assertEqual((store.ready, store.published.hashes), (True, None), name)
+            self.assertEqual(store.rows("every")["rows"], [], name)
 
     def test_a_database_of_rc5(self):
         folder = os.path.join(self.dir, "old")
