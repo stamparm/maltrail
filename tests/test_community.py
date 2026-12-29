@@ -1205,8 +1205,9 @@ class ServerTest(Base):
         with open(os.path.join(self.dir, "%s.log" % DATE), "a") as f:
             def write(src, dst, kind, trail, info, reference="(static)"):
                 f.write(_line(src, "4001", dst, "80", "TCP", kind, '"%s"' % trail, info, reference))
-            for trail in ("(www.new).cc", "(new).cc (HTTP 200)", "(new).cc(/login?password=hunter2)", "(*).cc"):
+            for trail in ("(www.new).cc", "(new).cc (HTTP 200)", "(*).cc"):
                 write("192.168.77.1", "10.0.0.53", "DNS", trail, "domain (suspicious)")
+            write("192.168.77.1", "8.8.4.9", "URL", "(new).cc(/login?password=hunter2)", "domain (suspicious)")
             write("192.168.77.1", "10.0.0.53", "DNS", "bad.example", "vidar (malware)")
             write("192.168.77.4", "10.0.0.53", "DNS", "(api).ipinfo.example", "ipinfo (suspicious)")
             write("192.168.77.4", "1.2.3.4", "IPORT", "1.2.3.4:443 (connected, asked for pubsub.plex.tv)", "metasploit (malware)")
@@ -1303,6 +1304,20 @@ class ServerTest(Base):
         self.assertEqual({_["trail"] for _ in self.rows("inside")}, {"evil.example", "/owa/x.js"})         # both are looked at
         self.store.decide("harmless.example", "fine")
         self.assertEqual(self.page("/api/overview")[1]["fine"], 1)
+
+    def test_pages_on_own_servers_stay_at_home(self):
+        with open(config.TRAILS_FILE, "a") as f:
+            f.write("/x.js,bad script (malicious),(static)\n/form?user=,bad script (malicious),(static)\n")
+        with open(os.path.join(self.dir, "%s.log" % DATE), "w") as f:
+            for dst, trail in (("192.168.77.9", "(hr.our-clinic.com)/x.js"), ("8.8.4.4", "(192.168.77.9)/x.js"), ("8.8.4.4", "(shop.example.com)/x.js"), ("8.8.4.4", "(router.example.com)/form?user=(me)"), ("192.168.77.9", "(10.0.0.7)/form?user=(me)")):
+                f.write(_line("192.168.77.5", "40001", dst, "80", "TCP", "URL", trail, "bad script (malicious)", "(static)"))
+        report = community.report(DATE)
+        self.assertEqual(sorted(_["what"] for _ in report["finds"]), ["router.example.com/form", "shop.example.com/x.js"])
+        self.assertEqual({_["trail"] for _ in report["trails"]}, {"/x.js", "/form?user="})              # that it happened is still told
+        old = {"how": "name", "what": "192.168.77.9/form", "trail": "/form?user=", "events": 1}           # 4.0-rc6 sent these
+        checked = server.checked(json.dumps(dict(report, id="0" * 32, finds=report["finds"] + [old])).encode("utf8"))
+        self.assertEqual((sorted(_[1] for _ in checked[5]), checked[6]), (["router.example.com/form", "shop.example.com/x.js"], checked[6]))
+        self.assertFalse([_ for _ in checked[6] if "finds" in str(_)])
 
     def test_a_name_that_leads_to_a_sinkhole(self):
         """The domain is what is worth knowing: the address of the sinkhole is on the list already"""

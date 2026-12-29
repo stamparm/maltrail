@@ -174,7 +174,8 @@ class Finds(object):
                 self.note("attack", threat.src, line, info)
         elif listed:
             name = whole(event["trail"], threat.norm)
-            if name:
+            own = "/" in (name or "") and not all(_is_outside(_, cdn=True) for _ in [name.partition("/")[0]] + event["dst_ip"].split(","))
+            if name and not own:        # a page on a server of this network is nobody's business
                 self.note("name", name, line, info, threat.norm, threat.src)
             if info.endswith("(malware)") and len(self.infected) < MAX_DEVICES and not verdict._is_resolver(threat):
                 self.infected.setdefault(threat.src, set()).add(threat.norm)

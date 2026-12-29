@@ -358,7 +358,7 @@ def checked(content, kept=False):
         if not re.match(form + r"\Z", what, re.A) or not isinstance(trail, str) or how == "name" and not (trail and belongs(what, trail)):
             reader.note("finds", how)
             continue
-        if not (trail in found if how == "name" else is_public(what)):
+        if how == "name" and trail not in found or not is_public(what.partition("/")[0].lower() if how == "name" else what):
             continue            # understood, and not wanted
         get = functools.partial(reader.get, "finds", entry)
         finds[how, what] = (trail, get("info", _info, ""), get("events", _number, 1), get("devices", _number, 0), get("sources", _number, 0),
@@ -393,6 +393,8 @@ def told(content):
 
 def belongs(name, trail):
     """
+    >>> belongs("a.example/x.php", "/x.php?user="), belongs("a.example/y.php", "/x.php?user=")        # what follows a "?" is never sent
+    (True, False)
     >>> belongs("mirror.example.cc", "cc"), belongs("evil.example/a?b=c", "evil.example/a"), belongs("pubsub.plex.tv", "1.2.3.4:443"), belongs("x.plex.tv", "evil.example"), belongs("a b.cc", "cc")
     (True, True, True, False, False)
     """
@@ -402,7 +404,7 @@ def belongs(name, trail):
     try:
         return bool(ipaddress.ip_address(trail.rsplit(":", 1)[0] if trail.count(":") == 1 else trail) and re.match(r"([\w-]{1,63}\.)+[a-zA-Z][\w-]{1,62}\Z", name))
     except ValueError:
-        return trail in name
+        return trail.partition("?")[0] in name
 
 
 def is_public(what):
