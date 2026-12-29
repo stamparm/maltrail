@@ -3157,6 +3157,12 @@ skms.ddns.net
 3rss.vicp.net
 kms.digiboy.ir
 
+# Reference: https://github.com/SilkArt/freewindowsactivator
+# Note: KMS servers of the MSGuides activation script. Windows and Office keep asking for them
+
+s8.uk.to
+s9.us.to
+
 # Reference: https://www.virustotal.com/gui/domain/eventory.cc/relations
 
 eventory.cc
