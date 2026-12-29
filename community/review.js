@@ -72,7 +72,7 @@
   var COLUMNS = {
     tip: ["What", "28%", "what", "wide two"], note: ["What they say", "", "", "says"],
     find: ["What", "26%", "what", "wide two"], evidence: ["Why it is here", "", "events", "says"], choose: ["", "336px", "", "act"],
-    threat: ["What it is", "22%", "what", "two"], kinds: ["Trails", "74px", "trails", "n", "Different names and addresses"], did: ["What happened", "", "events", "says"], where: ["Where", "186px", "networks", "", "Countries of the networks that reported it"], verdict: ["", "226px", "", "act"], saw: ["What it saw", "", "", "says"],
+    threat: ["What it is", "", "what", "two"], kinds: ["Trails", "74px", "trails", "n", "Different names and addresses"], did: ["What happened", "", "events", "says"], where: ["Where", "186px", "networks", "", "Countries of the networks that reported it"], verdict: ["", "226px", "", "act"], saw: ["What it saw", "", "", "says"],
     pick: ["", "36px", "", "pick"], trail: ["Trail", "22%", "trail", "wide"], type: ["Type", "68px", "type"], why: ["What it is", "19%", "", ""],
     spark: ["30 days", "116px", "", "opt"], devices: ["Devices", "84px", "devices", "n", "The most in one network. Many look like normal software, a single one like an infection"], act: ["", "306px", "", "act"],
     events: ["Events", "96px", "events", "n"],
