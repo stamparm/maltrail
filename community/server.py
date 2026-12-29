@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS later (day TEXT, network INTEGER, reader TEXT, report
 SUMMARY = "trail INTEGER PRIMARY KEY, inside INTEGER, outside INTEGER, week INTEGER, before INTEGER, events INTEGER, devices INTEGER, connected INTEGER, marked INTEGER, sort INTEGER"
 # What is not on the list, over all networks. worth: how much it deserves a look, see worth()
 FOUND = "how TEXT, what TEXT, trail TEXT, info TEXT, networks INTEGER, days INTEGER, events INTEGER, devices INTEGER, sources INTEGER, beside TEXT, first TEXT, last TEXT, countries TEXT, hosts TEXT, infected INTEGER, worth INTEGER, known TEXT"
-HOWS = {"server": r"[\w.-]+(:\d{1,5})?", "name": r"[!-~]+", "beacon": r"[\w.-]+(:\d{1,5})?", "download": r"[\w.-]+(:\d{1,5})?", "generated": r"[\w.-]+", "tunnel": r"[\w.-]+", "attack": r"[0-9a-fA-F.:]+"}
+HOWS = {"server": r"[\w.-]+(:\d{1,5})?", "sinkhole": r"[\w.-]+", "name": r"[!-~]+", "beacon": r"[\w.-]+(:\d{1,5})?", "download": r"[\w.-]+(:\d{1,5})?", "generated": r"[\w.-]+", "tunnel": r"[\w.-]+", "attack": r"[0-9a-fA-F.:]+"}
 # What was seen, also on networks that do not count yet: "summary" is for decisions, this is for looking. `asked` and
 # `came` are the events of devices inside and of those from outside.
 SEEN = "info TEXT, kind TEXT, networks INTEGER, inside INTEGER, outside INTEGER, asked INTEGER, came INTEGER, devices INTEGER, connected INTEGER, marked INTEGER, last TEXT, countries TEXT, hosts TEXT"
@@ -147,6 +147,8 @@ def meaning(why, source):
 
     >>> meaning(["vidar (malware)", "(static)"], "static"), meaning(["ipinfo (suspicious)", "(static)"], "static"), meaning(["mass scanner", "(static)"], "static")
     (('vidar (malware)', 'malware'), ('ipinfo (suspicious)', 'suspicious'), ('mass scanner', 'scanner'))
+    >>> meaning(["bad script (malicious)", "(static)"], "static")
+    ('bad script (malicious)', 'malicious')
     >>> meaning(None, "torproject.org"), meaning(None, "abuseipdb.com"), meaning(None, "viriback.com"), meaning(None, "static")
     (('tor exit node (suspicious)', 'tor'), ('known attacker', 'scanner'), ('on the list of viriback.com', 'malware'), ('no longer on our list', 'gone'))
     """
@@ -158,7 +160,7 @@ def meaning(why, source):
         return info, "tor"
     if re.search(r"attacker|scanner|bad reputation|crawler|spammer", info):
         return info, "scanner"
-    return info, "suspicious" if info.endswith("(suspicious)") else "malware"
+    return info, "suspicious" if info.endswith("(suspicious)") else "malicious" if info.endswith("(malicious)") else "malware"
 
 
 def looks(info, inside, marked, week, before, active, active_before, devices=1):
@@ -416,20 +418,24 @@ def is_public(what):
         return bool(re.match(r"(?=.{4,200}\Z)([\w-]{1,63}\.)+[a-z][a-z0-9-]{1,62}\Z", host, re.A)) and not re.search(r"\.(local|lan|corp|home|internal|intranet|arpa)\Z", host)
 
 
-def worth(how, networks, days, a_day, sources, beside, infected=0):
+def worth(how, networks, days, a_day, sources, beside, infected=0, dynamic=""):
     """How much something that is not on the list deserves a look. From 40 on it is shown first.
 
     >>> worth("server", 1, 1, 1, 3, 0) > worth("name", 2, 1, 5, 0, 0) >= 40 > worth("attack", 3, 2, 9, 0, 0) > worth("attack", 1, 9, 99, 0, 0)
     True
     >>> worth("name", 10, 3, 50, 0, 0) > worth("name", 2, 3, 50, 0, 0), worth("name", 1, 1, 3000, 0, 0) >= 40, worth("name", 1, 1, 5, 0, 0) < 40, worth("beacon", 1, 2, 3, 0, 1) >= 40
     (True, True, True, True)
-    >>> worth("beacon", 1, 1, 1, 0, 0, 1) >= 40, worth("tunnel", 1, 1, 1, 0, 0) >= 40
-    (True, True)
+    >>> worth("beacon", 1, 1, 1, 0, 0, 1) >= 40, worth("tunnel", 1, 1, 1, 0, 0) >= 40, worth("sinkhole", 1, 1, 1, 0, 0) >= 40
+    (True, True, True)
+    >>> [worth("name", 1, 1, a_day, 0, 0, 0, name) >= 40 for a_day, name in ((200, "cam.ddns.example"), (5, "a3kswcv0avjhs9jc.ddns.example"), (5, "cam.ddns.example"), (200, ""))]
+    [True, True, False, False]
     """
 
     crowd = min(networks, 40)
     if how == "server":         # attackers told their victims to run what is there: no crowd needed to know what it is
         return 100 + crowd + min(sources, 20)
+    if how == "sinkhole":       # researchers took it from a malware
+        return 90 + crowd
     if how == "attack":         # one network may have a visitor with odd habits, several have an attacker
         return (20 if networks > 1 else 5) + min(crowd, 15)       # and nobody to ask: a bare address does not go on our list
     score = 10 + 5 * (how == "generated") + 30 * (how == "tunnel")
@@ -439,7 +445,8 @@ def worth(how, networks, days, a_day, sources, beside, infected=0):
         score += 30
     if networks > 1:
         score += 28 + crowd
-    if a_day >= 500:            # nobody types that often
+    label = dynamic.split(".")[0]
+    if a_day >= (50 if dynamic else 500) or len(label) >= 10 and sum(_.isdigit() for _ in label) >= 3:         # nobody types that often, or that. Malware is at home on dynamic DNS
         score += 30
     return score
 
@@ -1084,6 +1091,11 @@ class Store(object):
         self.ready = True
         self._publish()
 
+    def _kind(self, trail, source, _, inside):
+        info, kind = meaning(self.published.why(trail or ""), source)
+        # a path that only strangers asked for: they look for what another gang left behind
+        return info, "scanner" if kind in ("malware", "malicious") and not inside and (trail or "").startswith("/") else kind
+
     def _look(self, db):
         with self.lock, self.db:
             for table, first in (("seen", "trail INTEGER PRIMARY KEY"), ("threats", "trails INTEGER")):
@@ -1091,7 +1103,7 @@ class Store(object):
                 self.db.execute("CREATE TABLE %s_next (%s, %s)" % (table, first, SEEN))
         rows = db.execute("SELECT h.trail, (SELECT trail FROM trails WHERE id = h.trail), (SELECT list FROM trails WHERE id = h.trail), %s WHERE %s GROUP BY h.trail" % (SEEN_COUNTS, SEEN_WHERE), (_day(WINDOW),))  # nosec B608
         while True:
-            some = [(_[0],) + meaning(self.published.why(_[1] or ""), _[2]) + tuple(_[3:]) for _ in rows.fetchmany(20000)]
+            some = [(_[0],) + self._kind(*_[1:5]) + tuple(_[3:]) for _ in rows.fetchmany(20000)]
             if not some:
                 break
             with self.lock, self.db:
@@ -1124,7 +1136,7 @@ class Store(object):
     def _find(self, cleared, ignored, how, what, trail, info, networks, days, events, devices, sources, beside, *rest):
         beside = sorted(set((beside or "").split(",")) - {""} - ignored)[:5]
         infos = ", ".join(sorted(set(re.sub(r" \([^)]*\)", "", _).strip() for _ in (info or "").split(",")) - {""})[:3])
-        return (how, what, trail, infos, networks, days, events, devices, sources, ",".join(beside)) + rest + (0 if trail in cleared else worth(how, networks, days, events / float(max(1, days * networks * max(1, devices))), sources, len(beside), rest[-1]), self._known(what) or next(filter(None, map(self._known, infos.split(", "))), "") if how == "server" else self._known(what))
+        return (how, what, trail, infos, networks, days, events, devices, sources, ",".join(beside)) + rest + (0 if trail in cleared else worth(how, networks, days, events / float(max(1, days * networks * max(1, devices))), sources, len(beside), rest[-1], what if "dynamic domain" in infos else ""), self._known(what) or next(filter(None, map(self._known, infos.split(", "))), "") if how == "server" else self._known(what))
 
     def compare(self):
         """Which of the trails that were hit has left the list since the last look? Members get no alerts about those, so
@@ -1161,9 +1173,9 @@ class Store(object):
 
     # Malware that a device inside contacted, and whatever else spreads or looks like our mistake. Also from networks that do not
     # count yet: a wrong trail is wrong on the first day.
-    INSIDE = "d.kind IS NULL AND s.inside > 0 AND (s.kind = 'malware' OR x.sort <= 2)"
+    INSIDE = "d.kind IS NULL AND s.inside > 0 AND (s.kind IN ('malware', 'malicious') OR x.sort <= 2)"
     # what devices inside contacted comes before what came from outside, malware before the rest
-    FIRST = "CASE WHEN s.inside = 0 THEN 9 WHEN s.kind = 'malware' THEN 0 WHEN s.kind = 'suspicious' THEN 1 ELSE 2 END"
+    FIRST = "CASE WHEN s.inside = 0 THEN 9 WHEN s.kind = 'malware' THEN 0 WHEN s.kind = 'malicious' THEN 1 WHEN s.kind = 'suspicious' THEN 2 ELSE 3 END"
     LOOKS = {"threats": FIRST + ", s.networks DESC, s.asked DESC, s.came DESC, s.info", "every": FIRST + ", s.networks DESC, s.asked DESC, s.came DESC, s.trail"}
     LOOKED = "s.info, s.kind AS what, s.networks, s.inside, s.outside, s.asked, s.came, s.devices, s.connected, s.marked, s.last, s.countries, s.hosts"
     LOOK_SORTS = {"threats": {"what": "s.info", "trails": "s.trails", "networks": "s.networks", "events": "s.asked + s.came", "last": "s.last"},
@@ -1247,7 +1259,7 @@ class Store(object):
             one = lambda query, *arguments: db.execute(query, arguments).fetchone()[0]
             some = lambda where, order: [dict(_, names=self._names(db, _["trail"])) for _ in db.execute("SELECT t.id, t.trail, t.type, t.list, d.kind AS decided, s.* FROM seen s JOIN trails t ON t.id = s.trail LEFT JOIN decisions d ON d.trail = t.trail WHERE IFNULL(d.kind, '') <> 'skip' AND %s ORDER BY %s LIMIT 7" % (where, order)).fetchall()]  # nosec B608
             people = [self._describe(dict(_)) for _ in db.execute("SELECT id, substr(hash, 1, 10) AS name, first, last, days, version, country, setup, finds AS says_names FROM networks WHERE ignored = 0 AND held <> 1 AND last >= ? ORDER BY first DESC, id DESC LIMIT 6", (_day(WINDOW),)).fetchall()]
-            return {"malware": some("s.kind = 'malware' AND s.inside > 0 AND IFNULL(d.kind, '') <> 'false'", "s.inside DESC, s.connected DESC, s.asked DESC, t.trail"), "malwares": one("SELECT COUNT(*) FROM seen s JOIN trails t ON t.id = s.trail LEFT JOIN decisions d ON d.trail = t.trail WHERE s.kind = 'malware' AND s.inside > 0 AND IFNULL(d.kind, '') NOT IN ('false', 'skip')"),
+            return {"malware": some("s.kind IN ('malware', 'malicious') AND s.inside > 0 AND IFNULL(d.kind, '') <> 'false'", "s.inside DESC, s.connected DESC, s.asked DESC, t.trail"), "malwares": one("SELECT COUNT(*) FROM seen s JOIN trails t ON t.id = s.trail LEFT JOIN decisions d ON d.trail = t.trail WHERE s.kind IN ('malware', 'malicious') AND s.inside > 0 AND IFNULL(d.kind, '') NOT IN ('false', 'skip')"),
                     "loud": some("s.inside > 0 AND s.info NOT IN ('domain (suspicious)', 'dynamic domain (suspicious)')", "s.asked DESC, t.trail"), "contacted": one("SELECT COUNT(*) FROM seen WHERE inside > 0"), "asked": one("SELECT IFNULL(SUM(asked), 0) FROM seen"),
                     "attackers": some("s.outside > 0", "s.outside DESC, s.came DESC, t.trail"), "came": one("SELECT COUNT(*) FROM seen WHERE outside > 0"), "shared": one("SELECT COUNT(*) FROM seen WHERE outside > 1"),
                     "new": [dict(_) for _ in db.execute("SELECT f.* FROM %s WHERE %s ORDER BY f.worth DESC, f.networks DESC, f.events DESC, f.what LIMIT 12" % (self.FOUND, self.FINDS["fresh"])).fetchall()],  # nosec B608
@@ -1373,7 +1385,7 @@ class Store(object):
                     "inside": one("SELECT COUNT(*) FROM seen s JOIN trails t ON t.id = s.trail LEFT JOIN summary x ON x.trail = s.trail LEFT JOIN decisions d ON d.trail = t.trail WHERE %s" % self.INSIDE),  # nosec B608
                     "reported": one("SELECT COUNT(*) FROM trails"), "contributors": self._contributors(db),
                     "joined": [tuple(_) for _ in db.execute("SELECT MAX(first, ?), COUNT(*) FROM networks WHERE ignored = 0 AND held <> 1 GROUP BY 1 ORDER BY 1", (_day(WINDOW),))],
-                    "false": one("SELECT COUNT(*) FROM decisions WHERE kind = 'false'"), "real": one("SELECT COUNT(*) FROM decisions WHERE kind = 'real'"), "add": one("SELECT COUNT(*) FROM decisions WHERE kind = 'add'"), "skip": one("SELECT COUNT(*) FROM decisions WHERE kind = 'skip'"), "new": one("SELECT COUNT(*) FROM %s WHERE %s" % (self.FOUND, self.FINDS["fresh"]))}  # nosec B608
+                    "false": one("SELECT COUNT(*) FROM decisions WHERE kind = 'false'"), "real": one("SELECT COUNT(*) FROM decisions WHERE kind = 'real'"), "add": one("SELECT COUNT(*) FROM decisions WHERE kind = 'add'"), "skip": one("SELECT COUNT(*) FROM decisions WHERE kind = 'skip'"), "fine": one("SELECT COUNT(*) FROM decisions WHERE kind = 'fine'"), "new": one("SELECT COUNT(*) FROM %s WHERE %s" % (self.FOUND, self.FINDS["fresh"]))}  # nosec B608
         with self.lock:
             size = self.size()
         return dict(self._read(function), size=size, room=MAX_SIZE, full=self.full, published=len(self.published.hashes or ()), published_at=self.published.at, trust_days=TRUST_DAYS)

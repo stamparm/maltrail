@@ -26,7 +26,6 @@ from core.log import saved_problems
 from core.log import sensor_problem
 from core.log import sensor_stale
 from core.log import sensor_status
-from core.log import severity_of
 from core.settings import config
 from core.settings import ALERT_POLL_PERIOD
 from core.settings import SENSOR_DROP_ALERT
@@ -81,7 +80,7 @@ def parse_event_line(line):
     # A JSON line carries the severity the writer computed. Prefer it: recomputing here would use
     # THIS process's REMOTE_SEVERITY_REGEX, which is not necessarily the one the event was rated
     # with, and an alert threshold is exactly where that difference would show up.
-    event["severity"] = logfmt.severity_of_line(line) or severity_of(event["info"], event.get("reference", ""))
+    event["severity"] = logfmt.severity_of_line(line) or verdict.severity(event)
     # A time that does not start with a digit already falls back to 0; one that starts with a
     # digit but does not parse ("2026-13-45 ...") used to raise ValueError instead, out of a
     # function whose contract is "-> dict, or None when it is not one". Same fallback for both.
@@ -442,7 +441,7 @@ def summary(date, day):
     threats = [_ for _ in day.threats.values() if not verdict.is_noise(_) and not verdict.is_background(_) and not all(community.is_false_alarm(name, _.ref) for name in _.names)] if day else []
     tor = [_ for _ in day.threats.values() if verdict.is_tor_visit(_)] if day else []
     threats += tor[:1] if len(tor) >= verdict.TOR_THRESH else []    # one, as the dashboard counts them
-    ranks = [(threat, severity_of(threat.info, threat.ref)) for threat in threats]
+    ranks = [(threat, "low" if threat.low else "medium" if threat.medium else "high") for threat in threats]
     count = dict((severity, sum(1 for _ in ranks if _[1] == severity)) for severity in ALERT_SEVERITY_ORDER)
     through = [_ for _ in ranks if verdict.landed(_[0]) and _novel_on(date, _[0])]
     through.sort(key=lambda _: -ALERT_SEVERITY_ORDER.index(_[1]))

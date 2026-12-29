@@ -205,6 +205,28 @@ def _seconds(when):
     return calendar.timegm(tuple(int(_) for _ in values[:5]) + (0, 0, 0, 0)) + float(values[5])
 
 
+def severity(event):
+    """severity_of() for a whole event: a request that came from outside says that somebody tries, not that anything of ours is
+    infected. So the name of a malware in it is at most medium, unless the server answered with a 2xx. What the user listed keeps
+    its rank. Mirrored by engine.js:severityOfRow and sensor/src/output.rs:severity_of.
+
+    >>> tried = lambda **more: _tried(dict({"src_ip": "45.146.55.185", "dst_ip": "192.168.0.200", "type": "URL", "trail": "(a.example)/systembc/password.php (HTTP 404)", "reference": "(static)"}, **more))
+    >>> tried(), tried(trail="/systembc/password.php"), tried(dst_ip="10.0.0.1,10.0.0.2"), tried(src_ip="172.71.247.142,2a02:8388::9"), tried(type="UA")
+    (True, True, True, True, True)
+    >>> tried(trail="/systembc/password.php (HTTP 200)"), tried(src_ip="192.168.0.7"), tried(dst_ip="8.8.8.8"), tried(type="DNS"), tried(type="IP"), tried(reference="(custom)"), tried(src_ip="-")
+    (False, False, False, False, False, False, False)
+    """
+
+    retval = severity_of(event["info"], event.get("reference", ""))
+    return "medium" if retval == "high" and _tried(event) else retval
+
+
+def _tried(event):
+    ours = lambda ip: ip == "\u2026" or _is_private(ip) or bool(_LOCAL6_RE.match(ip))
+    return (event["type"] in ("URL", "HTTP", "UA", "PATH") and "custom" not in (event.get("reference") or "") and " (HTTP 2" not in event["trail"]
+            and all(re.match(r"[0-9a-fA-F.:]+\Z", _) and not ours(_) for _ in event["src_ip"].split(",")) and all(ours(_) for _ in event["dst_ip"].split(",")))
+
+
 class Threat(object):
     """What the answers below need, not the events: its size does not grow with them."""
 
@@ -217,8 +239,8 @@ class Threat(object):
         self.trail, self.info, self.ref, self.type = event["trail"], event["info"], event["reference"], event["type"]
         self.norm = _norm_trail(self.trail)
         # not event["severity"]: a JSON line carries its writer's, the dashboard applies the server's regex
-        severity = severity_of(self.info, self.ref)
-        self.low, self.medium = severity == "low", severity == "medium"
+        rank = severity(event)
+        self.low, self.medium = rank == "low", rank == "medium"
         self.facts = set()
         self.dst = ""               # the first destination
         self.wan = False            # it went to the internet
@@ -264,6 +286,8 @@ class Day(object):
         else:
             self.threats.move_to_end(key)
 
+        if threat.medium and " (HTTP 2" in event["trail"] and severity(event) == "high":
+            threat.medium = False       # one of the requests got through
         if len(threat.names) < MAX_PER_NAME:
             threat.names.setdefault(_norm_trail(event["trail"]), event["trail"])
         trail, dst, dport, tcp = event["trail"], event["dst_ip"], event["dst_port"], event["proto"] == "TCP"

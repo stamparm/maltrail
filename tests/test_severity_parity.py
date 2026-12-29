@@ -33,6 +33,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from core import verdict                                                    # noqa: E402
 from core.log import severity_of                                            # noqa: E402
 from core.settings import config, read_config                              # noqa: E402
 
@@ -70,6 +71,23 @@ CASES = [
     ("malware distribution", "x"),
     ("c2 cert", "x"),
     ("internal watchlist (custom)", "(custom)"),
+]
+
+
+# a request with the name of a malware in it: type, source, destination, trail, reference -> severity. The same in sensor/src/output.rs
+REQUESTS = [
+    ("URL", "45.146.55.185", "192.168.0.200", "(a.example)/systembc/password.php (HTTP 404)", "(static)", "medium"),
+    ("URL", "45.146.55.185", "192.168.0.200", "/systembc/password.php", "(static)", "medium"),
+    ("URL", "172.71.247.142,2a02:8388::9", "10.0.0.1,10.0.0.2", "/systembc/password.php (HTTP 500)", "(static)", "medium"),
+    ("UA", "2a02:8388::9", "fd00::1", "evil agent", "(static)", "medium"),
+    ("URL", "45.146.55.185", "192.168.0.200", "/systembc/password.php (HTTP 200)", "(static)", "high"),       # it is there
+    ("URL", "45.146.55.185", "192.168.0.200", "/systembc/password.php (HTTP 404)", "(custom)", "high"),       # the user's own
+    ("URL", "192.168.0.7", "45.146.55.185", "/systembc/password.php (HTTP 404)", "(static)", "high"),         # from inside
+    ("URL", "192.168.0.7", "192.168.0.200", "/systembc/password.php (HTTP 404)", "(static)", "high"),
+    ("URL", "45.146.55.185", "8.8.8.8", "/systembc/password.php (HTTP 404)", "(static)", "high"),             # maybe a server of ours that is infected
+    ("DNS", "45.146.55.185", "192.168.0.200", "evil.example", "(static)", "high"),
+    ("IP", "45.146.55.185", "192.168.0.200", "45.146.55.185", "(static)", "high"),
+    ("URL", "-", "192.168.0.200", "/systembc/password.php", "(static)", "high"),
 ]
 
 
@@ -129,6 +147,34 @@ console.log(JSON.stringify(out));
             if got != expected:
                 rows.append("%-46s %-12s dashboard=%-7s alert=%s" % (info, reference, expected, got))
         return rows
+
+    def test_a_request_from_outside_is_no_infection(self):
+        rows = [["t", "box", src, "1", dst, "80", "TCP", kind, trail, "systembc (malware)", reference] for kind, src, dst, trail, reference, _ in REQUESTS]
+        expected = [_[5] for _ in REQUESTS]
+        names = ("src_ip", "dst_ip", "type", "trail", "info", "reference")
+        events = [dict(zip(names, (row[2], row[4], row[7], row[8], row[9], row[10]))) for row in rows]
+        self.assertEqual([verdict.severity(_) for _ in events], expected)
+        self.assertEqual(verdict.severity(dict(events[0], info="ipinfo (suspicious)")), "low")
+        with io.open(os.path.join(ROOT, "sensor", "src", "output.rs"), encoding="utf8") as handle:
+            sensor = re.sub(r"\( | ?,? \)", lambda _: _.group(0).strip(" ,"), re.sub(r"\s+", " ", handle.read()))
+        for kind, src, dst, trail, reference, severity in REQUESTS:
+            self.assertIn('("%s", "%s", "%s", "%s", "%s", Severity::%s)' % (kind, src, dst, trail, reference, severity.capitalize()), sensor)
+        if not self.node:
+            self.skipTest("needs node")
+        script = """
+global.self = global; require(%s); const E = global.MT_ENGINE; E.setSeverity(%s);
+const rows = %s, NAMES = ["", "low", "medium", "high"];
+const one = (list) => { const t = E.aggregateRows(list).threats; return t.map((x) => NAMES[x.sev]); };
+console.log(JSON.stringify([rows.map((r) => NAMES[E.severityOfRow(r)]), one([rows[1]]), one([rows[1], rows[4]]), one([rows[4], rows[1]]),
+  [E.aggregateRows([rows[1], rows[4]]), E.mergeRows(E.aggregateRows([rows[1]]), [rows[4]])].map((a) => [a.sevCount[2], a.sevCount[3], a.sevHours[2][10], a.sevHours[3][10]])]));
+""" % (json.dumps(ENGINE_JS), json.dumps(config.REMOTE_SEVERITY_REGEX), json.dumps([[str(_) for _ in row] for row in rows]).replace('"t"', '"2026-12-29 10:00:00.000000"'))
+        out = subprocess.run([self.node, "-e", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), [expected, ["medium"], ["high"], ["high"], [[0, 1, 0, 2]] * 2])
+        day = verdict.Day()
+        self.assertTrue(day.add(dict(events[1], time="2026-12-29 10:00:00", src_port="1", dst_port="80", proto="TCP")).medium)
+        threat = day.add(dict(events[4], time="2026-12-29 10:00:01", src_port="1", dst_port="80", proto="TCP"))
+        self.assertFalse(threat.medium or threat.low)               # one got through
 
     def test_the_argued_cases_agree(self):
         rows = self._compare(CASES)

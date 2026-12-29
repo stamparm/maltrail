@@ -52,7 +52,7 @@
     } },
     decided: { views: {
       add: ["to add to our list", "Found by the community. A line goes by itself when it is on the published list.", ["trail", "at", "act"], "Nothing yet.", function (o) { return o.add; }],
-      fine: ["harmless", "Not on our list, and it stays off it.", ["trail", "at", "act"], "Nothing yet."],
+      fine: ["harmless", "Not on our list, and it stays off it.", ["trail", "at", "act"], "Nothing yet.", function (o) { return o.fine; }],
       "false": ["false alarms", "Members get no alerts about these. A line goes by itself 14 days after the trail is gone from our list.", ["trail", "type", "reason", "at", "listed", "act"], "No false alarms yet.", function (o) { return o["false"]; }],
       real: ["kept", "Looked at, and they stay on the list. Members see in the opened threat that somebody checked it, and why it stays.", ["trail", "type", "reason", "at", "act"], "Nothing yet.", function (o) { return o.real; }],
       skip: ["ignored", "Nobody could tell. One comes back by itself when many more networks see it, or when somebody reports it by hand.", ["trail", "type", "at", "act"], "Nothing is ignored.", function (o) { return o.skip; }],
@@ -66,7 +66,7 @@
     } }
   };
   // the kinds of trails (community/server.py:meaning)
-  var KINDS = { malware: ["malware", "Listed as malware, or as something used for attacks"], suspicious: ["suspicious", "Normal software uses these too: address lookups, dynamic DNS, cheap domains"], scanner: ["attackers and scanners", "Addresses that try everybody"], tor: ["Tor", "Tor nodes"], gone: ["no longer listed", "It was on our list when it was reported"] };
+  var KINDS = { malware: ["malware", "Listed as malware"], malicious: ["malicious", "Tools of attackers, hacked sites and bad scripts"], suspicious: ["suspicious", "Normal software uses these too: address lookups, dynamic DNS, cheap domains"], scanner: ["attackers and scanners", "Addresses that try everybody, and what they look for on a web server"], tor: ["Tor", "Tor nodes"], gone: ["no longer listed", "It was on our list when it was reported"] };
   // column: [title, width, sort key, classes, what a mouse and a screen reader are told more]
   var DECIDED = { "false": ["false alarm", "good"], real: ["kept", ""], add: ["to add", "good"], fine: ["harmless", "good"], skip: ["ignored", ""] };
   var COLUMNS = {
@@ -135,7 +135,7 @@
     t.push(r.attackers ? many(r.attackers, "address", "addresses") + " knocked from outside." : "Nobody knocked from outside.");
     return t;
   }
-  var HOW = { server: "malware is fetched from here", attack: "attacks", name: "name", beacon: "contacted at regular intervals", download: "a program was downloaded from here", generated: "machine-made name", tunnel: "data smuggled out through DNS" };
+  var HOW = { server: "malware is fetched from here", sinkhole: "leads to a sinkhole of researchers", attack: "attacks", name: "name", beacon: "contacted at regular intervals", download: "a program was downloaded from here", generated: "machine-made name", tunnel: "data smuggled out through DNS" };
   function evidence(r) {        // why somebody should look at something that is not on our list
     var on = r.networks > 1 ? "on " + n(r.networks) + " networks" : "on one network", days = r.days > 1 ? ", " + r.days + " days" : "";
     if (r.how === "server") return (r.sources > 1 ? "Up to " + n(r.sources) + " attackers a day" : "An attacker") + " told the victim to fetch a program from it, " + on + days + (r.info ? ": " + r.info : "");
@@ -488,12 +488,12 @@
     return el("section", { "class": "wrap who" }, tiles, el("div", { "class": "shares" }, share("Countries", c.countries, country, function (x) { return countryName(x); }), share("Hardware", c.hardware, function (x) { return x || "not said"; }, function (x) { return x.split(",")[0]; }), share("Systems", c.systems, function (x) { return x || "not said"; }, function (x) { return x; }), chart("Contributors over time", days, [["a", "networks"]])));
   }
   function cards() {
-    var o = facts, c = o.contributors, here = SECTIONS[at.section].of || at.section, places = c.countries.filter(function (x) { return x[0]; }), decide = o.told + o.inside + o["new"], done = o["false"] + o.real + o.add + o.skip;
+    var o = facts, c = o.contributors, here = SECTIONS[at.section].of || at.section, places = c.countries.filter(function (x) { return x[0]; }), decide = o.told + o.inside + o["new"], done = o["false"] + o.real + o.add + o.skip + o.fine;
     function card(section, name, number, text, warn, view) { return el("a", { href: link(section, view), "aria-current": here === section ? "page" : null }, el("strong", {}, name), number === null ? null : el("b", {}, n(number)), el("span", {}, text), warn && el("span", { "class": "warn" }, warn)); }
     put("cards", card("overview", "Overview", null, "what the reports say"), card("networks", "Contributors", c.count, places.length === 1 ? "from " + country(places[0][0]) : places.length ? "from " + places.length + " countries" : "", o.held ? n(o.held) + " suspicious" : ""),
       card("trails", "Trails", o.trails, o.threats ? "of " + many(o.threats, "threat") : ""),
       card("decide", "To decide", decide, decide ? [o.told && n(o.told) + " reported by people", o.inside && n(o.inside) + " malware", o["new"] && n(o["new"]) + " new"].filter(Boolean).join(", ") : "all done", null, o.told ? "told" : o.inside ? "inside" : "fresh"),
-      card("decided", "Decided", done || null, done ? [o.add && n(o.add) + " to add", n(o["false"]) + " false alarms", n(o.real) + " kept", o.skip && n(o.skip) + " ignored"].filter(Boolean).join(", ") : "nothing yet"));
+      card("decided", "Decided", done || null, done ? [o.add && n(o.add) + " to add", n(o["false"]) + " false alarms", n(o.real) + " kept", o.fine && n(o.fine) + " harmless", o.skip && n(o.skip) + " ignored"].filter(Boolean).join(", ") : "nothing yet"));
   }
   function note(cls, title, text) { return el("div", { "class": "note " + cls }, el("p", {}, el("b", {}, title + " "), text)); }
   function notes() {

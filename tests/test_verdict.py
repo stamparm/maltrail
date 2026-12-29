@@ -311,6 +311,7 @@ class VerdictParity(unittest.TestCase):
         own, own6, evil6, rce = "192.0.2.80", "2a02:db8::5", "2a02:db8:1::9", ("remote code (suspicious)", "(heuristic)")
         hidden = [row(OUT, IN, "80", "TCP", "URL", "a.example(/1) (HTTP 404)", *rce),
                   row("198.51.100.8", own, "80", "TCP", "URL", "a.example(/1) (HTTP 301)", "web shells (malicious)"),       # our public server, visited() knows it
+                  row("198.51.100.13", IN, "80", "TCP", "URL", "b.example(/1) (HTTP 404)", "emotet (malware)"),             # looks for what another gang left behind
                   row("198.51.100.9", IN, "80", "TCP", "UA", "evil-agent", "user agent (suspicious)", "(heuristic)"),
                   row("198.51.100.10", IN, "80", "TCP", "PATH", "/a, /b, /c", "potential web scanning (suspicious)", "(heuristic)"),
                   row("198.51.100.11", IN, "80", "TCP", "DNS", "ip.example (HTTP 501)", "dynamic domain (suspicious)"),     # is it an open proxy? no
@@ -321,7 +322,8 @@ class VerdictParity(unittest.TestCase):
         shown = [row("198.51.100.20", IN, "80", "TCP", "URL", "b.example(/1) (HTTP 200)", *rce),
                  row("198.51.100.21", IN, "80", "TCP", "URL", "b.example(/1) (HTTP 500)", *rce),
                  row("198.51.100.22", IN, "80", "TCP", "URL", "b.example(/1)", *rce),                                       # nobody saw the answer
-                 row("198.51.100.23", IN, "80", "TCP", "URL", "b.example(/1) (HTTP 404)", "emotet (malware)"),              # high
+                 row("198.51.100.23", IN, "80", "TCP", "URL", "b.example(/1) (HTTP 200)", "emotet (malware)"),              # it is there
+                 row("198.51.100.26", IN, "80", "TCP", "URL", "b.example(/2) (HTTP 404)", "emotet (malware)", "(custom)"),  # the user listed it
                  row("198.51.100.24", IN, "80", "TCP", "DNS", "(api).ipinfo.example (HTTP 200)", "ipinfo (suspicious)"),    # an open proxy
                  row("198.51.100.25", "10.0.0.5", "40001", "UDP", "DNS", "(parked).site", "parked site (suspicious)", "(heuristic)", sport="53"),   # an answer to our question
                  row(own, WEB, "80", "TCP", "URL", "drop.example(/x.sh) (HTTP 404)", "bad script (malicious)"),             # our public server fetches it

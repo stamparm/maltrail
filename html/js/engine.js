@@ -261,6 +261,16 @@
     return 2;
   }
 
+  // A request that came from outside says that somebody tries, not that anything of ours is infected: the name of a malware in it
+  // is at most medium, unless the server answered with a 2xx. As core/verdict.py:severity and output.rs:severity_of.
+  var REQUEST_RE = /^(?:URL|HTTP|UA|PATH)$/;
+  function severityOfRow(row) {
+    var sev = severityOf(row[9], row[10]);
+    if (sev < 3 || !REQUEST_RE.test(row[7]) || ("" + row[10]).indexOf("custom") > -1 || ("" + row[8]).indexOf(" (HTTP 2") > -1) return sev;
+    var ours = function (ip) { return ip === "\u2026" || LOCAL_RE.test(ip); };
+    return ("" + row[2]).split(",").every(function (ip) { return /^[0-9a-f.:]+$/i.test(ip) && !ours(ip); }) && ("" + row[4]).split(",").every(ours) ? 2 : sev;
+  }
+
   function hourOf(t) { var h = +("" + t).substr(11, 2); return h >= 0 && h < 24 ? h : 0; }   // "YYYY-MM-DD HH:.." -> HH (substr, no regex; per-event hot path)
 
   // Event-log fields, in the order every row here is indexed by (row[2] is src_ip, row[7] type,
@@ -365,10 +375,10 @@
       else { ttext = src + "~>" + nt; }
       var t = threats.get(ttext);
       if (!t) {
-        if (order.length >= MAX_THREATS && severityOf(info, ref) < 3) { dropped++; continue; }   // safeguard: don't create unbounded threat objects (OOM)
+        if (order.length >= MAX_THREATS && severityOfRow(row) < 3) { dropped++; continue; }   // safeguard: don't create unbounded threat objects (OOM)
         t = { key: ttext, kind: kind, sensor: sensor, src: src, sport: sport, dst: dst, dport: dport, proto: proto,
               type: type, trail: kind && fk === TOR ? TOR : trail, info: info, ref: ref, count: 0, first: time, last: time,
-              hours: new Array(24).fill(0), sev: severityOf(info, ref),
+              hours: new Array(24).fill(0), sev: severityOfRow(row),
               // uidc/_hay/_risk* are filled in later but are declared HERE so every threat leaves this
               // literal with the same shape. Adding them afterwards transitions the hidden class of each
               // of ~70k objects, and V8 then reads every property on them through a slower path - which
@@ -377,6 +387,7 @@
               srcS: newSet(MAX_SOURCES), sportS: newSet(), dstS: newSet(), dportS: newSet(), protoS: newSet(), sensorS: newSet(), events: [] };
         threats.set(ttext, t); order.push(t);
       }
+      if (t.sev === 2 && ("" + trail).indexOf(" (HTTP 2") > -1 && severityOfRow(row) > 2) t.sev = 3;      // one of the requests got through
       t.count += w; t.hours[hr] += w;
       // a threat compacts many events: collect the distinct values seen per column
       accum(t.srcS, src); accum(t.sportS, sport); accum(t.dstS, dst); accum(t.dportS, dport); accum(t.protoS, proto); accum(t.sensorS, sensor);
@@ -470,10 +481,10 @@
       else { ttext = src + "~>" + nt; }
       var t = threats.get(ttext);
       if (!t) {
-        if (order.length >= MAX_THREATS && severityOf(info, ref) < 3) { agg._dropped = (agg._dropped || 0) + 1; continue; }   // OOM safeguard
+        if (order.length >= MAX_THREATS && severityOfRow(row) < 3) { agg._dropped = (agg._dropped || 0) + 1; continue; }   // OOM safeguard
         t = { key: ttext, kind: kind, sensor: sensor, src: src, sport: sport, dst: dst, dport: dport, proto: proto,
               type: type, trail: kind && fk === TOR ? TOR : trail, info: info, ref: ref, count: 0, first: time, last: time,
-              hours: new Array(24).fill(0), sev: severityOf(info, ref),
+              hours: new Array(24).fill(0), sev: severityOfRow(row),
               // uidc/_hay/_risk* are filled in later but are declared HERE so every threat leaves this
               // literal with the same shape. Adding them afterwards transitions the hidden class of each
               // of ~70k objects, and V8 then reads every property on them through a slower path - which
@@ -482,6 +493,10 @@
               srcS: newSet(MAX_SOURCES), sportS: newSet(), dstS: newSet(), dportS: newSet(), protoS: newSet(), sensorS: newSet(), events: [] };
         t.uidc = threatUID(ttext, kind);
         threats.set(ttext, t); order.push(t); agg.sevCount[t.sev]++;
+      }
+      if (t.sev === 2 && ("" + trail).indexOf(" (HTTP 2") > -1 && severityOfRow(row) > 2) {      // one of the requests got through
+        agg.sevCount[2]--; agg.sevCount[3]++; for (var sh = 0; sh < 24; sh++) { agg.sevHours[2][sh] -= t.hours[sh]; agg.sevHours[3][sh] += t.hours[sh]; }
+        t.sev = 3;
       }
       t.count += w; t.hours[hr] += w; agg.sevHours[t.sev][hr] += w;
       accum(t.srcS, src); accum(t.sportS, sport); accum(t.dstS, dst); accum(t.dportS, dport); accum(t.protoS, proto); accum(t.sensorS, sensor);
@@ -505,7 +520,7 @@
   root.MT_ENGINE = {
     murmur3: murmur3, padz: padz, threatUID: threatUID, hourOf: hourOf,
     newSet: newSet, accum: accum, setList: setList, fwdClient: fwdClient, charTrim: charTrim, normTrail: normTrail, trailsOf: trailsOf, factOf: factOf, infoKey: infoKey, isNoise: isNoise, visited: visited, isBackground: isBackground, rowWeight: rowWeight, floodKey: floodKey,
-    SEVERITY_FALLBACK: SEVERITY_FALLBACK, setSeverity: setSeverity, severityOf: severityOf,
+    SEVERITY_FALLBACK: SEVERITY_FALLBACK, setSeverity: setSeverity, severityOf: severityOf, severityOfRow: severityOfRow,
     EVENT_FIELDS: EVENT_FIELDS, jsonEventRow: jsonEventRow, parseEvents: parseEvents, aggregate: aggregate, aggregateRows: aggregateRows, mergeRows: mergeRows,
     DGA_INFIX: DGA_INFIX, DNS_EXH_INFIX: DNS_EXH_INFIX, HEUR_INFIX: HEUR_INFIX, FLOOD_PREFIX: FLOOD_PREFIX, FLOOD_THRESH: FLOOD_THRESH, TOR: TOR, torVisit: torVisit,
     drop: drop, quiet: quiet, MAX_CONDENSED: MAX_CONDENSED, MAX_SOURCES: MAX_SOURCES, MAX_STORED_EVENTS: MAX_STORED_EVENTS, MAX_THREATS: MAX_THREATS

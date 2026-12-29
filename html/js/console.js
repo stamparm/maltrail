@@ -50,7 +50,7 @@
     if (!row || row.length < 11 || !/^[A-Z0-9]+$/.test(row[7])) {   // not an event line: shown as it is
       d.className = "cl raw"; d.textContent = row ? row.join(" ") : ""; return d;
     }
-    d.className = "cl s" + E.severityOf(row[9], row[10]);
+    d.className = "cl s" + E.severityOfRow(row);
     d._row = row;
     span(d, "c-t", ("" + row[0]).substr(11, 8), row[0]);
     span(d, "c-sn", row[1], row[1]);

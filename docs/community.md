@@ -76,6 +76,7 @@ the same can.
 | `server` | where an attack on you wanted to fetch its malware from, for example `5.6.7.8:43963`, and the address of the file |
 | `tunnel` | the domain through which a device seems to smuggle data out with DNS. What was in front of it is not sent |
 | `attack` | the outside address that tried to break in |
+| `sinkhole` | names that lead to a sinkhole: researchers took them from a malware, so whatever asks for one is probably infected |
 | `beacon`, `download`, `generated` | names and addresses outside that a device contacted at regular intervals, downloaded a program from, or whose name looks made by a machine |
 
 Each has the number of events, devices and attackers, which listed malware the same device contacted (`beside`), and on how many

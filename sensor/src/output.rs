@@ -354,7 +354,7 @@ impl EventSink {
             // without which the file would lose the microseconds every text line records. Only
             // the FILE changes; every other sink below keeps its own format.
             if self.cfg.local_log_json {
-                let severity = self.severity_for(&event.info, &event.reference);
+                let severity = self.severity_of(event);
                 let mut json = local_json_line(event, severity, &self.cfg.sensor_name, localtime.as_str());
                 json.push('\n');
                 stored = self.write_event_log(event.sec, &json);
@@ -378,7 +378,7 @@ impl EventSink {
         }
 
         if !self.cfg.syslog_server.is_empty() || !self.cfg.logstash_server.is_empty() {
-            let severity = self.severity_for(&event.info, &event.reference);
+            let severity = self.severity_of(event);
             // Rendered once and sent to each collector, rather than re-rendered per endpoint.
             if !self.cfg.syslog_server.is_empty() {
                 let payload = self.cef_line(event, severity);
@@ -507,6 +507,16 @@ impl EventSink {
             }
         }
         false
+    }
+
+    /// `severity_for` for a whole event: a request that came from outside says that somebody tries, not that
+    /// anything of ours is infected, so the name of a malware in it is at most medium, unless the server
+    /// answered with a 2xx. As core/verdict.py:severity and engine.js:severityOfRow.
+    pub fn severity_of(&self, event: &Event) -> Severity {
+        match self.severity_for(&event.info, &event.reference) {
+            Severity::High if tried(event) => Severity::Medium,
+            severity => severity,
+        }
     }
 
     /// Matched against "<info> <reference>". Whether a verdict was corroborated lives in the
@@ -833,6 +843,15 @@ pub fn cef_escape(value: &str, extension: bool) -> String {
 /// The on-disk form: `logstash_line()` plus `time`, which carries the microseconds.
 ///
 /// Byte-identical to `core/log.py:event_json(..., localtime)`, pinned by `tests/vectors.rs`.
+fn tried(event: &Event) -> bool {
+    let ours = |ip: &str| crate::addr::parse_canonical_ip(ip).map(|ip| ip.is_local());
+    matches!(event.trail_type, "URL" | "HTTP" | "UA" | "PATH")
+        && !event.reference.contains("custom")
+        && !event.trail.as_plain().contains(" (HTTP 2")
+        && event.src_ip.split(',').all(|ip| ours(ip) == Some(false))
+        && event.dst_ip.as_plain().split(',').all(|ip| ip == "\u{2026}" || ours(ip) == Some(true))
+}
+
 pub fn local_json_line(event: &Event, severity: Severity, sensor: &str, localtime: &str) -> String {
     json_event(event, severity, sensor, Some(localtime))
 }
@@ -1506,6 +1525,43 @@ pub fn create_log_directory(log_dir: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::event::{proto, trail_type};
+
+    /// The same cases as tests/test_severity_parity.py:REQUESTS, which compares the two lists.
+    #[test]
+    fn a_request_from_outside_is_no_infection() {
+        for (kind, src, dst, trail, reference, severity) in [
+            (
+                "URL",
+                "45.146.55.185",
+                "192.168.0.200",
+                "(a.example)/systembc/password.php (HTTP 404)",
+                "(static)",
+                Severity::Medium,
+            ),
+            ("URL", "45.146.55.185", "192.168.0.200", "/systembc/password.php", "(static)", Severity::Medium),
+            (
+                "URL",
+                "172.71.247.142,2a02:8388::9",
+                "10.0.0.1,10.0.0.2",
+                "/systembc/password.php (HTTP 500)",
+                "(static)",
+                Severity::Medium,
+            ),
+            ("UA", "2a02:8388::9", "fd00::1", "evil agent", "(static)", Severity::Medium),
+            ("URL", "45.146.55.185", "192.168.0.200", "/systembc/password.php (HTTP 200)", "(static)", Severity::High),
+            ("URL", "45.146.55.185", "192.168.0.200", "/systembc/password.php (HTTP 404)", "(custom)", Severity::High),
+            ("URL", "192.168.0.7", "45.146.55.185", "/systembc/password.php (HTTP 404)", "(static)", Severity::High),
+            ("URL", "192.168.0.7", "192.168.0.200", "/systembc/password.php (HTTP 404)", "(static)", Severity::High),
+            ("URL", "45.146.55.185", "8.8.8.8", "/systembc/password.php (HTTP 404)", "(static)", Severity::High),
+            ("DNS", "45.146.55.185", "192.168.0.200", "evil.example", "(static)", Severity::High),
+            ("IP", "45.146.55.185", "192.168.0.200", "45.146.55.185", "(static)", Severity::High),
+            ("URL", "-", "192.168.0.200", "/systembc/password.php", "(static)", Severity::High),
+        ] {
+            let info = "systembc (malware)";
+            let event = Event::new(1, 0, src, 1u16, dst, 80u16, "TCP", kind, trail, info, reference);
+            assert_eq!(tried(&event), severity == Severity::Medium, "{kind} {src} {dst} {trail} {reference}");
+        }
+    }
 
     fn sample() -> Event {
         Event::new(

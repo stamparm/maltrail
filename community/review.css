@@ -86,7 +86,7 @@ input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--accent);
 .pager .pill{border-radius:8px}
 .pager input{width:62px;height:28px;text-align:center;background:var(--input);color:var(--text);border:1px solid var(--line);border-radius:7px;font:12px var(--mono)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;background:var(--muted)}
-.dot.malware{background:var(--high)}.dot.suspicious{background:var(--warn)}.dot.scanner{background:var(--accent)}.dot.tor{background:#a78bfa}
+.dot.malware{background:var(--high)}.dot.malicious{background:#fb923c}.dot.suspicious{background:var(--warn)}.dot.scanner{background:var(--accent)}.dot.tor{background:#a78bfa}
 .what{color:var(--text);text-decoration:none}.what:hover{color:var(--accent);text-decoration:underline}
 td.says{white-space:normal;padding:5px 10px;line-height:1.35;overflow-wrap:anywhere}td.two{padding:5px 10px;line-height:1.35}.says .hot,b.hot{color:var(--high);font-weight:600}
 .filters{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-bottom:9px}

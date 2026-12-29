@@ -162,6 +162,11 @@ class Finds(object):
 
     def add(self, event, threat, line):
         info, outside, listed = _MORE_RE.sub("", event["info"]), verdict.from_outside(threat), "heuristic" not in event["reference"]
+        if not listed and info.startswith("sinkholed by "):         # the answer of a resolver, so the device is where it went. Researchers took the name from a malware
+            name = verdict.full_name(event["trail"]).lower()
+            if _is_outside(name) and "*" not in name:
+                self.note("sinkhole", name, line, info, device=threat.dst)
+            return
         if outside:                 # the trail has the name of this network in it, so it is not sent
             for server, url in fetched_from(event["trail"]).items():
                 self.note("server", server, line, url, source=threat.src)
@@ -190,7 +195,7 @@ class Finds(object):
         """The busiest of each kind"""
 
         retval, per_trail = [], collections.Counter()
-        for how, most in (("server", 100), ("name", 200), ("beacon", 50), ("download", 50), ("tunnel", 50), ("generated", 100), ("attack", 300)):
+        for how, most in (("server", 100), ("sinkhole", 100), ("name", 200), ("beacon", 50), ("download", 50), ("tunnel", 50), ("generated", 100), ("attack", 300)):
             for (kind, what), entry in sorted((_ for _ in self.found.items() if _[0][0] == how), key=lambda _: (-len(_[1]["sources"]), -_[1]["events"], _[0])):
                 trail = entry["trail"]
                 if not most or trail and (trail not in public or per_trail[trail] >= MAX_NAMES):

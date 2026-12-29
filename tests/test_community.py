@@ -1295,6 +1295,31 @@ class ServerTest(Base):
         self.post({"id": "%032x" % 1}, path="/v1/leave")
         self.assertEqual({_[0] for _ in self.store.db.execute("SELECT DISTINCT network FROM finds")}, {3})
 
+    def test_malicious_is_not_malware(self):
+        self.store.published.load(["/bypass.php,bad script (malicious),(static)", "/owa/x.js,bad script (malicious),(static)", "evil.example,vidar (malware),(static)", "/gate.php,vidar (malware),(static)"])
+        self.post(self.network(1, self.entry("/bypass.php", type="URL", inbound=True), self.entry("/gate.php", type="URL", inbound=True), self.entry("/owa/x.js", type="URL"), self.entry()))
+        self.store.refresh()
+        self.assertEqual({_["trail"]: _["what"] for _ in self.rows("every")}, {"/bypass.php": "scanner", "/gate.php": "scanner", "/owa/x.js": "malicious", "evil.example": "malware"})
+        self.assertEqual({_["trail"] for _ in self.rows("inside")}, {"evil.example", "/owa/x.js"})         # both are looked at
+        self.store.decide("harmless.example", "fine")
+        self.assertEqual(self.page("/api/overview")[1]["fine"], 1)
+
+    def test_a_name_that_leads_to_a_sinkhole(self):
+        """The domain is what is worth knowing: the address of the sinkhole is on the list already"""
+
+        with open(os.path.join(self.dir, "%s.log" % DATE), "w") as f:
+            f.write(_line("9.9.9.9", "53", "192.168.77.5", "40001", "UDP", "DNS", "(cc.taken-over).com", "sinkholed by shadowserver (malware)", "(heuristic)")
+                    + _line("192.168.77.1", "53", "192.168.77.6", "40002", "UDP", "DNS", "(cc.taken-over).com", "sinkholed by shadowserver (malware)", "(heuristic)")
+                    + _line("9.9.9.9", "53", "192.168.77.5", "40003", "UDP", "DNS", "(host).lan", "sinkholed by shadowserver (malware)", "(heuristic)"))
+        finds = community.report(DATE)["finds"]
+        self.assertEqual([(_["how"], _["what"], _["devices"], _["info"]) for _ in finds], [("sinkhole", "cc.taken-over.com", 2, "sinkholed by shadowserver (malware)")])
+        self.assertNotIn("192.168", json.dumps(finds))
+        self.post(self.network(1, finds=finds + [{"how": "name", "what": "a3kswcv0avjhs9jc.ddns.example", "trail": "ddns.example", "info": "dynamic domain (suspicious)", "events": 3}, {"how": "name", "what": "cam.ddns.example", "trail": "ddns.example", "info": "dynamic domain (suspicious)", "events": 3}]))
+        self.store.published.load(["evil.example,vidar (malware),(static)", "ddns.example,dynamic domain (suspicious),(static)"])
+        self.store.refresh()
+        self.assertEqual([(_["what"], _["how"]) for _ in self.rows("fresh")][:1], [("cc.taken-over.com", "sinkhole")])        # one network is enough
+        self.assertNotIn("cam.ddns.example", [_["what"] for _ in self.rows("fresh")])
+
     def test_the_queue_and_what_is_ignored(self):
         """Malware from inside waits from the first day on. What is ignored is gone until many more networks see it, or somebody reports it"""
 

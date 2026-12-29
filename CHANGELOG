@@ -28,6 +28,8 @@
     Somebody who installed from the repository before a release came out is told of that release too.
 [=] Trails are updated every 12 hours, not once a day. What is added to Maltrail's list or taken off it reaches
     everybody with version 4.0 within a day. Before it could take 30 hours.
+[=] A request from outside that looks for a malware on your web server (Mirai's downloads, /systembc/password.php) is medium, not
+    high: nothing of yours is infected. It is still high when your server answered with a 2xx, and for your own trails.
 [+] The Maltrail community, off until an admin says yes: a daily report of the public trails that were hit, without
     anything about your network. An opened threat then says how many other networks saw the same, and what turned out
     to be a false alarm is not alerted on any more within half an hour, long before the list of trails is fixed.
