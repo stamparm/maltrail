@@ -448,9 +448,11 @@
   }
 
   function communityState() {
-    var c = data.community, at = c.at && new Date(c.at * 1000);
+    var c = data.community, at = c.at && new Date(c.at * 1000), helped = c.helped || {}, did = [];
+    if (helped["false"]) did.push("correct " + helped["false"] + " false alarm" + (helped["false"] === 1 ? "" : "s"));
+    if (helped.add) did.push("add " + helped.add + " new trail" + (helped.add === 1 ? "" : "s"));
     return h("div", { "class": "pad" }, h("p", { style: "margin:0 0 10px" }, !c.on ? "Nothing is shared at the moment." : c.problem ? "The last report could not be sent: " + c.problem + ". It is tried again every hour." :
-      at ? "The report for " + c.date + " was sent." + (typeof c.networks === "number" ? " " + c.networks + (c.networks === 1 ? " network takes part." : " networks take part.") : "") + (c.false_alarms ? " You get no alerts about " + c.false_alarms + " known false alarm" + (c.false_alarms === 1 ? "." : "s.") : "") : "The first report goes out within a few minutes."),
+      at ? "The report for " + c.date + " was sent." + (typeof c.networks === "number" ? " " + c.networks + (c.networks === 1 ? " network takes part." : " networks take part.") : "") + (c.false_alarms ? " You get no alerts about " + c.false_alarms + " known false alarm" + (c.false_alarms === 1 ? "." : "s.") : "") + (did.length ? " Your reports helped to " + did.join(" and to ") + ". Thank you!" : "") : "The first report goes out within a few minutes."),
       h("div", { "class": "btns" }, button("See exactly what is shared", MTCommunity.show)));
   }
 

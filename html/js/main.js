@@ -1653,6 +1653,7 @@
         attackChipsHTML(t.info) +
         (RETRO_RX.test(t.info) ? '<div class="dwr-retro"><b>RETRO detection.</b> This was first seen on your network on <b>' + esc(RETRO_RX.exec(t.info)[1]) + '</b>, before the trail was listed' + (RETRO_RX.exec(t.info)[2] ? ', under ' + RETRO_RX.exec(t.info)[2] + ' names' : '') + '. The event time is when the trail update found it.' + (t.src === "-" ? '' : ' Every device that contacted it has an event of its own.') + '</div>' : '') +
         (falseAlarm(t) === null ? '' : '<div class="dwr-retro"><b>' + (falseAlarm(t) === RETIRED ? 'No longer on the list.</b> We took this trail off Maltrail\'s list, because it was wrong or too old. You get no alerts about it, and it goes with your next trail update.' : 'Known false alarm.</b> ' + esc(falseAlarm(t)) + '. The Maltrail community looked at this trail. You get no alerts about it, and it is being corrected in the list.') + '</div>') +
+        '<div class="dwr-retro" id="dwr_confirmed" hidden></div>' +
         '<div class="dwr-verdict v-' + v[0] + '"><b>' + esc(v[1]) + '</b><span>' + esc(v[2]) + '</span>' + (adviceOf(t, v) ? '<em>' + esc(adviceOf(t, v)) + '</em>' : '') + '</div>' +
         '<div class="dwr-flow">' + end(srcs, role(srcs[0]), "") +
           '<div class="fl-mid' + (back ? ' back' : '') + '"' + (back ? ' title="' + REPLY_TIP + '"' : '') + '><b>' + fmtN(t.count) + '\u00d7</b><i></i><span' + (rk.length ? ' class="risky" title="' + esc(rk.join("; ")) + '"' : '') + '>' +
@@ -3881,6 +3882,8 @@
         if (!m || !d.classList.contains("open")) return;
         var others = d.querySelector("#dwr_community");
         if (state._drawerT === t) paintTold(m.told);
+        var sure = d.querySelector("#dwr_confirmed");
+        if (sure && typeof m.confirmed === "string" && !/custom|heuristic/.test(t.ref) && falseAlarm(t) === null) { sure.hidden = false; sure.innerHTML = "<b>Checked by Maltrail.</b> Somebody looked at this trail, and it is rightly on the list" + (m.confirmed ? ": " + esc(m.confirmed) : "") + "."; }
         if (m.community && others) others.innerHTML = "Also seen on " + (m.community.others ? "<b>" + fmtN(m.community.others) + "</b> other networks" : "<b>at least one</b> other network") + " this month <span class=\"tt-dim\">(of " + fmtN(m.community.networks) + " in the Maltrail community)</span>";
         if (!m.reference && !m.source) return;
         var ref = m.reference || "";

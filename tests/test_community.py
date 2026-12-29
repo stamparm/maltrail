@@ -308,6 +308,57 @@ class ServerTest(Base):
         self.assertEqual(community.false_alarms(), {})
         self.assertEqual(len(self.rows("journal")), 2)
 
+    def test_checked_by_maltrail(self):
+        """What a person looked at and kept reaches the members too, also those who come from a version that did not know that"""
+
+        why = lambda reference="(static)": community.confirmed("evil.example", reference)
+        community.fetch_false_alarms()
+        self.assertIsNone(why())
+        self.store.decide("evil.example", "real", "a <b>miner</b>")
+        self.assertTrue(community.fetch_false_alarms())
+        self.assertFalse(community.fetch_false_alarms())        # 304
+        self.assertEqual((why(), why("(custom)"), why("x (heuristic)"), community.confirmed("other.example", "(static)")), ("a <b>miner</b>", None, None, None))
+        self.assertFalse(community.is_false_alarm("evil.example", "(static)"))
+        before = community.state()                               # as 4.0-rc6 left it: it had the same answer and the same tag, and kept one half
+        del before["confirmed"]
+        community._save(before)
+        self.assertTrue(community.fetch_false_alarms())
+        self.assertEqual(why(), "a <b>miner</b>")
+        community.send(DATE)
+        self.assertEqual(why(), "a <b>miner</b>")
+        self.store.false_alarms = (b'{"false_alarms": {}}', '"older"')     # a community server of one's own that was not updated
+        self.assertTrue(community.fetch_false_alarms())
+        self.assertIsNone(why())
+        self.store.decide("evil.example", "false", "wrong after all")
+        self.assertTrue(community.fetch_false_alarms())
+        self.assertIsNone(why())
+        self.assertTrue(community.is_false_alarm("evil.example", "(static)"))
+
+    def test_whose_reports_helped(self):
+        find = {"how": "server", "what": "bad.example", "events": 2, "sources": 1}
+        ask = lambda number, *trails, **more: self.post(self.network(number, *trails, **more), address="5.5.%d.1" % number)[1]["helped"]
+        self.assertEqual(ask(1, finds=[find]), {"false": 0, "real": 0, "add": 0})
+        ask(2)
+        self.store.decide("evil.example", "false", "harmless")
+        self.store.decide("bad.example", "add")
+        self.assertEqual((ask(1, finds=[find]), ask(2), ask(3)), ({"false": 1, "real": 0, "add": 1}, {"false": 1, "real": 0, "add": 0}, {"false": 0, "real": 0, "add": 0}))      # the third came too late
+        with self.store.lock, self.store.db:
+            self.store.db.execute("DELETE FROM decisions")       # corrected in the list since
+        self.assertEqual(ask(1)["false"], 1)
+        self.store.decide("evil.example", "real")                # another opinion
+        self.assertEqual(ask(2), {"false": 0, "real": 1, "add": 0})
+        self.store.decide("evil.example", None)
+        self.assertEqual(ask(2), {"false": 0, "real": 0, "add": 0})
+        self.store.decide("evil.example", "false", "harmless")
+        with self.store.lock, self.store.db:
+            self.store.db.execute("DROP TABLE credits")          # a database from before there were any
+        self.store = server.Store(self.store.path.rpartition(os.sep)[0])
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM credits WHERE kind = 'false'").fetchone()[0], 3)
+        community.send(DATE)
+        community._save(dict(community.state(), helped={"false": 1, "add": 2}))
+        self.assertEqual(community.status()["helped"], {"false": 1, "add": 2})
+        self.assertIn("helped to correct 1 false alarm and to add 2 new trails.", self._cli("community"))
+
     def test_a_bad_list_of_false_alarms(self):
         community._save({"id": "1" * 32, "false_alarms": {"evil.example": "x"}, "tag": "old"})
         for bad in ("[]", "null", '{"false_alarms": []}', "<html>", '{"other": {}}'):
@@ -751,7 +802,7 @@ class ServerTest(Base):
         self.trusted(1, *[self.entry(_) for _ in names])
         self.store.published.load(["%s,x,(static)" % _ for _ in names[60:]])
         self.store.compare()
-        self.assertEqual(json.loads(self.store.false_alarms[0].decode("ascii")), {"false_alarms": {}})
+        self.assertEqual(json.loads(self.store.false_alarms[0].decode("ascii")), {"confirmed": {}, "false_alarms": {}})
         self.assertEqual(self.page("/api/overview")[1]["held_back"], 60)
         self.store.published.load(["%s,x,(static)" % _ for _ in names])
         self.store.compare()
@@ -762,7 +813,7 @@ class ServerTest(Base):
         with self.store.lock, self.store.db:
             self.store.db.execute("UPDATE trails SET gone = '2020-01-01' WHERE gone IS NOT NULL")
         self.store.compare()                                 # everybody has the new list by then
-        self.assertEqual(json.loads(self.store.false_alarms[0].decode("ascii")), {"false_alarms": {}})
+        self.assertEqual(json.loads(self.store.false_alarms[0].decode("ascii")), {"confirmed": {}, "false_alarms": {}})
 
     # reports by hand, as they were sent
     TOLD = {"kind": "look", "trail": "evil.example", "name": "cdn.evil.example", "type": "DNS", "list": "static", "info": "some malware", "events": 5, "devices": 1, "note": "a printer", "version": "4.0"}
@@ -812,7 +863,7 @@ class ServerTest(Base):
                 continue
             count += 1
             self.store.counted.clear()
-            self.assertEqual(set(self.store.take(b"12345678", json.dumps(dict(report, id="%032x" % 1)).encode("utf8"))), {"networks", "seen", "few"}, what)
+            self.assertEqual(set(self.store.take(b"12345678", json.dumps(dict(report, id="%032x" % 1)).encode("utf8"))), {"networks", "seen", "few", "helped"}, what)
             hits = dict((_[0], _[1:]) for _ in self.store.db.execute("SELECT t.trail, h.events, h.devices, h.inbound, h.connected, h.marked FROM hits h JOIN trails t ON t.id = h.trail"))
             before = report.get("trails") if isinstance(report.get("trails"), list) else []
             for good, expected in ((self.FULL["trails"][0], (5, 2, 0, None, 0)), (self.FULL["trails"][1], (7, 3, 0, 1, 1))):
@@ -901,7 +952,7 @@ class ServerTest(Base):
         said = {}
         self.addCleanup(setattr, community, "_ask", community._ask)
         community._ask = lambda path, content=None, headers=(): (json.dumps(said[path]), {"code": 200, "headers": {"etag": "x"}})
-        good = {"networks": 9, "seen": {"evil.example": 5}, "few": ["9.8.7.6"]}
+        good = {"networks": 9, "seen": {"evil.example": 5}, "few": ["9.8.7.6"], "helped": {"false": 2, "add": 1, "real": 0}}
         for what, answer in self.mutated(good):
             said["/v1/report"] = answer
             present = community.send(DATE)                  # it has arrived: never an error, never sent again
@@ -912,10 +963,11 @@ class ServerTest(Base):
             community.status()
             community.seen("evil.example")
             self._cli("community")
-        for what, answer in self.mutated({"false_alarms": {"evil.example": "why", "other.example": "why not"}}):
+        for what, answer in self.mutated({"false_alarms": {"evil.example": "why", "other.example": "why not"}, "confirmed": {"bad.example": "real", "worse.example": ""}}):
             said["/v1/false-alarms"] = answer
             community.fetch_false_alarms()
             self.assertEqual(community.state()["date"], DATE)           # nothing of its own is lost
+            self.assertIsNone(community.confirmed("innocent.example", "(static)"), what)
             self.assertFalse(community.is_false_alarm("innocent.example", "(static)"), what)
             if isinstance(answer.get("false_alarms"), dict) and answer["false_alarms"].get("evil.example") == "why":
                 self.assertTrue(community.is_false_alarm("evil.example", "(static)"), what)
@@ -945,7 +997,7 @@ class ServerTest(Base):
         """Going back to an older version, or a file that was damaged"""
 
         now = int(time.time())
-        good = {"id": "ab" * 16, "date": DATE, "at": now, "networks": 9, "seen": {"evil.example": 5}, "false_alarms": {"other.example": "why"}, "tag": '"x"', "later": {"a": 1}}
+        good = {"id": "ab" * 16, "date": DATE, "at": now, "networks": 9, "seen": {"evil.example": 5}, "false_alarms": {"other.example": "why"}, "confirmed": {"evil.example": "real"}, "helped": {"false": 2, "add": 1}, "tag": '"x"', "later": {"a": 1}}
         with mock.patch.object(community, "_ask", lambda *_, **__: ("{}", {"code": 200, "headers": {}})):
             for what, content in self.mutated(good):
                 for name, content in ((community.STATE_FILE, content), (community.TOLD_FILE, content)):
@@ -956,6 +1008,7 @@ class ServerTest(Base):
                 community.status()
                 community.seen("evil.example")
                 community.is_false_alarm("evil.example", "(static)")
+                community.confirmed("evil.example", "(static)")
                 community.told(dict(self.EVENT))
                 community.step(now)
                 self.assertEqual(community.status()["problem"], None, what)
@@ -973,11 +1026,11 @@ class ServerTest(Base):
     def test_every_version_is_understood(self):
         for number, (version, report) in enumerate(sorted(self.SENT.items())):
             code, answer = self.post(dict(report, id="%032x" % number), address="5.7.%d.1" % number)
-            self.assertEqual((code, set(answer)), (200, {"networks", "seen", "few"}), version)     # 4.0-rc5 reads these two
+            self.assertEqual((code, set(answer)), (200, {"networks", "seen", "few", "helped"}), version)     # 4.0-rc5 reads these two
         self.grow_old()
         self.assertEqual({_["trail"]: (_["inside"], _["outside"]) for _ in self.rows("every")}, {"evil.example": (2, 0), "9.8.7.6": (0, 2)})
         self.assertEqual({_["held"] for _ in self.rows("networks")}, {0})
-        self.assertEqual(set(json.loads(self.ask(self.public + "/v1/false-alarms")[1])), {"false_alarms"})
+        self.assertEqual(set(json.loads(self.ask(self.public + "/v1/false-alarms")[1])), {"false_alarms", "confirmed"})
         for path in ("/api/overview", "/api/trail?id=1", "/api/network?id=1", "/api/network?id=2"):
             self.assertEqual(self.page(path)[0], 200)
 
@@ -1101,7 +1154,7 @@ class ServerTest(Base):
         self.assertEqual(self.page("/api/decide", {"trail": "evil.example", "kind": "false"}, password=b"wrong")[0], 401)
         for headers in ({"Content_Type": "text/plain"}, {"Sec_Fetch_Site": "cross-site"}):              # another page in the same browser
             self.assertEqual(self.page("/api/decide", {"trail": "evil.example", "kind": "false"}, **headers)[0], 403)
-        self.assertEqual(self.store.false_alarms[0], b'{"false_alarms": {}}')
+        self.assertEqual(self.store.false_alarms[0], b'{"confirmed": {}, "false_alarms": {}}')
         self.assertEqual(self.page("/")[0], 200)
         for _ in range(20):
             code = self.page("/", password=b"wrong")[0]

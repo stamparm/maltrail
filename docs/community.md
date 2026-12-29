@@ -22,6 +22,12 @@ it is wrong, every server that takes part knows within half an hour. It sends no
 `/blacklist` leave it out, and an opened threat says that it is a known false alarm, and why. Nothing is hidden: the events stay
 in the log and on the page (*denoise* sorts them out). Your own trails are never affected.
 
+**You know when it is real.** When we looked at a trail and it is rightly on the list, an opened threat says *Checked by Maltrail*, and why.
+If one of your own devices contacted it, look at that device first.
+
+**You see what your reports did.** The Settings page and `maltrail community` say how many false alarms your reports helped to correct, and how
+many new trails came from them.
+
 **What we take off the list stops bothering you at once.** When a trail that was hit in the community is removed because it was wrong or too
 old, your server knows that within about two hours. It does not wait for the next update of the trails. If many trails vanish at once, it
 looks like a damaged list and nobody is told, so a mistake of ours does not silence real alerts.

@@ -624,6 +624,9 @@ def community(arguments):
         print("last report: %s, sent %s%s" % (state["date"], time.strftime("%Y-%m-%d %H:%M", time.localtime(state["at"])), "" if state["networks"] is None else ". %d %s part" % (state["networks"], "network takes" if state["networks"] == 1 else "networks take")))
     if state["on"] and state["false_alarms"]:
         print("known false alarms, not alerted on: %d" % state["false_alarms"])
+    corrected, added = state["helped"].get("false", 0), state["helped"].get("add", 0)
+    if state["on"] and (corrected or added):
+        print("your reports helped to %s. Thank you" % " and to ".join(_ for _ in ("correct %d false alarm%s" % (corrected, "" if corrected == 1 else "s") if corrected else "", "add %d new trail%s" % (added, "" if added == 1 else "s") if added else "") if _))
     from core import log
     log.load_sensor_status()        # this is not the process they report to
     log.read_local_heartbeats()

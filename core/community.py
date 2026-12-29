@@ -212,13 +212,14 @@ def _path():
 
 def state():
     """{"id": ..., "date": last day reported, "at": when, "networks": how many take part, "seen": {trail: other networks},
-    "false_alarms": {trail: why}, "tag": of that list}
+    "false_alarms": {trail: why}, "confirmed": {trail: why}, "tag": of these two lists,
+    "helped": {"false": how many false alarms its reports helped to correct, "add": how many trails came from them, "real": ...}}
 
     Another version may have written it. What has another form here is as good as missing, what is unknown stays in the file."""
 
     retval = _load(_path())
     for name, good in (("id", lambda _: re.match(r"[0-9a-f]{32}\Z", _)), ("date", lambda _: re.match(r"\d{4}-\d\d-\d\d\Z", _)), ("tag", lambda _: isinstance(_, str)), ("at", _is_time), ("networks", _is_count),
-                       ("seen", lambda _: isinstance(_, dict)), ("false_alarms", lambda _: isinstance(_, dict))):
+                       ("seen", lambda _: isinstance(_, dict)), ("false_alarms", lambda _: isinstance(_, dict)), ("confirmed", lambda _: isinstance(_, dict)), ("helped", lambda _: isinstance(_, dict))):
         try:
             if name in retval and not good(retval[name]):
                 del retval[name]
@@ -226,13 +227,20 @@ def state():
             del retval[name]
     if "seen" in retval:
         retval["seen"] = dict(_ for _ in retval["seen"].items() if _is_count(_[1]))
-    if "false_alarms" in retval:
-        retval["false_alarms"] = dict((trail, why if isinstance(why, str) else "") for trail, why in retval["false_alarms"].items())
+    if "helped" in retval:
+        retval["helped"] = _counts(retval["helped"])
+    for name in ("false_alarms", "confirmed"):
+        if name in retval:
+            retval[name] = dict((trail, why if isinstance(why, str) else "") for trail, why in retval[name].items())
     return retval
 
 
 def _is_count(value):
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10 ** 12
+
+
+def _counts(value):
+    return dict(_ for _ in value.items() if _is_count(_[1])) if isinstance(value, dict) else {}
 
 
 def _is_time(value):
@@ -378,20 +386,22 @@ def _ask(path, content=None, headers=()):
 def fetch_false_alarms():
     """Which trails turned out to be false alarms. True when the list is another one than before."""
 
-    tag = state().get("tag")
+    present = state()
+    tag = present.get("tag") if "confirmed" in present else None        # an older version kept only a part of that answer
     text, response = _ask("/v1/false-alarms", headers={"If-None-Match": tag} if tag else ())
     if response.get("code") == 304:
         return False
     try:
-        found = json.loads(text)["false_alarms"]
-        # the other end may be years newer: what is not understood is left out, not everything with it
-        found = dict([(trail, why[:200] if isinstance(why, str) else "") for trail, why in sorted(found.items()) if 0 < len(trail) <= MAX_TRAIL][:MAX_FALSE_ALARMS])
+        answer = json.loads(text)
+        # the other end may be years newer, or older: what is not understood is left out, not everything with it
+        found, confirmed = [dict([(trail, why[:200] if isinstance(why, str) else "") for trail, why in sorted(_.items()) if 0 < len(trail) <= MAX_TRAIL][:MAX_FALSE_ALARMS])
+                            for _ in (answer["false_alarms"], answer["confirmed"] if isinstance(answer.get("confirmed"), dict) else {})]
     except BAD_REPLY:
         log_error("the list of false alarms could not be fetched (%s)" % (common.last_retrieve_error or "it is not one"), single=True)
         return False
     with _lock:
         if config.ENABLE_COMMUNITY:
-            _save(dict(state(), false_alarms=found, tag=response["headers"].get("etag")))
+            _save(dict(state(), false_alarms=found, confirmed=confirmed, tag=response["headers"].get("etag")))
     return True
 
 
@@ -412,6 +422,13 @@ def is_false_alarm(trail, reference):
 
     why = false_alarms().get(trail)
     return why is not None and "custom" not in reference and "heuristic" not in reference and (why != RETIRED or "static" in reference)      # a feed may still have it
+
+
+def confirmed(trail, reference):
+    """Why it is rightly on the list ("" when nobody said), or None when nobody has looked at it."""
+
+    why = _cached().get("confirmed", {}).get(trail) if config.ENABLE_COMMUNITY else None
+    return None if "custom" in reference or "heuristic" in reference or is_false_alarm(trail, reference) else why
 
 
 def is_false_event(fields):
@@ -445,6 +462,8 @@ def send(date):
         present = dict(state(), id=ident, date=date, at=int(time.time()), seen=seen)
         if _is_count(networks):
             present["networks"] = networks
+        if isinstance(answer.get("helped"), dict):
+            present["helped"] = _counts(answer["helped"])
         if config.ENABLE_COMMUNITY:
             _save(present)
     return present
@@ -480,7 +499,7 @@ def status():
     present = state()
     return {"answered": config.ENABLE_COMMUNITY is not None, "on": bool(config.ENABLE_COMMUNITY), "date": present.get("date"), "at": present.get("at"), "networks": present.get("networks"),
             "problem": _failed["why"] if config.ENABLE_COMMUNITY else None, "url": config.COMMUNITY_URL or DEFAULT_URL,
-            "false_alarms": len(present.get("false_alarms") or {})}
+            "false_alarms": len(present.get("false_alarms") or {}), "helped": present.get("helped", {})}
 
 
 def leave():

@@ -88,6 +88,8 @@ MAX_UNLISTED_PLACE_NEWCOMER = 300
 MAX_SIZE = int(os.environ.get("COMMUNITY_MAX_MB") or 2048) * 1024 * 1024
 NOTIFY_URL = os.environ.get("COMMUNITY_NOTIFY_URL")       # see notify()
 MAX_FALSE_ALARMS = 500      # as many as core/community.py of 4.0-rc5 takes
+MAX_CONFIRMED = 1000        # the latest: the whole answer has to stay below community.py:MAX_REPLY
+CREDITED = ("false", "real", "add")
 MAX_GONE = 10               # trails that may leave the list at once, or a tenth of those reported: more is a damaged list, not a correction
 MAX_TOLD_PLACE = 30         # reported by hand, per day
 MAX_TOLD = 3000             # and from all places together
@@ -109,6 +111,9 @@ CREATE TABLE IF NOT EXISTS seen (trail INTEGER PRIMARY KEY, %s);
 CREATE TABLE IF NOT EXISTS threats (trails INTEGER, %s);
 CREATE TABLE IF NOT EXISTS decisions (trail TEXT PRIMARY KEY, kind TEXT, reason TEXT, at INTEGER, gone TEXT, networks INTEGER);
 CREATE TABLE IF NOT EXISTS journal (at INTEGER, what TEXT);
+CREATE TABLE IF NOT EXISTS credits (network INTEGER, trail TEXT, kind TEXT, PRIMARY KEY (network, trail)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS credits_trail ON credits (trail);
+CREATE INDEX IF NOT EXISTS finds_what ON finds (what);
 CREATE TABLE IF NOT EXISTS tips (place BLOB, trail TEXT, at INTEGER, day TEXT, country TEXT DEFAULT '', kind TEXT, name TEXT, type TEXT, list TEXT, info TEXT, note TEXT, version TEXT, events INTEGER, devices INTEGER, PRIMARY KEY (place, trail));
 CREATE TABLE IF NOT EXISTS later (day TEXT, network INTEGER, reader TEXT, report BLOB, PRIMARY KEY (day, network)) WITHOUT ROWID;
 """
@@ -709,6 +714,10 @@ class Store(object):
         self.false_alarms = (b"{}", '"none"')
         self.front = front(0, 0, [])
         self.full = False
+        with self.lock, self.db:
+            if not self.db.execute("SELECT 1 FROM credits LIMIT 1").fetchone():        # what was decided before there were credits
+                for trail, kind in self.db.execute("SELECT trail, kind FROM decisions").fetchall():
+                    self._credit(trail, kind)
         self.compare()
         self._publish()
 
@@ -824,7 +833,9 @@ class Store(object):
                     seen[trail] = others
                 elif others > 0:
                     few.append(trail)
-            return {"networks": max(self.active, 1), "seen": seen, "few": few}
+            helped = dict.fromkeys(CREDITED, 0)
+            helped.update(self.db.execute("SELECT kind, COUNT(*) FROM credits WHERE network = ? GROUP BY kind", (network,)).fetchall())
+            return {"networks": max(self.active, 1), "seen": seen, "few": few, "helped": helped}
 
     def _listed(self, found):
         """{trail: list} for those that are on ours or can be on that of a feed"""
@@ -948,6 +959,8 @@ class Store(object):
         return {}
 
     def _forget(self, network):
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM credits WHERE network = ?", (network,))
         self._forget_all("SELECT %d" % network)
 
     def _forget_all(self, networks):
@@ -1003,6 +1016,7 @@ class Store(object):
         self._forget_all(gone)
         with self.lock, self.db:
             self.db.execute("DELETE FROM networks WHERE id IN (%s)" % gone)  # nosec B608
+            self.db.execute("DELETE FROM credits WHERE network NOT IN (SELECT id FROM networks)")
             self.db.execute("DELETE FROM trails WHERE NOT EXISTS (SELECT 1 FROM hits WHERE trail = trails.id) AND id NOT IN (SELECT trail FROM totals)")
             self.db.execute("DELETE FROM tips WHERE day < ?", (_day(KEEP),))
             self.db.execute("DELETE FROM later WHERE day < ?", (_day(KEEP_LATER),))
@@ -1135,7 +1149,9 @@ class Store(object):
             if self.published.hashes is not None:       # what a person took off the list: members do not wait for their next update of the trails
                 gone = [_[0] for _ in self.db.execute("SELECT trail FROM trails WHERE gone >= ? ORDER BY gone DESC, id DESC", (_day(WINDOW),)) if _[0] not in self.published]
                 found = [(_, RETIRED) for _ in gone[:max(0, MAX_FALSE_ALARMS - len(found))]] + found        # a reason somebody wrote wins
-        content = json.dumps({"false_alarms": dict(found)}, sort_keys=True).encode("ascii")
+            false = dict(found)
+            confirmed = dict(_ for _ in self.db.execute("SELECT trail, reason FROM decisions WHERE kind = 'real' ORDER BY at DESC, trail LIMIT ?", (MAX_CONFIRMED,)) if _[0] not in false)
+        content = json.dumps({"false_alarms": false, "confirmed": confirmed}, sort_keys=True).encode("ascii")
         self.false_alarms = (content, '"%s"' % hashlib.sha256(content).hexdigest()[:16])
 
     def networks(self):
@@ -1417,7 +1433,17 @@ class Store(object):
             self.db.execute("INSERT OR REPLACE INTO decisions (trail, kind, reason, at, networks) VALUES (?, ?, ?, ?, IFNULL((%s), 0))" % self.SPREAD, (trail, kind, reason.strip(), int(time.time()), trail, trail))  # nosec B608
         else:
             self.db.execute("DELETE FROM decisions WHERE trail = ?", (trail,))
+        self._credit(trail, kind)
         self._note("%s: %s%s" % (trail, {"false": "false alarm", "real": "stays on the list", "add": "belongs on the list", "fine": "looked at, harmless", "skip": "ignored", None: "undecided again"}[kind], " (%s)" % reason.strip() if reason.strip() else ""), by)
+
+    def _credit(self, trail, kind):
+        """Whose reports led to it. It outlives the decision, which goes once the list is corrected"""
+
+        if kind not in CREDITED:
+            self.db.execute("DELETE FROM credits WHERE trail = ?", (trail,))
+            return
+        self.db.execute("UPDATE credits SET kind = ? WHERE trail = ?", (kind, trail))
+        self.db.execute("INSERT OR IGNORE INTO credits (network, trail, kind) SELECT network, ?, ? FROM (SELECT network FROM hits WHERE trail = (SELECT id FROM trails WHERE trail = ?) UNION SELECT network FROM finds WHERE what = ?)", (trail, kind, trail, trail))
 
     def ignore(self, ident, ignored, note="", place=False, by="", hold=False):
         """Its reports no longer count, or do again. Nothing is deleted, so a wrong click costs an honest network nothing."""

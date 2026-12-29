@@ -54,7 +54,7 @@
       add: ["to add to our list", "Found by the community. A line goes by itself when it is on the published list.", ["trail", "at", "act"], "Nothing yet.", function (o) { return o.add; }],
       fine: ["harmless", "Not on our list, and it stays off it.", ["trail", "at", "act"], "Nothing yet."],
       "false": ["false alarms", "Members get no alerts about these. A line goes by itself 14 days after the trail is gone from our list.", ["trail", "type", "reason", "at", "listed", "act"], "No false alarms yet.", function (o) { return o["false"]; }],
-      real: ["kept", "Looked at, and they stay on the list.", ["trail", "type", "reason", "at", "act"], "Nothing yet.", function (o) { return o.real; }],
+      real: ["kept", "Looked at, and they stay on the list. Members see in the opened threat that somebody checked it, and why it stays.", ["trail", "type", "reason", "at", "act"], "Nothing yet.", function (o) { return o.real; }],
       skip: ["ignored", "Nobody could tell. One comes back by itself when many more networks see it, or when somebody reports it by hand.", ["trail", "type", "at", "act"], "Nothing is ignored.", function (o) { return o.skip; }],
       journal: ["journal", "Everything that was decided here.", ["at", "what"], "Nothing yet."]
     } },
@@ -215,7 +215,7 @@
     if ((r.how || r.people && (!r.list || r.list === "heuristic")) && !r.kind) return add(r.how && virustotal(r.what), r.how !== "attack" && button("add to our list", function () { decide([r], "add"); }, "go", "Add " + r.what + " to our list"), button("harmless", function () { decide([r], "fine"); }, "", r.what + " is harmless"), skip());
     if (!r.kind) return add(button("keep", function () { decide([r], "real"); }, "", "Keep " + r.trail + " on the list"), button("false alarm", function () { askFalse([r]); }, "bad", "Call " + r.trail + " a false alarm"), skip());
     add(at.section !== "decided" && tag({ "false": "false alarm", add: "to add", fine: "harmless", skip: "ignored" }[r.kind] || "kept", /real|skip/.test(r.kind) ? "" : "good", r.reason), r.kind === "real" && button("why", function () {
-      ask("Why does " + r.trail + " stay?", (r.reason ? "So far: " + r.reason + ". " : "") + "For whoever looks at it next, and for those who reported it by hand.", "Save", function (why) { decide([r], "real", why); }, "Why? Whoever reported it by hand sees this", true);
+      ask("Why does " + r.trail + " stay?", (r.reason ? "So far: " + r.reason + ". " : "") + "Everybody whose device contacted it sees this in the opened threat.", "Save", function (why) { decide([r], "real", why); }, "Why? The members see this", true);
     }, "", "Say why " + r.trail + " stays"), button("undo", function () { decide([r], null); }, "", "Undo the decision about " + r.trail));
   }
   function picked() {
