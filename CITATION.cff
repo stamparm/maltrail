@@ -11,10 +11,7 @@ authors:
     family-names: Stampar
     given-names: Miroslav
     orcid: "https://orcid.org/0000-0002-2662-5469"
-  -
-    family-names: Kasimov
-    given-names: Mikhail
-abstract: "Maltrail is a malicious traffic detection system, utilizing publicly available (black)lists containing malicious and/or generally suspicious trails, along with the static trails of Maltrail Trails (a separate dataset with its own license) and custom user defined lists"
+ abstract: "Maltrail is a malicious traffic detection system, utilizing publicly available (black)lists containing malicious and/or generally suspicious trails, along with the static trails of Maltrail Trails (a separate dataset with its own license) and custom user defined lists"
 date-released: "2026-12-01"
 repository-code: "https://github.com/stamparm/maltrail"
 license: MIT
