@@ -2178,7 +2178,10 @@ liveTick("d");
 setTimeout(function () { liveTick("d"); log.push(asked); onWorkerMessage({data: {op: "merged", seq: 2}}); liveTick("d"); log.push(asked, painted);
   setTimeout(function () { onWorkerMessage({data: {op: "merged", seq: 3}}); worker = undefined; liveTick("d"); setTimeout(function () { liveTick("d"); log.push(asked); console.log(JSON.stringify(log)); }, 20); }, 20); }, 20);"""
         import shutil, subprocess
-        self.assertEqual(json.loads(subprocess.check_output([shutil.which("node") or shutil.which("nodejs"), "-e", script]).decode("utf8")), [1, 2, 1, 4])
+        node = shutil.which("node") or shutil.which("nodejs")
+        if not node:
+            self.skipTest("no node")
+        self.assertEqual(json.loads(subprocess.check_output([node, "-e", script]).decode("utf8")), [1, 2, 1, 4])
 
     def test_an_error_answer_never_replaces_the_table(self):
         tick = re.search(r"  function liveTick\(date\) \{.*?\n  \}", _read(MAIN_JS), re.S).group(0)
