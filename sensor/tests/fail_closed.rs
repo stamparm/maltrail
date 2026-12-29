@@ -250,6 +250,34 @@ fn a_capture_that_opens_but_cannot_be_read_is_not_a_successful_replay() {
     }
 }
 
+/// An unreadable file later in a `-r a,b` set is not a successful replay just because the earlier file
+/// was read: the packets in it were never looked at.
+#[test]
+fn an_unreadable_later_capture_is_not_a_successful_replay() {
+    if !have_binary() {
+        return;
+    }
+    let fixture = Fixture::new("later-unreadable", "1.2.3.4,malware,(static)\n", "");
+    let junk = fixture.dir.join("second.pcap");
+    let mut bytes: Vec<u8> = Vec::new();
+    bytes.extend_from_slice(&0xa1b2c3d4u32.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&4u16.to_le_bytes());
+    bytes.extend_from_slice(&0i32.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&65535u32.to_le_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&[0xff; 13]);
+    std::fs::write(&junk, &bytes).unwrap();
+    let files = format!("{},{}", corpus().display(), junk.display());
+    let (code, output) = fixture.invoke(&["-r", &files, "-q"]);
+    assert_eq!(code, 1, "the second file could not be read, so the replay did not complete:\n{output}");
+    assert!(
+        output.contains("replay did NOT complete") || output.contains("capture failed"),
+        "the operator must be told the capture was not parsed:\n{output}"
+    );
+}
+
 /// The other side of it: a capture that IS readable but genuinely contains nothing detectable
 /// still succeeds. "No detections" and "no packets" must stay distinguishable.
 #[test]

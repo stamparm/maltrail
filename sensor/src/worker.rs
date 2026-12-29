@@ -245,7 +245,7 @@ pub fn run_all(handles: Vec<(Handle, String)>, ctx: WorkerContext) -> Result<Wor
                         // After packets HAVE been read this is a truncated tail: the events found
                         // so far are real and worth keeping, so the run still succeeds and the
                         // error stands in the log.
-                        if st.metrics.packets_received == 0 {
+                        if file_packets == 0 {
                             outcome = Err(WorkerError::Capture(format!("{e} (no packets could be read)")));
                         } else {
                             outcome = Ok(WorkerExit::OfflineEof);

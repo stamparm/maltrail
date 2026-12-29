@@ -1712,6 +1712,13 @@ fn name_of(host: &str) -> &str {
     host.split(':').next().unwrap_or("")
 }
 
+/// http://1.2.3.4/mirai.arm7, with a port or without.
+fn is_dropper_url(st: &WorkerState, host: &str, path: &str) -> bool {
+    let address = http::without_port(host).unwrap_or(host);
+    st.statics.dotted_host.is_match(address)
+        && st.statics.suspicious_direct_ip_url.is_match(&format!("{address}{path}"))
+}
+
 fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: Endpoints, sec: u64, usec: u32) {
     let Some(line) = http::request_line(tcp_data, &st.statics.f_crlf, &st.statics.f_sp_http) else { return };
     let method = line.method;
@@ -1769,9 +1776,7 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
                         emit_http(st, sec, usec, ep, packet_bytes, TRAIL::IP, trail, &info, &reference);
                     }
                 }
-            } else if st.statics.dotted_host.is_match(&host)
-                && st.statics.suspicious_direct_ip_url.is_match(&format!("{host}{path}"))
-            {
+            } else if is_dropper_url(st, &host, &path) {
                 // Only OUR host fetching the dropper means anything. Checking the destination
                 // alone let any transit or inbound request carrying an architecture-tagged path
                 // raise the event - somebody else's scan of somebody else, filed as our
@@ -2284,36 +2289,36 @@ fn udp(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader, sec: u64
     // Mixing a payload digest into the comparison keeps the intent (a genuinely repeated
     // datagram is still skipped, byte for byte) and removes the collision. See
     // tests/detection.rs and docs/BEHAVIOUR.md.
-    let digest = payload_digest(packet::udp_payload(ip_data, header.header_len));
+    let payload = packet::udp_payload(ip_data, header.header_len);
+    let digest = payload_digest(payload);
     let previous = st.last_udp.replace(stamp);
     let previous_digest = std::mem::replace(&mut st.last_udp_payload, digest);
     if previous == Some(stamp) && previous_digest == digest {
         return; // skip bursts
     }
 
-    if ep.src_port != 53 && ep.dst_port != 53 {
-        let two_way = udp_addresses(st, ep, stamp, sec, usec);
-
-        // UDP scan coverage (nmap -sU): one source hitting many distinct UDP ports on one
-        // host. Benign UDP rarely fans many ports at one host. Tracked only for udp_scanning, so
-        // a muted heuristic costs nothing per packet. (track_port and track_infection cannot be
-        // gated the same way: the sources they record also feed local_prefix().)
-        if st.cfg.use_heuristics && !ep.dst.is_localhost() && st.heuristic_enabled("udp_scanning") {
-            st.scan.track_udp(
-                two_way,
-                ep.src,
-                ep.dst,
-                ep.dst_port,
-                PortDetail { sec, usec, src_port: ep.src_port, dst_port: ep.dst_port },
-            );
-        }
+    let dns = ep.src_port == 53 || ep.dst_port == 53;
+    if dns && dns_packet(st, payload, ep, PROTO::UDP, sec, usec) {
         return;
     }
+    // Not DNS, or a question nobody checks (PTR, foo.local): port 53 is what firewalls let out, so a C2
+    // on it is no less one.
+    let two_way = udp_addresses(st, ep, stamp, sec, usec);
 
-    if !dns_packet(st, packet::udp_payload(ip_data, header.header_len), ep, PROTO::UDP, sec, usec) {
-        // Not DNS, or a question nobody checks (PTR, foo.local): port 53 is what firewalls let out, so a C2
-        // on it is no less one.
-        udp_addresses(st, ep, stamp, sec, usec);
+    // UDP scan coverage (nmap -sU): one source hitting many distinct UDP ports on one
+    // host. Benign UDP rarely fans many ports at one host. Tracked only for udp_scanning, so
+    // a muted heuristic costs nothing per packet. (track_port and track_infection cannot be
+    // gated the same way: the sources they record also feed local_prefix().)
+    // A scan can come from port 53 too (nmap -g 53), but what a DNS server answers is none.
+    let answer = dns && dns::flags_high(payload).is_some_and(|flags| flags & 0x80 != 0);
+    if !answer && st.cfg.use_heuristics && !ep.dst.is_localhost() && st.heuristic_enabled("udp_scanning") {
+        st.scan.track_udp(
+            two_way,
+            ep.src,
+            ep.dst,
+            ep.dst_port,
+            PortDetail { sec, usec, src_port: ep.src_port, dst_port: ep.dst_port },
+        );
     }
 }
 
@@ -2829,7 +2834,7 @@ fn dns_name(
     // The client asked, the server only answered.
     let client = Endpoints { src: ep.dst, src_port: ep.dst_port, dst: ep.src, dst_port: ep.src_port };
     let address = matches!(dns::question_type_class(dns_data, name_end), Some((1 | 28 | 65, 1)));
-    if !dnsbl_lookup && address && st.surely_ours(client.src) && could_be_registered(query) {
+    if !dnsbl_lookup && address && st.ours(client.src) && could_be_registered(query) {
         failed_name(st, query, client, proto, sec, usec);
     }
 

@@ -834,10 +834,12 @@ fn http_host_plus_path_trail() {
 // traffic passing the sensor was filed as our infection, at HIGH severity.
 #[test]
 fn iot_dropper_fetched_by_our_host_is_reported() {
-    let mut h = trails(&[]);
-    h.feed_ip(&http_packet(&http_get("/mirai.x86", Some("198.51.100.99"), "curl/8"), "198.51.100.99", 50000), 1);
-    let hits: Vec<_> = h.events().into_iter().filter(|e| e.info.contains("iot-malware download")).collect();
-    assert_eq!(hits.len(), 1, "our own host fetching a dropper must be reported: {hits:?}");
+    for host in ["198.51.100.99", "198.51.100.99:8080"] {
+        let mut h = trails(&[]);
+        h.feed_ip(&http_packet(&http_get("/mirai.x86", Some(host), "curl/8"), "198.51.100.99", 50000), 1);
+        let hits: Vec<_> = h.events().into_iter().filter(|e| e.info.contains("iot-malware download")).collect();
+        assert_eq!(hits.len(), 1, "our own host fetching a dropper must be reported ({host}): {hits:?}");
+    }
 }
 
 #[test]
@@ -1187,6 +1189,29 @@ fn udp_scan_is_detected_and_benign_udp_is_not() {
     let tick = eth(&ipv4(17, "203.0.113.9", "192.0.2.2", &udp(1, 2, &[0u8; 8])), 0x0800, None);
     h.feed(&tick, 25, 0, 14);
     assert!(h.events().is_empty(), "benign UDP must not false-positive: {:?}", h.events());
+}
+
+/// A source port of 53 is what firewalls let out; a UDP scan from it is still a scan.
+#[test]
+fn udp_scan_from_source_port_53_is_detected() {
+    let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+    for i in 0..20u16 {
+        let packet = ipv4(17, "203.0.113.9", "198.51.100.7", &udp(53, 1000 + i, &[0u8; 8]));
+        h.feed_ip(&packet, i as u64);
+    }
+    h.feed_ip(&ipv4(17, "203.0.113.9", "192.0.2.2", &udp(1, 2, &[0u8; 8])), 25);
+    let scans = h.events().into_iter().filter(|e| e.info.contains("potential udp scanning")).count();
+    assert_eq!(scans, 1, "{:?}", h.events());
+
+    // A resolver's FORMERR (no question) answers to many client ports are still replies, not a scan.
+    let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+    let formerr = [0, 1, 0x81, 0x83, 0, 0, 0, 0, 0, 0, 0, 0];
+    for i in 0..20u16 {
+        let packet = ipv4(17, "8.8.8.8", "10.0.0.5", &udp(53, 40000 + i, &formerr));
+        h.feed_ip(&packet, i as u64);
+    }
+    h.feed_ip(&ipv4(17, "203.0.113.9", "192.0.2.2", &udp(1, 2, &[0u8; 8])), 25);
+    assert!(!h.events().iter().any(|e| e.info.contains("potential udp scanning")), "{:?}", h.events());
 }
 
 /// A BitTorrent client announcing to a UDP tracker asks from a new local port each time; the
@@ -2433,6 +2458,26 @@ fn dns_tcp(messages: &[&[u8]]) -> Vec<u8> {
     ipv4(6, "10.0.0.5", "8.8.8.8", &tcp(40000, 53, 0x18, &segment))
 }
 
+/// A pipelined DNS/TCP stream can deliver one whole query followed by the start of the next in
+/// one segment. The whole query is still complete and must be checked, and the rest put together
+/// when the following segment carries it.
+#[test]
+fn dns_over_tcp_keeps_a_complete_query_before_a_partial_one() {
+    let (evil, second) = (dns_query("evil.com", 1, 1, 0x0100), dns_query("second-evil.com", 1, 1, 0x0100));
+    let mut segment = Vec::new();
+    segment.extend_from_slice(&(evil.len() as u16).to_be_bytes());
+    segment.extend_from_slice(&evil);
+    segment.extend_from_slice(&(second.len() as u16).to_be_bytes());
+    segment.extend_from_slice(&second[..5]);
+    let listed = [("evil.com", MALWARE.0, MALWARE.1), ("second-evil.com", MALWARE.0, MALWARE.1)];
+    let mut h = Harness::with_options(&listed, HarnessOptions::quiet());
+    let seq = 1000u32;
+    h.feed_ip(&ipv4(6, "10.0.0.5", "8.8.8.8", &tcp_seq(40000, 53, 0x18, seq, &segment)), 1);
+    assert_eq!(h.trails(), ["evil.com"], "the complete query must not be skipped with the trailing bytes");
+    h.feed_ip(&ipv4(6, "10.0.0.5", "8.8.8.8", &tcp_seq(40000, 53, 0x18, seq + segment.len() as u32, &second[5..])), 1);
+    assert_eq!(h.trails(), ["evil.com", "second-evil.com"]);
+}
+
 #[test]
 fn dns_over_tcp_is_checked() {
     let (evil, clean) = (dns_query("evil.com", 1, 1, 0x0100), dns_query("clean.org", 1, 1, 0x0100));
@@ -3077,6 +3122,33 @@ fn a_device_that_makes_up_names_is_reported_and_its_dns_server_is_not() {
     assert_eq!(dga.len(), 1, "{dga:?}");
     assert_eq!((dga[0].src_ip.as_str(), dga[0].dst_ip.as_str()), ("192.168.0.77", "192.168.0.100"));
     assert_eq!(dga[0].trail, "kkqjzxcv.com (one of 10 names that do not exist)");
+}
+
+/// A site that numbers its hosts with public addresses is an own network too: its devices'
+/// failed names count for the DGA and dead-name-beacon heuristics like a private one's do.
+#[test]
+fn a_public_ip_site_gets_dga_and_dead_name_beacons_too() {
+    // One outbound connection from another host of the same /16 in each scan window makes
+    // 203.0.113. the site's network; a destination per seed keeps the seeds out of beaconing.
+    let learn = |h: &mut Harness, at: u64, n: u16| {
+        h.feed_ip(&ipv4(6, "203.0.113.1", &format!("9.9.9.{}", 1 + n % 200), &tcp(50000 + n, 443, 0x02, b"")), at);
+    };
+    let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+    learn(&mut h, 100, 0);
+    for (i, name) in RANDOM_NAMES.iter().enumerate() {
+        h.feed_ip(&failed("203.0.113.77", "192.168.0.100", name), 101 + i as u64);
+    }
+    let dga: Vec<_> = h.events().into_iter().filter(|e| e.info.contains("dga")).collect();
+    assert_eq!(dga.len(), 1, "{dga:?}");
+
+    let mut h = Harness::with_options(&[], HarnessOptions::heuristics());
+    for i in 0..20u64 {
+        let sec = 1000 + 600 * i;
+        learn(&mut h, sec, i as u16);
+        h.feed_ip(&failed("203.0.113.77", "192.168.0.100", "gate.example-c2.com"), sec + 1);
+    }
+    let beacons: Vec<_> = h.events().into_iter().filter(|e| e.info.contains("beaconing")).map(|e| e.trail).collect();
+    assert_eq!(beacons, ["gate.example-c2.com (NXDOMAIN)"]);
 }
 
 #[test]

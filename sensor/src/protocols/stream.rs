@@ -117,16 +117,25 @@ pub fn next_request(buf: &[u8]) -> Option<usize> {
     is_http_request(&buf[end..]).then_some(end)
 }
 
-/// A DNS-over-TCP message start whose length prefix promises more than this segment holds, or
-/// cannot say yet.
+/// A DNS-over-TCP segment that ends in a message whose length prefix promises more than this
+/// segment holds, or cannot say yet - after zero or more whole pipelined messages.
 pub fn dns_opens(payload: &[u8]) -> bool {
-    match payload {
-        [a, b, ..] => {
-            let len = usize::from(u16::from_be_bytes([*a, *b]));
-            len >= 12 && len + 2 > payload.len()
+    let mut rest = payload;
+    loop {
+        let (a, b) = match rest {
+            [] => return false,
+            [_] => return true, // half a length prefix
+            [a, b, ..] => (*a, *b),
+        };
+        let len = usize::from(u16::from_be_bytes([a, b]));
+        if len < 12 {
+            return false;
         }
-        [_] => true, // half a length prefix
-        [] => false,
+        let need = len + 2;
+        if need > rest.len() {
+            return true;
+        }
+        rest = &rest[need..];
     }
 }
 
