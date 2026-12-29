@@ -842,6 +842,19 @@ fn iot_dropper_fetched_by_our_host_is_reported() {
     }
 }
 
+// The name of the malware says more than the guess, and one request is one event.
+#[test]
+fn iot_dropper_from_a_listed_server_has_its_name() {
+    for trail in ["198.51.100.99/", "198.51.100.99/mirai.x86", "/mirai.x86"] {
+        for host in ["198.51.100.99", "198.51.100.99:8080"] {
+            let mut h = trails(&[(trail, "elf mirai (malware)", "(static)")]);
+            h.feed_ip(&http_packet(&http_get("/mirai.x86", Some(host), "curl/8"), "198.51.100.99", 50000), 1);
+            let infos: Vec<_> = h.events().into_iter().map(|e| e.info).collect();
+            assert_eq!(infos, vec!["elf mirai (malware)"], "{trail} {host}");
+        }
+    }
+}
+
 #[test]
 fn iot_dropper_between_two_outsiders_is_silent() {
     let mut h = trails(&[]);

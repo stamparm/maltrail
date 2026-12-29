@@ -1736,6 +1736,8 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
     let mut host: Cow<'_, str> = Cow::Borrowed(dst_rendered);
     // Was the name in Host looked up? A proxy request has it twice.
     let mut host_checked = false;
+    // Told only when no trail knows the server by name: "mirai" says more than "potential iot-malware".
+    let mut dropper = false;
     // The server as a URL trail may have it as well: "1.2.3.4:8080/x" for a request without a Host.
     let mut other_host: Option<String> = None;
 
@@ -1781,21 +1783,7 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
                 // alone let any transit or inbound request carrying an architecture-tagged path
                 // raise the event - somebody else's scan of somebody else, filed as our
                 // infection (#19622).
-                if st.ours(ep.src) && !st.comes_in(ep.src, ep.dst) && !st.in_learned_network(ep.dst) {
-                    let trail = format!("({host}){path}");
-                    emit_http(
-                        st,
-                        sec,
-                        usec,
-                        ep,
-                        packet_bytes,
-                        TRAIL::HTTP,
-                        Field::Text(trail),
-                        "potential iot-malware download (suspicious)",
-                        "(heuristic)",
-                    );
-                    return;
-                }
+                dropper = st.ours(ep.src) && !st.comes_in(ep.src, ep.dst) && !st.in_learned_network(ep.dst);
             } else if st.cfg.check_host_domains {
                 let host_copy = host.to_string();
                 check_domain(st, &host_copy, sec, usec, ep, PROTO::TCP);
@@ -1829,7 +1817,7 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
     let mut url: Option<String> = None;
     if st.cfg.use_heuristics && path.starts_with('/') {
         // Tracked only for web_scanning, so a muted heuristic costs nothing per request.
-        if st.heuristic_enabled("web_scanning") {
+        if !dropper && st.heuristic_enabled("web_scanning") {
             // without its query: a tracker's /announce.php?info_hash=.. is one path, asked for again and again
             let segment = path.split(['/', '?']).nth(1).unwrap_or("");
             st.scan.track_path(
@@ -1909,7 +1897,7 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
     // `url` is only read when a trail actually matches, so it is not built up front any more.
     let prebuilt_url = url;
 
-    if st.cfg.use_heuristics {
+    if st.cfg.use_heuristics && !dropper {
         if let Some(raw_ua) =
             http::header_value_with(tcp_data, &st.statics.f_user_agent, "\r\nUser-Agent:".len(), &st.statics.f_crlf)
         {
@@ -2013,6 +2001,13 @@ fn http_request(st: &mut WorkerState, packet_bytes: &[u8], tcp_data: &str, ep: E
             emit_http(st, sec, usec, ep, packet_bytes, TRAIL::URL, Field::Text(candidate.clone()), &info, &reference);
             return;
         }
+    }
+
+    if dropper {
+        let trail = Field::Text(format!("({host}){path}"));
+        let info = "potential iot-malware download (suspicious)";
+        emit_http(st, sec, usec, ep, packet_bytes, TRAIL::HTTP, trail, info, "(heuristic)");
+        return;
     }
 
     if !st.cfg.use_heuristics || heuristics_suppressed {
