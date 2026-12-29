@@ -369,7 +369,10 @@ fn remember_name(st: &mut WorkerState, query: &str, sec: u64, ep: Endpoints) {
     // question, and for a client using DoH/DoT it is the ONLY place the name shows: on tripice,
     // replaying an hour added 18% names (dns.google, mask.icloud.com, ...). Same normalisation as
     // the DNS path: lower-case, no port, no trailing dot, valid name, not an address.
-    if st.meta.is_enabled() {
+    // Not what a visitor asks OUR server for: people go through the web servers of the Internet with the names of
+    // ransomware sites, looking for the machine behind them, and once such a name was listed it read "this network
+    // was in contact with it".
+    if st.meta.is_enabled() && (st.ours(ep.src) || !st.ours(ep.dst)) {
         let name = query.split(':').next().unwrap_or(query).trim_end_matches('.');
         let last_label = name.rsplit('.').next().unwrap_or(name);
         if !name.bytes().all(|b| b.is_ascii_digit() || b == b'.')

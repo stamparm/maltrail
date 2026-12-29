@@ -85,6 +85,18 @@ fn an_http_host_is_remembered_whatever_check_host_domains_says() {
 }
 
 #[test]
+fn a_name_a_visitor_asks_our_server_for_is_not_remembered() {
+    let mut h = harness();
+    let get = tcp(40000, 80, 0x18, &http_get("/", Some("leaksite.net"), "curl/8"));
+    h.feed_ip(&ipv4(6, "85.155.14.11", "192.168.0.200", &get), 100);
+    h.state.meta.flush();
+    assert!(meta::lookup(&db_of(&h), "leaksite.net").is_none());
+    h.feed_ip(&ipv4(6, "192.168.0.5", "93.184.216.34", &get), 200); // one of ours who asks for it
+    h.state.meta.flush();
+    assert_eq!(meta::lookup(&db_of(&h), "leaksite.net").expect("our own").first_seen, 200);
+}
+
+#[test]
 fn both_endpoints_and_the_queried_name_are_recorded() {
     let mut h = harness();
     syn("192.168.0.5", "8.8.8.8", 100, &mut h);

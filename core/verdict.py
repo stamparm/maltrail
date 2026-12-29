@@ -474,7 +474,7 @@ def _verdict(threat, names):
     ask = " Which device asked is in the resolver's query log (Pi-hole: Query Log, search the name)." if resolver else ""
 
     if threat.src == "-":
-        return "Seen here before it was listed", "Network memory has the day, not which device it was. Retro-hunt searches the logs of that day."
+        return "Seen here before it was listed", "No device of this network is known to have asked for it. It can also be a visitor from outside who asked your own server for that name. Retro-hunt searches the logs of that day."
     if is_infected(threat.info):
         return "%s looks infected" % who, "These signs came from it within a day. Each alone can be harmless, together they rarely are. Take it off the network until you know what it runs."
     if from_outside(threat):
