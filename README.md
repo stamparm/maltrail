@@ -219,7 +219,6 @@ MDR offering, or a feed that passes the trails on needs a license for them.
 ### Maintainers
 
 - Miroslav Stampar ([@stamparm](https://github.com/stamparm))
-- Mikhail Kasimov ([@MikhailKasimov](https://github.com/MikhailKasimov))
 
 ### Sponsors
 
