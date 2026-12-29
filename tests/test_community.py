@@ -1259,6 +1259,8 @@ class ServerTest(Base):
         self.assertEqual(self.page("/api/overview")[1]["inside"], 1)
         self.assertEqual(self.page("/api/decide", {"trail": ["evil.example", "new.cc"], "kind": "skip"})[0], 200)
         self.assertEqual((waiting(), len(self.rows("skip")), self.page("/api/overview")[1]["skip"]), (([], []), 2, 2))
+        first = self.page("/api/findings")[1]
+        self.assertEqual((first["malware"], first["malwares"], [_["malware"] for _ in first["people"]]), ([], 0, [[], []]))
         self.assertNotIn("evil.example", self.ask(self.public + "/v1/false-alarms")[1])
         report(3)
         self.assertEqual(waiting(), ([], []))

@@ -1218,9 +1218,9 @@ class Store(object):
         """What one network's report comes down to: what its devices contacted most, and how many came from outside"""
 
         days = ",".join("'%s'" % _day(_) for _ in range(-1, WINDOW + 1))
-        found = db.execute("SELECT t.id, t.trail, t.type, t.list, SUM(h.events) AS asked, MAX(h.devices) AS devices, MAX(h.connected) AS connected FROM hits h JOIN trails t ON t.id = h.trail WHERE h.day IN (%s) AND h.network = ? AND h.inbound = 0 GROUP BY h.trail ORDER BY asked DESC" % days, (ident,)).fetchall()  # nosec B608
+        found = db.execute("SELECT t.id, t.trail, t.type, t.list, SUM(h.events) AS asked, MAX(h.devices) AS devices, MAX(h.connected) AS connected, d.kind AS decided FROM hits h JOIN trails t ON t.id = h.trail LEFT JOIN decisions d ON d.trail = t.trail WHERE h.day IN (%s) AND h.network = ? AND h.inbound = 0 GROUP BY h.trail ORDER BY asked DESC" % days, (ident,)).fetchall()  # nosec B608
         most = [dict(_, info=meaning(self.published.why(_["trail"]), _["list"])[0], names=self._names(db, _["trail"], ident)) for _ in found[:3]]
-        malware = [_["trail"] for _ in found[:2000] if meaning(self.published.why(_["trail"]), _["list"])[1] == "malware"]
+        malware = [_["trail"] for _ in found[:2000] if _["decided"] not in ("false", "skip") and meaning(self.published.why(_["trail"]), _["list"])[1] == "malware"]
         outside = db.execute("SELECT COUNT(DISTINCT trail) FROM hits WHERE day IN (%s) AND network = ? AND inbound = 1" % days, (ident,)).fetchone()[0]  # nosec B608
         return {"most": most, "contacted": len(found), "asked": sum(_["asked"] for _ in found), "malware": malware[:3], "malwares": len(malware), "attackers": outside}
 
@@ -1231,7 +1231,7 @@ class Store(object):
             one = lambda query, *arguments: db.execute(query, arguments).fetchone()[0]
             some = lambda where, order: [dict(_, names=self._names(db, _["trail"])) for _ in db.execute("SELECT t.id, t.trail, t.type, t.list, d.kind AS decided, s.* FROM seen s JOIN trails t ON t.id = s.trail LEFT JOIN decisions d ON d.trail = t.trail WHERE IFNULL(d.kind, '') <> 'skip' AND %s ORDER BY %s LIMIT 7" % (where, order)).fetchall()]  # nosec B608
             people = [self._describe(dict(_)) for _ in db.execute("SELECT id, substr(hash, 1, 10) AS name, first, last, days, version, country, setup, finds AS says_names FROM networks WHERE ignored = 0 AND held <> 1 AND last >= ? ORDER BY first DESC, id DESC LIMIT 6", (_day(WINDOW),)).fetchall()]
-            return {"malware": some("s.kind = 'malware' AND s.inside > 0", "s.inside DESC, s.connected DESC, s.asked DESC, t.trail"), "malwares": one("SELECT COUNT(*) FROM seen WHERE kind = 'malware' AND inside > 0"),
+            return {"malware": some("s.kind = 'malware' AND s.inside > 0 AND IFNULL(d.kind, '') <> 'false'", "s.inside DESC, s.connected DESC, s.asked DESC, t.trail"), "malwares": one("SELECT COUNT(*) FROM seen s JOIN trails t ON t.id = s.trail LEFT JOIN decisions d ON d.trail = t.trail WHERE s.kind = 'malware' AND s.inside > 0 AND IFNULL(d.kind, '') NOT IN ('false', 'skip')"),
                     "loud": some("s.inside > 0 AND s.info NOT IN ('domain (suspicious)', 'dynamic domain (suspicious)')", "s.asked DESC, t.trail"), "contacted": one("SELECT COUNT(*) FROM seen WHERE inside > 0"), "asked": one("SELECT IFNULL(SUM(asked), 0) FROM seen"),
                     "attackers": some("s.outside > 0", "s.outside DESC, s.came DESC, t.trail"), "came": one("SELECT COUNT(*) FROM seen WHERE outside > 0"), "shared": one("SELECT COUNT(*) FROM seen WHERE outside > 1"),
                     "new": [dict(_) for _ in db.execute("SELECT f.* FROM %s WHERE %s ORDER BY f.worth DESC, f.networks DESC, f.events DESC, f.what LIMIT 12" % (self.FOUND, self.FINDS["fresh"])).fetchall()],  # nosec B608
