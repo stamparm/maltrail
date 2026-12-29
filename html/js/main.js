@@ -320,7 +320,20 @@
   function threatHay(th) {
     return (th.uidc + " " + partIds(th) + setList(th.srcS).join(" ") + " " + setList(th.dstS).join(" ") + " " +
             setList(th.sportS).join(" ") + " " + setList(th.dportS).join(" ") + " " + setList(th.protoS).join(" ") + " " + setList(th.sensorS).join(" ") + " " +
-            th.type + " " + th.trail + " " + (("" + th.trail).indexOf("(") > -1 ? readableTrail(th.trail) + " " : "") + th.info + " " + akaOf(th.info).join(" ") + " " + th.ref + " " + sevName(th.sev)).toLowerCase();
+            th.type + " " + th.trail + " " + otherTrails(th).join(" ") + " " + th.info + " " + akaOf(th.info).join(" ") + " " + th.ref + " " + sevName(th.sev)).toLowerCase();
+  }
+
+  // The trail as it reads, and those of the threat's later events: one visitor who asked for two names is one row, named
+  // after the first, and a hunt for the second found "no threats" on the very day it had just pointed at.
+  function otherTrails(th) {
+    var seen = {}, out = [];
+    [th.trail].concat((th.events || []).map(function (r) { return r[8]; })).forEach(function (x) {
+      if (seen[x]) return; seen[x] = 1;
+      var r = ("" + x).indexOf("(") > -1 ? readableTrail(x) : "" + x;
+      if (x !== th.trail) out.push(x);
+      if (r !== x) out.push(r);
+    });
+    return out;
   }
 
   function fmtK(n) { return n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : "" + n; }
@@ -1356,7 +1369,7 @@
   function verdictOf(t) {
     var codes = httpCodes(t), o = outcomes(t), src = t.src, who = aliasOf(src) || src, res = isResolver(t), hit = (state._askedBy || {})[t.uidc], at = "";
     var ask = res ? " Which device asked is in the resolver's query log (Pi-hole: Query Log, search the name)." : "";
-    if (src === "-") return ["unk", "Seen here before it was listed", "Network memory has the day, not which device it was. Retro-hunt searches the logs of that day."];
+    if (src === "-") return ["unk", "Seen here before it was listed", "No device of this network is known to have asked for it. It can also be a visitor from outside who asked your own server for that name. Retro-hunt searches the logs of that day."];
     if (/^potential malware infection/.test(t.info)) return ["bad", who + " looks infected", "These signs came from it within a day. Each alone can be harmless, together they rarely are. Take it off the network until you know what it runs."];
     if (fromOutside(t)) {
       if (codes.length) {
@@ -1972,9 +1985,9 @@
       case "proto": return setList(t.protoS).map(_lc);
       case "type": return [_lc(t.type)];
       case "trail":   // as logged, without its annotations, each annotation, and as the drawer reads it
-        var tr = _lc(t.trail), b = tr.replace(TRAIL_NOTES_RE, ""), v = [tr], r = _lc(readableTrail(t.trail));
+        var tr = _lc(t.trail), b = tr.replace(TRAIL_NOTES_RE, ""), v = [tr];
         if (b !== tr) { v.push(b); tr.slice(b.length).replace(/\(([^()]*)\)/g, function (_, x) { v.push(x); }); }
-        if (r !== tr) v.push(r);
+        v = v.concat(otherTrails(t).map(_lc));
         return t.kind === "family" || t.kind === "sweep" ? v.concat(namesOf(t).map(_lc)) : v;
       case "info": return [_lc(t.info)];
       case "alias": return akaOf(t.info).map(_lc);
@@ -2117,12 +2130,12 @@
           showF = state.showFp || /(^|[\s-])status:/.test(chips.join(" ") + " " + state.input);      // a false positive is put away, unless somebody asks for it
       whoAsked();
       base = state.all.filter(function (t) {
-        if (!showH && hidden[t.uidc]) { hidN++; return false; }
-        if (isWL(t)) { wlN++; return false; }
         for (var ci = 0; ci < chips.length; ci++) if (!matchToken(t, chips[ci])) return false;
         if (!q(t)) return false;
-        if (!showF && tri[t.uidc] === "fp" && state.input !== t.uidc) { fpN++; return false; }      // after the search: "3 hidden" are three that it found
-        if (isNoise(t)) { noiseN++; if (dn && state.input !== t.uidc) return false; }   // counted either way: the pill says how many it hides, or would
+        if (!showH && hidden[t.uidc]) { hidN++; return false; }                                     // these too after the search: "3 hidden" are three that it found
+        if (isWL(t)) { wlN++; return false; }
+        if (!showF && tri[t.uidc] === "fp" && state.input !== t.uidc) { fpN++; return false; }
+        if (isNoise(t)) { noiseN++; if (dn && state.input !== t.uidc && state.input !== state._hunted) return false; }   // counted either way: the pill says how many it hides, or would
         if (seen && (t.trail === E.TOR ? setList(t.srcS) : E.trailsOf(t)).every(function (x) { return seen.has(x + "\u0001" + infoKey(t.info)); })) { oldN++; if (nOnly) return false; }   // logged on an earlier day (/seen)
         if (lOnly && !landed(t)) { missN++; return false; }
         return true;
@@ -2504,12 +2517,12 @@
     var _tbase = "Maltrail" + (DEMO ? " (demo)" : "");
     document.title = state.all.length ? _tbase + " \u00b7 " + (total === state.all.length ? state.all.length + (state.all.length === 1 ? " threat" : " threats") : total + "/" + state.all.length) : _tbase;
     renderHiddenInfo(cnt);
-    state._late = !!live && rowsBusy();
+    state._late = !!live && state._rowsDay === currentDate() && rowsBusy();   // the rows of another day are never kept: with a name selected, the 29th stood under the date of the 30th
     if (!state._late) {
       var selT = (state._pageRows || [])[state.selIdx], selAt = selT ? pageRows.indexOf(selT) : -1;
       if (selAt > -1) state.selIdx = selAt;   // the selection is a threat, not a line number
       state._pageRows = pageRows;
-      renderRows(pageRows); scrollHint();
+      renderRows(pageRows); scrollHint(); state._rowsDay = currentDate();
       renderPager(total, pages, startIdx);
       highlightSel();
     }
@@ -2621,7 +2634,10 @@
   function trailShown(t, ftrail) {
     // parsed from t.trail, never ftrail: ftrail has the literal \( turned into a real bracket
     var strip = function (x) { return ("" + x).replace(HTTP_CODE_RE, "").replace(ASKED_RE, " ($1)").replace(OUTCOME_TRAIL_RE, ""); };   // both are chips of their own
-    var segs = trailSegs(strip(t.trail), t.ref, t.type), shown = readableTrail(strip(t.trail)), seen = {}, n = 0, more = [];
+    // the name searched for stands in the row, also when the threat is named after another one of its names
+    var trail = t.trail, q = state.input.trim().toLowerCase(), has = function (x) { return readableTrail(x).toLowerCase().indexOf(q) > -1; };
+    if (q && !has(trail)) { var hit = t.events.find(function (r) { return has(r[8]); }); if (hit) { trail = hit[8]; ftrail = strip(trail); } }
+    var segs = trailSegs(strip(trail), t.ref, t.type), shown = readableTrail(strip(trail)), seen = {}, n = 0, more = [];
     for (var i = 0; i < t.events.length; i++) {
       var r = readableTrail(strip(t.events[i][8]));
       if (!seen[r]) { seen[r] = 1; n++; if (r !== shown && more.length < 20) more.push(r); }
@@ -4006,6 +4022,7 @@
     // operators (src:/dst: support it, plain text doesn't) so the day view actually filters to the hunted netblock.
     state.input = /\//.test(q) ? ("src:" + q + " OR dst:" + q) : q;
     var f = document.getElementById("filter"); if (f) f.value = state.input;
+    state._hunted = state.input;   // what was hunted is shown, noise or not
     setDate(date); navigate(date);
   }
   // reflect the current view in the URL (shareable/bookmarkable; neither pushState nor replaceState fires hashchange => no loops)
@@ -4304,7 +4321,7 @@
     window.__MT = d;
   }
   function setStatus(msg) {
-    document.body.classList.remove("dayload");
+    document.body.classList.remove("dayload"); state._rowsDay = null;
     var tb = document.getElementById("rows");
     if (tb) tb.innerHTML = '<tr><td colspan="11" style="padding:48px;text-align:center;color:var(--muted);font-family:var(--mono)">' + esc(msg) + '</td></tr>';
   }

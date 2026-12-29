@@ -1716,7 +1716,7 @@ class TestThreatGrouping(unittest.TestCase):
             i = main.index("\n  function %s(" % name)
             return main[i:main.index("\n  }\n", i) + 5] if not main[i:main.index("\n", i + 1)].rstrip().endswith("}") else main[i:main.index("\n", i + 1)]
         script = (re.search(r"\n  var TRAIL_NOTES_RE = .*\n", main).group(0) + "var _globCache = {}, _globN = 0;\n" +
-                  "".join(fn(_) for _ in ("_lc", "readableTrail", "_glob", "_fieldVals", "_matchText", "threatHay")) +
+                  "".join(fn(_) for _ in ("_lc", "readableTrail", "_glob", "_fieldVals", "_matchText", "otherTrails", "threatHay")) +
                   "\nfunction setList(s) { return Array.from(s.vals); } function akaOf(info) { return info === 'x' ? ['Hidden Cobra', 'zinc'] : []; } function sevName() { return 'low'; } function partIds() { return ''; } function S(v) { return {vals: new Set(v)}; }" +
                   "\nfunction t(trail) { return {trail: trail, uidc: 'u', srcS: S(['10.0.0.5']), dstS: S([]), sportS: S([]), dportS: S([]), protoS: S([]), sensorS: S([]), type: 'URL', info: 'x', ref: 'y', sev: 1}; }"
                   "\nfunction m(trail, part) { return _matchText('trail', part, _fieldVals('trail', t(trail))); }"
@@ -1727,9 +1727,12 @@ class TestThreatGrouping(unittest.TestCase):
                   "m('(abc).evil.example', 'abc.evil.example'),"
                   "m('198.51.100.77:443', '*.example.com'),"
                   "threatHay(t('(abc).evil.example')).indexOf('abc.evil.example') > -1,"
-                  "threatHay(t('a')).indexOf('hidden cobra') > -1, _matchText('alias', 'zinc', _fieldVals('alias', t('a')))]));")
+                  "threatHay(t('a')).indexOf('hidden cobra') > -1, _matchText('alias', 'zinc', _fieldVals('alias', t('a')))].concat("
+                  # one visitor who asked for two names: the row is named after the first, the second is found as well
+                  "[['(a1).onion', '(b2).onion', '(b2).onion']].map(function (l) { var x = t(l[0]); x.events = l.map(function (n) { return [0, 0, 0, 0, 0, 0, 0, 'DNS', n]; });"
+                  " return threatHay(x).indexOf('b2.onion') > -1 && _matchText('trail', 'b2.onion', _fieldVals('trail', x)) && threatHay(x).indexOf('c3.onion') < 0; }))));")
         import subprocess
-        self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [True, True, True, True, False, True, True, True])
+        self.assertEqual(json.loads(subprocess.check_output([self.node, "-e", script]).decode("utf8")), [True, True, True, True, False, True, True, True, True])
 
     def test_late_search_data_repaints_the_cards_too(self):
         # aliases and countries arrive after the first pass matched nothing; the cards are cached per filter
@@ -2823,7 +2826,9 @@ syncHash(); state.filters = []; parseHash(); console.log(state.filters.join(" ; 
         js = self.main_js
         self.assertRegex(self._page_function("rowsBusy"), r"taginput[\s\S]*isCollapsed")
         body = self._page_function("refresh")
-        self.assertIn("state._late = !!live && rowsBusy();", body, "a live event took away the tag being typed and the text selected")
+        self.assertIn("state._late = !!live && state._rowsDay === currentDate() && rowsBusy();", body, "a live event took away the tag being typed and the text selected, "
+                      "or a name selected on the 29th kept its rows under the date of the 30th")
+        self.assertRegex(body, r"renderRows\(pageRows\);.*state\._rowsDay = currentDate\(\);")
         self.assertIn("highlightSel();", body)
         self.assertRegex(self._page_function("highlightSel"), r"if \(scroll && ", "a live event scrolled the page back to the selected row")
         self.assertIn('if (String(window.getSelection ? getSelection() : "")) return;', js, "selecting text in a row opened the drawer")
