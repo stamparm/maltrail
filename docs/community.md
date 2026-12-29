@@ -91,6 +91,7 @@ It also says what your Maltrail runs on:
 | `os`, `container` | for example `debian 13`, and whether it runs in a container |
 | `machine`, `arch`, `cores`, `memory` | for example `Raspberry Pi 4`, `physical` or `virtual`, and its size |
 | `sensors`, `remote_sensors` | how many report to this server, and how many of them from other machines |
+| `devices` | how many of your devices each sensor saw in a day, for example `[42]`. Only the number |
 | `packets`, `lost` | packets per second on average, and the percentage that was lost, both of the sensor on this machine |
 | `alerts` | where alerts go, for example `email`. Never an address |
 | `python` | the version of Python |

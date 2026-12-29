@@ -3241,3 +3241,26 @@ fn two_signs_of_one_device_are_one_loud_verdict() {
     beacon(&mut h, "198.51.100.7", 100);
     assert!(verdicts(&mut h).is_empty());
 }
+
+/// "3 devices are infected" says something else among 5 devices than among 2,000.
+#[test]
+fn devices_of_ours_are_counted_by_the_day() {
+    let mut h = trails(&[]);
+    let day = 20_000 * 86_400;
+    let question = |src: &str| ipv4(17, src, "9.9.9.9", &udp(40000, 53, &dns_query("example.com", 1, 1, 0x0100)));
+    assert_eq!(h.state.shared.seen.count(), 0);
+    for host in 1..=250u32 {
+        for net in 1..=8 {
+            h.feed_ip(&ipv4(6, &format!("192.168.{net}.{host}"), "1.1.1.1", &tcp(50000, 443, 0x02, b"")), day);
+            h.feed_ip(&question(&format!("192.168.{net}.{host}")), day + 1); // the same device
+        }
+        h.feed_ip(&ipv4(6, &format!("8.8.4.{host}"), "192.168.1.1", &tcp(50000, 443, 0x02, b"")), day);
+        // a visitor
+    }
+    let count = h.state.shared.seen.count();
+    assert!((1980..=2020).contains(&count), "{count}");
+    h.feed_ip(&question("192.168.1.1"), day + 86_400); // a day that has just begun says little
+    assert_eq!(h.state.shared.seen.count(), count);
+    h.feed_ip(&question("192.168.1.2"), day + 2 * 86_400 + 5);
+    assert_eq!(h.state.shared.seen.count(), 1);
+}

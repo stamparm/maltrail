@@ -842,8 +842,10 @@ fn run() -> i32 {
 
     // --- liveness heartbeat ----------------------------------------------------
     // Offline replay has no server to report to and no ongoing existence to announce.
+    let shared = Arc::new(maltrail_sensor::state::Shared { own: own_public_addresses(&cfg), ..Default::default() });
     if !cfg.is_offline_replay() {
         let reg_heartbeat = registry.clone();
+        let shared_heartbeat = shared.clone();
         output::spawn_heartbeat(output_cfg.clone(), cfg.heartbeat_period, shutdown.clone(), move || {
             let t = reg_heartbeat.total();
             output::Beat {
@@ -857,6 +859,7 @@ fn run() -> i32 {
                     .trails_file
                     .as_ref()
                     .and_then(|path| trailupdate::trails_age_secs(path, reg_heartbeat.trails_built_here)),
+                devices: shared_heartbeat.seen.count(),
             }
         });
     }
@@ -910,7 +913,6 @@ fn run() -> i32 {
     // "took" 0.050 s, and any per-packet figure taken from the line printed below was wrong by
     // up to 50 ms divided by the packet count.
     let finished: Arc<std::sync::Mutex<Option<Instant>>> = Arc::default();
-    let shared = Arc::new(maltrail_sensor::state::Shared { own: own_public_addresses(&cfg), ..Default::default() });
     let mut threads = Vec::with_capacity(worker_handles.len());
     for (id, group) in worker_handles.drain(..).enumerate() {
         let finished = finished.clone();

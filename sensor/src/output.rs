@@ -1005,15 +1005,18 @@ pub struct Beat {
     pub trails: u64,
     /// Seconds (`trailupdate::trails_age_secs`); left out without a trails file.
     pub trails_age: Option<u64>,
+    /// Of ours, in a day (`state::Seen`); 0 when none has a private address, and left out then.
+    pub devices: u64,
 }
 
 pub fn heartbeat_payload(sensor: &str, now: u64, uptime: u64, sent: u64, beat: Beat) -> Vec<u8> {
     let name = heartbeat_name(sensor);
-    let Beat { captured, dropped, unwritten, workers_alive, workers, trails, trails_age } = beat;
+    let Beat { captured, dropped, unwritten, workers_alive, workers, trails, trails_age, devices } = beat;
     let age = trails_age.map(|age| format!(" trails_age={age}")).unwrap_or_default();
+    let devices = if devices > 0 { format!(" devices={devices}") } else { String::new() };
     format!(
         "{now} !HB {name} {} {uptime} {sent} {captured} {dropped} unwritten={unwritten} \
-         workers={workers_alive}/{workers} trails={trails}{age}",
+         workers={workers_alive}/{workers} trails={trails}{age}{devices}",
         settings::VERSION
     )
     .into_bytes()
@@ -1111,8 +1114,9 @@ mod heartbeat_tests {
         workers: 2,
         trails: 88109,
         trails_age: Some(3600),
+        devices: 42,
     };
-    const FACTS: &str = "1000 12 unwritten=45 workers=1/2 trails=88109 trails_age=3600";
+    const FACTS: &str = "1000 12 unwritten=45 workers=1/2 trails=88109 trails_age=3600 devices=42";
 
     /// The shape `core/log.py:heartbeat_event()` parses, and `mts_open()` requires. A payload that
     /// does not lead with the epoch second is refused outright when the channel is signed, and a
@@ -1125,7 +1129,7 @@ mod heartbeat_tests {
         assert_eq!(text, format!("1786091293 !HB box-1 {} 4242 17 {FACTS}", crate::settings::VERSION));
 
         let fields: Vec<&str> = text.split(' ').collect();
-        assert_eq!(fields.len(), 12);
+        assert_eq!(fields.len(), 13);
         assert!(
             fields[0].chars().all(|c| c.is_ascii_digit()),
             "mts_open refuses a payload without a leading epoch second"
@@ -1181,7 +1185,7 @@ mod heartbeat_tests {
 
         let text = String::from_utf8(payload.to_vec()).unwrap();
         let fields: Vec<&str> = text.split(' ').collect();
-        assert_eq!(fields.len(), 12, "unexpected heartbeat shape: {text}");
+        assert_eq!(fields.len(), 13, "unexpected heartbeat shape: {text}");
         assert_eq!(fields[6..].join(" "), FACTS, "capture counts not carried: {text}");
         assert_eq!(fields[1], "!HB");
         assert_eq!(fields[2], "e2e-probe");
@@ -1234,7 +1238,7 @@ mod heartbeat_tests {
         shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
         let text = std::fs::read_to_string(&file).expect("no heartbeat file was written");
         let fields: Vec<&str> = text.split(' ').collect();
-        assert_eq!((fields.len(), fields[1], fields[2]), (12, "!HB", "localbox"), "unexpected heartbeat: {text}");
+        assert_eq!((fields.len(), fields[1], fields[2]), (13, "!HB", "localbox"), "unexpected heartbeat: {text}");
         assert_eq!(&fields[6..8], ["1000", "12"]);
         #[cfg(unix)]
         assert_eq!(std::fs::read_to_string(dir.join("victim")).unwrap(), "untouched");
@@ -1246,7 +1250,7 @@ mod heartbeat_tests {
     fn a_hostname_cannot_shift_the_fields() {
         // SENSOR_NAME is $HOSTNAME by default, so it is whatever the host is called.
         let text = String::from_utf8(heartbeat_payload("two words\tand a tab", 1, 0, 0, BEAT)).unwrap();
-        assert_eq!(text.split(' ').count(), 12, "a name with spaces must not add fields");
+        assert_eq!(text.split(' ').count(), 13, "a name with spaces must not add fields");
         assert!(text.contains("!HB twowordsandatab "));
 
         let text = String::from_utf8(heartbeat_payload("", 1, 0, 0, BEAT)).unwrap();

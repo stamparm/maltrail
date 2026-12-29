@@ -4,6 +4,7 @@
 //! Heuristic state is therefore fragmented across workers; `CAPTURE_FANOUT_MODE` decides how
 //! (`source` keeps every packet of a host on one worker, `hash` keeps a flow on one worker).
 
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 
 use crate::addr::Ip;
@@ -80,6 +81,8 @@ pub struct Shared {
     pub nxdomain: std::sync::Mutex<NxCounters>,
     /// The signs of each device of ours: a beacon is seen by its own worker, a failed name by the resolver's.
     pub devices: std::sync::Mutex<crate::heuristics::device::Devices>,
+    /// How many devices of ours there are, for the heartbeat.
+    pub seen: Seen,
     /// Failed-name (DGA) counters shared across workers so resolvers on different workers agree.
     pub failed_names: std::sync::Mutex<crate::heuristics::nxdomain::FailedNames>,
     /// The same rhythm in questions for a name that does not exist, shared for the same reason.
@@ -97,9 +100,62 @@ impl Default for Shared {
             dns_exhaustion: Default::default(),
             nxdomain: Default::default(),
             devices: Default::default(),
+            seen: Seen::default(),
             failed_names: Default::default(),
             dead_names: Default::default(),
         }
+    }
+}
+
+/// How many devices of ours connected or asked for a name, in a day. Only the number: a bit for each address says
+/// whether it was counted already, and which address set it cannot be told.
+pub struct Seen {
+    day: std::sync::atomic::AtomicU64,
+    bits: [Box<[std::sync::atomic::AtomicU64]>; 2], // even and odd days
+}
+
+/// ponytail: 16 KB a day, exact enough up to half a million devices, more bits if anybody has more.
+const SEEN_BITS: u64 = 1 << 17;
+
+impl Default for Seen {
+    fn default() -> Self {
+        let day = || (0..SEEN_BITS / 64).map(|_| Default::default()).collect();
+        Seen { day: Default::default(), bits: [day(), day()] }
+    }
+}
+
+impl Seen {
+    /// Once a connection and a question. IPv6 is left out: a device has many of these addresses, and an IPv4 one too.
+    #[inline]
+    pub fn note(&self, ip: Ip, own: &[Ip], sec: u64) {
+        let Ip::V4(v) = ip else { return };
+        if ip.is_localhost() || !(ip.is_local() || own.contains(&ip)) {
+            return;
+        }
+        let day = sec / 86400;
+        let before = self.day.load(Relaxed);
+        if day > before && self.day.compare_exchange(before, day, Relaxed, Relaxed).is_ok() {
+            for (parity, bits) in self.bits.iter().enumerate() {
+                if day != before + 1 || parity as u64 == day % 2 {
+                    bits.iter().for_each(|word| word.store(0, Relaxed));
+                }
+            }
+        }
+        let bit = (u64::from(v).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) % SEEN_BITS;
+        let word = &self.bits[(day % 2) as usize][(bit / 64) as usize];
+        if word.load(Relaxed) & (1 << (bit % 64)) == 0 {
+            word.fetch_or(1 << (bit % 64), Relaxed);
+        }
+    }
+
+    /// Of today or the day before, whichever saw more: a day that has just begun says little.
+    pub fn count(&self) -> u64 {
+        let of = |bits: &[std::sync::atomic::AtomicU64]| {
+            let set: u64 = bits.iter().map(|word| u64::from(word.load(Relaxed).count_ones())).sum();
+            let free = (SEEN_BITS - set).max(1) as f64 / SEEN_BITS as f64;
+            (-free.ln() * SEEN_BITS as f64).round() as u64 // two addresses can share a bit
+        };
+        of(&self.bits[0]).max(of(&self.bits[1]))
     }
 }
 

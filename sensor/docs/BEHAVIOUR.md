@@ -102,7 +102,8 @@ The sensor shares its files with the Maltrail server, so the formats below are a
   the other events, and ends with ` (HTTP 404)` when all of them were seen to get that status.
 * `LOG_DIR/error.log` records problems, each distinct message once. An event log that could not be written
   for a while is told with the number of events it cost, once it works again.
-* The heartbeat ends with `unwritten=`, `workers=<alive>/<total>`, `trails=` and `trails_age=` (seconds). A
+* The heartbeat ends with `unwritten=`, `workers=<alive>/<total>`, `trails=`, `trails_age=` (seconds) and
+  `devices=` (devices of this network seen in a day, left out while there are none). A
   sensor that runs but writes nothing, sees nothing or has old trails is so known to the server.
 
 ### Condensed observable store

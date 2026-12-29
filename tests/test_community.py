@@ -88,12 +88,12 @@ class ReportTest(Base):
 
     def test_setup(self):
         now = time.time()
-        rows = [{"sensor": "secret-one", "address": "local", "uptime": 1000, "captured": 5000000, "dropped": 5000, "last_seen": now}, {"sensor": "secret-two", "address": "10.0.0.9", "uptime": 1000, "captured": 9, "dropped": 9, "last_seen": now},
+        rows = [{"sensor": "secret-one", "address": "local", "uptime": 1000, "captured": 5000000, "dropped": 5000, "devices": 12, "last_seen": now}, {"sensor": "secret-two", "address": "10.0.0.9", "uptime": 1000, "captured": 9, "dropped": 9, "devices": 300, "last_seen": now},
                 {"sensor": "secret-dead", "address": "10.0.0.8", "uptime": 1000, "captured": 9, "dropped": 9, "last_seen": now - 90000}]
         config.ALERT_CHANNELS = [json.dumps({"id": "one", "kind": "telegram", "name": "secret", "settings": {"token": "secret"}})]  # nosec B105
         with mock.patch.object(log, "sensor_status", lambda: rows):
             setup = community.setup()
-        self.assertEqual([setup[_] for _ in ("sensors", "remote_sensors", "packets", "lost", "alerts", "cores")], [2, 1, 5000, 0.1, ["telegram"], community.CPU_CORES])
+        self.assertEqual([setup[_] for _ in ("sensors", "remote_sensors", "packets", "lost", "alerts", "cores", "devices")], [2, 1, 5000, 0.1, ["telegram"], community.CPU_CORES, [300, 12]])
         self.assertNotIn("secret", json.dumps(setup))
         self.assertNotIn("10.0.0.", json.dumps(setup))
         self.assertNotIn(socket.gethostname().lower(), json.dumps(setup))
@@ -1318,6 +1318,24 @@ class ServerTest(Base):
         checked = server.checked(json.dumps(dict(report, id="0" * 32, finds=report["finds"] + [old])).encode("utf8"))
         self.assertEqual((sorted(_[1] for _ in checked[5]), checked[6]), (["router.example.com/form", "shop.example.com/x.js"], checked[6]))
         self.assertFalse([_ for _ in checked[6] if "finds" in str(_)])
+
+    def test_how_many_devices_a_network_has(self):
+        self.store.published.load(["evil.example,vidar (malware),(static)", "ipify.example,ipinfo (suspicious),(static)"])
+        self.post(self.network(1, self.entry(devices=3), setup={"os": "debian 13", "sensors": 2, "devices": [300, 12]}))
+        self.post(self.network(2, self.entry(devices=3), self.entry("ipify.example", devices=389), setup={"os": "debian 13", "sensors": 1}), address="5.5.2.1")       # rc6 does not count
+        self.post(self.network(3, self.entry(devices=40), setup={"devices": [1]}), address="5.5.3.1")      # sees only the router
+        for number, bad in enumerate((7, [], [0], [-1], [True], ["5"], [10 ** 9], {"a": 1}), 4):
+            self.assertEqual(self.post(self.network(number, self.entry(devices=2), setup={"devices": bad}), address="5.5.%d.1" % number)[0], 200)
+        self.store.refresh()
+        found = {_["id"]: (_["sizes"], _["least"]) for _ in self.rows("networks")}
+        self.assertEqual([found[_] for _ in (1, 2, 3)], [([300, 12], 3), (None, 389), ([1], 40)])
+        self.assertEqual({found[_] for _ in range(4, 12)}, {(None, 2)})
+        trail = [_ for _ in self.rows("every") if _["trail"] == "evil.example"][0]
+        self.assertEqual({_["id"]: (_["devices"], _["sizes"], _["least"]) for _ in self.rows("reporters", "&id=%d" % trail["id"])}[1], (3, [300, 12], 3))
+        self.assertEqual((self.page("/api/network?id=1")[1]["sizes"], self.page("/api/network?id=2")[1]["least"]), ([300, 12], 389))
+        overview = self.page("/api/overview")[1]["contributors"]
+        self.assertEqual((overview["devices"], overview["exact"]), (312 + 389 + 40 + 8 * 2, False))
+        self.assertEqual({_["id"]: _["least"] for _ in self.page("/api/findings")[1]["people"]}.get(11), 2)
 
     def test_a_name_that_leads_to_a_sinkhole(self):
         """The domain is what is worth knowing: the address of the sinkhole is on the list already"""

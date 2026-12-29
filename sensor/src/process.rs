@@ -1229,6 +1229,7 @@ fn tcp(st: &mut WorkerState, packet_bytes: &[u8], ip_data: &[u8], header: &packe
     // carries both, and is still the start of a connection.
     if tcph.flags & 0x3f == 0x02 {
         st.meta.observe_open(ep.src, ep.dst, sec);
+        st.shared.seen.note(ep.src, &st.shared.own, sec);
         syn(st, ep, sec, usec);
         return;
     }
@@ -2293,6 +2294,9 @@ fn udp(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader, sec: u64
     let previous_digest = std::mem::replace(&mut st.last_udp_payload, digest);
     if previous == Some(stamp) && previous_digest == digest {
         return; // skip bursts
+    }
+    if ep.dst_port == 53 {
+        st.shared.seen.note(ep.src, &st.shared.own, sec);
     }
 
     let dns = ep.src_port == 53 || ep.dst_port == 53;

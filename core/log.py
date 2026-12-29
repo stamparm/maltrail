@@ -552,7 +552,7 @@ def heartbeat_event(data, source, seen=None):
     """Record a liveness datagram, and report whether that is what this was.
 
     The payload is `<epoch_sec> !HB <sensor> <version> <uptime_s> [<sent> [<captured> <dropped> [name=value ...]]]`
-    (unwritten=, workers=alive/all, trails=, trails_age= seconds). It leads with the epoch second
+    (unwritten=, workers=alive/all, trails=, trails_age= seconds, devices= of this network in a day). It leads with the epoch second
     because mts_open() requires that of anything signed - so a heartbeat gets the same replay
     bound as an event - and `!HB` cannot be confused with an event, whose second token is always a
     quoted local timestamp.
@@ -595,8 +595,8 @@ def heartbeat_event(data, source, seen=None):
     if number(6) is not None and number(7) is not None:
         status["captured"], status["dropped"] = number(6), number(7)
 
-    named = dict(re.findall(r"\b(unwritten|workers|trails|trails_age)=(\d{1,18}(?:/\d{1,6})?)(?= |$)", parts[8][:256].decode("ascii", "replace").strip())) if len(parts) > 8 else {}
-    for name in ("unwritten", "trails", "trails_age"):
+    named = dict(re.findall(r"\b(unwritten|workers|trails|trails_age|devices)=(\d{1,18}(?:/\d{1,6})?)(?= |$)", parts[8][:256].decode("ascii", "replace").strip())) if len(parts) > 8 else {}
+    for name in ("unwritten", "trails", "trails_age", "devices"):
         if named.get(name, "").isdigit():
             status[name] = int(named[name])
     if "/" in named.get("workers", ""):
@@ -604,6 +604,9 @@ def heartbeat_event(data, source, seen=None):
 
     # Since when no packet came in, and when an event was last lost: see sensor_problem()
     before = _sensor_status.get(sensor) or {}
+    if "devices" in status:         # it counts from one again after a restart, so the most of the last day is kept
+        kept = before.get("devices", 0) > status["devices"] and 0 <= status["last_seen"] - before.get("devices_at", 0) < 86400
+        status["devices"], status["devices_at"] = (before["devices"], before["devices_at"]) if kept else (status["devices"], status["last_seen"])
     if "captured" in status:
         same = before.get("captured") == status["captured"] and status["last_seen"] - before["last_seen"] <= SENSOR_STALE_AFTER and (before.get("uptime") or 0) <= (status["uptime"] or 0)
         status["captured_at"] = before.get("captured_at", before["last_seen"]) if same else status["last_seen"]

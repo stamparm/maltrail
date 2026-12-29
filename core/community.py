@@ -64,6 +64,7 @@ MAX_REPLY = 3 * 1024 * 1024 # bytes. A server gone bad must not take this one al
 MAX_NESTED = 40000          # objects and lists in it
 MAX_FOLLOWED = 50000        # trails of a day kept in memory while its log is read
 MAX_DEVICES = 1000
+MAX_SENSORS = 1000          # the busiest, whose devices are told apart
 MAX_NOTE = 500
 MAX_TOLD = 100              # reports by hand that are remembered, the latest
 MAX_TOLD_DAY = 30           # as many as community/server.py takes
@@ -327,6 +328,7 @@ def setup():
             "cores": CPU_CORES, "memory": int(round(pages / float(1 << 30))) or 1 if pages > 0 else None,
             "sensors": len(sensors), "remote_sensors": sum(_.get("address") != "local" for _ in sensors),
             "packets": int(sum((_.get("captured") or 0) / float(_["uptime"]) for _ in here)) if here else None, "lost": round(100.0 * dropped / (captured + dropped), 3) if captured else None,
+            "devices": sorted((_["devices"] for _ in sensors if _.get("devices")), reverse=True)[:MAX_SENSORS] or None,      # what each sees in a day
             "alerts": sorted(set(_["kind"] for _ in channels.active()))}
 
 

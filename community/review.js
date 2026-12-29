@@ -30,7 +30,7 @@
 
   // section: views, each [name, what it is, columns, what an empty one says, which number of the overview]
   var FOUND = ["pick", "find", "evidence", "where", "first", "choose"], SENT = ["trail", "type", "why", "did", "days", "last", "elsewhere", "flags"];
-  var HOSTS = ["network", "country", "runs", "saw", "first", "last", "flags"];
+  var HOSTS = ["network", "country", "size", "runs", "saw", "first", "last", "flags"];
   var SECTIONS = {
     overview: { views: { findings: ["", ""] } },
     decide: { views: {
@@ -76,6 +76,7 @@
     pick: ["", "36px", "", "pick"], trail: ["Trail", "22%", "trail", "wide"], type: ["Type", "68px", "type"], why: ["What it is", "19%", "", ""],
     spark: ["30 days", "116px", "", "opt"], devices: ["Devices", "84px", "devices", "n", "The most in one network. Many look like normal software, a single one like an infection"], act: ["", "306px", "", "act"],
     events: ["Events", "96px", "events", "n"],
+    size: ["Devices", "84px", "", "n", "How many devices its sensors saw in a day. With a +, its version does not count them, and that many contacted one trail"],
     network: ["Contributor", "112px", "name", "wide"], country: ["Country", "158px", "country"], runs: ["Runs on", "19%", "", "says"], 
     first: ["First", "76px", "first"], last: ["Last", "76px", "last"], days: ["Days", "66px", "days", "n", "Days with a report"], asked_names: ["Asked for", "24%", "", "says"],
     flags: ["", "212px", ""], reason: ["Why", "", "reason", "wide"], at: ["When", "124px", "at"], listed: ["In our list", "104px", ""], what: ["What", "", "", "wide"], elsewhere: ["Networks", "92px", "inside", "n", "Trusted networks where a device contacted it"]
@@ -108,6 +109,7 @@
   var regions; try { regions = new Intl.DisplayNames(["en"], { type: "region" }); } catch (e) { }
   function countryName(cc) { try { return regions && regions.of(cc) || cc; } catch (e) { return cc; } }
   function flag(cc) { return String.fromCodePoint(127397 + cc.charCodeAt(0), 127397 + cc.charCodeAt(1)); }
+  function size(r) { var said = (r.sizes || []).reduce(function (a, b) { return a + b; }, 0); return said && said >= (r.least || 0) ? n(said) : r.least ? n(r.least) + "+" : ""; }
   function country(cc) { return cc ? flag(cc) + " " + countryName(cc) : "not known"; }
   function called(q) { q = q.toLowerCase(); return q.length < 2 ? [] : facts.contributors.countries.map(function (c) { return c[0]; }).filter(function (cc) { return cc && (cc.toLowerCase() === q || q.length > 2 && countryName(cc).toLowerCase().indexOf(q) === 0); }); }
 
@@ -251,6 +253,7 @@
     switch (key) {
       case "pick": r.box = el("input", { type: "checkbox", "aria-label": "Select " + (r.how ? r.what : r.trail), onchange: picked }); r.box.disabled = !!r.kind; return add(r.box);
       case "trail": c.title = r.trail; return add(r.id ? el("a", { "class": "name", href: link("trail", "", r.id) }, shown(r)) : el("span", { "class": "name" }, shown(r)));
+      case "size": d = size(r); if (r.sizes && r.sizes.length > 1) c.title = "By sensor: " + r.sizes.map(n).join(", "); return add(el("span", { "class": "num" }, d || "-"));
       case "network": return add(el("a", { "class": "name", href: link("network", "", r.id) }, r.name));
       case "find": c.title = r.what; return add(el("span", { "class": "name" }, r.what), r.how !== "name" && el("div", { "class": "sub" }, HOW[r.how] || r.how));
       case "evidence": c.title = evidence(r); return add(evidence(r), beside(r) && el("div", { "class": "hot" }, beside(r)));
@@ -279,7 +282,7 @@
       case "listed": return add(tag(listed(r) ? "still there" : "removed", listed(r) ? "warn" : "good"));
       case "reason": case "what": c.title = d || ""; return add(d || el("span", { "class": "sub" }, "-"));
     }
-    return number(d);
+    number(d); if (key === "devices" && size(r)) add(el("span", { "class": "sub" }, " of " + size(r))); return c;
   }
   function table(a) {
     var view = SECTIONS[at.section].views[at.view], columns = view[2], head = el("tr"), body = el("tbody"), sorted = at.sort.replace("-", "");
@@ -409,7 +412,7 @@
     var h = el("h1", {}, r.name); flags(Object.assign({}, r, { note: "" })).forEach(function (t) { h.appendChild(t); }); h.appendChild(act);
     r.sent.forEach(function (d) { d.outside = d.trails - d.inside; });
     return el("section", { "class": "wrap facts" }, h, el.apply(null, ["p", { "class": "lead" }].concat(saw(r))),
-      list([["Country", country(r.country)], ["Runs on", [runs(r), "Maltrail " + r.version].filter(Boolean).join(", ")], ["Not understood", r.strange], ["Names", !r.says_names && "its version does not say which names were asked for under trails like .cc"], ["Sensors", r.sensors && n(r.sensors)], ["Traffic", r.packets !== null && r.packets !== undefined && n(r.packets) + " packets/s" + (r.lost !== null && r.lost !== undefined ? ", " + r.lost + "% lost" : "")],
+      list([["Country", country(r.country)], ["Runs on", [runs(r), "Maltrail " + r.version].filter(Boolean).join(", ")], ["Not understood", r.strange], ["Names", !r.says_names && "its version does not say which names were asked for under trails like .cc"], ["Sensors", r.sensors && n(r.sensors)], ["Devices", size(r) && size(r) + (r.sizes && r.sizes.length > 1 ? ", by sensor: " + r.sizes.map(n).join(", ") : "")], ["Traffic", r.packets !== null && r.packets !== undefined && n(r.packets) + " packets/s" + (r.lost !== null && r.lost !== undefined ? ", " + r.lost + "% lost" : "")],
         ["Reports", "on " + many(r.days, "day") + ", from " + date(r.first) + " to " + date(r.last)], ["Last report", many(r.trails, "trail") + (r.unknown ? ", " + n(r.unknown) + " of them on no list of ours, and dropped" : ", all on our lists")], ["Ignored because", r.ignored && r.note]]),
       chart("Trails per day, grey: attackers from outside", r.sent, [["a", "inside"], ["b", "outside"]]));
   }
@@ -472,7 +475,7 @@
       bad = box("Malware contacted from inside", a.malwares ? "A device in somebody's network contacted something we list as malware. " + (facts.inside ? "Either it is infected, or our list is wrong." : "All of it was looked at.") : "None. No contributor has a device that contacted something we list as malware.", a.malware.map(function (r) { return item(r); }), facts.inside ? all("decide about " + n(facts.inside), link("decide", "inside")) : null, a.malwares ? "" : "calm"),
       loud = box("What makes the most noise", top ? part >= 40 ? shown(top) + " alone makes " + part + "% of the events that start inside. Ask whether it belongs on the list." : "The events that start inside, by trail. What is at the top bothers people the most." : "Nothing yet.", a.loud.map(function (r) { return item(r, share(r)); }), top ? all("all " + n(a.contacted), trails("every", { from: "inside" })) : null),
       people = box("Who contributes", facts.today ? many(facts.today, "report") + " today so far." : "No report today yet.", a.people.map(function (r) {
-        return el("li", {}, el("div", {}, el("a", { "class": "who-is", href: link("network", "", r.id) }, country(r.country)), el("span", { "class": "sub" }, " since " + date(r.first) + ", " + (runs(r) || "system not said"))), el.apply(null, ["div", { "class": "sub" }].concat(saw(r))));
+        return el("li", {}, el("div", {}, el("a", { "class": "who-is", href: link("network", "", r.id) }, country(r.country)), el("span", { "class": "sub" }, " since " + date(r.first) + ", " + (size(r) ? size(r) + " devices, " : "") + (runs(r) || "system not said"))), el.apply(null, ["div", { "class": "sub" }].concat(saw(r))));
       }), all("all " + n(c.count), link("networks"))),
       fresh = box("Not on our list yet", a["new"].length ? "What several networks saw, or what attackers gave away themselves. This is where new trails come from." : "Nothing waits here. What is new shows up as the reports come in.", a["new"].map(function (x) {
         return el("li", {}, el("div", { "class": "at" }, flagsOf(x.countries).slice(0, 5).map(flag).join(" ")), el("div", {}, el("span", { "class": "name" }, x.what), " ", virustotal(x.what)), el("div", { "class": "sub" }, evidence(x)), beside(x) && el("div", { "class": "hot" }, beside(x)));
@@ -484,7 +487,7 @@
     var c = facts.contributors, places = c.countries.filter(function (x) { return x[0]; }).length, by = {}, sum = 0, days = [], week = 0, i, tiles = el("div", { "class": "tiles" });
     facts.joined.forEach(function (d) { by[d[0]] = d[1]; if (d[0] > daysBack(7)) week += d[1]; });
     for (i = 30; i >= 0; i--) { sum += by[daysBack(i)] || 0; days.push({ day: daysBack(i), networks: sum }); }
-    [[c.count, c.count === 1 ? "contributor" : "contributors"], [places, places === 1 ? "country" : "countries"], [week, "new this week"], [facts.today, "reported today"], [c.sensors, c.sensors === 1 ? "sensor" : "sensors"], [c.packets, "packets/s watched"], [facts.reported, "trails reported"]].forEach(function (t) { tiles.appendChild(el("div", {}, el("b", {}, n(t[0])), el("span", {}, t[1]))); });
+    [[c.count, c.count === 1 ? "contributor" : "contributors"], [places, places === 1 ? "country" : "countries"], [week, "new this week"], [facts.today, "reported today"], [c.sensors, c.sensors === 1 ? "sensor" : "sensors"], [c.devices, c.exact ? "devices watched" : "devices at least"], [c.packets, "packets/s watched"], [facts.reported, "trails reported"]].forEach(function (t) { tiles.appendChild(el("div", {}, el("b", {}, n(t[0])), el("span", {}, t[1]))); });
     return el("section", { "class": "wrap who" }, tiles, el("div", { "class": "shares" }, share("Countries", c.countries, country, function (x) { return countryName(x); }), share("Hardware", c.hardware, function (x) { return x || "not said"; }, function (x) { return x.split(",")[0]; }), share("Systems", c.systems, function (x) { return x || "not said"; }, function (x) { return x; }), chart("Contributors over time", days, [["a", "networks"]])));
   }
   function cards() {

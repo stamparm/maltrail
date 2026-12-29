@@ -180,6 +180,15 @@ class TestLogd(unittest.TestCase):
         self.assertEqual((row()["sent"], row()["uptime"]), (2, 20))
         self.assertNotIn("dropped", row())
 
+    def test_the_devices_of_a_day_outlive_a_restart_of_the_sensor(self):
+        row = lambda: L._sensor_status["home"]
+        beat = lambda at, devices: L.heartbeat_event(b"0 !HB home 4.0 10 5 9 0 unwritten=0 workers=1/1 trails=9 trails_age=5" + devices, "10.9.9.7", at)
+        for at, devices, wanted in ((1000, b" devices=42", 42), (2000, b" devices=3", 42), (3000, b" devices=50", 50), (3000 + 86399, b" devices=4", 50), (3000 + 86400, b" devices=5", 5)):
+            beat(at, devices)
+            self.assertEqual(row()["devices"], wanted, at)
+        beat(90000, b"")                                                    # an older sensor again
+        self.assertNotIn("devices", row())
+
 
 class TestIntakeShape(unittest.TestCase):
     """The receiver used to be a ThreadingUDPServer, so each event cost a fresh THREAD - and because the

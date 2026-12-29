@@ -487,6 +487,8 @@ def checked_setup(setup, reader=None):
             good = isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10 ** 9
         elif name == "lost":
             good = isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 100
+        elif name == "devices":         # of each sensor
+            good = isinstance(value, list) and 0 < len(value) <= 1000 and all(isinstance(_, int) and not isinstance(_, bool) and 0 < _ <= 10 ** 6 for _ in value)
         elif name == "container":
             good = isinstance(value, bool)
         elif name == "alerts" and isinstance(value, list):
@@ -541,6 +543,7 @@ SURVEY = (
     ("Processor", lambda _: {"x86_64": "x86-64", "amd64": "x86-64", "aarch64": "ARM, 64-bit", "arm64": "ARM, 64-bit", "armv7l": "ARM, 32-bit", "armv6l": "ARM, 32-bit"}.get(_.get("arch"), "Other")),
     ("Sensors", lambda _: _up_to(_["sensors"], 1, 2, 5, 10, 50) if _.get("sensors") else None),
     ("Where the sensors run", lambda _: None if not _.get("sensors") else "On the server" if not _.get("remote_sensors") else "Elsewhere" if _["remote_sensors"] == _["sensors"] else "On the server and elsewhere"),
+    ("Devices", lambda _: _up_to(sum(_["devices"]), 5, 20, 100, 500, 2000, 10000) if _.get("devices") else None),
     ("Traffic", lambda _: None if _.get("packets") is None else "%s packets/s" % _up_to(_["packets"], 100, 1000, 10000, 100000)),
     ("Alerts go to", lambda _: [kind.capitalize() for kind in _.get("alerts", ())] or "Nowhere"),
     ("Python", lambda _: _["python"] if re.match(r"3\.\d{1,2}\Z", _.get("python", "")) else None),
@@ -1265,7 +1268,7 @@ class Store(object):
                     "loud": some("s.inside > 0 AND s.info NOT IN ('domain (suspicious)', 'dynamic domain (suspicious)')", "s.asked DESC, t.trail"), "contacted": one("SELECT COUNT(*) FROM seen WHERE inside > 0"), "asked": one("SELECT IFNULL(SUM(asked), 0) FROM seen"),
                     "attackers": some("s.outside > 0", "s.outside DESC, s.came DESC, t.trail"), "came": one("SELECT COUNT(*) FROM seen WHERE outside > 0"), "shared": one("SELECT COUNT(*) FROM seen WHERE outside > 1"),
                     "new": [dict(_) for _ in db.execute("SELECT f.* FROM %s WHERE %s ORDER BY f.worth DESC, f.networks DESC, f.events DESC, f.what LIMIT 12" % (self.FOUND, self.FINDS["fresh"])).fetchall()],  # nosec B608
-                    "people": [dict(_, **self._sent_most(db, _["id"])) for _ in people]}
+                    "people": [dict(_, least=self._least(db, _["id"]).get(_["id"]), **self._sent_most(db, _["id"])) for _ in people]}
         return self._read(function)
 
     def rows(self, view, search="", sort="", page=0, size=PAGE, ident=0, countries="", wanted=None):
@@ -1325,6 +1328,10 @@ class Store(object):
         most = self._read(lambda db: [self._sent_most(db, _["id"]) for _ in retval["rows"]]) if view in self.NETWORKS else []
         for row, sent in zip(retval["rows"], most):
             row.update(sent)
+        if view in self.NETWORKS or view == "reporters":
+            least = self._read(lambda db: [self._least(db, _["id"]).get(_["id"]) for _ in retval["rows"]])
+            for row, devices in zip(retval["rows"], least):
+                row["least"] = devices
         if view in ("every", "inside") or view in self.PARTS:
             name = self._read(lambda db: (db.execute("SELECT trail FROM trails WHERE id = ?", (int(ident),)).fetchone() or ("",))[0]) if view == "reporters" else ""
             of = lambda _: (name, _["id"]) if view == "reporters" else (_["trail"], int(ident) if view in self.PARTS else None)
@@ -1358,22 +1365,32 @@ class Store(object):
     @staticmethod
     def _describe(row):
         setup = json.loads(row.pop("setup") or "{}")
-        row.update(system=_system(setup) if setup else "", hardware=_hardware(setup) if setup else "", sensors=setup.get("sensors"), packets=setup.get("packets"), lost=setup.get("lost"))
+        row.update(system=_system(setup) if setup else "", hardware=_hardware(setup) if setup else "", sensors=setup.get("sensors"), packets=setup.get("packets"), lost=setup.get("lost"), sizes=setup.get("devices"))
         return row
+
+    @staticmethod
+    def _least(db, ident=None):
+        """{network: the most of its devices that contacted one trail in a day}. That many it has at least, for versions that do not count them"""
+
+        days = ",".join("'%s'" % _day(_) for _ in range(-1, WINDOW + 1))
+        return dict(tuple(_) for _ in db.execute("SELECT network, MAX(devices) FROM hits WHERE day IN (%s) AND inbound = 0%s GROUP BY network" % (days, "" if ident is None else " AND network = %d" % ident)))  # nosec B608
 
     @staticmethod
     def _contributors(db):
         """Everybody who reported lately, whether it counts already or not, without the suspicious and the ignored"""
 
         countries, hardware, systems, sensors, packets, count = collections.Counter(), collections.Counter(), collections.Counter(), 0, 0, 0
-        for country, setup in db.execute("SELECT country, setup FROM networks WHERE ignored = 0 AND held <> 1 AND last >= ?", (_day(WINDOW),)):
+        least, devices, exact = Store._least(db), 0, True
+        for ident, country, setup in db.execute("SELECT id, country, setup FROM networks WHERE ignored = 0 AND held <> 1 AND last >= ?", (_day(WINDOW),)):
             setup, count = json.loads(setup or "{}"), count + 1
             countries[country or ""] += 1
             hardware[setup and _hardware(setup) or ""] += 1
             systems[setup and _system(setup) or ""] += 1
             sensors += setup.get("sensors") or 0
             packets += setup.get("packets") or 0
-        return {"count": count, "sensors": sensors, "packets": packets, "countries": countries.most_common(), "hardware": hardware.most_common(12), "systems": systems.most_common(12)}
+            said = sum(setup.get("devices") or ())
+            devices, exact = devices + max(said, least.get(ident) or 0), exact and said > 0
+        return {"count": count, "sensors": sensors, "devices": devices, "exact": exact, "packets": packets, "countries": countries.most_common(), "hardware": hardware.most_common(12), "systems": systems.most_common(12)}
 
     def overview(self):
         def function(db):
@@ -1416,7 +1433,7 @@ class Store(object):
                 raise Refused(404, "there is no such network")
             days = [_day(_) for _ in range(-1, WINDOW + 1)]         # each day by itself, the way the table is sorted
             sent = db.execute("SELECT day, COUNT(*) AS trails, SUM(inbound = 0) AS inside, SUM(events) AS events FROM hits WHERE day IN (%s) AND network = ? GROUP BY day ORDER BY day" % ",".join("?" * len(days)), days + [row["id"]]).fetchall()  # nosec B608
-            return dict(self._describe(dict(row)), sent=[dict(_) for _ in sent], **self._sent_most(db, row["id"]))
+            return dict(self._describe(dict(row)), sent=[dict(_) for _ in sent], least=self._least(db, row["id"]).get(row["id"]), **self._sent_most(db, row["id"]))
         return self._read(function)
 
     def _note(self, text, by=""):
@@ -1498,7 +1515,7 @@ FRONT = """<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport 
 <li>One that shows up on more networks every day is something that spreads.</li>
 <li>Everybody who takes part sees in the dashboard how many other networks saw the same threat.</li></ul>
 <h2>What is in a report</h2>
-<p>For each trail of the public lists that was hit on the day before: how many events, on how many devices, from outside or from inside, whether a connection was made, and whether somebody marked it as a false positive. Also what Maltrail runs on: system, hardware, number of sensors, traffic, lost packets and where alerts go. And what is not on a list yet but looks bad: the whole names under suspicious domains like .cc, who attacks, where attackers fetch malware from, suspicious traffic to the outside, and whether the device behind it looks infected. The version of Maltrail and a random id that tells one network from another go with it.</p>
+<p>For each trail of the public lists that was hit on the day before: how many events, on how many devices, from outside or from inside, whether a connection was made, and whether somebody marked it as a false positive. Also what Maltrail runs on: system, hardware, number of sensors, how many devices each sees, traffic, lost packets and where alerts go. And what is not on a list yet but looks bad: the whole names under suspicious domains like .cc, who attacks, where attackers fetch malware from, suspicious traffic to the outside, and whether the device behind it looks infected. The version of Maltrail and a random id that tells one network from another go with it.</p>
 <p>Never in it: your own trails, local addresses, names of devices, sensors or users, and times of day.</p>
 <p>The address a report comes from is not stored. Its country is, and a keyed hash of its range, so that nobody can pose as many networks. Single reports are deleted after %d days, then only totals stay. Who leaves is deleted at once.</p>
 <h2>Join or leave</h2>
