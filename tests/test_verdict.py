@@ -175,6 +175,7 @@ CASES = [
     row("10.0.0.5", WEB, "8080", "TCP", "URL", "r.example(/gate.php) (HTTP 404)"),
     row("10.0.0.5", WEB, "8080", "TCP", "URL", "r2.example(/a), \\(x\\) y"),
     row("fe80::5", WEB, "443", "TCP", "DNS", "s.example"),
+    row("10.0.0.5", WEB, "80", "TCP", "HTTP", "X-Sinkhole: malware-sinkhole", "sinkhole response (malware)", "(heuristic)"),
     # a server of ours with a public address reaches out
     row("198.51.100.20", WEB, "443", "TCP", "IP", "203.0.113.20 (connected)"),
     row("198.51.100.20", WEB, "443", "TCP", "IP", "203.0.113.21 (refused)"),

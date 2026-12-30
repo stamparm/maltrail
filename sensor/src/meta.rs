@@ -432,7 +432,15 @@ impl MetaStore {
         if !self.enabled || name.is_empty() {
             return;
         }
-        let peer = is_local_peer(client).then_some(client);
+        self.observe_dns_by(name, sec, is_local_peer(client).then_some(client));
+    }
+
+    /// `observe_dns` for a caller that knows whether the client is a device of ours (`WorkerState::is_device`).
+    #[inline]
+    pub fn observe_dns_by(&mut self, name: &str, sec: u64, peer: Option<Ip>) {
+        if !self.enabled || name.is_empty() {
+            return;
+        }
         if let Some(host) = peer {
             self.contact(name, host, sec);
         }
@@ -475,7 +483,15 @@ impl MetaStore {
     /// `src` opens a TCP connection to `dst`: once per SYN, not per packet.
     /// ponytail: UDP to a bare address is not remembered by host, it would be a map lookup per packet
     pub fn observe_open(&mut self, src: Ip, dst: Ip, sec: u64) {
-        if !self.enabled || !is_local_peer(src) || is_local_peer(dst) || is_junk_ip(dst) {
+        if !is_local_peer(src) || is_local_peer(dst) {
+            return;
+        }
+        self.observe_open_by(src, dst, sec);
+    }
+
+    /// `observe_open` for a caller that knows that `src` is a device of ours and `dst` is not.
+    pub fn observe_open_by(&mut self, src: Ip, dst: Ip, sec: u64) {
+        if !self.enabled || is_junk_ip(dst) {
             return;
         }
         if let Some(row) = self.contacts.ips.get_mut(&(dst, src)) {

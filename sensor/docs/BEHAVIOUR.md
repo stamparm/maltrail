@@ -147,12 +147,12 @@ rows on a 362k-row store, and ~2x the file per flush at the 2M-row cap.
 | detection | what triggers it |
 | --- | --- |
 | IP and IP:port trails on TCP | the SYN of a connection to or from a listed address (ECN-setup SYNs included: ECE/CWR are ignored); `IPORT` when the `address:port` key matched. To a listed host, `attacker` listings are not reported (noise the host provoked); from one, `malware` listings are not (backscatter); `parking site` only on ports 80/443 |
-| IP and IP:port trails on UDP, IP trails on other protocols | the same two-sided rule for UDP, on port 53 when the datagram is no DNS question that is looked up (a PTR question, `foo.local`, not DNS at all), where an answer to a peer that spoke first is not our host reaching out; echo requests only for ICMP |
+| IP and IP:port trails on UDP, IP trails on other protocols | the same two-sided rule for UDP, on port 53 when the datagram is no DNS question that is looked up (a PTR question, `foo.local`, not DNS at all), where an answer to a peer that spoke first is not our host reaching out, and what a listed peer answers to our own datagram is no second event; echo requests only for ICMP, and from a listed address `malware` listings are not reported there either |
 | Domain trails | DNS queries over UDP and TCP (every type but PTR; the A and AAAA questions of one dual-stack lookup are one event), HTTP `Host` (header names in any case; when the server's address is listed too, the graver of the two is the event), TLS and QUIC SNI (QUIC v1, v2 and drafts 29 to 32): exact names, parent domains (`(sub).listed.example`), `.onion` gateways, wildcard trails; infrastructure names under a suspicious parent and the bare domain of a dynamic-DNS provider are skipped |
 | DNS answers | a listed name behind a CNAME, SVCB or HTTPS record; sinkhole and parking addresses among all A and AAAA records, reported with the client as the source. A listed malware address in an answer is no event of its own: the connection to it is |
 | URL, path and host trails | the full candidate list from the request line, including the POST body |
 | HTTP heuristics | SQL/XML/PHP/LDAP/XSS/XXE/SSTI injection, data leakage, config-file access, remote code execution, directory traversal, web scanners, DNS changers, direct-download extensions, suspicious paths, missing `Host`, proxy probes, IoT-malware downloads from a bare IP |
-| HTTP responses | sinkhole banners, seized-domain `<title>`s, suspicious content types |
+| HTTP responses | sinkhole banners, seized-domain `<title>`s, suspicious content types, all reported with the client as the source |
 | User agents | `data/ua.txt` patterns, minus `WHITELIST_UA_REGEX` |
 | TLS fingerprints | SHA-1 of the server certificate, JA3 and JA4 of the ClientHello, against trail keys of those shapes (`CHECK_TLS_FINGERPRINTS`) |
 | `port_scanning` | SYN and the NULL/FIN/XMAS stealth flags to many ports of one host within `SCAN_WINDOW`. From the own network to the internet only when a port below 1024 is among them, as torrent clients dial many high ports of one address |
@@ -201,7 +201,7 @@ a `(heuristic)` reference, never `malware`. The state behind them is bounded
    botted router's DHT query) is matched only on the datagram that came in. For a `malware` listing
    that holds for two to four minutes after the peer's last datagram; what our host sends it later is reported.
 7. **Malware goes out.** A `malware` listing found in what an outside client sends one of our
-   servers - URL or path, `Host`, SNI, JA3/JA4 - is not reported: it is a scanner or a bot, not an
+   servers - URL or path, `Host`, SNI, JA3/JA4, a question to our DNS server - is not reported: it is a scanner or a bot, not an
    infection here. "Ours" is private address space (IPv6: `fc00::/7`, `fe80::/10`), an address of the
    sensor's own machine, or the learned local prefix (the busiest IPv4 /16 and IPv6 /48 among the
    sources). When only one end is private or the machine's own, that end is ours and the prefix is not

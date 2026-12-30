@@ -19,7 +19,7 @@
 use std::path::Path;
 
 use maltrail_sensor::meta::{self, MetaStore};
-use maltrail_sensor::testkit::{dns_query, http_get, ipv4, tcp, udp, Harness, HarnessOptions};
+use maltrail_sensor::testkit::{dns_query, http_get, ipv4, ipv6, tcp, udp, Harness, HarnessOptions};
 
 /// A harness with the store switched on, writing into its own log directory.
 fn harness() -> Harness {
@@ -94,6 +94,40 @@ fn a_name_a_visitor_asks_our_server_for_is_not_remembered() {
     h.feed_ip(&ipv4(6, "192.168.0.5", "93.184.216.34", &get), 200); // one of ours who asks for it
     h.state.meta.flush();
     assert_eq!(meta::lookup(&db_of(&h), "leaksite.net").expect("our own").first_seen, 200);
+    // the same for a question to our DNS server
+    for (sec, client) in [(300, "85.155.14.11"), (400, "192.168.0.5")] {
+        let ask = udp(40000, 53, &dns_query("asked.net", 1, 1, 0x0100));
+        h.feed_ip(&ipv4(17, client, "192.168.0.200", &ask), sec);
+    }
+    h.state.meta.flush();
+    assert_eq!(meta::lookup(&db_of(&h), "asked.net").expect("our own").first_seen, 400);
+}
+
+#[test]
+fn a_device_with_a_public_ipv6_address_is_remembered() {
+    let mut options = HarnessOptions::heuristics();
+    options.extra.push("USE_CONDENSED_STORAGE true".to_string());
+    let mut h = Harness::with_options(&[], options);
+    let ours = "2001:db8:1:2::7";
+    for i in 0..8u8 {
+        // the network learns its own prefix from who connects out
+        let host = format!("2001:db8:1:2::{}", 7 + i);
+        h.feed_ip(&ipv6(6, &host, "2606:4700::1", &tcp(50000 + u16::from(i), 443, 0x02, b"")), 100);
+    }
+    h.feed_ip(&ipv6(17, ours, "2606:4700::1111", &udp(40000, 53, &dns_query("asked.net", 1, 1, 0x0100))), 200);
+    h.feed_ip(&ipv6(6, "2a00:1450:4001::9", ours, &tcp(50000, 80, 0x02, b"")), 210); // a visitor
+    h.state.meta.flush();
+    let hosts = |what: &str| -> i64 {
+        let db = rusqlite::Connection::open(db_of(&h)).unwrap();
+        let key = match what.parse::<std::net::Ipv6Addr>() {
+            Ok(ip) => rusqlite::types::Value::Blob(ip.octets().to_vec()),
+            Err(_) => rusqlite::types::Value::Text(what.to_string()),
+        };
+        let sql = "SELECT (SELECT COUNT(*) FROM contacts WHERE observable = ?1) + (SELECT COUNT(*) FROM contacts_delta WHERE observable = ?1)";
+        db.query_row(sql, [key], |row| row.get(0)).unwrap()
+    };
+    assert!(hosts("asked.net") > 0 && hosts("2606:4700::1") > 0);
+    assert_eq!(hosts(ours), 0, "a visitor is no device of ours");
 }
 
 #[test]

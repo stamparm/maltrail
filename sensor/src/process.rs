@@ -373,6 +373,7 @@ fn remember_name(st: &mut WorkerState, query: &str, sec: u64, ep: Endpoints) {
     // ransomware sites, looking for the machine behind them, and once such a name was listed it read "this network
     // was in contact with it".
     if st.meta.is_enabled() && (st.ours(ep.src) || !st.ours(ep.dst)) {
+        let peer = st.is_device(ep.src).then_some(ep.src);
         let name = query.split(':').next().unwrap_or(query).trim_end_matches('.');
         let last_label = name.rsplit('.').next().unwrap_or(name);
         if !name.bytes().all(|b| b.is_ascii_digit() || b == b'.')
@@ -381,10 +382,10 @@ fn remember_name(st: &mut WorkerState, query: &str, sec: u64, ep: Endpoints) {
             if name.bytes().any(|b| b.is_ascii_uppercase()) {
                 let lowered = name.to_ascii_lowercase();
                 if settings::is_valid_dns_name(&lowered) {
-                    st.meta.observe_dns(&lowered, sec, ep.src);
+                    st.meta.observe_dns_by(&lowered, sec, peer);
                 }
             } else if settings::is_valid_dns_name(name) {
-                st.meta.observe_dns(name, sec, ep.src);
+                st.meta.observe_dns_by(name, sec, peer);
             }
         }
     }
@@ -1228,7 +1229,9 @@ fn tcp(st: &mut WorkerState, packet_bytes: &[u8], ip_data: &[u8], header: &packe
     // SYN set, ACK/FIN/RST/PSH/URG clear. ECE and CWR are ignored: an ECN-setup SYN (RFC 3168)
     // carries both, and is still the start of a connection.
     if tcph.flags & 0x3f == 0x02 {
-        st.meta.observe_open(ep.src, ep.dst, sec);
+        if st.meta.is_enabled() && st.is_device(ep.src) && !st.is_device(ep.dst) {
+            st.meta.observe_open_by(ep.src, ep.dst, sec);
+        }
         st.shared.seen.note(ep.src, &st.shared.own, sec);
         syn(st, ep, sec, usec);
         return;
@@ -1586,6 +1589,9 @@ fn http_response(st: &mut WorkerState, tcp_data: &str, ep: Endpoints, sec: u64, 
             write_annotated(st, held, code.map(|c| format!("HTTP {c}")).as_deref());
         }
     }
+    // Our device asked and the server only answered: named the other way round, an infected device read as the
+    // victim of a stranger. The DNS answers are turned the same way.
+    let ep = Endpoints { src: ep.dst, src_port: ep.dst_port, dst: ep.src, dst_port: ep.src_port };
     // GENERIC_SINKHOLE_REGEX over the first 2000 CHARACTERS (not bytes) of the response
     let head: String = tcp_data.chars().take(2000).collect();
     if let Some(m) = st.statics.generic_sinkhole.find(&head) {
@@ -1669,7 +1675,12 @@ fn http_source_field(st: &WorkerState, ep: Endpoints, packet_bytes: &[u8]) -> St
             let ip = caps
                 .get(2)
                 .and_then(|m| std::str::from_utf8(m.as_bytes()).ok())
-                .and_then(|v| v.parse::<std::net::IpAddr>().ok());
+                .and_then(|v| v.parse::<std::net::IpAddr>().ok())
+                // "192.168.1.50" said by somebody outside is a host of THEIR network, not the one we have here
+                .filter(|ip| {
+                    ep.src.is_local()
+                        || !crate::addr::parse_canonical_ip(&ip.to_string()).is_some_and(|ip| ip.is_local())
+                });
             if let Some(ip) = ip {
                 field = format!("{field},{ip}");
             }
@@ -1719,6 +1730,8 @@ fn name_of(host: &str) -> &str {
 /// http://1.2.3.4/mirai.arm7, with a port or without.
 fn is_dropper_url(st: &WorkerState, host: &str, path: &str) -> bool {
     let address = http::without_port(host).unwrap_or(host);
+    // "[2001:db8::9]" is as bare an address as a dotted one, which is what the pattern knows
+    let address = if address.starts_with('[') && address.ends_with(']') { "0.0.0.0" } else { address };
     st.statics.dotted_host.is_match(address)
         && st.statics.suspicious_direct_ip_url.is_match(&format!("{address}{path}"))
 }
@@ -2360,7 +2373,8 @@ fn udp_addresses(st: &mut WorkerState, ep: Endpoints, stamp: FlowStamp, sec: u64
             Asked::Lately => false,
             Asked::Before => v.info.contains("malware"),
         })
-        .or_else(|| side(ep.src, ep.src_port, "malware"))
+        // what answers our own datagram is told with it, not as a second thing that came in
+        .or_else(|| if asked == Asked::No { side(ep.src, ep.src_port, "malware") } else { None })
         .map(|(ip, port, v, drop)| (ip, port, v.info.to_string(), v.reference.to_string(), drop));
 
     if let Some((trail_ip, trail_port, info, reference, suppressed)) = hit {
@@ -2548,7 +2562,13 @@ fn dns_name(
     // before the standard-query check, so a response-only capture still contributes. The client
     // is the source of a query and the destination of a response.
     let client = if dns_data.get(2).is_some_and(|b| b & 0x80 != 0) { ep.dst } else { ep.src };
-    st.meta.observe_dns(query, sec, client);
+    // Not what a visitor asks OUR DNS server (see remember_name).
+    let server = if client == ep.src { ep.dst } else { ep.src };
+    let remembered = st.meta.is_enabled() && (st.ours(client) || !st.ours(server));
+    if remembered {
+        let peer = st.is_device(client).then_some(client);
+        st.meta.observe_dns_by(query, sec, peer);
+    }
 
     let label_count = dots.label_count();
     // The whitelist DEPTH for the FULL query name, computed once for this packet. `query` is
@@ -2682,7 +2702,7 @@ fn dns_name(
                 let trail = format!("{} ({query})", ep.dst.render().as_str());
                 emit_ep(st, sec, usec, ep, proto, TRAIL::IP, Field::Text(trail), &info, &reference);
                 true
-            } else if let Some(hit) = st.trails.db().get_ip(ep.src) {
+            } else if let Some(hit) = st.trails.db().get_ip(ep.src).filter(|hit| !hit.info.contains("malware")) {
                 let (info, reference) = (hit.info.to_string(), hit.reference.to_string());
                 let trail = ep.src.render().as_str().to_string();
                 emit_ep(st, sec, usec, ep, proto, TRAIL::IP, Field::Text(trail), &info, &reference);
@@ -2693,6 +2713,7 @@ fn dns_name(
 
             // Over UDP the listed name's event waits for the answer (`dns_outcome`); over TCP it is written at once.
             let mut domain = false;
+            st.client_request = Some(ep); // a stranger asking OUR server for a listed name is no infection here
             if proto == PROTO::UDP {
                 let conn = (ep.src, ep.src_port, ep.dst, ep.dst_port);
                 hold_answer(st, conn, sec, crate::state::ANSWER_WAIT_SECS, crate::state::Await::Answer, |st| {
@@ -2701,6 +2722,7 @@ fn dns_name(
             } else {
                 domain = check_domain_inner(st, query, sec, usec, ep, proto, Some(wl_query), None);
             }
+            st.client_request = None;
             if domain || ip_hit {
                 st.last_dns_hit = Some((sec, ep.src, ep.dst, type_, query.to_string()));
             }
@@ -2721,14 +2743,16 @@ fn dns_name(
     // and kept as local passive DNS (before the heuristics gate, so USE_HEURISTICS false still
     // builds it).
     let wants = st.wants_name(query);
-    if flags_high & 0x80 != 0 && flags_low & 0x0f == 0 && (wants || st.meta.is_enabled()) {
+    if flags_high & 0x80 != 0 && flags_low & 0x0f == 0 && (wants || remembered) {
         let (mut addrs, mut n) = ([None; dns::MAX_ADDRS], 0);
         dns::for_each_addr(dns_data, name_end, |addr| {
             addrs[n] = Some(addr);
             n += 1;
         });
         for addr in addrs[..n].iter().flatten() {
-            st.meta.observe_dns_pair(query, *addr, sec);
+            if remembered {
+                st.meta.observe_dns_pair(query, *addr, sec);
+            }
         }
         if n > 0 && wants {
             st.shared.names.remember(ep.dst, query, addrs[..n].iter().flatten().copied());
@@ -2958,7 +2982,13 @@ fn other_proto(st: &mut WorkerState, ip_data: &[u8], header: &packet::IpHeader, 
     st.metrics.trail_lookups += 1;
     let hit =
         st.trails.db().get_ip(header.dst).map(|v| (header.dst, v.info.to_string(), v.reference.to_string())).or_else(
-            || st.trails.db().get_ip(header.src).map(|v| (header.src, v.info.to_string(), v.reference.to_string())),
+            || {
+                st.trails
+                    .db()
+                    .get_ip(header.src)
+                    .filter(|v| !v.info.contains("malware")) // it knocks, as a SYN or a datagram of its own does
+                    .map(|v| (header.src, v.info.to_string(), v.reference.to_string()))
+            },
         );
 
     if let Some((trail_ip, info, reference)) = hit {

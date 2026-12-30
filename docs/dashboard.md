@@ -99,7 +99,9 @@ A search takes up to 10 seconds and starts with the newest day. If the logs are 
 all days, and the result then says how many it has searched. Raise `HUNT_TIME_BUDGET` in that case.
 
 A threat marked **retro** was found the other way round: the trail was added today, and the device had contacted it
-before.
+before. This works for names and for whole addresses. The sensor does not remember ports and paths, so trails like
+`1.2.3.4:4444` or `example.com/gate.php` are found from the day they are listed, not before. An address counts when a
+device opened a TCP connection to it or got it as the answer for a name. Somebody who only scanned you does not count.
 
 ## Other views
 

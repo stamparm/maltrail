@@ -136,6 +136,18 @@ class TestHunt(ListingTestCase):
         self.assertEqual([(_["trail"], _["peer"], _["first_seen"] // DAY) for _ in hits],
                          [("evil.com", "192.168.0.7", 10), ("198.51.100.77", "192.168.0.9", 11), ("evil.com", "192.168.0.8", 13)])
 
+    def test_a_scanner_somebody_looked_up_was_not_contacted(self):
+        # 609 scanners of one network, their names looked up later for a log: each was a high event against the
+        # server they had knocked at
+        remote = M.SCOPE_REMOTE << 1
+        os.remove(self.db)
+        write_store_v2(self.db, [("192.0.2.1", remote, 5 * DAY, 12 * DAY, 9, "192.168.0.200", 1),       # knocked, then looked up
+                                 ("192.0.2.2", remote, 11 * DAY + 2, 12 * DAY, 9, "192.168.0.200", 1),   # looked up, then contacted
+                                 ("asked.example", M.FLAG_DNS, 11 * DAY, 11 * DAY, 1, "192.168.0.7", 1)],
+                       [], pairs=[("scan.example", "192.0.2.1", 11 * DAY, 11 * DAY, 1), ("asked.example", "192.0.2.2", 11 * DAY, 11 * DAY, 1)])
+        hits = L.hunt([("192.0.2.1", "x (malware)", "f"), ("192.0.2.2", "x (malware)", "f")], 20 * DAY, self.db)
+        self.assertEqual([(_["trail"], _["peer"], _["first_seen"]) for _ in hits], [("192.0.2.2", "192.168.0.7", 11 * DAY)])
+
     def test_one_tunnel_does_not_use_up_the_events(self):
         dns = M.FLAG_DNS
         os.remove(self.db)

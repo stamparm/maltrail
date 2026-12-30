@@ -498,6 +498,8 @@ def _verdict(threat, names):
         return "%s connected to it" % src, "Your DNS resolver looked the name up, and that host opened %s %s s later under the same name." % (_host(dst, dport), delay)
     if "connected" in facts:
         return "The connection was made", "%s reached %s%s." % (who, threat.connected_to or (threat.type != "DNS" and threat.dst) or "it", " and asked it for %s" % threat.asked_for if threat.asked_for else "")
+    if threat.info.startswith("sinkhole response"):
+        return "Taken down: a sinkhole answered", "Nobody is at the other end any more, but what made %s ask is probably still there." % who
     if not codes and _spoke(threat):
         return "The connection was made", "%s opened %s and %s" % (who, threat.tcp_to, "named it there." if threat.type == "DNS" else "sent this.")
     if codes:

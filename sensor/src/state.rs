@@ -613,6 +613,13 @@ impl WorkerState {
         ip.is_local() || self.shared.own.contains(&ip)
     }
 
+    /// A device of this network, for the network memory. For a public IPv4 address only this machine's own is
+    /// certain; IPv6 has no private space to go by, there the learned prefix says it. A quiet network can learn
+    /// a visitor's, so nothing that accuses a device (`device_sign`) asks here.
+    pub fn is_device(&mut self, ip: Ip) -> bool {
+        !ip.is_localhost() && (self.surely_ours(ip) || matches!(ip, Ip::V6(_)) && self.in_learned_network(ip))
+    }
+
     pub fn in_learned_network(&mut self, ip: Ip) -> bool {
         match ip {
             Ip::V4(_) => ip.render().as_str().starts_with(self.local_prefix().as_str()),

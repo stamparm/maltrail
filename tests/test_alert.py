@@ -146,6 +146,16 @@ class ThrottleTest(unittest.TestCase):
         self.assertFalse(alert.throttled(event, now=1000))
         self.assertFalse(alert.throttled(event, now=1000))
 
+    def test_what_was_told_as_connected_is_not_told_again(self):
+        # the next lookup of the same name carries no "(connected ...)" and sent the same words a second time
+        def event(second, name, note="", src="10.0.0.5"):
+            return {"time": "2026-11-05 10:00:%02d" % second, "src_ip": src, "trail": name + note, "info": "lummac2 (malware)", "reference": "(static)", "type": "DNS"}
+        self.assertFalse(alert.throttled(event(0, "evil.biz", " (connected 1.2.3.4:443)"), now=1000))
+        self.assertTrue(alert.throttled(event(9, "evil.biz"), now=1009))
+        # looked up first, connected later: that is news
+        self.assertFalse(alert.throttled(event(10, "evil.biz", src="10.0.0.6"), now=1010))
+        self.assertFalse(alert.throttled(event(12, "evil.biz", " (connected 1.2.3.4:443)", "10.0.0.6"), now=1012))
+
     def test_one_threat_is_one_message_whatever_its_spelling(self):
         # The dashboard folds every "(label).com" long-domain hit from one host into one threat;
         # keyed on the raw trail, each spelling was a message of its own.

@@ -224,6 +224,16 @@ def hunt(new, listed_at, db_path=None):
                 hit = dict(row, observable=observable, trail=trail, info=info, reference=reference, kind=kind,
                            resolved=resolved[0]["observable"] if resolved else None)
                 devices = [(host, first or row["first_seen"]) for host, (first, _) in meta._contacts_with(con, observable, under=False).items()]
+                if kind == "ip" and not devices:
+                    # Known only from a DNS answer. One that sent us packets before anybody here looked its name up is a
+                    # scanner somebody got curious about, and the device it had knocked at stood there as the one that
+                    # contacted it. Otherwise it was whoever asked for the name, and then.
+                    pairs = [_ for _ in meta._related_with(con, observable) if _["first_seen"] <= row["first_seen"] + 60]
+                    if not pairs:
+                        continue
+                    since = min(_["first_seen"] for _ in pairs)
+                    askers = set(host for _ in pairs for host in meta._contacts_with(con, _["observable"], under=False))
+                    devices = [(host, since) for host in sorted(askers)] or [(row.get("peer"), since)]
                 hits.extend(dict(hit, peer=host, first_seen=first) for host, first in devices or [(row.get("peer"), row["first_seen"])] if first < listed_at)
     finally:
         con.close()

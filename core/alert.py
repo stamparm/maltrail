@@ -168,6 +168,8 @@ def throttled(event, now=None, channel=""):
                 del _throttle[old]
 
         _throttle[key] = now
+        if key[1].endswith("\x01through"):      # told as connected: what it does next is no news
+            _throttle[(key[0], key[1][:-len("\x01through")])] = now
         return False
 
 

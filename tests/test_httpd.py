@@ -933,6 +933,13 @@ class TestHttpd(unittest.TestCase):
             f.write('"%s 23:59:59.000001" s1 10.0.0.9 40000 9.9.9.9 53 UDP DNS (hunt-me).example-tld "domain (suspicious)" (static)\n' % day)
         obj = json.loads(_http(self.port, "GET", "/hunt?q=hunt-me.example-tld", cookie=ck)[2].decode("utf8"))
         self.assertEqual(obj["counts"], {day: 1})
+        # in a user agent the brackets fall inside a word: 172 lines, and "No hits"
+        with open(path, "w") as f:
+            f.write('"%s 23:59:59.000001" s1 8.8.4.4 40000 10.0.0.9 80 TCP UA "r00ts3c(-owned-you)" "user agent (suspicious)" (heuristic)\n' % day)
+        obj = json.loads(_http(self.port, "GET", "/hunt?q=r00ts3c-owned-you", cookie=ck)[2].decode("utf8"))
+        self.assertEqual(obj["counts"], {day: 1})
+        # an IPv6 network was looked for as text, and the answer was "No hits"
+        self.assertIn("IPv4", json.loads(_http(self.port, "GET", "/hunt?q=2a06:98c0:3600::/64", cookie=ck)[2].decode("utf8"))["error"])
 
     def test_hunt_retro_search(self):
         # retro-hunt: historical IOC sweep across daily logs -> per-day counts + capped samples, bounded + scoped

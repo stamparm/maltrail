@@ -1411,6 +1411,7 @@
       t.events.some(function (r) { var m = / \(connected ([^)]+)\)$/.exec(r[8]); if (m) at = m[1]; return !!m; });
       return ["bad", "The connection was made", who + " reached " + (at || (t.type !== "DNS" && setList(t.dstS)[0]) || "it") + (askedFor(t) ? " and asked it for " + askedFor(t) : "") + "."];
     }
+    if (/^sinkhole response/.test(t.info)) return ["unk", "Taken down: a sinkhole answered", "Nobody is at the other end any more, but what made " + who + " ask is probably still there."];
     if (!codes.length && spoke(t)) {
       t.events.some(function (r) { if (r[6] === "TCP" && r[5] !== "53" && r[3] !== "53") at = hostText(r[4], r[5]); return !!at; });
       return ["bad", "The connection was made", who + " opened " + (at || "a connection") + " and " + (t.type === "DNS" ? "named it there." : "sent this.")];
@@ -1689,7 +1690,7 @@
         '<div class="dwr-info">' + esc(("" + t.info).replace(RETRO_RX, "")) + (t.ref ? '  <span class="dwr-ref">' + esc(t.ref) + '</span>' : '') + ' <span class="dwr-source" id="dwr_source"></span></div>' +
         (aka.length ? '<div class="dwr-aka" title="' + esc(aka.join(", ")) + '">also known as ' + esc(aka.slice(0, 8).join(", ")) + (aka.length > 8 ? ' <span class="dwr-ref">+' + (aka.length - 8) + '</span>' : '') + '</div>' : '') +
         attackChipsHTML(t.info) +
-        (RETRO_RX.test(t.info) ? '<div class="dwr-retro"><b>RETRO detection.</b> This was first seen on your network on <b>' + esc(RETRO_RX.exec(t.info)[1]) + '</b>, before the trail was listed' + (RETRO_RX.exec(t.info)[2] ? ', under ' + RETRO_RX.exec(t.info)[2] + ' names' : '') + '. The event time is when the trail update found it.' + (t.src === "-" ? '' : ' Every device that contacted it has an event of its own.') + '</div>' : '') +
+        (RETRO_RX.test(t.info) ? '<div class="dwr-retro"><b>RETRO detection.</b> ' + (t.src === "-" ? 'This was first seen on your network' : 'This device is known to have contacted it') + ' on <b>' + esc(RETRO_RX.exec(t.info)[1]) + '</b>, before the trail was listed' + (RETRO_RX.exec(t.info)[2] ? ', under ' + RETRO_RX.exec(t.info)[2] + ' names' : '') + '. The event time is when the trail update found it.' + (t.src === "-" ? '' : ' Every device that contacted it has an event of its own.') + '</div>' : '') +
         (falseAlarm(t) === null ? '' : '<div class="dwr-retro"><b>' + (falseAlarm(t) === RETIRED ? 'No longer on the list.</b> We took this trail off Maltrail\'s list, because it was wrong or too old. You get no alerts about it, and it goes with your next trail update.' : 'Known false alarm.</b> ' + esc(falseAlarm(t)) + '. The Maltrail community looked at this trail. You get no alerts about it, and it is being corrected in the list.') + '</div>') +
         '<div class="dwr-retro" id="dwr_confirmed" hidden></div>' +
         '<div class="dwr-verdict v-' + v[0] + '"><b>' + esc(v[1]) + '</b><span>' + esc(v[2]) + '</span>' + (adviceOf(t, v) ? '<em>' + esc(adviceOf(t, v)) + '</em>' : '') + '</div>' +

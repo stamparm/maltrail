@@ -407,7 +407,8 @@ def _hunt_sample(line):
 def _hunt_candidates(f, needle):
     """The raw lines of `f` that can contain `needle` once lower-cased, in file order."""
 
-    return _candidates(f, [needle.encode(UNICODE_ENCODING)], fold=True)
+    # user agents always: there the sensor's brackets fall inside a word, "r00ts3c(-owned-you)"
+    return _candidates(f, [needle.encode(UNICODE_ENCODING), b" ua ", b'"ua"'], fold=True)
 
 
 def _scope_needles(addresses, netmasks):
@@ -4171,6 +4172,9 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             query = (params.get("q") or "").replace('"', "").strip()       # the log doubles a quote, and nobody types it so
             if len(query) < HUNT_MIN_QUERY:
                 return json.dumps({"error": "query too short (min %d chars)" % HUNT_MIN_QUERY, "counts": {}, "samples": [], "truncated": False, "scanned": 0})
+
+            if re.match(r"\A[0-9a-fA-F]*:[0-9a-fA-F:.]*/\d{1,3}\Z", query):     # "No hits" would be a lie
+                return json.dumps({"error": "Only an IPv4 network can be searched. Search for the address, or for its beginning", "counts": {}, "samples": [], "truncated": False, "scanned": 0})
 
             q_v6 = meta.normalize(query) if ":" in query and "/" not in query else None
             q_v6 = canonical_ip_trail(q_v6) if q_v6 and ":" in q_v6 else None       # as the log spells it
