@@ -2880,6 +2880,14 @@ console.log(wlNames({ type: "DNS", trail: "(missav).ws", events: ev(["(missav).w
 """, engine=True)
         self.assertEqual("missav.ws,tilda.ws true false false", out)
 
+    def test_a_trail_clicked_in_the_raw_view_finds_its_own_line(self):
+        js = _read(os.path.join(os.path.dirname(MAIN_JS), "console.js"))
+        asked = re.search(r"dataset\.q = (row\[8\][^;]*);", js).group(1)
+        out = self._eval((), """
+var row = []; row[8] = 'a.example(/ (POST ------r2sd name="0" x-y))'; console.log(%s);
+""" % asked)
+        self.assertEqual('a.example(/ (POST r2sd name=""0"" x-y))', out)
+
     def test_an_answer_belongs_to_its_question(self):
         # late answers were painted into the next threat's drawer and under the next hunt
         js = self.main_js
