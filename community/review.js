@@ -318,7 +318,7 @@
   }
   function tools() {
     var views = SECTIONS[at.section].views, line = el("div"), keys = Object.keys(views);
-    if (keys.length > 1) keys.forEach(function (v) { var count = views[v][4] && facts ? views[v][4](facts) : null; line.appendChild(el("a", { "class": "pill", href: to({ view: v, sort: "" }), "aria-current": v === at.view ? "true" : null }, views[v][0], count === null || count === undefined && !views[v][4] ? null : el("b", {}, n(count)))); });
+    if (keys.length > 1) keys.forEach(function (v) { var count = views[v][4] && facts && !at.q ? views[v][4](facts) : null; line.appendChild(el("a", { "class": "pill", href: to({ view: v, sort: "" }), "aria-current": v === at.view ? "true" : null }, views[v][0], count === null || count === undefined && !views[v][4] ? null : el("b", {}, n(count)))); });
     else line.appendChild(el("b", {}, "Networks that reported it"));
     line.appendChild(el("span", { "class": "about" }, views[at.view][1]));
     if (at.section === "trails" && (at.q || FILTERS.some(function (f) { return at.filters[f]; }))) line.appendChild(el("a", { "class": "clear", href: "#/trails/" + at.view, onclick: function () { $("q").value = ""; } }, "clear the filters"));
@@ -488,7 +488,7 @@
     facts.joined.forEach(function (d) { by[d[0]] = d[1]; if (d[0] > daysBack(7)) week += d[1]; });
     for (i = 30; i >= 0; i--) { sum += by[daysBack(i)] || 0; days.push({ day: daysBack(i), networks: sum }); }
     [[c.count, c.count === 1 ? "contributor" : "contributors"], [places, places === 1 ? "country" : "countries"], [week, "new this week"], [facts.today, "reported today"], [c.sensors, c.sensors === 1 ? "sensor" : "sensors"], [c.devices, c.exact ? "devices watched" : "devices at least"], [c.packets, "packets/s watched"], [facts.reported, "trails reported"]].forEach(function (t) { tiles.appendChild(el("div", {}, el("b", {}, n(t[0])), el("span", {}, t[1]))); });
-    return el("section", { "class": "wrap who" }, tiles, el("div", { "class": "shares" }, share("Countries", c.countries, country, function (x) { return countryName(x); }), share("Hardware", c.hardware, function (x) { return x || "not said"; }, function (x) { return x.split(",")[0]; }), share("Systems", c.systems, function (x) { return x || "not said"; }, function (x) { return x; }), chart("Contributors over time", days, [["a", "networks"]])));
+    return el("section", { "class": "wrap who" }, tiles, el("div", { "class": "shares" }, share("Countries", c.countries, country, function (x) { return countryName(x); }), share("Hardware", c.hardware, function (x) { return x || "not said"; }, function (x) { return x; }), share("Systems", c.systems, function (x) { return x || "not said"; }, function (x) { return x; }), chart("Contributors over time", days, [["a", "networks"]])));
   }
   function cards() {
     var o = facts, c = o.contributors, here = SECTIONS[at.section].of || at.section, places = c.countries.filter(function (x) { return x[0]; }), decide = o.told + o.inside + o["new"], done = o["false"] + o.real + o.add + o.skip + o.fine;
@@ -496,7 +496,7 @@
     put("cards", card("overview", "Overview", null, "what the reports say"), card("networks", "Contributors", c.count, places.length === 1 ? "from " + country(places[0][0]) : places.length ? "from " + places.length + " countries" : "", o.held ? n(o.held) + " suspicious" : ""),
       card("trails", "Trails", o.trails, o.threats ? "of " + many(o.threats, "threat") : ""),
       card("decide", "To decide", decide, decide ? [o.told && n(o.told) + " reported by people", o.inside && n(o.inside) + " malware", o["new"] && n(o["new"]) + " new"].filter(Boolean).join(", ") : "all done", null, o.told ? "told" : o.inside ? "inside" : "fresh"),
-      card("decided", "Decided", done || null, done ? [o.add && n(o.add) + " to add", n(o["false"]) + " false alarms", n(o.real) + " kept", o.fine && n(o.fine) + " harmless", o.skip && n(o.skip) + " ignored"].filter(Boolean).join(", ") : "nothing yet"));
+      card("decided", "Decided", done || null, done ? [o.add && n(o.add) + " to add", n(o["false"]) + " false alarms", n(o.real) + " kept", o.fine && n(o.fine) + " harmless", o.skip && n(o.skip) + " ignored"].filter(Boolean).join(", ") : "nothing yet", null, ["add", "fine", "false", "real", "skip"].filter(function (v) { return o[v]; })[0]));   // the first that has something
   }
   function note(cls, title, text) { return el("div", { "class": "note " + cls }, el("p", {}, el("b", {}, title + " "), text)); }
   function notes() {

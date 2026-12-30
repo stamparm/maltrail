@@ -536,6 +536,14 @@ def _hardware(setup):
     return "Other"
 
 
+def _said(setup):
+    """What a search of the contributors looks in: the words that the page has for a setup, then what the server itself wrote.
+    The system of a container is not shown, so it is not found either"""
+
+    setup = json.loads(setup or "{}")
+    return " | ".join([_hardware(setup), _system(setup)] + [value for name, value in setup.items() if name != "os" and isinstance(value, str)]) if setup else ""
+
+
 SURVEY = (
     ("System", _system),
     ("Hardware", _hardware),
@@ -1197,6 +1205,7 @@ class Store(object):
     def _read(self, function):
         db = sqlite3.connect("file:%s?mode=ro" % urllib.request.pathname2url(self.path), uri=True, timeout=10)
         db.row_factory = sqlite3.Row
+        db.create_function("said", 1, functools.lru_cache(maxsize=10000)(_said))
         db.create_function("reason", 1, functools.lru_cache(maxsize=None)(lambda trail: (self.published.why(trail) or [""])[0]))       # each is asked twice, for the rows and for how many
         until = time.time() + 10
         db.set_progress_handler(lambda: time.time() > until, 100000)        # no question may keep the machine busy
@@ -1305,7 +1314,7 @@ class Store(object):
             if view == "told":
                 return self._paged(db, "p.*, d.kind, t.id", self.TOLD, "%s AND %s" % (self.TOLD_OPEN, found("p.trail", "p.info", "p.notes", "p.name")), sorted_by({"what": "p.trail", "networks": "p.people", "at": "p.at"}, "p.people DESC, p.at, p.trail"), (like,) * 4, page, size)
             if view in self.NETWORKS:
-                return self._paged(db, "n.id, substr(n.hash, 1, 10) AS name, n.first, n.last, n.days, n.version, n.trails, n.unknown, n.ignored, n.held, n.note, n.setup, n.country, n.finds AS says_names, %s" % neighbours, "networks n", "%s AND %s" % (self.NETWORKS[view], found("n.hash", "IFNULL(n.setup, '')", "IFNULL(n.note, '')", within)),
+                return self._paged(db, "n.id, substr(n.hash, 1, 10) AS name, n.first, n.last, n.days, n.version, n.trails, n.unknown, n.ignored, n.held, n.note, n.setup, n.country, n.finds AS says_names, %s" % neighbours, "networks n", "%s AND %s" % (self.NETWORKS[view], found("n.hash", "said(n.setup)", "IFNULL(n.note, '')", within)),
                                    sorted_by(self.NETWORK_SORTS, "n.ignored > 0, n.held = 1, n.first DESC, n.id DESC"), (like,) * 3, page, size)
             if view in ("false", "real", "add", "fine", "skip"):
                 return self._paged(db, "d.trail, d.kind, d.reason, d.at, d.gone, s.inside, t.list, t.type, t.id", "decisions d LEFT JOIN trails t ON t.trail = d.trail LEFT JOIN summary s ON s.trail = t.id", "d.kind = '%s' AND %s" % (view, found("d.trail", "d.reason")),  # nosec B608
@@ -1314,7 +1323,7 @@ class Store(object):
                 return self._paged(db, "at, what", "journal", found("what"), "rowid DESC", (like,), page, size)
             if view == "reporters":
                 source = "(SELECT network, COUNT(*) AS days, MAX(day) AS last, SUM(events) AS events, MAX(devices) AS devices, MAX(connected) AS connected, MAX(marked) AS marked, MIN(inbound) AS inbound FROM hits WHERE trail = %d AND day >= '%s' GROUP BY network) x JOIN networks n ON n.id = x.network" % (int(ident), _day(WINDOW))  # nosec B608
-                return self._paged(db, "n.id, substr(n.hash, 1, 10) AS name, n.days AS reports, n.ignored, n.held, n.setup, n.country, n.version, n.finds AS says_names, %s, x.*" % neighbours, source, found("n.hash", "IFNULL(n.setup, '')", within), sorted_by(self.REPORTER_SORTS, "%s DESC, x.events DESC, n.id" % COUNTS.replace("days", "n.days")), (like,) * 2, page, size)
+                return self._paged(db, "n.id, substr(n.hash, 1, 10) AS name, n.days AS reports, n.ignored, n.held, n.setup, n.country, n.version, n.finds AS says_names, %s, x.*" % neighbours, source, found("n.hash", "said(n.setup)", within), sorted_by(self.REPORTER_SORTS, "%s DESC, x.events DESC, n.id" % COUNTS.replace("days", "n.days")), (like,) * 2, page, size)
             if view in self.PARTS:
                 days = ",".join("'%s'" % _day(_) for _ in range(-1, WINDOW + 1))        # each day by itself, the way the table is sorted
                 source = "(SELECT trail, COUNT(*) AS days, MAX(day) AS last, SUM(events) AS events, MAX(devices) AS devices, MAX(connected) AS connected, MAX(marked) AS marked, MIN(inbound) AS inbound FROM hits WHERE day IN (%s) AND network = %d GROUP BY trail) x JOIN trails t ON t.id = x.trail LEFT JOIN summary s ON s.trail = t.id LEFT JOIN decisions d ON d.trail = t.trail" % (days, int(ident))  # nosec B608

@@ -1337,6 +1337,19 @@ class ServerTest(Base):
         self.assertEqual((overview["devices"], overview["exact"]), (312 + 389 + 40 + 8 * 2, False))
         self.assertEqual({_["id"]: _["least"] for _ in self.page("/api/findings")[1]["people"]}.get(11), 2)
 
+    def test_every_bar_leads_to_the_contributors_it_counts(self):
+        # "Computer, 3 to 4 cores" led to "Nothing with Computer here": the setup says "physical"
+        self.store.published.load(["evil.example,vidar (malware),(static)"])
+        for number, setup in enumerate(({"os": "debian 13", "machine": "physical", "cores": 4, "container": False}, {"os": "ubuntu 24.04", "machine": "virtual", "cores": 12, "container": True},
+                                        {"os": "ubuntu 24.04", "machine": "virtual", "cores": 12, "container": False}, {"os": "debian 13", "machine": "Raspberry Pi 3", "cores": 4})):
+            self.post(self.network(number, self.entry(), setup=setup), address="5.6.%d.1" % number)
+        self.store.refresh()
+        said = self.page("/api/overview")[1]["contributors"]
+        bars = [tuple(_) for _ in said["hardware"] + said["systems"]]
+        self.assertGreater(len(bars), 5)
+        self.assertEqual(bars, [(name, len(self.rows("networks", "&q=" + urllib.parse.quote(name)))) for name, _ in bars])
+        self.assertEqual(self.rows("networks", "&q=container")[0]["system"], "Container")
+
     def test_a_name_that_leads_to_a_sinkhole(self):
         """The domain is what is worth knowing: the address of the sinkhole is on the list already"""
 
