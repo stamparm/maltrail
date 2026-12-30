@@ -9,14 +9,14 @@
 [![CI](https://github.com/stamparm/maltrail/actions/workflows/ci.yml/badge.svg)](https://github.com/stamparm/maltrail/actions/workflows/ci.yml)
 [![Sensor](https://img.shields.io/badge/sensor-Rust%201.74%2B-orange.svg)](sensor/)
 [![Server](https://img.shields.io/badge/server-Python%203.6%2B-blue.svg)](server.py)
-[![Trails](https://img.shields.io/badge/trails-%3E1.5M-brightgreen.svg)](#trails)
+[![Trails](https://img.shields.io/badge/trails-%3E1M-brightgreen.svg)](#trails)
 [![License](https://img.shields.io/badge/license-MIT-red.svg)](#license)
 [![X](https://img.shields.io/badge/X-%40maltrail-black.svg)](https://x.com/maltrail)
 
 </div>
 
 Maltrail watches network traffic and tells you when a device contacts something known to be malicious: a
-domain, URL, IP address, `IP:port` pair or User-Agent value from a list of about 1.7 million _trails_. It also
+domain, URL, IP address, `IP:port` pair or User-Agent value from a list of more than a million _trails_. It also
 reports suspicious behaviour that is on no list, such as port scans, tunnels and infected devices looking for others.
 
 It needs no cloud and no account. Your traffic is never sent anywhere, and events leave the machine only for what you set up
