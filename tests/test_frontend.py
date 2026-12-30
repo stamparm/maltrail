@@ -2726,20 +2726,29 @@ function outcomes() { return []; }
 function t(type, src, dst, trail, ref) { return { type: type, src: src, trail: trail, ref: ref, srcS: { vals: new Set([src]) }, dstS: { vals: new Set([dst]) } }; }
 console.log([iocsOf(t("DNS", "10.0.0.2", "8.8.8.8", "(btmaq).com", "(heuristic)")), iocsOf(t("URL", "91.92.4.1", "10.0.0.5", "10.0.0.5(/.env) (HTTP 404)", "(heuristic)")),
   iocsOf(t("IP", "10.0.0.2", "2a02:6b8::1", "2a02:6b8::1", "(static)")), iocsOf(t("IPORT", "10.0.0.2", "45.9.148.99", "45.9.148.99:4444", "(static)")),
-  iocsOf(t("PORT", "10.0.0.2", "10.0.0.1", "445", "(heuristic)")), iocsOf(t("IPORT", "10.0.0.2", "45.9.148.99", "45.9.148.99:443 (cdn.evil.example)", "(heuristic)"))].map(function (x) { return x.join("+"); }).join(" "));
+  iocsOf(t("PORT", "10.0.0.2", "10.0.0.1", "445", "(heuristic)")), iocsOf(t("IPORT", "10.0.0.2", "45.9.148.99", "45.9.148.99:443 (cdn.evil.example)", "(heuristic)")),
+  iocsOf(t("URL", "91.92.4.1", "10.0.0.5", "(our.site)/shell.php (HTTP 301)", "(static)"))].map(function (x) { return x.join("+"); }).join(" "));
 """, engine=True)
-        self.assertEqual("btmaq.com 91.92.4.1 2a02:6b8::1 45.9.148.99:4444+45.9.148.99  cdn.evil.example", out)
+        self.assertEqual("btmaq.com 91.92.4.1 2a02:6b8::1 45.9.148.99:4444+45.9.148.99  cdn.evil.example 91.92.4.1", out, "or a site of ours is on the list to block")
 
     def test_an_export_has_the_analysts_work(self):
         out = self._eval(("csvCell", "buildCSV", "buildJSON"), """
 var t = { sev: 3, uidc: "xyz", count: 2, first: "f", last: "l", type: "DNS", trail: "evil.example", info: "x (malware)", ref: "(static)" };
 var state = { tags: {}, triage: { xyz: "resolved" }, notes: {} };
 function zoned(s) { return s; } function viewList() { return [t, { sev: 1, uidc: "b" }]; } function setList(s) { return s || []; } function sevName(s) { return s === 3 ? "high" : "low"; } function tagsOf() { return []; }
-function verdictOf() { return ["bad", "The connection was made", ""]; } function getNote(u) { return u === "b" ? "" : "wiped, =new disk"; }
+function namesOf(t) { return [t.trail].concat(t.sev === 3 ? ["second.example"] : []); } function verdictOf() { return ["bad", "The connection was made", ""]; } function getNote(u) { return u === "b" ? "" : "wiped, =new disk"; }
 var rows = buildCSV().split("\\n"), json = JSON.parse(buildJSON());
-console.log([rows[0].split(",").length, rows[2].split(",").length, rows[0].slice(-23).replace(/^,/, ""), rows[1].slice(rows[1].indexOf(",resolved")), json[0].status, json[0].note, json[1].status].join(" | "));
+console.log([rows[0].split(",").length, rows[2].split(",").length, rows[0].slice(-23).replace(/^,/, ""), rows[1].slice(rows[1].indexOf(",resolved")), json[0].status, json[0].note, json[1].status, rows[1].indexOf("evil.example|second.example") > -1, json[0].other_trails].join(" | "));
 """)
-        self.assertEqual('18 | 18 | tags,status,result,note | ,resolved,The connection was made,"wiped, =new disk" | resolved | wiped, =new disk | new', out)
+        self.assertEqual('18 | 18 | tags,status,result,note | ,resolved,The connection was made,"wiped, =new disk" | resolved | wiped, =new disk | new | true | second.example', out)
+
+    def test_the_charts_give_each_name_and_source_its_own_events(self):
+        out = self._eval(("buildViewAgg",), """
+var rows = [["1.1.1.1", "a.example"], ["2.2.2.2", "b.example"], ["2.2.2.2", "b.example"]].map(function (x) { return ["2026-12-26 10:00:00", "s", x[0], "1", "10.0.0.2", "80", "TCP", "DNS", x[1], "i", "r"]; });
+var normTrail = E.normTrail, a = buildViewAgg([{ kind: "sweep", type: "DNS", src: "1.1.1.1", trail: "a.example", count: 3, sev: 1, hours: new Array(24).fill(0), events: rows, srcS: { vals: new Set(["1.1.1.1", "2.2.2.2"]) } }]);
+console.log(JSON.stringify([Array.from(a.srcCounts), Array.from(a.trailCounts)]));
+""", engine=True)
+        self.assertEqual('[[["1.1.1.1",1],["2.2.2.2",2]],[["a.example",1],["b.example",2]]]', out)
 
     def test_times_carry_the_offset_of_their_day(self):
         # summer time ended on 25 October: a September event is +02:00, also when it is exported in December

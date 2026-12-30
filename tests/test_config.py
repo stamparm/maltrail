@@ -8,6 +8,7 @@ import contextlib
 import io
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -188,6 +189,12 @@ class TestBadConfigsExitCleanly(unittest.TestCase):
         d = dict(_BASE); d["PROCESS_COUNT"] = "16x"
         self.assertEqual(_exit_message(_write(d)),
                          "[!] wrong value for 'PROCESS_COUNT' ('16x')")
+
+    def test_a_short_file_has_the_usual_severity_rules(self):
+        # without them every event was medium, and ALERT_SEVERITY high never sent anything
+        d = dict(_BASE); d.pop("REMOTE_SEVERITY_REGEX", None)
+        out = subprocess.check_output([sys.executable, "-B", "-c", "import sys; sys.path.insert(0, sys.argv[2]); from core import settings, log; settings.read_config(sys.argv[1]); print(log.severity_of('mirai (malware)', '(static)'))", _write(d), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))])
+        self.assertEqual(out.decode().split()[-1], "high")
 
     def test_invalid_remote_severity_regex(self):
         # The sensor refuses this at startup (sensor/src/config.rs bails on the same option); the

@@ -1046,7 +1046,12 @@ impl Config {
                 bail!("wrong value for 'LOGSTASH_SERVER' ('{endpoint}')");
             }
         }
-        let remote_severity_regex = get_str(&raw, "REMOTE_SEVERITY_REGEX");
+        let mut remote_severity_regex = get_str(&raw, "REMOTE_SEVERITY_REGEX");
+        if !raw.contains_key("REMOTE_SEVERITY_REGEX") {
+            // a short maltrail.conf (as core/settings.py does it): every event was medium
+            let usual = settings::SETTING_DEFAULTS.iter().find(|(name, _)| *name == "REMOTE_SEVERITY_REGEX");
+            remote_severity_regex = usual.map(|(_, value)| value.to_string()).unwrap_or_default();
+        }
         if !remote_severity_regex.is_empty() && crate::pyre::build_fancy(&remote_severity_regex).is_err() {
             bail!("wrong value for 'REMOTE_SEVERITY_REGEX' ('{remote_severity_regex}')");
         }

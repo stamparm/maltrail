@@ -280,6 +280,13 @@ class VerdictParity(unittest.TestCase):
         self.assertEqual([], differences(lines))
         self.assertIn("Looked up by your DNS resolver", python(lines)[-1][DNS + "~>us.to"][2])
 
+    def test_a_resolver_that_connected_itself_is_the_one_named(self):
+        # tripice, 2026-12-29: the machine that is also the resolver asks for ipify.org all day, and the row named another device
+        lines = [row("10.0.0.9", DNS, "53", "UDP", "DNS", "ipify.example"), row(DNS, "9.9.9.10", "53", "UDP", "DNS", "ipify.example (connected %s:443)" % WEB, at="10:00:00.100000"),
+                 row("10.0.0.9", WEB, "443", "TCP", "DNS", "ipify.example", at="10:00:00.200000")]
+        self.assertEqual([], differences(lines))
+        self.assertEqual("The connection was made", python(lines)[-1][DNS + "~>ipify.example"][2].split(".")[0].split(":")[0])
+
     def test_one_malware_on_one_device_is_one_threat(self):
         names = ["int.vaicore.site", "int.akisinn.info", "int.dewrain.site", "int.akisinn.site"]
         lines = [row("10.0.0.8", DNS, "53", "UDP", "DNS", "%s (resolved 0.0.0.0, no connection)" % _, "android pua (suspicious)") for _ in names]

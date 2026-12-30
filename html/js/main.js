@@ -417,7 +417,7 @@
     var eseries = etypes.map(function (t, i) { return { data: d.typeHours[t], c: TYPE_COLORS[t] || PALETTE[i] }; });
     var cards = [
       { lbl: "Threats", num: fmtN(d.threats.length), sub: "Distinct threats", donut: threatSlices.length ? threatSlices : null, color: "#38BDF8", data: vals(d.srcCounts, 18) },
-      { lbl: "Events", num: fmtN(d.events), sub: isRange(currentDate()) ? "By hour of the day" : "Across 24 hours", lines: eseries.length ? eseries : null, color: "#6366F1", data: d.hours },
+      { lbl: "Events", num: fmtN(d.events), sub: d._view && state.agg ? "Of " + fmtN(state.agg.events) + " logged" : isRange(currentDate()) ? "By hour of the day" : "Across 24 hours", lines: eseries.length ? eseries : null, color: "#6366F1", data: d.hours },
       // hi/md/lo, not high/med/low: spelled out, this line wraps on a 1024px window (measured 2026-11-20)
       { lbl: "Severity", num: worstTxt, numCls: worst ? sevClass(worst) : "", sub: restTxt,   // nbsp: a wrap (phone) never strands a label away from its number
         sev: [d.sevCount[3], d.sevCount[2], d.sevCount[1]] },
@@ -453,8 +453,13 @@
       typeCounts[t.type] = (typeCounts[t.type] || 0) + t.count;
       var tph = typeHours[t.type] || (typeHours[t.type] = new Array(24).fill(0));
       for (var h2 = 0; h2 < 24; h2++) tph[h2] += th[h2];
-      E.trailsOf(t).forEach(function (nt, i) { trailCounts.set(nt, (trailCounts.get(nt) || 0) + (i ? 0 : t.count)); });
-      srcCounts.set(t.src, (srcCounts.get(t.src) || 0) + t.count);
+      if (t.kind && t.events.length < 500) t.events.forEach(function (r) {
+        var w = E.rowWeight(r), nt = normTrail(r[8]), s = E.fwdClient(r[2]);
+        trailCounts.set(nt, (trailCounts.get(nt) || 0) + w); srcCounts.set(s, (srcCounts.get(s) || 0) + w);
+      }); else {
+        E.trailsOf(t).forEach(function (nt, i) { trailCounts.set(nt, (trailCounts.get(nt) || 0) + (i ? 0 : t.count)); });
+        srcCounts.set(t.src, (srcCounts.get(t.src) || 0) + t.count);
+      }
       if (t.srcS && t.srcS.vals) t.srcS.vals.forEach(function (x) { srcDistinct.add(x); });
     }
     return { threats: list, events: events, hours: hours, srcCounts: srcCounts, sources: srcDistinct.size || srcCounts.size,
@@ -699,8 +704,8 @@
   }
   // Sources bars: hovered bar brightens + widens + glows (others dim), tooltip shows count · %, whole column
   // is click-to-filter. Handles all interaction on the canvas -> returns [] so showChart lays no blocking overlay.
-  function drawInteractiveBars(cv, items) {
-    var reduce = prefersReduced(), hovered = -1, raf = 0, total = items.reduce(function (s, x) { return s + x[1]; }, 0) || 1;
+  function drawInteractiveBars(cv, items, all) {
+    var reduce = prefersReduced(), hovered = -1, raf = 0, total = all || items.reduce(function (s, x) { return s + x[1]; }, 0) || 1;
     items.forEach(function (it) { it._t = 0; });
     function paint() {
       var tc = themeColors(), ctx = cctx(cv), w = cv._w, h = cv._h, pad = 30, gh = h - pad * 2 - 18, peak = 1;
@@ -792,7 +797,7 @@
     if (type === "Severity") hits = drawInteractiveSplit(cv, [{ k: "high", v: d.sevCount[3], c: "#F43F5E", token: "sev:high" }, { k: "medium", v: d.sevCount[2], c: "#F59E0B", token: "sev:medium" }, { k: "low", v: d.sevCount[1], c: "#64748B", token: "sev:low" }]);
     else if (type === "Trails") { var tn = topN(d.trailCounts, 9, d.events), sl = tn.items.map(function (x) { return { k: x[0], v: x[1], token: x[0] === "*" ? null : "trail:" + x[0] }; }); if (tn.other) sl.push({ k: "other", v: tn.other, c: otherColor() }); hits = drawInteractiveDonut(cv, sl, d.trailsN, "trails"); }
     else if (type === "Threats") { var ts = (d.threats || state.all).slice().sort(function (a, b) { return b.count - a.count; }), sl = ts.slice(0, 9).map(function (t) { return { k: t.uidc, v: t.count, c: uidColor(t.uidc), token: "uid:" + t.uidc }; }); var oth = ts.slice(9).reduce(function (s, t) { return s + t.count; }, 0); if (oth) sl.push({ k: "other", v: oth, c: otherColor() }); hits = drawInteractiveDonut(cv, sl, d.threats.length, "threats"); }   // include "other" so the big donut matches the mini (like Trails)
-    else if (type === "Sources") hits = drawInteractiveBars(cv, topN(d.srcCounts, 14, d.events).items);
+    else if (type === "Sources") hits = drawInteractiveBars(cv, topN(d.srcCounts, 14, d.events).items, d.events);
     else { var types = Object.keys(d.typeHours).sort(function (a, b) { return d.typeCounts[b] - d.typeCounts[a]; }).slice(0, 5); hits = drawLines(cv, types.map(function (t, i) { return { name: t, data: d.typeHours[t], c: TYPE_COLORS[t] || PALETTE[i], token: "type:" + t }; })); }
     // overlay transparent clickable buttons on the painted legend (canvas text isn't clickable) -> apply that filter
     var ov = area.querySelector(".chart-cv");
@@ -1008,7 +1013,7 @@
     var out = ["severity,uid,events,first_seen,last_seen,sensors,sources,destinations,ports,protocols,type,trail,info,reference,tags,status,result,note"];
     rows.forEach(function (t) {
       out.push([sevName(t.sev), t.uidc, t.count, zoned(t.first), zoned(t.last), setList(t.sensorS).join("|"), setList(t.srcS).join("|"), setList(t.dstS).join("|"),
-        setList(t.dportS).join("|"), setList(t.protoS).join("|"), t.type, t.trail, t.info, t.ref, (state.tags[t.uidc] || ""), state.triage[t.uidc] || "new", verdictOf(t)[1], getNote(t.uidc)].map(csvCell).join(","));
+        setList(t.dportS).join("|"), setList(t.protoS).join("|"), t.type, [t.trail].concat(namesOf(t).slice(1)).join("|"), t.info, t.ref, (state.tags[t.uidc] || ""), state.triage[t.uidc] || "new", verdictOf(t)[1], getNote(t.uidc)].map(csvCell).join(","));
     });
     return out.join("\n");
   }
@@ -1016,7 +1021,7 @@
     return JSON.stringify(viewList().map(function (t) {
       return { severity: sevName(t.sev), uid: t.uidc, events: t.count, first_seen: zoned(t.first), last_seen: zoned(t.last),
         sensors: setList(t.sensorS), sources: setList(t.srcS), destinations: setList(t.dstS), ports: setList(t.dportS), protocols: setList(t.protoS),
-        type: t.type, trail: t.trail, info: t.info, reference: t.ref, tags: tagsOf(t.uidc),
+        type: t.type, trail: t.trail, other_trails: namesOf(t).slice(1), info: t.info, reference: t.ref, tags: tagsOf(t.uidc),
         status: state.triage[t.uidc] || "new", result: verdictOf(t)[1], note: getNote(t.uidc) };
     }), null, 2);
   }
@@ -1034,7 +1039,7 @@
     // remove-parens-AND-content turned "(btmaq).com" into the useless bare suffix "com".
     var bare = charTrim(charTrim(("" + t.trail).replace(HTTP_CODE_RE, "").replace(/\\\(/g, "(").replace(/\\\)/g, ")").replace(/\s*\([^()]*\)\s*$/, "").replace(/[()]/g, ""), " "), ".");
     // a heuristic's trail on a request from outside is your own host and path; the attacker is the source
-    if (bare && t.type !== "UA" && t.type !== "PORT" && !(heur && (inbound || t.type !== "DNS")) && !isPrivIP(bare.split(/[:\/]/)[0])) out.push(bare);
+    if (bare && t.type !== "UA" && t.type !== "PORT" && !(inbound && t.type !== "DNS" && !/^(IP|IPORT)$/.test(t.type)) && !(heur && (inbound || t.type !== "DNS")) && !isPrivIP(bare.split(/[:\/]/)[0])) out.push(bare);
     var named = t.type === "IPORT" && !inbound && / \(([a-z0-9_-]+(?:\.[a-z0-9_-]+)+)\)$/i.exec(t.trail);   // "1.2.3.4:443 (cdn.example)": the name it was reached by
     if (named && !/^[\d.]+$/.test(named[1])) out.push(named[1].toLowerCase());
     if (inbound || (t.type !== "DNS" && !heur)) setList(inbound ? t.srcS : t.dstS).forEach(function (ip) { if (_pub(ip) && !CDN_RE.test((ripe[ip] || {}).holder || "") && out.indexOf(ip) < 0) out.push(ip); });
@@ -1352,7 +1357,7 @@
     var f = facts(t), codes = httpCodes(t);
     if (fromOutside(t)) {   // at your server: 2xx is the only answer that gives something away, 5xx says it got as far as breaking
       if (codes.some(function (c) { return c.charAt(0) === "2"; })) return true;
-      return codes.length && f.indexOf("unseen") < 0 && !codes.some(function (c) { return c.charAt(0) === "5"; }) ? false : null;
+      return codes.length && f.indexOf("unseen") < 0 && !codes.some(function (c) { return c.charAt(0) === "5" && c !== "501"; }) ? false : null;
     }
     if (codes.length || f.indexOf("connected") > -1 || spoke(t)) return true;
     if (isResolver(t) && (f.indexOf("no-connection") > -1 || f.indexOf("resolved") > -1)) return (state._askedBy || {})[t.uidc] ? true : null;   // the client connects, not the resolver
@@ -1375,14 +1380,14 @@
       if (codes.length) {
         var l = landed(t), c = codes.join(", ");
         return l ? ["bad", "Your server answered " + c, "Look at what it gave back. Many servers say 200 to anything, so this is a question, not a verdict."]
-          : facts(t).indexOf("unseen") > -1 && !/\b5/.test(c) ? ["unk", "Not every answer was seen", "Your server answered " + c + " to some of the requests. How the others ended is not on record, look in its access log."]
+          : facts(t).indexOf("unseen") > -1 && !/\b5(?!01)/.test(c) ? ["unk", "Not every answer was seen", "Your server answered " + c + " to some of the requests. How the others ended is not on record, look in its access log."]
           : l === null ? ["unk", "Your server failed on it: " + c, "The request reached the application and broke something. Worth a look in its error log."]
           : ["ok", "Your server turned it away: " + c, /^3/.test(codes[codes.length - 1]) ? "It was sent elsewhere (a redirect), not served." : "What was asked for was not served."];
       }
       if (E.isNoise(t)) return ["unk", "A listed address came to you", "Its bad reputation is the whole finding. No request was flagged."];
       return ["unk", "How it ended was not seen", _answers[answerKey(t)] || "The sensor saw it come in, but no answer to it."];
     }
-    if (hit) return ["bad", hit.src + " connected to it", "Your DNS resolver looked the name up, and that host opened " + hostText(hit.dst, hit.dport) + " " + hit.dt.toFixed(2) + " s later under the same name."];
+    if (hit && o.indexOf("connected") < 0) return ["bad", hit.src + " connected to it", "Your DNS resolver looked the name up, and that host opened " + hostText(hit.dst, hit.dport) + " " + hit.dt.toFixed(2) + " s later under the same name."];
     if (o.indexOf("connected") > -1) {
       t.events.some(function (r) { var m = / \(connected ([^)]+)\)$/.exec(r[8]); if (m) at = m[1]; return !!m; });
       return ["bad", "The connection was made", who + " reached " + (at || (t.type !== "DNS" && setList(t.dstS)[0]) || "it") + (askedFor(t) ? " and asked it for " + askedFor(t) : "") + "."];
@@ -1630,8 +1635,8 @@
         '<div class="fl-geo" data-geo="' + esc(l[0] || "") + '">' + esc(own) + '</div></div>';
     }
     // everything a field held, only where there was more than one of it: the flow above names the single ones
-    function many(arr, icn, label, html) { return arr.length > 1 ? '<div class="dwr-sec"><h4>' + hdrIcon(icn) + label + fmtN(arr.length) + '</h4><div class="dchips">' + html(arr) + '</div></div>' : ''; }
-    var svc = setList(displayPortSet(t)).filter(Boolean), rk = svc.map(riskyPort).filter(Boolean), back = portDir(t) === "out";
+    function many(arr, icn, label, html) { return arr.length > 1 ? '<div class="dwr-sec"><h4>' + hdrIcon(icn) + label + (arr.indexOf("\u2026") > -1 ? fmtN(arr.length - 1) + "+" : fmtN(arr.length)) + '</h4><div class="dchips">' + html(arr) + '</div></div>' : ''; }
+    var svc = setList(displayPortSet(t)).filter(function (p) { return p && p !== "-"; }), rk = svc.map(riskyPort).filter(Boolean), back = portDir(t) === "out";
     var role = function (ip) { return isResolver(t) && ip === t.src ? "Your DNS resolver" : isPrivIP(ip) ? "Your network" : ""; };
     // raw events: a column that says the same thing on every line is said above, not repeated on each
     var evShown = Math.min(200, ev.length), COLS = [["Sensor", 1], ["Source", 2], ["Source port", 3], ["Destination", 4], ["Destination port", 5], ["Protocol", 6]].filter(function (c) {
@@ -1641,8 +1646,9 @@
       var l = ("" + v).split(",");
       return '<td class="mono"' + (l.length > 1 ? ' title="' + esc(l.join(", ")) + '"' : '') + '>' + esc(l[0]) + (l.length > 1 ? ' <span class="dwr-ref">+' + (l.length - 1) + '</span>' : '') + '</td>';
     };
+    var when = function (x) { return (isRange(currentDate()) ? ("" + x).slice(5, 11) : "") + hms(x); };
     var evRows = ev.slice(0, 200).map(function (r) {
-      return '<tr><td class="mono">' + esc(hms(r[0])) + '</td>' + COLS.map(function (c) { return cell(r[c[1]]); }).join("") + '<td class="dwr-evtrail" title="' + esc(r[8]) + '">' + esc(readableTrail(r[8])) + '</td></tr>';
+      return '<tr><td class="mono">' + esc(when(r[0])) + '</td>' + COLS.map(function (c) { return cell(r[c[1]]); }).join("") + '<td class="dwr-evtrail" title="' + esc(r[8]) + '">' + esc(readableTrail(r[8])) + '</td></tr>';
     }).join("");
     var tcol = TYPE_COLORS[t.type] || "#8A97AD", _ext = threatExtIP(t), _dom = /^[a-z0-9._-]+\.[a-z]{2,}$/i.test(_obs) ? _obs : null;
     // reputation lookups: the domain itself for a domain trail, and the external address, never the LAN one
@@ -1674,7 +1680,7 @@
           end(dsts, role(dsts[0]), "r") + '</div>' +
         (ext.length ? '<div class="dwr-look">Look up ' + ext.map(function (x, i) { return '<button data-x="' + i + '" title="' + esc(x[2] + " \u00b7 " + x[1]) + '">' + x[2] + ' \u2197</button>'; }).join("") + '</div>' : '') +
         (reportable(t) ? '<div class="dwr-look" id="dwr_report">Something wrong here? <button data-a="tell" title="Tell the people behind Maltrail that this is a false alarm, or ask them to have a look">Report to Maltrail…</button></div>' : '') +
-        '<div class="dwr-sec dwr-lanes"><h4>' + hdrIcon("events") + (isRange(currentDate()) ? 'Time of day' : 'The day') + '<span class="h4r">' + esc(hms(t.first)) + (t.first === t.last ? '' : ' \u2192 ' + esc(hms(t.last)) + ' \u00b7 ' + durationStr(t.first, t.last)) + '</span></h4>' + lanesHtml(t) + '</div>' +
+        '<div class="dwr-sec dwr-lanes"><h4>' + hdrIcon("events") + (isRange(currentDate()) ? 'Time of day' : 'The day') + '<span class="h4r">' + esc(when(t.first)) + (t.first === t.last ? '' : ' \u2192 ' + esc(when(t.last)) + ' \u00b7 ' + durationStr(t.first, t.last)) + '</span></h4>' + lanesHtml(t) + '</div>' +
         (DEMO ? '' : '<div class="dwr-sec dwr-hist"><h4>' + hdrIcon("history") + 'History</h4><div class="hist" id="dwr_hist"></div><div class="hist" id="dwr_hist2"></div>' +
           '<div class="dwr-netfirst" id="dwr_community"></div><div class="dwr-netfirst" id="dwr_netfirst"></div><div class="dwr-netfirst" id="dwr_attacker"></div></div><div class="dwr-sec" id="dwr_devs" hidden></div>') +
         '<div class="dwr-sec"><h4>' + hdrIcon("events") + 'Raw events \u00b7 ' + ev.length + (ev.length >= 500 ? "+" : "") + (evShown < ev.length ? " (showing " + evShown + ")" : "") + '<span class="h4r">' + esc(setList(t.sensorS).slice(0, 4).join(", ")) + '</span></h4><div class="dwr-events"><table><thead><tr><th>Time</th>' + COLS.map(function (c) { return '<th>' + c[0] + '</th>'; }).join("") + '<th>Trail</th></tr></thead><tbody>' + evRows + '</tbody></table></div></div>' +
@@ -2511,7 +2517,7 @@
     var cnt = document.getElementById("count");
     var _dropped = state.agg && state.agg._dropped;
     if (cnt) cnt.textContent = (total === state.all.length ? state.all.length + (state.all.length === 1 ? " threat" : " threats")
-                                                           : total + " of " + state.all.length)
+                                                           : total + " of " + state.all.length + " threats, " + fmtN(state.viewAgg.events) + " of " + fmtN(state.agg.events) + " events")
                                + (state.streaming ? " · streaming…" : "")
                                + (_dropped ? " · +" + fmtK(_dropped) + " ungrouped (threat limit)" : "");
     var _tbase = "Maltrail" + (DEMO ? " (demo)" : "");
@@ -3877,10 +3883,13 @@
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (m) {
         if (!m || !m.first_seen || !d.classList.contains("open")) return;
+        var row = state._drawerT, at = row && obs === row.src ? parseTs(row.first) / 1000 : 0, end = at ? parseTs(row.last) / 1000 : 0;
+        if (at && at < m.first_seen) m.first_seen = at;
+        if (end > m.last_seen) m.last_seen = end;
         var isNew = _daysAgo(m.first_seen) === 0, rel = m.resolved || m.resolved_from;
         el.className = "dwr-netfirst" + (isNew ? " is-new" : "");
         // the store counts every contact, event or not: how long this network has known it, and how well
-        el.innerHTML = esc(label || "it") + " was first seen on this network <b>" + _agoTxt(_daysAgo(m.first_seen)) + "</b>, " + srvDateTime(m.first_seen).slice(0, 16) +
+        el.innerHTML = esc(key) + " was first seen on this network <b>" + _agoTxt(_daysAgo(m.first_seen)) + "</b>, " + srvDateTime(m.first_seen).slice(0, 16) +
           (m.last_seen && m.last_seen !== m.first_seen ? ", last " + _agoTxt(_daysAgo(m.last_seen)) + " at " + srvDateTime(m.last_seen).slice(11, 16) : "") +
           ". " + fmtN(m.count) + " packet" + (m.count === 1 ? "" : "s") +
           (rel && rel.length ? (m.resolved ? ", resolved to " : ", served ") + rel.slice(0, 3).map(function (r) { return esc(r.observable); }).join(", ") + (rel.length > 3 ? " +" + (rel.length - 3) : "") : "") +
@@ -3998,7 +4007,7 @@
       res.innerHTML = partialHtml + '<div class="hunt-empty">No hits for &ldquo;' + esc(q) + '&rdquo; in ' + (d.scanned || 0) + ' fully scanned day(s) of history.</div>';
       _huntFirstSeen(o, q); return;
     }
-    var html = '<div class="hunt-sum">' + fmtN(total) + ' hit(s) across ' + days.length + ' day(s) &middot; scanned ' + (d.scanned || 0)
+    var html = '<div class="hunt-sum">' + fmtN(total) + ' log line' + (total === 1 ? '' : 's') + ' across ' + days.length + ' day(s) &middot; scanned ' + (d.scanned || 0)
              + (d.selected && d.selected > d.scanned ? ' of ' + fmtN(d.selected) : '') + ' day(s)</div>';
     if (d.truncated && !partialHtml) html += '<div class="hunt-trunc">⚠ These are partial results, because a limit was reached. Search for something narrower.</div>';
     html += partialHtml;

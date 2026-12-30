@@ -418,7 +418,7 @@ def landed(threat):
     if from_outside(threat):
         if any(_[0] == "2" for _ in codes):
             return True
-        return False if codes and not threat.unseen and not any(_[0] == "5" for _ in codes) else None
+        return False if codes and not threat.unseen and not any(_[0] == "5" and _ != "501" for _ in codes) else None
     if codes or "connected" in threat.facts or _spoke(threat):
         return True
     if _is_resolver(threat) and threat.facts & {"no-connection", "resolved"}:
@@ -482,7 +482,7 @@ def _verdict(threat, names):
             through = landed(threat)
             if through:
                 return "Your server answered %s" % code, "Look at what it gave back. Many servers say 200 to anything, so this is a question, not a verdict."
-            if threat.unseen and not any(_[0] == "5" for _ in codes):
+            if threat.unseen and not any(_[0] == "5" and _ != "501" for _ in codes):
                 return "Not every answer was seen", "Your server answered %s to some of the requests. How the others ended is not on record, look in its access log." % code
             if through is None:
                 return "Your server failed on it: %s" % code, "The request reached the application and broke something. Worth a look in its error log."
@@ -491,7 +491,7 @@ def _verdict(threat, names):
             return "A listed address came to you", "Its bad reputation is the whole finding. No request was flagged."
         return "How it ended was not seen", "The sensor saw it come in, but no answer to it."
 
-    if resolver and threat.hit:
+    if resolver and threat.hit and "connected" not in facts:
         delay, src, dst, dport = threat.hit
         # half up, as JavaScript's toFixed()
         delay = decimal.Decimal(delay).quantize(decimal.Decimal("0.01"), decimal.ROUND_HALF_UP)

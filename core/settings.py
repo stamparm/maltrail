@@ -490,6 +490,9 @@ def read_config(config_file):
 
     config.PROCESS_COUNT = int(config.PROCESS_COUNT or CPU_CORES)
 
+    if config.REMOTE_SEVERITY_REGEX is None:    # a short maltrail.conf: every event was medium, so no alert at "high" ever went out
+        config.REMOTE_SEVERITY_REGEX = options.BY_NAME["REMOTE_SEVERITY_REGEX"].default
+
     if config.USE_CONDENSED_STORAGE is None:   # default on (absent switch -> None -> would be falsy)
         config.USE_CONDENSED_STORAGE = True
 
