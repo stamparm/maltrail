@@ -581,7 +581,7 @@ def survey(setups):
 
 
 class Published(object):
-    """Maltrail's published trails, as sorted 8-byte hashes, and why each is there: 1.9 million in 25 MB."""
+    """Maltrail's published trails, as sorted 8-byte hashes, and why each is there: about 13 bytes each."""
 
     def __init__(self, path):
         self.path, self.hashes, self.reasons, self.names, self.digest, self.at, self.sources = path, None, None, [], None, 0, None

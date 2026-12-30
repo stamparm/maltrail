@@ -16,7 +16,7 @@
 </div>
 
 Maltrail watches network traffic and tells you when a device contacts something known to be malicious: a
-domain, URL, IP address, `IP:port` pair or User-Agent value from a list of about two million _trails_. It also
+domain, URL, IP address, `IP:port` pair or User-Agent value from a list of about 1.7 million _trails_. It also
 reports suspicious behaviour that is on no list, such as port scans, tunnels and infected devices looking for others.
 
 It needs no cloud and no account. Your traffic is never sent anywhere, and events leave the machine only for what you set up
