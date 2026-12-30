@@ -282,7 +282,8 @@ class VerdictParity(unittest.TestCase):
 
     def test_a_resolver_that_connected_itself_is_the_one_named(self):
         # tripice, 2026-12-29: the machine that is also the resolver asks for ipify.org all day, and the row named another device
-        lines = [row("10.0.0.9", DNS, "53", "UDP", "DNS", "ipify.example"), row(DNS, "9.9.9.10", "53", "UDP", "DNS", "ipify.example (connected %s:443)" % WEB, at="10:00:00.100000"),
+        lines = [row("10.0.0.9", DNS, "53", "UDP", "DNS", "ipify.example"), row(DNS, "9.9.9.10", "53", "UDP", "DNS", "ipify.example (resolved %s, no connection)" % WEB, at="10:00:00.100000"),
+                 row(DNS, "9.9.9.10", "53", "UDP", "DNS", "ipify.example (connected %s:443)" % WEB, at="10:05:00.000000"),
                  row("10.0.0.9", WEB, "443", "TCP", "DNS", "ipify.example", at="10:00:00.200000")]
         self.assertEqual([], differences(lines))
         self.assertEqual("The connection was made", python(lines)[-1][DNS + "~>ipify.example"][2].split(".")[0].split(":")[0])
