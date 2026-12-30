@@ -3202,7 +3202,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             rules_key = tuple(config.get("BLACKLIST%s" % bl_name) or ())
             key += (rules_key, community.false_alarms_tag())
 
-            if "BLACKLIST%s" % bl_name in config:
+            if config.get("BLACKLIST%s" % bl_name):
                 try:
                     blacklist = []
                     for bl in config["BLACKLIST%s" % bl_name]:
@@ -4168,7 +4168,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
             self.send_header(HTTP_HEADER.CONNECTION, "close")
             self.send_header(HTTP_HEADER.CONTENT_TYPE, "application/json")
 
-            query = (params.get("q") or "").strip()
+            query = (params.get("q") or "").replace('"', "").strip()       # the log doubles a quote, and nobody types it so
             if len(query) < HUNT_MIN_QUERY:
                 return json.dumps({"error": "query too short (min %d chars)" % HUNT_MIN_QUERY, "counts": {}, "samples": [], "truncated": False, "scanned": 0})
 
@@ -4244,7 +4244,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                                     truncated = True
                                     cut_short = True
                                     break
-                                hit = (_hunt_line_has_ip(line, q_prefix, q_mask, q_needle) if q_prefix is not None else q_exact.search(line) is not None if q_exact else q_plain in _unbracket(line.lower()))
+                                hit = (_hunt_line_has_ip(line, q_prefix, q_mask, q_needle) if q_prefix is not None else q_exact.search(line) is not None if q_exact else q_plain in _unbracket(line.lower()).replace('"', ""))
                                 if hit:
                                     hits += 1
                                     if len(samples) < max_samples:
@@ -4260,7 +4260,7 @@ def start_httpd(address=None, port=None, join=False, pem=None):
                                 hit = False
                                 if q_prefix is not None:
                                     hit = _hunt_line_has_ip(line, q_prefix, q_mask, q_needle)
-                                elif q_plain in _unbracket(line.lower()):
+                                elif q_plain in _unbracket(line.lower()).replace('"', ""):
                                     hit = True
                                 if hit:
                                     hits += 1

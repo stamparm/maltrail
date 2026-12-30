@@ -414,12 +414,33 @@
   // what agg._touched then refers to.
   // A trail just became a flood: the threats its sources had until now are folded into the one a re-aggregate
   // would show. Left standing, a day read in chunks showed 5,592 threats or 1,092 depending on where they were cut.
-  // A threat of several trails (DGA, family, sweep) cannot be split without the rows, so it stays.
   function foldFlood(agg, fk, srcs, nt, ikey, heur, gone, touched) {
-    var parts = [], key = FLOOD_PREFIX + "~>" + fk, i, h, p, t;
+    var parts = [], split = [], key = FLOOD_PREFIX + "~>" + fk, p;
     srcs.forEach(function (src) { p = agg._byKey.get(src + "~>" + (fk === TOR ? src : nt + (heur ? ikey : ""))) || agg._byKey.get(src + "~>" + ikey);
-      if (p && (!p.kind || (p.kind === "family" || p.kind === "sweep") && trailsOf(p).join() === nt)) parts.push(p); });
-    if (!parts.length) return;
+      if (p && (!p.kind || (p.kind === "family" || p.kind === "sweep") && trailsOf(p).join() === nt)) parts.push(p); else if (p && p.kind && whole(p)) split.push(p); });
+    split.forEach(function (p) { unfold(agg, p, gone, touched); });
+    if (parts.length) foldParts(agg, fk, parts, key, gone, touched);
+    if (split.length) {
+      // their rows again, now that the trail is a flood
+      mergeRows(agg, [].concat.apply([], split.map(function (p) { return p.events; })).sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; }), touched);
+      agg._gone.forEach(function (x) { gone.add(x); });
+    }
+    // named after its first event, as a re-aggregate does
+    var t = split.length && agg._byKey.get(key), e = t && t.events.reduce(function (a, b) { return b[0] < a[0] ? b : a; }, t.events[0]);
+    if (e) { t.sensor = e[1]; t.src = fwdClient(e[2]); t.sport = e[3]; t.dst = e[4]; t.dport = e[5]; t.proto = e[6]; t.info = e[9]; t.ref = e[10]; if (fk !== TOR) t.trail = e[8]; }
+  }
+  // A threat of several trails is split by its rows, when all of them are still kept
+  function whole(p) { return p.events.reduce(function (n, r) { return n + rowWeight(r); }, 0) === p.count; }
+  function unfold(agg, p, gone, touched) {
+    p.events.forEach(function (r) {
+      var w = rowWeight(r), h = hourOf(r[0]), src = fwdClient(r[2]), nt = normTrail(r[8]);
+      agg.events -= w; agg.hours[h] -= w; agg.sevHours[p.sev][h] -= w; agg.typeCounts[r[7]] -= w; agg.typeHours[r[7]][h] -= w;
+      agg.srcCounts.set(src, agg.srcCounts.get(src) - w); agg.trailCounts.set(nt, agg.trailCounts.get(nt) - w);
+    });
+    agg.sevCount[p.sev]--; agg._evN -= p.events.length; agg._byKey.delete(p.key); touched.delete(p); gone.add(p);
+  }
+  function foldParts(agg, fk, parts, key, gone, touched) {
+    var i, h, p, t;
     p = parts[0];
     t = Object.assign({}, p, { key: key, kind: "flood", trail: fk === TOR ? TOR : p.trail, uidc: threatUID(key, "flood"), count: 0, hours: new Array(24).fill(0), facts: "", _hay: null, _riskT: undefined, _riskN: -1, events: [],
       srcS: newSet(MAX_SOURCES), sportS: newSet(), dstS: newSet(), dportS: newSet(), protoS: newSet(), sensorS: newSet() });

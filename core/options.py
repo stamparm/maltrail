@@ -183,7 +183,7 @@ OPTIONS = (
       "The trails URL of that server. Leave it empty to download the trails directly.",
       unset="not set", sensor=True, example="http://192.168.1.10:8338/trails"),
     _("DISABLE_TRAIL_UPDATES", "trails", "bool", "Turn off trail updates",
-      "Trails are never downloaded. Use this only if something else delivers the trails file.",
+      "The sensor never downloads trails. Use this only if something else delivers the trails file, for example a server on the same machine with USE_SERVER_UPDATE_TRAILS.",
       unset="false", sensor=True),
     _("STATIC_TRAILS_URL", "trails", "url", "Download address of Maltrail's trails",
       "Change it only if you host your own copy.",

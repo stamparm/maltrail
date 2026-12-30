@@ -195,7 +195,9 @@ def message(event, threat=None):
     """What core/notify.py sends for an event: a sentence, how it ended, the facts, a link."""
 
     src, trail, info = threat.src if threat else event["src_ip"], event["trail"], event["info"]
-    if verdict.from_outside(threat) if threat else verdict.outside(src):
+    if src == "-":
+        title = "Seen here before it was listed: %s: %s" % (_shorter(verdict.full_name(trail)), info)
+    elif verdict.from_outside(threat) if threat else verdict.outside(src):
         title = "%s reached %s: %s" % (src, event["dst_ip"], info) if threat and verdict.is_noise(threat) else "%s sent %s a suspicious request: %s" % (src, event["dst_ip"], info)
     elif verdict.is_infected(info):
         title = "%s looks infected: %s" % (src, _shorter(trail.partition(" (")[2].rstrip(")")))

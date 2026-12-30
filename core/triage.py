@@ -26,7 +26,7 @@ from core.settings import config
 KINDS = frozenset(("triage", "hidden", "tags", "notes", "aliases", "wl.src", "wl.trail"))
 MAX_ITEMS = 50000       # per account, all kinds together
 MAX_BYTES = 16 * 1024 * 1024    # per account: with USERS unset everyone shares one, and 50k items of 4 KB were ~220 MB
-MAX_KEY, MAX_VALUE = 256, 4096  # characters
+MAX_KEY, MAX_VALUE = 4096, 4096  # characters
 MAX_DELTA = 4 * 1024 * 1024
 
 _lock = threading.Lock()   # ponytail: one lock for every account; a dashboard save is a few rows

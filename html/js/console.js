@@ -61,7 +61,7 @@
     span(d, "c-pr", row[6]);
     span(d, "c-ty", row[7]).style.background = UI.TYPE_COLORS[row[7]] || "#64748b";
     var rest = span(d, "c-rest", "");
-    span(rest, "c-tr c-q", row[8]).dataset.q = row[8];
+    span(rest, "c-tr c-q", row[8]).dataset.q = row[8].replace(/"/g, '""');
     span(rest, "c-in" + infoClass(row[9]), " " + row[9]);
     span(rest, "c-rf", " " + row[10]);
     rest.title = row[8] + "  " + row[9] + "  " + row[10];

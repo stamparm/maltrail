@@ -417,7 +417,7 @@ def alert(arguments):
         from core import alert as alerting
         _online()
         try:
-            notify.send(given["kind"], given["settings"], alerting.test_message())
+            notify.send(given["kind"], given["settings"], dict(alerting.test_message(), link=users.dashboard() + "/"))
         except notify.Failed as ex:
             raise Problem(ex.text)
         print("delivered")

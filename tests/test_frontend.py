@@ -1483,7 +1483,7 @@ class TestDemoAddressesAreNotRealPeoples(unittest.TestCase):
         import shutil, subprocess
         from core import geo
         js = _read(MAIN_JS)
-        self.assertIn("plottedIP(", js[js.index("function demoGeo()"):][:900])
+        self.assertIn("plottedIPs(", js[js.index("function demoGeo()"):][:900])
         node = shutil.which("node") or shutil.which("nodejs")
         if not node:
             self.skipTest("no node")
@@ -1495,7 +1495,7 @@ class TestDemoAddressesAreNotRealPeoples(unittest.TestCase):
                   for src, dst in (("10.0.0.5", "8.8.8.8"), ("203.0.113.9", "10.0.0.5"), ("10.0.0.5", "10.0.0.6"), ("fd00::5", "2001:db8::9"))
                   for trail in ("evil.example", "8.8.4.4", "8.8.4.4:443", "2001:db8::7", "8.8.4.4.evil.example", "10.0.0.5")]
         script = ("function normTrail(t) { return t.replace(/\\([^)]*\\)/g, ''); } function setList(s) { return s; }" + "".join(fn(_) for _ in ("isPubIP", "_pub", "_firstPub", "plottedIP")) +
-                  "\nconsole.log(JSON.stringify(%s.map(function (e) { return plottedIP({type: e[0], srcS: [e[1]], dstS: [e[2]], trail: e[3]}); })));" % json.dumps(events))
+                  "\nconsole.log(JSON.stringify(%s.map(function (e) { return plottedIP(e[0], e[3], [e[1]], [e[2]]); })));" % json.dumps(events))
         got = json.loads(subprocess.check_output([node, "-e", script]).decode("utf8"))
         saved = geo.ip_to_country
         import ipaddress
@@ -1716,7 +1716,8 @@ class TestThreatGrouping(unittest.TestCase):
             i = main.index("\n  function %s(" % name)
             return main[i:main.index("\n  }\n", i) + 5] if not main[i:main.index("\n", i + 1)].rstrip().endswith("}") else main[i:main.index("\n", i + 1)]
         script = (re.search(r"\n  var TRAIL_NOTES_RE = .*\n", main).group(0) + "var _globCache = {}, _globN = 0;\n" +
-                  "".join(fn(_) for _ in ("_lc", "readableTrail", "_glob", "_fieldVals", "_matchText", "otherTrails", "threatHay")) +
+                  "".join(fn(_) for _ in ("_lc", "readableTrail", "_glob", "_fieldVals", "_matchText", "otherTrails", "lineWords", "threatHay")) +
+                  "\nfunction infoKey(x) { return x; }" +
                   "\nfunction setList(s) { return Array.from(s.vals); } function akaOf(info) { return info === 'x' ? ['Hidden Cobra', 'zinc'] : []; } function sevName() { return 'low'; } function partIds() { return ''; } function S(v) { return {vals: new Set(v)}; }" +
                   "\nfunction t(trail) { return {trail: trail, uidc: 'u', srcS: S(['10.0.0.5']), dstS: S([]), sportS: S([]), dportS: S([]), protoS: S([]), sensorS: S([]), type: 'URL', info: 'x', ref: 'y', sev: 1}; }"
                   "\nfunction m(trail, part) { return _matchText('trail', part, _fieldVals('trail', t(trail))); }"
@@ -2143,7 +2144,7 @@ var window = {}, navigator = { onLine: true }, EventSource = function () {}, set
 function clearTimeout() {} function clearInterval() {}
 function todayStr() { return TODAY; } function currentDate() { return DAY; } function setDate(d) { DAY = d; }
 function getView() { return "dash"; } function getCollapsed() { return true; }
-function openSSE(d) { state._es = { close: function () {} }; log.push("stream " + d); } function startPoll() {} function liveTick() {}
+function openSSE(d) { state._es = { close: function () {} }; log.push("stream " + d); } function startPoll() {} function liveTick() {} function syncHash() {}
 function loadEvents(d, again) { log.push("load " + d + (again ? " again" : "")); }
 %s
 %s
@@ -2709,7 +2710,7 @@ console.log([rows(), rows(14)].map(function (r) { var cut = null; r.forEach(func
         self.assertEqual("5/5 1/1", out)
 
     def test_whitelisting_one_host_does_not_hide_a_flood(self):
-        out = self._eval(("isWL",), """
+        out = self._eval(("wlNames", "isWL"), """
 var state = { wl: { src: { "10.0.0.1": 1 }, trail: {} } };
 function wlAny() { return true; }
 function t(ips) { return { trail: "x", src: ips[0], srcS: { vals: new Set(ips) } }; }
@@ -2806,7 +2807,7 @@ console.log([["(btmaq).com", "(heuristic)"], ["/admin, /.env, /wp-login.php", "(
 
     def test_whitelisting_a_name_under_a_listed_tld_hides_that_name(self):
         # the button on next-tv.xyz wrote "xyz", and evil-c2-other.xyz of any device was gone with it
-        out = self._eval(("HTTP_CODE_RE", "OUTCOME_TRAIL_RE", "readableTrail", "obsOf", "isWL"), """
+        out = self._eval(("HTTP_CODE_RE", "OUTCOME_TRAIL_RE", "readableTrail", "obsOf", "wlNames", "isWL"), """
 var state = { wl: { src: {}, trail: { "next-tv.xyz": 1 } } };
 function wlAny() { return true; }
 function t(names) { return { type: "DNS", trail: names[0], src: "10.0.0.1", srcS: { vals: new Set(["10.0.0.1"]) }, events: names.map(function (n) { return [0, 0, 0, 0, 0, 0, 0, "DNS", n]; }) }; }
@@ -2827,6 +2828,65 @@ var history = { replaceState: function (a, b, h) { location.hash = h; } };
 syncHash(); state.filters = []; parseHash(); console.log(state.filters.join(" ; "));
 """)
         self.assertEqual("port:443,4444 ; trail:100%25a ; sev:high", out)
+
+    def test_a_counted_view_is_the_same_after_a_reload(self):
+        # a hunt and the map show noise too: after F5 the only row they had led to was gone
+        out = self._eval(("syncHash", "parseHash", "isRange", "normSev"), """
+var state = { filters: ["country:gr"], _asked: "country:gr", input: "evil.com", _hunted: "evil.com", sev: null, sortKey: "sev", sortDir: -1, limit: 25, page: 0 }, location = { hash: "" };
+function currentDate() { return "x"; } function todayStr() { return "x"; }
+var history = { replaceState: function (a, b, h) { location.hash = h; } };
+syncHash(); state = { filters: [] }; parseHash(); console.log([state._asked, state._hunted, state.input].join(" "));
+""")
+        self.assertEqual("country:gr evil.com evil.com", out)
+
+    def test_every_country_of_the_map_leads_to_its_threats(self):
+        # 88 of 348 clicks on the map ended in "No threats match"
+        out = self._eval(("isPubIP", "_pub", "_firstPub", "plottedIP", "plottedIPs"), """
+var setList = E.setList, normTrail = E.normTrail;
+function ips(l) { return aggregateRows(parseEvents(l.map(function (x, i) { return '"2026-12-20 10:00:0' + (i % 10) + '.000000" s1 ' + x; }).join("\\n"))).threats.map(plottedIPs).join("|"); }
+var flood = []; for (var i = 1; i < 41; i++) flood.push("45.83.1." + i + " 1 10.0.0.2 80 TCP URL \\"a.example(/.git)\\" \\"config file access (suspicious)\\" (heuristic)");
+console.log([ips(["85.73.55.57 1 10.0.0.2 80 TCP URL \\"88.207.32.89(/index.php)\\" \\"potential remote code execution (suspicious)\\" (heuristic)"]),
+  ips(["10.0.0.5 13081 209.29.170.129 15256 UDP IP 10.0.0.5 \\"potential udp scanning (suspicious)\\" (heuristic)", "10.0.0.5 13081 187.13.192.109 2692 UDP IP 10.0.0.5 \\"potential udp scanning (suspicious)\\" (heuristic)"]),
+  ips(flood).split(",").length].join(" "));
+""", engine=True)
+        self.assertEqual("85.73.55.57 209.29.170.129,187.13.192.109 40", out)
+
+    def test_a_sweep_is_split_when_one_of_its_names_becomes_a_flood(self):
+        # the same range gave 443 or 444 threats, depending on where the download was cut
+        out = self._eval((), """
+var rows = [], i; function row(s, ip, tr) { rows.push('"2026-12-20 10:' + ("0" + s).slice(-2) + ':00.000000" s1 ' + ip + ' 1 10.0.0.2 80 TCP URL "' + tr + '" "potential web scanning (suspicious)" (heuristic)'); }
+for (i = 0; i < 6; i++) row(i, "45.83.0.1", ["a.example(/.git)", "b.example(/.git)", "c.example(/.git)"][i % 3]);
+for (i = 0; i < 40; i++) row(10 + i, "45.83.1." + i, "a.example(/.git)");
+function sig(a) { return a.events + " " + JSON.stringify(a.sevCount) + " " + JSON.stringify(a.typeCounts) + " " + a.threats.map(function (t) { return [t.uidc, t.src, t.trail, t.kind, t.count, t.srcS.n, t.first, t.last].join(); }).sort().join(";"); }
+var one = sig(aggregateRows(parseEvents(rows.join("\\n")))), bad = [];
+for (var n = 1; n < 46; n++) { var a = null; for (i = 0; i < rows.length; i += n) a = mergeRows(a, parseEvents(rows.slice(i, i + n).join("\\n"))); if (sig(a) !== one) bad.push(n); }
+console.log(bad.join() || "OK", /flood/.test(one));
+""", engine=True)
+        self.assertEqual("OK true", out)
+
+    def test_a_source_is_whole_or_it_is_another(self):
+        # src:10.0.0.1 also found 10.0.0.10 to 10.0.0.199, so "All 31 of this device" were those of others as well
+        out = self._eval(("_lc", "_ip2int", "_cidr", "_matchText"), """
+console.log(["10.0.0.1", "10.0.0.17", "10.0.0", "10.0.0.0/24"].map(function (q) { return _matchText("src", q, ["10.0.0.17"]); }).join());
+""")
+        self.assertEqual("false,true,true,true", out)
+
+    def test_a_rule_names_everything_its_row_holds(self):
+        out = self._eval(("wlNames", "oneSource"), """
+var normTrail = E.normTrail; function namesOf(t) { return [t.trail]; } function obsOf(t) { return t.trail.replace(/[()]/g, ""); }
+function ev(l) { return l.map(function (x) { return [0, 0, 0, 0, 0, 0, 0, "DNS", x]; }); }
+console.log(wlNames({ type: "DNS", trail: "(missav).ws", events: ev(["(missav).ws", "(tilda).ws"]) }).join(),
+  oneSource({ src: "10.0.0.1", srcS: { vals: new Set(["10.0.0.1"]) } }), oneSource({ src: "10.0.0.1", srcS: { vals: new Set([1, 2]) } }), oneSource({ src: "-", srcS: { vals: new Set(["-"]) } }));
+""", engine=True)
+        self.assertEqual("missav.ws,tilda.ws true false false", out)
+
+    def test_an_answer_belongs_to_its_question(self):
+        # late answers were painted into the next threat's drawer and under the next hunt
+        js = self.main_js
+        self.assertIn("state._drawerT !== t) return;", js)
+        self.assertEqual([2, 2, 2], [self._page_function(_).count("o._ask !== ask") for _ in ("runHunt", "runBatch", "newDomains")])
+        self.assertIn("!state._hold && !state.chart) showChart(state._openChart)", js, "a live event closes the open chart")
+        self.assertIn("dropDay()", self._page_function("holdView"), "the numbers of the old day stay under the new date")
 
     def test_cards_follow_status_and_tags(self):
         self.assertIn("_viewVer", self._page_function("statsFilterSig"), "marking a threat changes no filter, but it changes what status: and tag: match")

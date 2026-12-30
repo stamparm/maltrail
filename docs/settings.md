@@ -58,7 +58,7 @@ This page is written by `python3 core/options.py > docs/settings.md`, do not edi
 | `UPDATE_PERIOD` | **Update trails every.** How often new trails are downloaded. | `43200` seconds |
 | `USE_SERVER_UPDATE_TRAILS` | **Provide trails to other sensors.** The server downloads the trails itself, so that sensors on other computers can get them from here. Not needed when a sensor runs on this computer. | `false` |
 | `UPDATE_SERVER` | **Get trails from another Maltrail server.** The trails URL of that server. Leave it empty to download the trails directly. Example: `http://192.168.1.10:8338/trails` | not set |
-| `DISABLE_TRAIL_UPDATES` | **Turn off trail updates.** Trails are never downloaded. Use this only if something else delivers the trails file. | false |
+| `DISABLE_TRAIL_UPDATES` | **Turn off trail updates.** The sensor never downloads trails. Use this only if something else delivers the trails file, for example a server on the same machine with USE_SERVER_UPDATE_TRAILS. | false |
 | `STATIC_TRAILS_URL` | **Download address of Maltrail's trails.** Change it only if you host your own copy. | `https://github.com/stamparm/trails/releases/latest/download/trails.csv.gz` |
 | `STATIC_TRAILS_PROVENANCE` | **Show where trails come from.** Downloads the sources of Maltrail's trails, about 18 MB whenever they change. | true |
 | `STATIC_TRAILS_DIR` | **Local copy of the trails repository.** A folder with a clone of the Maltrail trails repository. Used only to show where a trail comes from. Example: `/opt/trails` | none |

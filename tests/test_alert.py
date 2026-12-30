@@ -232,6 +232,10 @@ class BodyTest(unittest.TestCase):
         event = alert.parse_event_line(event_line('"(shop).xin (resolved 1.2.3.4, no connection)"', "domain (suspicious)"))
         self.assertEqual(alert.message(event, day.add(event))["title"], "10.0.0.5 looked up shop.xin: domain (suspicious)")
         self.assertIn("https://maltrail.example/settings#mute=10.0.0.5%3Bevil.biz", message["text"])
+        # a retro find has no device: "- contacted ..." was the title
+        event = alert.parse_event_line(event_line('"(shop).xin"', "domain (suspicious)").replace(" 10.0.0.5 ", " - ", 1))
+        self.assertEqual(event["src_ip"], "-")
+        self.assertEqual(alert.message(event, day.add(event))["title"], "Seen here before it was listed: shop.xin: domain (suspicious)")
 
 
 class TailTest(unittest.TestCase):

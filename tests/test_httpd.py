@@ -3692,6 +3692,26 @@ class TestDamagedDays(unittest.TestCase):
             _httpd.config.BLACKLIST = ["dst_port ~ ^%d$" % port]
             self.assertEqual(self.get("/blacklist").decode(), "203.0.113.%d" % port)
 
+    def test_an_emptied_blacklist_is_the_usual_one(self):
+        # after a reset on the settings page the list stayed empty, and a firewall fed from it blocked nobody
+        today = time.strftime("%Y-%m-%d")
+        self.write(today, self.event(today, 0, "203.0.113.22", port=22) + "\n")
+        saved = _httpd.config.get("BLACKLIST")
+        try:
+            _httpd.config.BLACKLIST = None
+            emptied = self.get("/blacklist")
+            _httpd.config.pop("BLACKLIST", None)
+            self.assertEqual(emptied, self.get("/blacklist"))
+        finally:
+            _httpd.config.BLACKLIST = saved
+
+    def test_a_quote_does_not_hide_a_line_from_a_hunt(self):
+        # the log doubles it: a path holding one was found neither as it reads nor as it is written
+        self.write("2026-01-01", '"2026-01-01 10:00:00.000000" s1 203.0.113.22 1 10.0.0.2 80 TCP URL "a.example(/x?y=""z"")" "potential code injection (suspicious)" (heuristic)\n')
+        import urllib.parse
+        for q in ('/x?y="z"', '/x?y=""z""', "/x?y=z"):
+            self.assertEqual(json.loads(self.get("/hunt?q=" + urllib.parse.quote(q)).decode("utf8"))["counts"], {"2026-01-01": 1}, q)
+
     def test_what_a_json_trail_quotes_is_not_an_endpoint(self):
         # the outside party chose the trail: such a request put the event before the analyst of 10.0.0.5
         self.assertEqual(_httpd._endpoint_fields('{"src_ip": "8.8.8.8", "trail": "x\\" a 10.0.0.5 b c"}'), [])
