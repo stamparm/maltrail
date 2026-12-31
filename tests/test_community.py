@@ -1398,6 +1398,34 @@ class ServerTest(Base):
         report(6)
         self.assertEqual(waiting()[0], [])                          # looked at is looked at
 
+    def test_keep_and_harmless_do_not_hold_for_ever(self):
+        """A name gets a new owner. After half a year it is asked about once more, with the old reason, if somebody still contacts it"""
+
+        self.store.published.load(["evil.example,vidar (malware),(static)", "cc,domain (suspicious),(static)"])
+        for number in (1, 2):
+            self.post(self.network(number, self.entry(), self.entry("cc"), finds=[{"how": "name", "what": "new.cc", "trail": "cc", "events": 5}]), address="5.5.%d.1" % number)
+        self.store.refresh()
+        self.store.decide("evil.example", "real", "Vidar, on ThreatFox")
+        self.store.decide(["new.cc", "nobody.example"], "fine", "a shop")
+        self.store.decide("false.example", "false", "a bridge of Tor")
+
+        def older(days):
+            with self.store.lock, self.store.db:
+                self.store.db.execute("UPDATE decisions SET at = at - ?", (days * 86400,))
+            self.store.refresh()
+        waiting = lambda: [(_.get("trail") if view == "inside" else _["what"], _["was"], _["reason"]) for view in ("inside", "fresh") for _ in self.rows(view)]
+        older(server.ASK_AGAIN - 1)
+        self.assertEqual((waiting(), len(self.rows("real")), len(self.rows("fine"))), ([], 1, 2))
+        older(2)
+        self.assertEqual(waiting(), [("evil.example", "real", "Vidar, on ThreatFox"), ("new.cc", "fine", "a shop")])
+        self.assertEqual(([_["trail"] for _ in self.rows("fine")], [_["trail"] for _ in self.rows("false")]), (["nobody.example"], ["false.example"]))
+        self.assertEqual(self.store._answer("evil.example", "static")["answer"], "open")
+        self.assertNotIn("Vidar", self.ask(self.public + "/v1/false-alarms")[1])
+        self.assertEqual(self.page("/api/decide", {"trail": ["evil.example"], "kind": "real"})[0], 200)       # one click, and the reason is still there
+        self.assertEqual(self.page("/api/decide", {"trail": ["new.cc"], "kind": "skip"})[0], 200)             # another answer does not take the old reason
+        self.store.refresh()
+        self.assertEqual((waiting(), [_["reason"] for _ in self.rows("real")], [_["reason"] for _ in self.rows("skip")]), ([], ["Vidar, on ThreatFox"], [""]))
+
     def test_every_feed_has_its_kind(self):
         for path in glob.glob(os.path.join(ROOT, "feeds", "*.py")):
             with open(path, encoding="utf8") as f:

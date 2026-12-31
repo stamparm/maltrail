@@ -70,6 +70,7 @@ MIN_OTHERS = 3              # of fewer it is only told that there are some: with
 RETIRED = "no longer on Maltrail's list"        # as in core/community.py
 TRUST_DAYS = 3
 WINDOW = 30                 # days that count
+ASK_AGAIN = 180             # days that 'keep' and 'harmless' hold. Names get new owners: opeton.site was a card skimmer, and a year later somebody else's
 KEEP_LATER = 30             # days for what this server cannot read yet, see checked()
 MAX_LATER = 64 * 1024 * 1024        # bytes of it, packed
 KEEP = 90                   # days of single reports, then only the day's totals stay
@@ -109,7 +110,7 @@ CREATE INDEX IF NOT EXISTS networks_place ON networks (place);
 CREATE TABLE IF NOT EXISTS summary (%s);
 CREATE TABLE IF NOT EXISTS seen (trail INTEGER PRIMARY KEY, %s);
 CREATE TABLE IF NOT EXISTS threats (trails INTEGER, %s);
-CREATE TABLE IF NOT EXISTS decisions (trail TEXT PRIMARY KEY, kind TEXT, reason TEXT, at INTEGER, gone TEXT, networks INTEGER);
+CREATE TABLE IF NOT EXISTS decisions (trail TEXT PRIMARY KEY, kind TEXT, reason TEXT, at INTEGER, gone TEXT, networks INTEGER, was TEXT);
 CREATE TABLE IF NOT EXISTS journal (at INTEGER, what TEXT);
 CREATE TABLE IF NOT EXISTS credits (network INTEGER, trail TEXT, kind TEXT, PRIMARY KEY (network, trail)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS credits_trail ON credits (trail);
@@ -956,7 +957,7 @@ class Store(object):
     def _answer(self, trail, source):
         with self.lock:
             row = self.db.execute("SELECT kind, reason FROM decisions WHERE trail = ?", (trail,)).fetchone()
-        if row:
+        if row and row[0]:
             return {"answer": row[0], "reason": row[1] or ""}
         return {"answer": "gone" if source == "static" and self.published.hashes is not None and trail not in self.published else "open", "reason": ""}
 
@@ -1099,10 +1100,20 @@ class Store(object):
             for trail, networks in self.db.execute("SELECT trail, networks FROM decisions WHERE kind = 'skip'").fetchall():
                 if (self.db.execute(self.SPREAD, (trail, trail)).fetchone()[0] or 0) >= max(2 * networks, networks + 2):
                     self._decide(trail, None, "ignored on %d, seen on many more networks now" % networks, "")
+            self._ask_again()
         self.active = active
         self.front = front(active, len(self.published.hashes or ()), setups)
         self.ready = True
         self._publish()
+
+    def _ask_again(self):
+        """What was kept or called harmless long ago and is still contacted waits once more, with what was said about it. The rest stays decided"""
+
+        old = self.db.execute("""SELECT trail, kind, at FROM decisions WHERE kind IN ('real', 'fine') AND at < ? AND (trail IN (SELECT t.trail FROM seen s JOIN trails t ON t.id = s.trail WHERE s.inside > 0)
+                                 OR trail IN (SELECT what FROM found))""", (int(time.time()) - ASK_AGAIN * 86400,)).fetchall()
+        for trail, kind, at in old:
+            self.db.execute("UPDATE decisions SET kind = NULL, was = ? WHERE trail = ?", (kind, trail))
+            self._note("%s: undecided again (it was %s on %s, and it is still contacted)" % (trail, {"real": "kept", "fine": "called harmless"}[kind], time.strftime("%Y-%m-%d", time.gmtime(at))))
 
     def _kind(self, trail, source, _, inside):
         info, kind = meaning(self.published.why(trail or ""), source)
@@ -1310,7 +1321,7 @@ class Store(object):
                 return self._paged(db, "t.id, t.trail, t.type, t.list, t.first, d.kind AS decided, d.reason, x.trail IS NOT NULL AS trusted, " + self.LOOKED,
                                    "seen s JOIN trails t ON t.id = s.trail LEFT JOIN summary x ON x.trail = s.trail LEFT JOIN decisions d ON d.trail = t.trail", "%s AND %s" % (where, found("t.trail", "s.info")), sorted_by(self.LOOK_SORTS[view], self.LOOKS[view]), arguments + [like] * 2, page, size)
             if view in self.FINDS:
-                return self._paged(db, "f.*, d.kind", self.FOUND, "%s AND %s" % (self.FINDS[view], found("f.what", "f.info", "f.beside", "f.trail")), sorted_by(self.FIND_SORTS, "f.worth DESC, f.networks DESC, f.events DESC, f.what"), (like,) * 4, page, size)
+                return self._paged(db, "f.*, d.kind, d.was, d.reason, d.at", self.FOUND, "%s AND %s" % (self.FINDS[view], found("f.what", "f.info", "f.beside", "f.trail")), sorted_by(self.FIND_SORTS, "f.worth DESC, f.networks DESC, f.events DESC, f.what"), (like,) * 4, page, size)
             if view == "told":
                 return self._paged(db, "p.*, d.kind, t.id", self.TOLD, "%s AND %s" % (self.TOLD_OPEN, found("p.trail", "p.info", "p.notes", "p.name")), sorted_by({"what": "p.trail", "networks": "p.people", "at": "p.at"}, "p.people DESC, p.at, p.trail"), (like,) * 4, page, size)
             if view in self.NETWORKS:
@@ -1330,7 +1341,7 @@ class Store(object):
                 return self._paged(db, "t.id, t.trail, t.type, t.list, x.days, x.last, x.events, x.devices, x.connected, x.marked, x.inbound, s.inside, d.kind, d.reason", source, "%s AND %s" % (self.PARTS[view], found(*named)), sorted_by(self.PART_SORTS, "x.inbound, x.events DESC, t.trail"), (like,) * len(named), page, size)
             if view != "inside":
                 raise KeyError(view)
-            return self._paged(db, "t.id, t.trail, t.type, t.list, d.kind, d.reason, x.trail IS NOT NULL AS trusted, x.sort, x.week, x.before, " + self.LOOKED, "seen s JOIN trails t ON t.id = s.trail LEFT JOIN summary x ON x.trail = s.trail LEFT JOIN decisions d ON d.trail = t.trail", "%s AND %s" % (self.INSIDE, found("t.trail", "s.info")),
+            return self._paged(db, "t.id, t.trail, t.type, t.list, d.kind, d.was, d.reason, d.at, x.trail IS NOT NULL AS trusted, x.sort, x.week, x.before, " + self.LOOKED, "seen s JOIN trails t ON t.id = s.trail LEFT JOIN summary x ON x.trail = s.trail LEFT JOIN decisions d ON d.trail = t.trail", "%s AND %s" % (self.INSIDE, found("t.trail", "s.info")),
                                sorted_by(self.LOOK_SORTS["every"], "IFNULL(x.sort, 3), s.inside DESC, s.devices DESC, s.asked DESC, t.trail"), (like,) * 2, page, size)
 
         retval = self._read(function)
@@ -1450,7 +1461,7 @@ class Store(object):
 
     def decide(self, trails, kind, reason="", by=""):
         """'false': no longer alerted on anywhere. 'real': looked at, it stays. 'skip': nobody can tell, and it comes back when
-        many more networks see it. None: undecided again."""
+        many more networks see it. 'real' and 'fine' hold for ASK_AGAIN days. None: undecided again."""
 
         trails = trails if isinstance(trails, list) else [trails]
         if not (0 < len(trails) <= 100 and all(isinstance(_, str) and 0 < len(_) <= MAX_TRAIL and _.isprintable() for _ in trails) and kind in ("false", "real", "add", "fine", "skip", None) and isinstance(reason, str) and len(reason) <= 200 and (not reason or reason.isprintable())):
@@ -1470,6 +1481,9 @@ class Store(object):
 
     def _decide(self, trail, kind, reason, by):
         if kind:
+            before = self.db.execute("SELECT was, reason FROM decisions WHERE trail = ? AND kind IS NULL", (trail,)).fetchone()
+            if before and before[0] == kind and not reason.strip():      # the same again: what was said about it still holds
+                reason = before[1] or ""
             self.db.execute("INSERT OR REPLACE INTO decisions (trail, kind, reason, at, networks) VALUES (?, ?, ?, ?, IFNULL((%s), 0))" % self.SPREAD, (trail, kind, reason.strip(), int(time.time()), trail, trail))  # nosec B608
         else:
             self.db.execute("DELETE FROM decisions WHERE trail = ?", (trail,))
