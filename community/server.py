@@ -1172,12 +1172,17 @@ class Store(object):
         # next to malware is a sign when little else is. A device where somebody browses all day has hundreds of names next to it
         near = collections.Counter(name for names, _ in db.execute("SELECT DISTINCT beside, what FROM finds WHERE beside <> '' AND day >= ?", (_day(WINDOW),)) for name in names.split(","))
         ignored = cleared.union(name for name, count in near.items() if count > MANY_BESIDE)
-        found = [self._find(cleared, ignored, *_) for _ in db.execute("SELECT f.how, f.what, MAX(f.trail), GROUP_CONCAT(DISTINCT f.info), COUNT(DISTINCT n.place), COUNT(DISTINCT f.day), SUM(f.events), MAX(f.devices), MAX(f.sources), GROUP_CONCAT(DISTINCT NULLIF(f.beside, '')), MIN(f.day), MAX(f.day), ',' || IFNULL(GROUP_CONCAT(DISTINCT NULLIF(n.country, '')), '') || ',', %s, MAX(f.infected) FROM finds f JOIN networks n ON n.id = f.network WHERE f.info NOT LIKE 'long domain%%' AND %s GROUP BY f.how, f.what" % (HOSTS, SEEN_WHERE.replace("h.", "f.")), (_day(WINDOW),))]  # nosec B608
+        rows = db.execute("SELECT f.how, f.what, MAX(f.trail), GROUP_CONCAT(DISTINCT f.info), COUNT(DISTINCT n.place), COUNT(DISTINCT f.day), SUM(f.events), MAX(f.devices), MAX(f.sources), GROUP_CONCAT(DISTINCT NULLIF(f.beside, '')), MIN(f.day), MAX(f.day), ',' || IFNULL(GROUP_CONCAT(DISTINCT NULLIF(n.country, '')), '') || ',', %s, MAX(f.infected) FROM finds f JOIN networks n ON n.id = f.network WHERE f.info NOT LIKE 'long domain%%' AND %s GROUP BY f.how, f.what" % (HOSTS, SEEN_WHERE.replace("h.", "f.")), (_day(WINDOW),))  # nosec B608
         with self.lock, self.db:
             self.db.execute("DROP TABLE IF EXISTS found_next")
             self.db.execute("CREATE TABLE found_next (%s)" % FOUND)
-            self.db.executemany("INSERT INTO found_next VALUES (%s)" % ",".join("?" * 17), found)  # nosec B608
             self.db.executemany("INSERT INTO threats_next VALUES (%s)" % ",".join("?" * 14), threats)  # nosec B608
+        while True:         # piece by piece: of a thousand networks these are millions, and all at once was more than the memory there is
+            some = [self._find(cleared, ignored, *_) for _ in rows.fetchmany(20000)]
+            if not some:
+                break
+            with self.lock, self.db:
+                self.db.executemany("INSERT INTO found_next VALUES (%s)" % ",".join("?" * 17), some)  # nosec B608
 
     def _known(self, what):
         """What we call it already. Also when only its host or a domain above it is on the list, but not a broad one like .cc"""
