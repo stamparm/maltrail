@@ -192,6 +192,32 @@ class UpdateTrailsParityTest(unittest.TestCase):
         self.assertEqual(len(rows), self.STATIC.count("\n"))
 
 
+class RemoteCheckParityTest(unittest.TestCase):
+    def _build(self, streamed, sizes=None):
+        tmp = tempfile.mkdtemp()
+        try:
+            if streamed:
+                build = U._StreamBuild(os.path.join(tmp, "trails.build"))
+                if sizes:
+                    build.FILTER_BITS, build.BATCH, build.RUN = sizes
+            else:
+                build = U._TrailBuild()
+            build.merge({"1.2.3.4": ("malware (static)", "(remote custom)")})
+            build.remote("www.example.net/x", ("malware", "feed2"), "1.2.3.4")
+            rows, scores = build.build(None, 1)
+            result = ([tuple(row[1:]) for row in rows], [(trail, str(score)) for trail, score in scores])
+            build.close()
+            return result
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_streamed_build_holds_the_checked_key(self):
+        memory = self._build(False)
+        self.assertEqual(memory[0], [("1.2.3.4", "malware (static)", "(remote custom)")], "the custom row wins and the remote row is skipped")
+        for sizes in ((64, 2, 3), (1 << 20, 2, 3), (1 << 25, 50000, 100000)):
+            self.assertEqual(self._build(True, sizes), memory, "the streamed build differs at sizes %r" % (sizes,))
+
+
 class StaticRefreshTest(unittest.TestCase):
     """What a static download may replace the cache with, and what a failed refresh reports.
 
