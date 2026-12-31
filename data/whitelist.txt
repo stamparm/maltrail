@@ -4757,6 +4757,16 @@ vocus.cc
 wallhaven.cc
 wondershare.cc
 
+# Well known apps and services on odd endings: OKX, Hyperliquid, Love8, Martian Wallet, Quantcast, Simple Design, whoo
+
+coinall.ltd
+hyperliquid.xyz
+love8.ltd
+martianwallet.xyz
+prreqcroab.icu
+simpledesign.ltd
+wh00.ooo
+
 # container registries and a code host. Monitoring tools ask them for newer images on a timer, all day
 
 codeberg.org
