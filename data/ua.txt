@@ -3141,6 +3141,15 @@ scopeweaver(.*)?
 \bBRTEX(.*)?\b
 zzz-nonexistent
 
+# Reference: https://x.com/SquiblydooBlog/status/2138659580590862771
+# Reference: https://rogueauthority.org/fake-shelter-notices-malware-ukraine
+# Reference: https://www.virustotal.com/gui/file/7d2e9e2e998e38ee099b949417e6ccc20c7b3b0e81c6d9982eafe1a9cabc31d1/detection
+# Reference: https://www.virustotal.com/gui/file/aa966b7511b010a92d1173c4ece9c9ea76c23e3626f3d8c85f0e900fec0bb4ff/detection
+# Reference: https://www.virustotal.com/gui/file/b3b143fbf9b7da62e8fa5942e3bf6e55d04702d92422418778031bcf99e83bb5/detection
+# Reference: https://www.virustotal.com/gui/file/e1eff96dfe45bdb580f5ef9b334372b38e796ca603c2fa6defbc48ee82ee9e04/detection
+
+Python-Update-Checker(.*)?
+
 # Misc
 
 information_schema
