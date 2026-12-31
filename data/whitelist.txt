@@ -4766,3 +4766,8 @@ ghcr.io
 lscr.io
 quay.io
 registry.k8s.io
+
+# Asked for all day long by programs that look for news or updates: Maltrail's own community, Home Assistant, WireGuard
+
+community.sekuripy.hr
+download.wireguard.com
