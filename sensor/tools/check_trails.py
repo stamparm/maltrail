@@ -430,6 +430,7 @@ def _classify_key(key, whitelist=None, info="", raw=None, suffixes=None, known_t
         return ("warn", "a bare TLS fingerprint: write it as ja3:/ja4:/cert:<value> so its type is explicit")
     if not key:
         return None                              # a host-less path trail: path_problem() judges it
+    written = key
     if IPV4.match(key) or ':' in key:
         verdict, key = address_problem(key, info, whitelist)
         if verdict or key is None:
@@ -472,6 +473,10 @@ def _classify_key(key, whitelist=None, info="", raw=None, suffixes=None, known_t
 
     if SHARED_TUNNEL.match(wire):
         return ("overbroad", "'%s' is a tunnel host shared by all customers of that provider, and a port in the entry is not looked at" % wire)
+    if raw is not None and key != written and '/' not in raw:
+        # `evil.com:8080` is stored as it is, but a query, an SNI and a Host are looked up without a port. With
+        # a path (`evil.com:8080/gate.php`, `evil.com:8080/`) it is a URL trail, and that one does match.
+        return ("inert", "a name with a port matches nothing: write '%s' alone, or the whole URL" % key)
 
     if suffixes and is_suffix(wire, suffixes) and not (raw or "").startswith("."):
         # WRITTEN BARE. suspicious/domain.txt lists whole namespaces on purpose and marks them with a

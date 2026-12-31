@@ -455,6 +455,15 @@ class PublicSuffixTest(unittest.TestCase):
         for name in ("a1b2.ngrok.io", "tcp.example.biz"):
             self.assertIsNone(C.classify(name, None, "", name, self.SUF), name)
 
+    def test_a_name_with_a_port_is_inert_unless_it_is_a_url(self):
+        # replayed: DNS, TLS and HTTP to the first one were all silent, the URLs fired
+        self.assertEqual(C.classify("evil.biz:20110", None, "", "evil.biz:20110", self.SUF)[0], "inert")
+        for raw in ("evil.biz", "evil.biz:20110/", "evil.biz:20110/gate.php", "http://evil.biz:20110"):
+            key = raw.split("://")[-1].split("/")[0]
+            self.assertIsNone(C.classify(key, None, "", raw, self.SUF), raw)
+        for raw in ("45.83.220.17:4444", "[2a12:bec4:1460:50::2]:3478"):
+            self.assertIsNone(C.classify(raw, None, "", raw, self.SUF), raw)
+
     def test_a_file_name_that_is_never_read(self):
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root)
