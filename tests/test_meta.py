@@ -189,6 +189,19 @@ class TestSchema2(MetaTestCase):
         self.assertNotIn("days", M.lookup("evil.com"))
         self.assertEqual(M.related("evil.com"), [])
 
+    def test_a_store_of_a_later_version_reads_as_before(self):
+        # whoever goes back a version keeps the store, with the columns and tables the later one added
+        write_store_v2(self.db, [("evil.com", M.FLAG_DNS, 1, 2, 3, None, 1)], [], pairs=[("evil.com", "198.51.100.1", 10, 20, 2)])
+        before = M.lookup("evil.com"), M.related("evil.com")
+        con = sqlite3.connect(self.db)
+        for table in ("observables", "observables_delta", "dns_pairs"):
+            con.execute("ALTER TABLE %s ADD COLUMN sent INTEGER DEFAULT 5" % table)
+        con.execute("CREATE TABLE volumes (host BLOB, day INTEGER)")
+        con.commit()
+        con.close()
+        self.assertEqual(before[0]["count"], 3)
+        self.assertEqual((M.lookup("evil.com"), M.related("evil.com")), before)
+
     def test_passive_dns_both_ways(self):
         write_store_v2(self.db, [], [], pairs=[("cdn.example", "198.51.100.1", 10, 20, 2), ("other.example", "198.51.100.1", 5, 30, 1)],
                        pairs_delta=[("cdn.example", "198.51.100.1", 40, 50, 1), ("cdn.example", "2001:db8::1", 60, 60, 1)])

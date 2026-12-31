@@ -502,6 +502,43 @@ fn a_v1_store_is_upgraded_in_place() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Whoever goes back a version keeps the store: one that a later version gave more columns and tables is written and
+/// read as before, and what is in them stays. So a later version may only ADD to it.
+#[test]
+fn a_store_of_a_later_version_still_works() {
+    let dir = std::env::temp_dir().join(format!("mt-meta-later-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("meta.sqlite");
+    let host = maltrail_sensor::addr::Ip::V4(0xc0a8_0007);
+    let write = |sec: u64| {
+        let mut store = MetaStore::new(db.clone(), 100_000, 60);
+        store.observe_dns("known.example", sec, host);
+        store.flush();
+        assert_eq!((store.flush_errors(), store.saturations), (0, 0));
+        meta::prune(&db, 100_000).unwrap(); // merges what was appended into the main tables
+    };
+    write(100);
+    let con = rusqlite::Connection::open(&db).unwrap();
+    for table in ["observables", "observables_delta", "dns_pairs", "dns_pairs_delta", "contacts", "contacts_delta"] {
+        con.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN sent INTEGER DEFAULT 5")).unwrap();
+    }
+    con.execute_batch(
+        "CREATE TABLE volumes (host BLOB, day INTEGER); INSERT INTO volumes VALUES (x'01', 1);
+         UPDATE observables SET sent = 77; UPDATE meta_info SET value = 99 WHERE key = 'schema_version';",
+    )
+    .unwrap();
+    drop(con);
+    write(100 + 86400);
+    let row = meta::lookup(&db, "known.example").unwrap();
+    assert_eq!((row.count, row.days), (2, 2), "{row:?}");
+    let con = rusqlite::Connection::open(&db).unwrap();
+    let one = |sql: &str| -> i64 { con.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(one("SELECT value FROM meta_info WHERE key = 'schema_version'"), 99, "not taken back");
+    assert_eq!((one("SELECT COUNT(*) FROM volumes"), one("SELECT MAX(sent) FROM observables")), (1, 77));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// "Who else?": every host of ours that used a name or opened a connection, not only the latest.
 #[test]
 fn the_devices_of_names_do_not_use_up_the_room_for_names() {
