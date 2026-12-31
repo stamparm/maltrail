@@ -419,6 +419,12 @@ fn run() -> i32 {
         std::thread::Builder::new().name("statics".into()).spawn(move || settings::init(statics_root)).ok();
 
     let whitelist = Arc::new(Whitelist::load(&cfg.root, cfg.user_whitelist.as_deref()));
+    if whitelist.is_empty() {
+        ceprintln!(
+            "[!] the whitelist is empty, so harmless names and addresses are reported too: there is no '{}'. Set MALTRAIL_ROOT to the folder of Maltrail",
+            cfg.root.join("data").join("whitelist.txt").display()
+        );
+    }
     let ignore = IgnoreRules::load(&cfg.root, cfg.user_ignorelist.as_deref(), &cfg.ignore_events_regex);
 
     if !args.quiet {

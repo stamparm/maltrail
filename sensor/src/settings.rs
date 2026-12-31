@@ -32,23 +32,19 @@ pub fn resolve_root(config_file: &Path) -> PathBuf {
             return absolute(PathBuf::from(env));
         }
     }
-    // maltrail.conf lives at the repository root next to data/, html/, core/.
-    if let Some(dir) = config_file.parent() {
-        if dir.join("data").is_dir() {
-            return absolute(dir.to_path_buf());
+    // Next to the configuration, above the executable (sensor/target/<profile>), where it was started, where
+    // the installer and the image put it. Only a directory with the whitelist in it is the right one: with
+    // another one the sensor ran without any whitelist, and said nothing.
+    let exe = std::env::current_exe().unwrap_or_default();
+    let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let beside = config_file.parent().map(|dir| absolute(dir.to_path_buf()));
+    let places = beside.iter().map(PathBuf::as_path).chain(exe.ancestors().skip(1));
+    for dir in places.chain([here.as_path(), Path::new("/opt/maltrail")]) {
+        if dir.join("data").join("whitelist.txt").is_file() {
+            return dir.to_path_buf();
         }
     }
-    // Fall back to walking up from the executable (sensor/target/<profile>/bin).
-    if let Ok(exe) = std::env::current_exe() {
-        let mut cur = exe.parent().map(|p| p.to_path_buf());
-        while let Some(dir) = cur {
-            if dir.join("data").is_dir() && (dir.join("core").is_dir() || dir.join("maltrail.conf").is_file()) {
-                return dir;
-            }
-            cur = dir.parent().map(|p| p.to_path_buf());
-        }
-    }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    beside.filter(|dir| dir.join("data").is_dir()).unwrap_or(here)
 }
 
 /// Absolute form of `path`, without requiring it to exist (`std::path::absolute` is 1.79, the

@@ -334,3 +334,25 @@ fn the_binary_builds_and_serves_the_prebuilt_trail_store() {
     let (code, _) = off.invoke(&["--verify-trail-store"]);
     assert_eq!(code, 1, "verifying an absent store must fail, not pass vacuously");
 }
+
+/// A configuration elsewhere, next to some other `data` folder: the sensor took that for its own, had no
+/// whitelist, and reported harmless torrent trackers without a word about why.
+#[test]
+fn the_whitelist_is_found_wherever_the_configuration_is_and_a_missing_one_is_said() {
+    let fixture = Fixture::new("whitelist", "evil.example,test,(test)\n", "");
+    std::fs::create_dir_all(fixture.dir.join("data")).unwrap();
+    let run = |cwd: &std::path::Path, root: &str| {
+        let out = Command::new(binary())
+            .args(["-q", "-c", fixture.conf().to_str().unwrap(), "-r", corpus().to_str().unwrap()])
+            .current_dir(cwd)
+            .env("MALTRAIL_ROOT", root)
+            .output()
+            .expect("run maltrail-sensor");
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr)
+    };
+    let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let found = run(repository, "");
+    assert!(!found.contains("the whitelist is empty"), "{found}");
+    let missing = run(repository, fixture.dir.to_str().unwrap());
+    assert!(missing.contains("the whitelist is empty"), "{missing}");
+}
