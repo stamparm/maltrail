@@ -12,6 +12,7 @@ nothing that would poison a DNS blocklist. A regex trail like `[0-9]{2,3}\\.ru` 
 that operators feed to a resolver would block whatever it happened to match.
 """
 
+import io
 import os
 import shutil
 import sys
@@ -20,7 +21,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.assemble import malware_domains
+from core.assemble import malware_domains, parse_static_lines
 
 
 def _trails(pairs):
@@ -180,6 +181,17 @@ class SplitFilesShareTheirFamilyLabel(unittest.TestCase):
         self.assertEqual(trails["a.com"][0], "cobaltstrike (malware)")
         self.assertEqual(trails["b.com"][0], "cobaltstrike (malware)")
         self.assertEqual(trails["c.com"][0], "covid-19 (malware)")
+
+
+class ALeadingWwwIsCut(unittest.TestCase):
+    def test_a_name_loses_it_and_a_url_keeps_it(self):
+        # replayed: www.evil.biz misses evil.biz, and a URL trail matches only the host it is written with
+        provenance, trails = ({}, {}, {}), {}
+        lines = b"# Reference: https://r.example/1\nwww.evil.biz\nplain.biz\nwww.com\nwww.shop.biz/gate.php\nhttp://www.host.biz\n"
+        parse_static_lines(io.BytesIO(lines), "x (malware)", "(static)", trails, provenance, "malware/x.txt")
+        self.assertEqual(list(trails), ["evil.biz", "plain.biz", "www.com", "www.shop.biz/gate.php", "www.host.biz/"])
+        self.assertEqual(set(provenance[1]), set(trails))
+        self.assertEqual(malware_domains(trails), ["evil.biz", "plain.biz", "www.com"])
 
 
 class MainReportsAnUnwritableDestination(unittest.TestCase):

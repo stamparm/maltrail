@@ -93,7 +93,7 @@ def _default_trails_path():
     return os.path.join(os.path.dirname(ROOT), "trails")
 sys.path.insert(0, ROOT)
 
-from core.assemble import fingerprint  # noqa: E402
+from core.assemble import bare_name, fingerprint  # noqa: E402
 from core.common import bogon_ip, cdn_ip, check_whitelisted  # noqa: E402
 from core.settings import IGNORE_DNS_QUERY_SUFFIXES  # noqa: E402
 from core.settings import VALID_DNS_NAME_REGEX  # noqa: E402
@@ -267,6 +267,8 @@ def entries(path, host_only=True):
             line = re.sub(r"\s*#.*", "", line)      # inline comments are stripped by the loader
             if not line:
                 continue
+            if '/' not in line and line.startswith("www."):      # www.wikipedia.org in a file is wikipedia.org in the trail set
+                line = bare_name(line)
             raw = line
             if host_only:
                 if '://' in line:

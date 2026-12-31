@@ -544,6 +544,12 @@ class CanaryTest(unittest.TestCase):
         hits = C.popular_matches(self.tmp, ["wikipedia.org"])
         self.assertEqual([(_[3], _[4]) for _ in hits], [("wikipedia.org", "literal")])
 
+    def test_a_canary_behind_www_is_caught(self):
+        # it passed, and the trail set had wikipedia.org in it. A URL keeps its host as it is written.
+        self._write(u"www.wikipedia.org", u"www.example.org/gate.php")
+        hits = C.popular_matches(self.tmp, ["wikipedia.org", "example.org"])
+        self.assertEqual([_[3] for _ in hits], ["wikipedia.org"])
+
     def test_a_narrow_pattern_is_not_a_hit(self):
         self._write(u"^[a-z]{2}\\-[a-z]{2,3}\\.(top|club)$")
         self.assertEqual(C.popular_matches(self.tmp, ["wikipedia.org", "one.one.one.one"]), [])

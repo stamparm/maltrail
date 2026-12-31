@@ -67,6 +67,20 @@ def fingerprint(line):
     return kind, (value if FINGERPRINT_SHAPES[kind].match(value) else None)
 
 
+def bare_name(name):
+    """A name as it is published: "evil.com" also matches "www.evil.com", never the other way around.
+
+    update_trails() cuts it as well, but the list for DNS filters and the references are made here, and the gate
+    has to see what comes out. Not for a URL, its host is matched exactly.
+
+    >>> bare_name(".www.evil.com"), bare_name("www.com")
+    ('evil.com', 'www.com')
+    """
+
+    name = name.strip('.')
+    return name[4:] if name.startswith("www.") and '.' in name[4:] else name
+
+
 def parse_static_lines(handle, info, reference, retval, provenance=None, source=None):
     """Merge one static trail file into `retval`.
 
@@ -118,8 +132,9 @@ def parse_static_lines(handle, info, reference, retval, provenance=None, source=
             retval[line] = (info, reference)
             _note(provenance, source, pile, line)
         else:
-            retval[line.strip('.')] = (info, reference)
-            _note(provenance, source, pile, line.strip('.'))
+            line = bare_name(line)
+            retval[line] = (info, reference)
+            _note(provenance, source, pile, line)
 
     return retval
 
@@ -237,7 +252,7 @@ def malware_domains(trails, whitelisted=None):
     to resolve as names.
 
     Sorting is safe here and wanted, unlike in the aggregate. The warning against sorting there is
-    about label attribution - "www.x" and "x" collapse onto one key and the last one merged wins -
+    about label attribution - two keys can collapse onto one and the last one merged wins -
     and this output has no labels to mis-attribute.
     """
 
@@ -332,10 +347,9 @@ def main():
     # come back as three different trails, or as one with a quote wedged into the middle of a regex.
     #
     # ROW ORDER IS INSERTION ORDER, deliberately, and must not be "tidied" into sorted order.
-    # update_trails() strips a leading "www." while merging, so `www.evil.com` and `evil.com`
-    # collapse onto one key and the one merged LAST wins. Sorting put `www.` after the bare name and
-    # silently re-attributed greenfleld.com from lokibot to andromeda, and comtoway.com from siesta
-    # to apt commentcrew. Insertion order is already deterministic - the directory sort, the file
+    # update_trails() renames some keys while merging, so two can collapse onto one, and the one merged
+    # LAST wins. Sorting silently re-attributed greenfleld.com from lokibot to andromeda, and
+    # comtoway.com from siesta to apt commentcrew. Insertion order is already deterministic - the directory sort, the file
     # sort and the line order fix it - so there is nothing to gain by sorting and a label to lose.
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter=',', quotechar='"', quoting=csv.QUOTE_MINIMAL, lineterminator="\n")
