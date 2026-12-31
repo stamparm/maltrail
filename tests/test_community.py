@@ -1337,6 +1337,65 @@ class ServerTest(Base):
         self.assertEqual((overview["devices"], overview["exact"]), (312 + 389 + 40 + 8 * 2, False))
         self.assertEqual({_["id"]: _["least"] for _ in self.page("/api/findings")[1]["people"]}.get(11), 2)
 
+    def test_the_page_does_not_count_the_reports_of_everybody(self):
+        # with 30 contributors of the usual size the first page took nine seconds, and with 300 there was none
+        self.store.published.load(["evil.example,vidar (malware),(static)", "bad.example,vidar (malware),(static)"])
+        for number in (1, 2):
+            self.post(self.network(number, self.entry(devices=7), self.entry("bad.example", events=99)), address="5.6.%d.1" % number)
+        self.store.refresh()
+        shown = lambda: [(_["least"], _["contacted"], sorted(_["malware"]), _["malwares"], _["most"][0]["decided"]) for _ in self.rows("networks")]
+        with mock.patch.object(self.store, "_digest", side_effect=AssertionError):
+            self.assertEqual(shown(), [(7, 2, ["bad.example", "evil.example"], 2, None)] * 2)
+            self.page("/api/decide", {"trail": "bad.example", "kind": "false", "reason": "a test"})        # a decision shows at once
+            self.assertEqual(shown(), [(7, 2, ["evil.example"], 1, "false")] * 2)
+            self.page("/api/findings")
+        self.post(self.network(1, self.entry()), address="5.6.1.1")         # a new report is counted again, and only that one
+        with mock.patch.object(self.store, "_digest", wraps=self.store._digest) as counted:
+            self.store.refresh()
+            self.store.refresh()
+            self.assertEqual([_[0][1] for _ in counted.call_args_list], [1])
+        self.assertEqual(sorted(_["contacted"] for _ in self.rows("networks")), [1, 2])
+
+        count = self.store._digest
+
+        def late(db, ident):        # another report while the first is being counted
+            retval = count(db, ident)
+            self.post(self.network(2, self.entry("bad.example")), address="5.6.2.1")
+            return retval
+        self.post(self.network(2, self.entry()), address="5.6.2.1")
+        with mock.patch.object(self.store, "_digest", late):
+            self.store.refresh()
+        self.store.refresh()
+        self.assertEqual({_["id"]: _["most"][0]["trail"] for _ in self.rows("networks")}[2], "bad.example")
+        with self.store.lock, self.store.db:
+            self.store.db.execute("DELETE FROM digest")
+        with mock.patch.object(server.time, "time", side_effect=iter(range(int(time.time()), int(time.time()) + 9000, 3)).__next__):      # everything takes long
+            self.assertEqual(self.store._read(lambda db: self.store._sent(db, [1, 2])), [{}, {}])
+
+    def test_what_was_counted_is_there_after_a_restart(self):
+        for number in range(1, 6):
+            self.trusted(number)
+        self.store.published.load(["evil.example,vidar (malware),(static)"])
+        self.store.refresh()
+        again = server.Store(self.dir)
+        self.assertEqual((again.ready, again.active, again.rows("every")["total"], again.front), (True, 5, 1, self.store.front))
+        again.db.execute("ALTER TABLE seen ADD COLUMN later TEXT")          # of another version: counted anew
+        self.assertFalse(server.Store(self.dir).ready)
+
+    def test_a_click_does_not_wait_for_the_count(self):
+        self.post(self.network(1))
+        done, wait = threading.Event(), threading.Event()
+        with mock.patch.object(self.store, "_refresh", side_effect=lambda: (wait.wait(20), done.set())):
+            started = time.time()
+            for _ in range(3):          # one is at work, one waits, the third has nothing to add
+                self.assertEqual(self.page("/api/ignore", {"network": 1, "ignored": True, "note": "a test"})[0], 200)
+            self.assertLess(time.time() - started, 12)
+            self.assertFalse(done.is_set())
+            wait.set()
+            self.assertTrue(done.wait(10))
+            with self.store.counting:
+                pass
+
     def test_every_bar_leads_to_the_contributors_it_counts(self):
         # "Computer, 3 to 4 cores" led to "Nothing with Computer here": the setup says "physical"
         self.store.published.load(["evil.example,vidar (malware),(static)"])
