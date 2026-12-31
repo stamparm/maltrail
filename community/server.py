@@ -1196,8 +1196,8 @@ class Store(object):
     # ---- the maintainers' page ----
 
     # Malware that a device inside contacted, and whatever else spreads or looks like our mistake. Also from networks that do not
-    # count yet: a wrong trail is wrong on the first day.
-    INSIDE = "d.kind IS NULL AND s.inside > 0 AND (s.kind IN ('malware', 'malicious') OR x.sort <= 2)"
+    # count yet: a wrong trail is wrong on the first day. Not a sinkhole: the address is right, and which name led there is a find.
+    INSIDE = "d.kind IS NULL AND s.inside > 0 AND (s.kind IN ('malware', 'malicious') OR x.sort <= 2) AND s.info NOT LIKE 'sinkhole %'"
     # what devices inside contacted comes before what came from outside, malware before the rest
     FIRST = "CASE WHEN s.inside = 0 THEN 9 WHEN s.kind = 'malware' THEN 0 WHEN s.kind = 'malicious' THEN 1 WHEN s.kind = 'suspicious' THEN 2 ELSE 3 END"
     LOOKS = {"threats": FIRST + ", s.networks DESC, s.asked DESC, s.came DESC, s.info", "every": FIRST + ", s.networks DESC, s.asked DESC, s.came DESC, s.trail"}

@@ -1366,6 +1366,21 @@ class ServerTest(Base):
         self.assertEqual([(_["what"], _["how"]) for _ in self.rows("fresh")][:1], [("cc.taken-over.com", "sinkhole")])        # one network is enough
         self.assertNotIn("cam.ddns.example", [_["what"] for _ in self.rows("fresh")])
 
+    def test_the_address_of_a_sinkhole_is_not_asked_about(self):
+        """There is nothing to decide about it, only about the name that led there"""
+
+        with open(os.path.join(self.dir, "trails.csv"), "a") as f:
+            f.write("9.8.7.6,sinkhole unknown (malware),(static)\n")
+        with open(os.path.join(self.dir, "%s.log" % DATE), "w") as f:
+            f.write(_line("192.168.77.5", "-", "9.8.7.6", "-", "-", "IP", '"9.8.7.6 (cc.taken-over.com)"', "sinkhole unknown (malware) (retro, seen since 2026-12-01 10:00:00)", "(static)"))
+        sent = community.report(DATE)
+        self.assertEqual([(_["how"], _["what"], _["devices"]) for _ in sent["finds"]], [("sinkhole", "cc.taken-over.com", 1)])
+        self.store.published.load(["evil.example,vidar (malware),(static)", "9.8.7.6,sinkhole unknown (malware),(static)"])
+        self.post(self.network(1, self.entry(), self.entry("9.8.7.6", type="IP"), finds=sent["finds"]))
+        self.store.refresh()
+        self.assertEqual(([_["trail"] for _ in self.rows("inside")], [_["what"] for _ in self.rows("fresh")], self.page("/api/overview")[1]["inside"]), (["evil.example"], ["cc.taken-over.com"], 1))
+        self.assertIn("9.8.7.6", [_["trail"] for _ in self.rows("every")])
+
     def test_the_queue_and_what_is_ignored(self):
         """Malware from inside waits from the first day on. What is ignored is gone until many more networks see it, or somebody reports it"""
 

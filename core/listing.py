@@ -148,6 +148,18 @@ def _kind(trail):
     return "dns" if _DOMAIN_RE.match(trail) else None
 
 
+def _asked(con, address):
+    """{device: the name it asked for that led to this address}, the latest one. The address of a sinkhole says nothing, the
+    name says which malware. Only a name the device itself asked for: another one may share the address."""
+
+    retval = {}
+    for pair in meta._related_with(con, address):       # the latest first
+        if _DOMAIN_RE.match(pair["observable"]):
+            for host in meta._contacts_with(con, pair["observable"], under=False):
+                retval.setdefault(host, pair["observable"].lower())
+    return retval
+
+
 def hunt(new, listed_at, db_path=None):
     """The retro hits among `new` trails: observations in the store first seen before `listed_at`."""
 
@@ -234,7 +246,8 @@ def hunt(new, listed_at, db_path=None):
                     since = min(_["first_seen"] for _ in pairs)
                     askers = set(host for _ in pairs for host in meta._contacts_with(con, _["observable"], under=False))
                     devices = [(host, since) for host in sorted(askers)] or [(row.get("peer"), since)]
-                hits.extend(dict(hit, peer=host, first_seen=first) for host, first in devices or [(row.get("peer"), row["first_seen"])] if first < listed_at)
+                asked = _asked(con, observable) if kind == "ip" else {}
+                hits.extend(dict(hit, peer=host, first_seen=first, asked=asked.get(host)) for host, first in devices or [(row.get("peer"), row["first_seen"])] if first < listed_at)
     finally:
         con.close()
     # One event per trail and device, the earliest contact, with how many names it stands for: every
@@ -258,7 +271,7 @@ def _event(hit, sec):
 
     observable, trail = hit["observable"], hit["trail"]
     if hit["kind"] == "ip":
-        dst, shown, trail_type = observable, observable, "IP"
+        dst, shown, trail_type = observable, "%s (%s)" % (observable, hit["asked"]) if hit.get("asked") else observable, "IP"
     else:
         dst = hit.get("resolved") or "-"
         shown = observable if observable == trail.lower() else "(%s).%s" % (observable[:-len(trail) - 1], trail)

@@ -96,6 +96,9 @@ _MORE_RE = re.compile(r" \(\+\d+ more\)\Z")
 _INTERNAL_RE = re.compile(r"\.(?:local|lan|corp|home|internal|intranet|private|localdomain|arpa|test|invalid|localhost)\Z")
 
 
+_LED_RE = re.compile(r"[\da-f.:]+ \(((?:[\w-]+\.)+[a-z][\w-]+)\)\Z", re.I)       # 1.2.3.4 (www.example.com), core/listing.py:_event
+
+
 def fetched_from(trail):
     """{server: what is fetched from it} for the servers an attack gets its malware from
 
@@ -136,9 +139,11 @@ def whole(trail, norm):
     ('mirror.waft.cc', None, None)
     >>> whole("1.2.3.4:443 (connected, asked for pubsub.plex.tv)", "1.2.3.4:443"), whole("evil.example(/a?user=me)", "evil.example")
     ('pubsub.plex.tv', 'evil.example/a')
+    >>> whole("1.2.3.4 (cc.taken-over.com)", "1.2.3.4"), whole("1.2.3.4 (NXDOMAIN)", "1.2.3.4")
+    ('cc.taken-over.com', None)
     """
 
-    asked = verdict._ASKED_RE.search(trail)
+    asked = verdict._ASKED_RE.search(trail) or _LED_RE.match(trail)
     name = (asked.group(1) if asked else verdict.full_name(trail)).partition("?")[0]        # what follows may be a password
     return name if name and name != norm and "*" not in name and " " not in name and len(name) <= MAX_NAME else None
 
@@ -177,7 +182,10 @@ class Finds(object):
             name = whole(event["trail"], threat.norm)
             own = "/" in (name or "") and not all(_is_outside(_, cdn=True) for _ in [name.partition("/")[0]] + event["dst_ip"].split(","))
             if name and not own:        # a page on a server of this network is nobody's business
-                self.note("name", name, line, info, threat.norm, threat.src)
+                if info.startswith("sinkhole ") and "/" not in name:        # the name is the find, the address is only where it was sent
+                    self.note("sinkhole", name, line, info, device=threat.src)
+                else:
+                    self.note("name", name, line, info, threat.norm, threat.src)
             if info.endswith("(malware)") and len(self.infected) < MAX_DEVICES and not verdict._is_resolver(threat):
                 self.infected.setdefault(threat.src, set()).add(threat.norm)
         elif _INFECTED_RE.search(info):     # its trail is the device itself, and that is not sent

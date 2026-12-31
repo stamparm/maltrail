@@ -175,6 +175,20 @@ class TestHunt(ListingTestCase):
         hits = L.hunt([("192.0.2.9", "c2 z (malware)", "feed")], 20 * DAY, self.db)
         self.assertEqual([_["observable"] for _ in hits], ["192.0.2.9"])
 
+    def test_an_address_comes_with_the_name_that_led_to_it(self):
+        """A sinkhole's address says nothing, the name says which malware. Never a name that only another device asked for"""
+
+        dns, remote = M.FLAG_DNS, M.SCOPE_REMOTE << 1
+        os.remove(self.db)
+        write_store_v2(self.db, [("192.0.2.9", remote, 11 * DAY, 11 * DAY, 2, None, 1), ("cc.taken-over.com", dns, 11 * DAY, 11 * DAY, 1, None, 1)], [], pairs=[("cc.taken-over.com", "192.0.2.9", 11 * DAY, 11 * DAY, 1)])
+        con, pack = sqlite3.connect(self.db), lambda _: M._pack_lookup(_)[0]
+        con.execute("CREATE TABLE contacts (observable, host BLOB, first_seen INTEGER, last_seen INTEGER, count INTEGER, PRIMARY KEY(observable, host)) WITHOUT ROWID")
+        con.executemany("INSERT INTO contacts VALUES (?, ?, ?, ?, 1)", [(pack("192.0.2.9"), pack("192.168.0.7"), 11 * DAY, 11 * DAY), (pack("192.0.2.9"), pack("192.168.0.8"), 11 * DAY + 5, 11 * DAY + 5), ("cc.taken-over.com", pack("192.168.0.7"), 11 * DAY, 11 * DAY)])
+        con.commit()
+        con.close()
+        hits = L.hunt([("192.0.2.9", "sinkhole unknown (malware)", "(static)")], 20 * DAY, self.db)
+        self.assertEqual([(_["peer"], L._event(_, 20 * DAY)[4], L._event(_, 20 * DAY)[8]) for _ in hits], [("192.168.0.7", "192.0.2.9", "192.0.2.9 (cc.taken-over.com)"), ("192.168.0.8", "192.0.2.9", "192.0.2.9")])
+
     def test_hits_are_written_as_events_a_reader_parses(self):
         hits = L.hunt([("evil.com", "apt x (malware)", "(static)"), ("203.0.113.5", "c2 y (malware)", "feed")], 20 * DAY, self.db)
         self.assertEqual(L.emit(hits, now=20 * DAY + 3600), 2)
