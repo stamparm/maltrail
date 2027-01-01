@@ -3150,6 +3150,11 @@ zzz-nonexistent
 
 Python-Update-Checker(.*)?
 
+# Reference: https://x.com/SquiblydooBlog/status/2139092026389893483
+# Reference: https://rogueauthority.org/adobe-installer-signed-by-python-byovd-edr-blind
+
+(?i)dropper(.*)?
+
 # Misc
 
 information_schema
