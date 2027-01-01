@@ -36,8 +36,9 @@
     It also says when we checked a trail and it is real, and how many false alarms and new trails came from your reports.
     https://community.sekuripy.hr/maltrail/ shows what Maltrail runs on, and which hardware copes with how much traffic.
     New malware is found together: the report also has what is not on a list yet, such as example.cc for the trail .cc, the
-    files attackers fetch their malware from, who attacks, and what a device that looks infected talked to. ENABLE_COMMUNITY_FINDS turns that off for more anonymity.
-    Whoever joined with a release candidate sends this too after the update. 'maltrail community' shows exactly what is sent, docs/community.md says the rest.
+    files attackers fetch their malware from, who attacks, and what a device that looks infected talked to.
+    ENABLE_COMMUNITY_FINDS turns that off for more anonymity. Whoever joined with a release candidate sends this too
+    after the update. 'maltrail community' shows exactly what is sent, docs/community.md says the rest.
 [+] 'Report to Maltrail', with a right-click or in an opened threat: tells us about a false alarm, or asks us to have a look, one
     threat at a time. It shows exactly what is sent, needs no membership of the community, and the threat later says what came of
     it. On the command line it is 'maltrail report'. ENABLE_REPORTS turns it off.
@@ -70,6 +71,22 @@
 [=] install.sh gets the new sensor before it changes anything. When a download fails, what is installed stays as it is and runs on.
 [!] A web request that a client's TCP sent again is one event, not two. The second one never had an answer. A summary of a
     conversation no longer says that a device contacted itself.
+[!] Sensor: who asked is the source of an event, also when a sinkhole answers. A forged X-Forwarded-For no longer puts
+    a device of yours in it, and neither a listed address that pings you nor a stranger who asks your DNS server looks
+    like an infection. Names that visitors ask your own server for are not remembered as contacted from your network.
+[!] Sensor: an exploit that fetches its malware with 'wget+http' is found, a real Mozi attack was missed. A download
+    from a listed malware server has the name of the malware.
+[!] Sensor: the whitelist is found wherever the configuration is, and the sensor says so when there is none. Started
+    from another folder it ran without one.
+[!] Exports: a site of your own is never on the list to block, and every name of a threat is in the file.
+[!] Dashboard: every click leads to what it says. That was wrong for some countries of the map, some hits of the hunt
+    and for lines with a dash in front. Another day no longer shows numbers of the day before, a range gives the same
+    threats on every load, and the search finds every name of a threat, not only its first.
+[+] A retro detection of an address says which name led to it, when the device asked for one.
+[!] Trails: a 'www.' in front of a listed name is cut when the lists are published. The list for DNS filters blocked
+    www.evil.com and let evil.com through (#19685).
+[=] Trails: Maltrail's own list was cleaned. Hundreds of thousands of names and addresses that no report ties to a
+    threat, or that belong to somebody honest today, are gone. New checks keep such blocks out.
 [=] The documentation is new: a short README with three steps to a working installation, and a page for each topic.
     Messages of the server, the sensor and the installer are in plain words and say what to do. The technical
     details at the sensor's start are shown with '--debug'.
