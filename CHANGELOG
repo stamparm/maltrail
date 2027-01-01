@@ -14,7 +14,7 @@
 
 
 
-- Version 3.7 -> 4.0 (unreleased)
+- Version 3.7 -> 4.0 (1 Jan 2027)
 
 [=] maltrail.conf is retired. The first start takes it over, passwords included, and keeps the settings
     in settings.json in the state directory. The old file stays where it is and is no longer read;
