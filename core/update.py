@@ -1051,6 +1051,9 @@ class _StreamBuild(object):
         # an updater stopped mid-build (Ctrl-C, or the sensor that ran it dying) still cleans up
         atexit.register(self.close)
 
+    def _hold(self, key):
+        self.repeat.add(hash(_group(key)) & 0xFFFFFFFF)
+
     def _seen(self, key):
         h = hash(_group(key))
         mask = self.FILTER_BITS - 1
@@ -1102,7 +1105,8 @@ class _StreamBuild(object):
         # remote custom list is short.
         self.sources.append(('R', key, value, check))
         self._seen(key)
-        self.repeat.add(self.hashes[-1])
+        self._hold(key)
+        self._hold(check)
 
     def set(self, key, value):
         self.sources.append(('S', key, value, None))
