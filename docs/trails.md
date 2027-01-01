@@ -60,8 +60,8 @@ with `*` for any.
 sudo maltrail list ignore add '10.0.0.5;*;*;*'
 ```
 
-If one of Maltrail's own trails is wrong, please [report it](https://github.com/stamparm/trails/issues), so that it
-is corrected for everybody.
+If one of Maltrail's own trails is wrong, right-click the threat and choose *Report to Maltrail*, or open an
+[issue](https://github.com/stamparm/trails/issues). Then it is corrected for everybody.
 
 ## Updates
 

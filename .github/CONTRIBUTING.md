@@ -36,6 +36,8 @@ In order to maintain consistency and readability throughout the code, we ask tha
 
 ## Maltrail trails contribution
 
+A false alarm is reported fastest with a right-click on the threat in the dashboard, *Report to Maltrail*. It needs no account.
+
 All contributions to static trails (adding new Maltrail detections, fixing false positives, updating whitelist, etc) are greatly appreciated. Before you submit a contribution to Maltrail detection trails database, take a time to read respective auxiliary articles in Maltrail's Wiki:
 
 * [Trail classes](https://github.com/stamparm/maltrail/wiki/Trail-classes) - Information about different classes of trails.
